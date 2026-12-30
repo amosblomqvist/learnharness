@@ -23,7 +23,7 @@ export function fileAccessPolicy(): FileAccessPolicy {
 	// Web uploads (POST /api/attachments) land in the app's own data dir; the
 	// agent must be able to read what the user just attached, so this root is
 	// always allowed alongside the learner's chosen folders once it exists.
-	if (fs.existsSync(ATTACHMENTS_DIR) && !folders.includes(ATTACHMENTS_DIR)) folders.push(ATTACHMENTS_DIR);
+	if (fs.existsSync(/* turbopackIgnore: true */ ATTACHMENTS_DIR) && !folders.includes(ATTACHMENTS_DIR)) folders.push(ATTACHMENTS_DIR);
 	return { restricted: true, folders };
 }
 

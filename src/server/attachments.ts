@@ -9,8 +9,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { PATHS } from "../../config.ts";
 
-/** `<data>/attachments` — under data/, not under a learner folder. */
-export const ATTACHMENTS_DIR = path.join(PATHS.data, "attachments");
+/** `<data>/attachments` — under data/, not under a learner folder. Runtime
+ *  paths stay out of build tracing, which would match app/api/attachments. */
+export const ATTACHMENTS_DIR = path.join(/* turbopackIgnore: true */ PATHS.data, "attachments");
 
 /** Keep the browser's relative path (folder uploads) but never let it escape:
  *  strip traversal, control characters and Windows-hostile characters. Empty
@@ -29,15 +30,15 @@ export function safeRelativePath(input: string | undefined, fallback = "file"): 
  *  Refuses any resolved target that left `dir` (defense in depth on top of
  *  `safeRelativePath`). */
 export function writeUpload(dir: string, relative: string, bytes: Uint8Array): string {
-	const base = path.resolve(dir);
-	const target = path.resolve(base, relative);
+	const base = path.resolve(/* turbopackIgnore: true */ dir);
+	const target = path.resolve(/* turbopackIgnore: true */ base, relative);
 	if (target !== base && !target.startsWith(base + path.sep)) throw new Error("unsafe upload path");
-	fs.mkdirSync(path.dirname(target), { recursive: true });
+	fs.mkdirSync(/* turbopackIgnore: true */ path.dirname(target), { recursive: true });
 	const { dir: folder, name, ext } = path.parse(target);
 	for (let copy = 1; ; copy++) {
-		const free = copy === 1 ? target : path.join(folder, `${name} (${copy})${ext}`);
+		const free = copy === 1 ? target : path.join(/* turbopackIgnore: true */ folder, `${name} (${copy})${ext}`);
 		try {
-			fs.writeFileSync(free, bytes, { flag: "wx" });
+			fs.writeFileSync(/* turbopackIgnore: true */ free, bytes, { flag: "wx" });
 			return free;
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;

@@ -55,7 +55,7 @@ export async function POST(request: Request) {
 	if (files.reduce((total, file) => total + file.size, 0) > MAX_ATTACHMENT_BYTES) return refuse(ATTACHMENT_TOO_BIG, 413);
 
 	const relatives = relativePaths(form);
-	const dir = path.join(ATTACHMENTS_DIR, randomUUID());
+	const dir = path.join(/* turbopackIgnore: true */ ATTACHMENTS_DIR, randomUUID());
 	const paths = new Set<string>();
 	let skipped = 0;
 	for (const [index, file] of files.entries()) {
@@ -65,13 +65,13 @@ export async function POST(request: Request) {
 			const relative = safeRelativePath(relatives[index] || file.name, `file-${index + 1}`);
 			const written = writeUpload(dir, relative, bytes);
 			const [top, ...rest] = relative.split("/");
-			paths.add(rest.length > 0 ? directoryReferencePath(path.join(dir, top!)) : written);
+			paths.add(rest.length > 0 ? directoryReferencePath(path.join(/* turbopackIgnore: true */ dir, top!)) : written);
 		} catch {
 			skipped++;
 		}
 	}
 	if (paths.size === 0) {
-		fs.rmSync(dir, { recursive: true, force: true });
+		fs.rmSync(/* turbopackIgnore: true */ dir, { recursive: true, force: true });
 		return refuse("No readable files to upload.", 400, skipped);
 	}
 	return Response.json({ paths: [...paths], skipped });
