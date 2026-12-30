@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
-import { KeysSection, CustomEndpointSetup } from "../components/settings/keys-section.tsx";
+import { KeysSection, ProviderSections } from "../components/settings/keys-section.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { installModalDom } from "./modal-dom.ts";
 import { chooseDropdown, dropdownMenu } from "./helpers/dropdown.ts";
@@ -22,8 +22,8 @@ async function mount(setup = false) {
 		return Response.json({ keys: [], providers: [] });
 	};
 	host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
-	await act(async () => root!.render(<InteractionLayersProvider>{setup ? <CustomEndpointSetup onSaved={() => assert.fail("unexpected save")} /> : <KeysSection />}</InteractionLayersProvider>));
-	if (!setup) await click("custom-endpoint-row-btn");
+	await act(async () => root!.render(<InteractionLayersProvider>{setup ? <ProviderSections setup /> : <KeysSection />}</InteractionLayersProvider>));
+	await click("custom-endpoint-row-btn");
 }
 function element(id: string) { const node = document.querySelector<HTMLElement>(`[data-testid="${id}"]`); assert.ok(node, id); return node; }
 async function click(id: string) { await act(async () => element(id).dispatchEvent(new dom.window.Event("click", { bubbles: true }))); }

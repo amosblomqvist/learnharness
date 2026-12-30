@@ -106,7 +106,7 @@ async function fixture() {
 						draft="" onDraftChange={() => {}} onAsk={async () => true} onStop={() => {}} onExpand={() => {}} onFloat={() => {}} onClose={() => {}}
 						dictation={{ phase: core.destinationId === "side:t" ? core.phase : "idle", active: core.destinationId === "side:t" && core.active, blocked: false, error: null,
 							levelRef: core.levelRef, toggle: () => core.toggleFor({ id: "side:t", append: (text) => { side.push(text); } }), finish: async () => {},
-							controlRef: core.destinationId === "side:t" ? core.controlRef : undefined }} /></div>}
+							clearError: core.clearError, controlRef: core.destinationId === "side:t" ? core.controlRef : undefined }} /></div>}
 					{scene.view && <View />}
 				</div>
 			</div>
