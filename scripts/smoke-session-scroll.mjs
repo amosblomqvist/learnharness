@@ -333,6 +333,59 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						await delay(450); // finish the morph, not part of the pair
 					}
 
+					// A native inner scroll can leave the browser transaction non-cancelable
+					// even for the next deliberate notch. Only its contained edge may fold.
+					const nestedTop = await page.$eval(region, el => {
+						el.scrollTop = 20;
+						const box = el.getBoundingClientRect();
+						return { x: box.left + box.width / 2, y: box.top + 10, contains: getComputedStyle(el).overscrollBehaviorY };
+					});
+					assert.equal(nestedTop.contains, "contain");
+					await page.mouse.move(nestedTop.x, nestedTop.y);
+					await page.mouse.wheel({ deltaY: -100 });
+					await page.waitForFunction(sel => document.querySelector(sel).scrollTop === 0, {}, region);
+					assert.equal(await page.$(bar), null, "native approach doesn't fold");
+					await delay(90);
+					await page.$eval(region, el => el.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true, cancelable: false })));
+					await page.waitForSelector(bar, { visible: true });
+					await delay(450);
+
+					// Probe the actual scrollport clamp at fractional scale, not a mock of
+					// scrollTop. A pair still opens if the final packet cannot be canceled.
+					const viewport = page.viewport(), scale = kind === "practice" ? 1.25 : 1.5;
+					await page.setViewport({ ...viewport, deviceScaleFactor: scale });
+					const clamp = await page.$eval(columnSelector, (column, scale) => {
+						const scroll = column.parentElement.parentElement, zoom = scroll.style.zoom;
+						scroll.style.zoom = String(scale);
+						const shim = document.createElement("div");
+						shim.dataset.scrollSmokeClamp = ""; shim.style.flex = "none"; scroll.append(shim);
+						let residual = 0;
+						for (let i = 0; i < 32; i++) {
+							shim.style.height = `${10 + i / 8}px`;
+							scroll.scrollTop = scroll.scrollHeight;
+							const clamped = scroll.scrollTop;
+							scroll.scrollTop += 100;
+							residual = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop;
+							if (scroll.scrollTop === clamped && residual > 0.01 && residual <= 2) break;
+						}
+						const t = performance.now();
+						const wheel = (time, cancelable) => {
+							const event = new WheelEvent("wheel", { deltaY: 100, bubbles: true, cancelable });
+							Object.defineProperty(event, "timeStamp", { value: time });
+							column.dispatchEvent(event);
+						};
+						scroll.scrollTop -= 24; wheel(t, true);
+						scroll.scrollTop = scroll.scrollHeight; wheel(t + 90, false);
+						return { residual, zoom };
+					}, scale);
+					assert.ok(clamp.residual > 0.01 && clamp.residual <= 2, `positive clamped residue at ${scale}x: ${clamp.residual}`);
+					await page.waitForSelector(region, { visible: true });
+					await page.$eval(columnSelector, (column, zoom) => {
+						column.parentElement.parentElement.style.zoom = zoom;
+						document.querySelector("[data-scroll-smoke-clamp]").remove();
+					}, clamp.zoom);
+					await page.setViewport(viewport); await bottom(page); await delay(450);
+
 					// A single burst can contain one large wheel event, many packets,
 					// or a long touchpad tail. None of its distance is a second gesture.
 					let margin;

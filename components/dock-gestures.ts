@@ -10,7 +10,7 @@ type Input = { source: "wheel" | "touch" };
 type Action = "fold" | "open";
 type WheelSample = { deltaY: number; deltaMode: number; momentum?: boolean };
 type Burst = {
-	input: Input; direction: Action; time: number; last: number; peak: number;
+	input: Input; direction: Action; time: number; last: number; prev: number; peak: number;
 	trough: number | null; firstAt: number; isolated: boolean; momentum: boolean;
 };
 
@@ -30,9 +30,11 @@ function beginsWheelInput(burst: Burst, direction: Action, sample: WheelSample, 
 	// its next rise confirms the new input.
 	if (burst.trough === null) return gap >= 64 && size >= burst.last;
 	// A lone irregular packet in a decaying tail isn't a second flick.
-	// Look for a pause and new energy, or two rising samples out of the trough.
+	// Without a pause, require two adjacent rises starting in the low tail.
+	// An early dip during a still-growing stroke is not a permanent vote.
 	return size >= Math.max(2 * burst.trough, burst.trough + 1)
-		&& (gap >= 64 ? size >= burst.last : size > burst.last && burst.last > burst.trough);
+		&& (gap >= 64 ? size >= burst.last
+			: size > burst.last && burst.last > burst.prev && burst.prev <= burst.peak / 4);
 }
 
 /** The first input arms this edge until the user actually leaves it, not
@@ -41,11 +43,20 @@ export function createDockGestureGate() {
 	let wheel: Burst | null = null;
 	let armed: { input: Input; action: Action; owner: object } | null = null;
 	let committed: Input | null = null;
+	const mayVote = (input: Input) => committed !== input && !(wheel?.input === input && wheel.momentum);
+	// A non-cancelable packet at a contained native edge may finish a pair,
+	// not manufacture a first vote from a tail already in flight.
+	const finish = (input: Input, action: Action, owner: object) => {
+		if (!mayVote(input) || !armed || armed.input === input || armed.input.source !== input.source
+			|| armed.action !== action || armed.owner !== owner) return false;
+		armed = null; committed = input; return true;
+	};
 	return {
+		finish,
 		wheel(now: number, direction: Action, sample: WheelSample): Input {
 			const size = Math.abs(sample.deltaY);
 			if (!wheel || beginsWheelInput(wheel, direction, sample, now)) {
-				wheel = { input: { source: "wheel" }, direction, time: now, last: size,
+				wheel = { input: { source: "wheel" }, direction, time: now, last: size, prev: size,
 					peak: size, trough: null, firstAt: now, isolated: true, momentum: !!sample.momentum };
 			} else {
 				// Tiny vertical drift is still owned and contained, but does not
@@ -54,6 +65,7 @@ export function createDockGestureGate() {
 				wheel.peak = Math.max(wheel.peak, size);
 				if (size <= wheel.peak / 2) wheel.trough = Math.min(wheel.trough ?? size, size);
 				wheel.time = now;
+				wheel.prev = wheel.last;
 				wheel.last = size;
 				wheel.momentum = !!sample.momentum;
 			}
@@ -66,10 +78,8 @@ export function createDockGestureGate() {
 		/** A native approach can arm, but only a new direct input at the
 		 * same edge can commit. Marked OS inertia never casts a vote. */
 		visit(input: Input, action: Action, owner: object, atEdge: boolean) {
-			if (committed === input || (wheel?.input === input && wheel.momentum)) return false;
-			const repeat = atEdge && armed !== null && armed.input !== input
-				&& armed.input.source === input.source && armed.action === action && armed.owner === owner;
-			if (repeat) { armed = null; committed = input; return true; }
+			if (!mayVote(input)) return false;
+			if (atEdge && finish(input, action, owner)) return true;
 			armed = { input, action, owner };
 			return false;
 		},

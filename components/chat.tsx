@@ -3478,15 +3478,17 @@ export function DockOverlay({
 			if (ownsTransitionEdge(boundary)) { consumeWheel(event); return true; }
 			if (!up) {
 				if (!canReveal()) { gate.disarm(); return false; }
-				// At the hard bottom an uncancelable wheel has no remaining native
-				// distance. It can still be the learner's deliberate second step.
-				const away = !physicallyAtEnd() || (!event.cancelable && distance() > 0);
-				const native = returnIntent.wheel(input, away || !!transfer, now);
+				// scrollHeight/clientHeight round, scrollTop doesn't: a scaled
+				// viewport can report a positive distance even at its hard stop.
+				const native = returnIntent.wheel(input, !physicallyAtEnd() || !!transfer, now);
 				if (native || transfer) {
 					nativeScrollAt = now;
 					gate.visit(input, "open", owner, false);
 					return !event.cancelable && boundary === overlay;
 				}
+				// An uncancelable last pixel can still align natively. Don't let
+				// its scroll event take the separate keyboard/scrollbar reveal path.
+				if (!event.cancelable) { nativeScrollAt = now; returnIntent.nativeScroll(now); }
 				consumeWheel(event);
 				if (gate.visit(input, "open", owner, true)) unfold();
 				return true;
@@ -3494,9 +3496,14 @@ export function DockOverlay({
 			returnIntent.reset();
 			const atDock = boundary === overlay && expandedRef.current;
 			if (!event.cancelable || transfer || (!canPull() && !atDock)) {
-				// A non-cancelable tail contained by the dock isn't navigation
-				// away from its edge. Don't discard an already armed fold.
-				if (event.cancelable || !atDock) gate.disarm();
+				// Chromium can keep sending non-cancelable wheel events after
+				// native inner scrolling. At a *contained* top edge the native
+				// action cannot scroll the transcript: a new impulse can finish
+				// the armed pair. Never do this over the scrollable transcript.
+				if (!event.cancelable && !transfer && atDock && owner !== el
+					&& /^(contain|none)$/.test(getComputedStyle(owner).overscrollBehaviorY)) {
+					if (gate.finish(input, "fold", owner)) fold();
+				} else if (event.cancelable || !atDock) gate.disarm();
 				nativeScrollAt = now;
 				return !event.cancelable && boundary === overlay;
 			}

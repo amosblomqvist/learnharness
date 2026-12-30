@@ -70,6 +70,11 @@ for (const action of ["fold", "open"] as const) {
 test("steady frame-spaced samples and an isolated bump in a tail are not another swipe", () => {
 	for (const trace of [
 		[[0, 12], [33, 12], [66, 12], [99, 12]],
+		// One early dip in an accelerating stroke must not turn later
+		// jitter above half its peak into a fresh gesture.
+		[[0, 6], [12, 12], [24, 24], [36, 11], [48, 25], [60, 21], [72, 28], [84, 48]],
+		// A lone sharp drop followed by a quiet plateau is the same tail.
+		[[0, 100], [20, 4], [100, 4]],
 		[[0, 72], [70, 58], [143, 43], [216, 30], [310, 18], [380, 9]],
 		[[0, 6], [8, 18], [16, 40], [24, 27], [32, 17], [40, 9], [48, 4], [56, 2], [96, 5], [104, 2], [112, 1]],
 	] as const) {
@@ -92,6 +97,20 @@ test("unrelated direction, surface, input source or explicit cancellation cannot
 	assert.equal(vote(700, "open", other), false);
 	assert.equal(vote(800, "open", other), true);
 	assert.equal(gate.consumed(wheel(gate, "fold", 805)), false, "immediate reversal releases committed input");
+});
+
+test("a contained native edge may finish an armed fold, never start one from a tail", () => {
+	const gate = createDockGestureGate(), region = {}, other = {};
+	const first = wheel(gate, "fold", 0);
+	assert.equal(gate.finish(first, "fold", region), false);
+	const arrival = wheel(gate, "fold", 90);
+	assert.equal(gate.finish(arrival, "fold", region), false, "finish did not create an initial vote");
+	assert.equal(gate.visit(arrival, "fold", region, false), false);
+	assert.equal(gate.finish(wheel(gate, "fold", 110, 75, 0, true), "fold", region), false);
+	const second = wheel(gate, "fold", 180);
+	assert.equal(gate.finish(second, "fold", other), false);
+	assert.equal(gate.finish(second, "fold", region), true);
+	assert.equal(gate.finish(second, "fold", region), false);
 });
 
 test("inner scroll contains the entire native arrival, but not the next quick notch", () => {
