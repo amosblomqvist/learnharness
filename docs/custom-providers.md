@@ -25,10 +25,13 @@ Edit each model's pins offline:
 | Context budget | User pin → reported limit → **8192 fallback** |
 | Maximum output | User pin → reported limit → **4096 fallback** |
 | Reasoning support | User declaration → reported support |
+| Effort levels | Reported list → standard list |
 
 When no other recognized context limit is reported, LearnHarness uses `max_model_len` from servers such as oMLX and vLLM for the context budget only. Reconnect to the same endpoint to refresh previously discovered limits; saved pins still win for models that remain listed.
 
 Positive integer token pins are accepted, including small output limits; blank removes a pin. The editor labels reported, fallback, and pinned values. **These are request/compaction budgets, not commands to resize the backend's context.** Configure the server separately and match its active limits. Reconnecting prunes pins only to the resulting model IDs.
+
+When a server lists a model's effort levels in `/models`, LearnHarness offers those levels and sends the chosen one under the same name. It reads the formats used by OpenRouter, DeepSeek, Splash, 9Router, Vercel, Requesty, Hugging Face, NanoGPT, OpenCode Zen, Synthetic, Venice and Kilo. A server that reports reasoning without a list gets Pi's standard levels: minimal, low, medium and high. Reconnect an existing endpoint to load its levels.
 
 Reasoning support declares a capability; it does not enable execution. The normal Pi effort picker remains available, but **Off may not disable a backend's default thinking**. There is no model-name inference, Ollama preset, thinking-map/compatibility editor, or nonstandard-header editor.
 

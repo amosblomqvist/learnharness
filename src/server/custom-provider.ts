@@ -5,7 +5,7 @@
  * local servers work via a placeholder key resolved at request time.
  */
 
-import { createProvider, type Api, type Model, type Provider } from "@earendil-works/pi-ai";
+import { createProvider, type Api, type Model, type Provider, type ThinkingLevelMap } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { configureProviderSource, piModels } from "../agent/models.ts";
 import { readSettings } from "../store/settings.ts";
@@ -18,6 +18,7 @@ import {
 	CUSTOM_MODEL_DEFAULT_MAX_TOKENS,
 	customProviderUsable,
 	normalizeBaseUrl,
+	parseThinkingLevels,
 	type CustomModel,
 	type CustomModelOverride,
 } from "../core/settings.ts";
@@ -57,6 +58,15 @@ export function customProviderAvailable(): boolean {
 	return piModels().getProvider(CUSTOM_PROVIDER.id) !== undefined;
 }
 
+/** Pi's level map for an endpoint's own list: each listed level is sent under
+ *  its own name, and null hides the rest. Pi offers xhigh and max only when a
+ *  map names them. */
+function levelMap(levels: NonNullable<CustomModel["thinkingLevels"]>): ThinkingLevelMap {
+	const map: ThinkingLevelMap = { minimal: null, low: null, medium: null, high: null, xhigh: null, max: null };
+	for (const level of levels) map[level] = level;
+	return map;
+}
+
 /** Map a discovered model to a pi-ai entry: image→input, reasoning→thinking
  *  levels, context/maxTokens→limits. Resolution ladder (owner, 2026-10-27):
  *  the user's pin wins, then the endpoint's own metadata, then the compiled
@@ -75,10 +85,10 @@ function toPiModel(
 		provider: CUSTOM_PROVIDER.id,
 		baseUrl,
 		// Pin wins; else detected from the endpoint's metadata (see
-		// detectReasoning). true makes pi-ai offer the standard levels and send
-		// reasoning_effort on the wire; no thinkingLevelMap → the default
-		// off/minimal/low/medium/high set.
+		// detectReasoning). true makes pi-ai send reasoning_effort on the wire;
+		// no thinkingLevelMap → the default off/minimal/low/medium/high set.
 		reasoning: pin?.reasoning ?? Boolean(model.reasoning),
+		...(model.thinkingLevels ? { thinkingLevelMap: levelMap(model.thinkingLevels) } : {}),
 		input: model.image ? ["text", "image"] : ["text"],
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		contextWindow: pin?.context ?? model.context ?? CUSTOM_MODEL_DEFAULT_CONTEXT_WINDOW,
@@ -191,16 +201,47 @@ function detectImage(row: Record<string, unknown>): boolean {
 	return false;
 }
 
+/** Where servers list a model's effort levels in a /models row. To support a
+ *  new format, add its path. `reasoning_options` differs in shape and is read
+ *  in detectEfforts. */
+const EFFORT_PATHS = [
+	["reasoning", "supported_efforts"], // OpenRouter, Requesty, Hugging Face, NanoGPT, llama-swap
+	["reasoning", "efforts"], // Splash
+	["effort", "supported_levels"], // DeepSeek
+	["thinking_levels"], // 9Router
+	["reasoning_parameters", "efforts"], // Synthetic
+	["capabilities", "reasoning", "effort"], // OpenCode Zen
+	["model_spec", "capabilities", "reasoningEffortOptions"], // Venice
+] as const;
+
+/** The effort names a /models row lists, or undefined when it lists none. */
+function detectEfforts(row: Record<string, unknown>): unknown[] | undefined {
+	for (const path of EFFORT_PATHS) {
+		const value = path.reduce<unknown>((at, key) => (isRecord(at) ? at[key] : undefined), row);
+		if (Array.isArray(value) && value.length) return value;
+	}
+	// Vercel, and Kilo under `opencode`: [{ type: "toggle" }, { type: "effort", values: [...] }].
+	const options = row.reasoning_options ?? (isRecord(row.opencode) ? row.opencode.reasoning_options : undefined);
+	for (const option of Array.isArray(options) ? options : []) {
+		if (isRecord(option) && option.type === "effort" && Array.isArray(option.values) && option.values.length) return option.values;
+	}
+	return undefined;
+}
+
 /** Does a /models row advertise reasoning? Metadata only — no name guessing,
  *  because a false positive sends reasoning_effort an endpoint will reject.
  *  Trusted signals: an explicit boolean (reasoning / supports_reasoning /
- *  thinking) or a reasoning token in the capability/parameter lists servers
- *  publish (vLLM + OpenRouter's supported_parameters, capabilities, tags).
+ *  thinking) on the row or its capabilities object, Splash's reasoning.thinks,
+ *  or a reasoning token in the capability/parameter lists servers publish
+ *  (vLLM + OpenRouter's supported_parameters, capabilities, tags). A reasoning
+ *  object alone proves nothing: it can say the model does not think.
  *  Absent or unrecognized → false (thinking stays "off"). */
 function detectReasoning(row: Record<string, unknown>): boolean {
+	const capabilities = isRecord(row.capabilities) ? row.capabilities : {};
 	for (const key of ["reasoning", "supports_reasoning", "thinking"] as const) {
-		if (row[key] === true) return true;
+		if (row[key] === true || capabilities[key] === true) return true;
 	}
+	if (isRecord(row.reasoning) && row.reasoning.thinks === true) return true;
 	const architecture = isRecord(row.architecture) ? row.architecture : undefined;
 	const candidates = [row.supported_parameters, row.capabilities, row.tags, architecture?.output_modalities];
 	return candidates.some(
@@ -229,7 +270,7 @@ const MAX_TOKEN_KEYS = ["max_output_tokens"] as const;
 const META_CONTEXT_KEYS = ["n_ctx"] as const;
 
 /** Pull models from a list response (objects with `id` or bare strings), each
- *  with detected image + token limits. Null if the shape is unrecognized. */
+ *  with detected image, reasoning, effort levels + token limits. Null if the shape is unrecognized. */
 function extractModels(body: unknown): CustomModel[] | null {
 	const rows = modelRows(body);
 	if (rows === null) return null;
@@ -243,7 +284,9 @@ function extractModels(body: unknown): CustomModel[] | null {
 		if (isRecord(row) && typeof row.id === "string" && row.id.trim()) {
 			const model: CustomModel = { id: row.id };
 			if (detectImage(row)) model.image = true;
-			if (detectReasoning(row)) model.reasoning = true;
+			const efforts = detectEfforts(row);
+			if (efforts || detectReasoning(row)) model.reasoning = true;
+			if (efforts) model.thinkingLevels = parseThinkingLevels(efforts).filter((level) => level !== "off");
 			const limit = isRecord(row.limit) ? row.limit : {};
 			const context =
 				firstPositive(row, CONTEXT_KEYS) ??

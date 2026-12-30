@@ -257,6 +257,10 @@ export interface CustomModel {
 	context?: number;
 	/** Max output tokens, from the endpoint. Absent → the default. */
 	maxTokens?: number;
+	/** The effort levels the endpoint lists, in Pi's order and never "off".
+	 *  Empty means it published a list Pi has no level for, so only Off is
+	 *  offered. Absent means it listed none, so Pi's standard set applies. */
+	thinkingLevels?: ThinkingLevel[];
 }
 
 /** A user pin for one custom model: it beats what the endpoint publishes
@@ -685,6 +689,13 @@ const THINKING_LEVELS: readonly ThinkingLevel[] = [
 	"max",
 ];
 
+/** Pi's levels among an endpoint's effort names, in Pi's order. Names Pi has no
+ *  level for ("auto", "default") drop, because mapping them would be a guess. */
+export function parseThinkingLevels(raw: readonly unknown[]): ThinkingLevel[] {
+	const names = new Set(raw.map((name) => (typeof name === "string" ? name.trim().toLowerCase() : "")));
+	return THINKING_LEVELS.filter((level) => names.has(level));
+}
+
 function sanitizeRoleOverride(raw: unknown): RoleModelOverride | undefined {
 	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
 	const r = raw as Record<string, unknown>;
@@ -763,7 +774,8 @@ export function sanitizeCustomModelOverrides(
 
 /** The customProvider section: normalized base URL (invalid → dropped) and
  *  discovered models (ids trimmed, dupes/empties dropped; image kept only when
- *  true; token counts only as positive ints). Clamp-never-reject. */
+ *  true; token counts only as positive ints; effort levels only Pi's names).
+ *  Clamp-never-reject. */
 function sanitizeCustomProvider(raw: Record<string, unknown>): CustomProviderSettings {
 	const out: CustomProviderSettings = {};
 	if (typeof raw.credentialBindingId === "string" && /^[a-f0-9]{32}$/.test(raw.credentialBindingId)) out.credentialBindingId = raw.credentialBindingId;
@@ -787,6 +799,7 @@ function sanitizeCustomProvider(raw: Record<string, unknown>): CustomProviderSet
 			if (context) model.context = context;
 			const maxTokens = positiveInt(rec.maxTokens);
 			if (maxTokens) model.maxTokens = maxTokens;
+			if (Array.isArray(rec.thinkingLevels)) model.thinkingLevels = parseThinkingLevels(rec.thinkingLevels).filter((level) => level !== "off");
 			byId.set(id, model);
 		}
 		out.models = [...byId.values()];

@@ -544,6 +544,26 @@ describe("discoverModels", () => {
 		assert.equal(byId["deepseek-r1-distill"], false, "name guessing would risk sending reasoning_effort to a server that rejects it");
 	});
 
+	it("offers the effort levels each server lists, in whichever format it uses", async () => {
+		const cases: [id: string, row: Record<string, unknown>, levels: string[]][] = [
+			["openrouter", { reasoning: { supported_efforts: ["max", "high", "low", "none"] } }, ["off", "low", "high", "max"]],
+			["splash", { reasoning: { thinks: true, efforts: ["low", "high", "xhigh"], default: "high", off: true } }, ["off", "low", "high", "xhigh"]],
+			["deepseek", { effort: { supported_levels: ["low", "high", "max"], default_level: "high" } }, ["off", "low", "high", "max"]],
+			["9router", { capabilities: { reasoning: true }, thinking_levels: ["auto", "none", "minimal", "high"] }, ["off", "minimal", "high"]],
+			["vercel", { reasoning_options: [{ type: "toggle" }, { type: "effort", values: ["low", "medium"] }] }, ["off", "low", "medium"]],
+			["no-list", { capabilities: { reasoning: true } }, ["off", "minimal", "low", "medium", "high"]],
+			// A reasoning object can say "does not think", and a list can hold only "none".
+			["does-not-think", { reasoning: { thinks: false } }, ["off"]],
+			["none-only", { reasoning: { supported_efforts: ["none"] } }, ["off"]],
+		];
+		stubFetch(() => ({ status: 200, body: { data: cases.map(([id, row]) => ({ id, ...row })) } }));
+		const r = await discoverModels("http://h/v1");
+		assert.ok(r.ok);
+		const { models } = sanitizeUserSettings({ customProvider: { models: r.models } })!.customProvider!;
+		const built = new Map(buildOpenAiCompatibleProvider({ baseUrl: "http://h/v1", models: models! }).getModels().map((m) => [m.id, m]));
+		for (const [id, , levels] of cases) assert.deepEqual(getSupportedThinkingLevels(built.get(id)!), levels, id);
+	});
+
 	it("guards the scheme before any fetch", async () => {
 		let called = false;
 		globalThis.fetch = (async () => {
