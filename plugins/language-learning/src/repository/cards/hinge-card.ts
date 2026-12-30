@@ -75,52 +75,100 @@ export function readHingeDraft(submission: PluginProblemSubmissionState, current
 
 /** A bracket or quote that opens by its form, or an opening ¿ or ¡. */
 const OPENS = /[\p{Ps}\p{Pi}¿¡]/u;
-/** What closes each quote. Some marks open in one language and close in another (“Hola”, „Hallo“; «Hola», »Hallo«), and "
- * does both, so a quote is read by the one that is open before it. */
-const CLOSED_BY: Record<string, string> = { "“": "”", "„": "“”\"", "”": "”", "\"": "\"", "‘": "’", "‚": "‘’", "«": "»", "»": "«", "‹": "›", "›": "‹" };
+/** What closes a low quote; some of these marks open in other languages. */
+const LOW_QUOTES: Record<string, string> = { "„": "“”\"", "‚": "‘’" };
 
-/** How a token follows the one before it: with a space, and on the same line whatever the width. */
-type TokenLayout = { space: boolean; joined: boolean };
+/** One word, or one mark of a punctuation token. `opens`: it belongs to what follows it. `leads`: a dash or … that starts
+ * a sentence, which stays with the word after it. */
+type Atom = { token: number; text: string; word: boolean; opens: boolean; leads: boolean };
 
-/** Lays out the text's tokens, sentence by sentence. A mark stays with the word it belongs to: an opening quote, bracket, ¿
- * or ¡, or a dash or … that starts a sentence, with the word after it; any other with the word before it.
- *
- * No token takes a space in a script written without spaces (the rule joinWords uses). In other scripts a word takes one, and
- * so does a mark that belongs to the word after it, except at the start of the text and right after an opening mark. */
-export function tokenLayout(text: readonly (readonly HingeToken[])[], language: string): TokenLayout[][] {
-  const spaced = spacedScript(language);
-  const marks = text.flat().filter(token => !isWordToken(token)).flatMap(token => [...token.w]);
-  const open: string[] = [];
-  let read = 0;
-  /** Whether the text's next mark opens. A mark that closes by its form opens when none is open and its partner follows. */
-  const opens = (): boolean => {
-    const mark = marks[read++]!;
-    const at = open.findLastIndex(quote => CLOSED_BY[quote]!.includes(mark));
-    if (at >= 0) { open.length = at; return false; }
-    if (!OPENS.test(mark) && !(CLOSED_BY[mark] && marks.slice(read).some(later => CLOSED_BY[mark]!.includes(later)))) return false;
-    if (CLOSED_BY[mark]) open.push(mark);
-    return true;
-  };
-  let previous: { opens: boolean; leads: boolean } | null = null;
-  return text.map(sentence => sentence.map((token, t) => {
-    const word = isWordToken(token);
-    const sides = word ? [] : [...token.w].map(opens);
-    const leads = !word && t === 0 && /^[\p{Pd}…]/u.test(token.w);
-    const forward = word || leads || sides[0] === true;
-    const layout = {
-      space: spaced && previous !== null && !previous.opens && forward,
-      joined: previous !== null && (forward ? t > 0 && (previous.opens || previous.leads) : true),
-    };
-    previous = { opens: sides.at(-1) === true, leads };
-    return layout;
-  }));
+/** Reads quotes that look the same on both sides, given one sentence at a time. They pair inside their sentence; one left
+ * over opens when a later sentence has one left over to close it. Any other belongs to the word before it, and so does an
+ * inch mark, so neither shifts the quotes after it. */
+function pairEvenQuotes(sentences: readonly (readonly { atom: Atom; afterNumber: boolean }[])[]): void {
+  let open = false;
+  sentences.forEach((all, s) => {
+    let quotes = all;
+    const odd = all.length % 2 === 1;
+    const closes = open && odd;
+    if (closes) { quotes = all.slice(1); open = false; }
+    else if (all.every(quote => quote.afterNumber)) return;
+    else if (odd) {
+      const inches = all.find((quote, i) => quote.afterNumber && i % 2 === 0) ?? all.find(quote => quote.afterNumber);
+      if (inches) quotes = all.filter(quote => quote !== inches);
+    }
+    quotes.forEach(({ atom }, i) => {
+      if (i % 2 === 1) return;
+      if (i + 1 < quotes.length) atom.opens = true;
+      else if (sentences.slice(s + 1).some(later => later.length % 2 === 1)) atom.opens = open = true;
+    });
+  });
 }
 
-/** Adds tokens to their line, each joined one in the group of the token before it; lines break only between groups. */
-function tokenGroups(document: Document): (line: HTMLElement, node: HTMLElement, layout: TokenLayout) => void {
+/** The text's words and marks, sentence by sentence, each mark read as opening or not. */
+function readAtoms(text: readonly (readonly HingeToken[])[]): Atom[][] {
+  const atoms = text.map(sentence => sentence.flatMap((token, t): Atom[] => {
+    const word = isWordToken(token);
+    return (word ? [token.w] : [...token.w]).map(part => ({ token: t, text: part, word, opens: false, leads: false }));
+  }));
+  const marks = atoms.flat().filter(atom => !atom.word).map(atom => atom.text);
+  const has = (mark: string) => marks.includes(mark);
+  // «Hola» or »Hallo«: the one the text uses first opens. A text with only » or only ” uses it on both sides (Swedish).
+  const reversed = (["«»", "‹›"] as const).filter(([left, right]) => has(left!) && has(right!) && marks.indexOf(right!) < marks.indexOf(left!)).join("");
+  const even = ["\"", ...(has("“") || has("„") ? [] : ["”"]), ...(has("«") ? [] : ["»"]), ...(has("‹") ? [] : ["›"])];
+  const evenQuotes = new Map(even.map(mark => [mark, atoms.map((): { atom: Atom; afterNumber: boolean }[] => [])]));
+  let low: string | null = null;
+  atoms.forEach((sentence, s) => sentence.forEach((atom, i) => {
+    if (atom.word) return;
+    const before = sentence[i - 1];
+    atom.leads = /[\p{Pd}…]/u.test(atom.text) && (!before || before.leads);
+    if (low && LOW_QUOTES[low]!.includes(atom.text)) { low = null; return; }
+    const quotes = evenQuotes.get(atom.text);
+    if (quotes) { quotes[s]!.push({ atom, afterNumber: !!before?.word && /\p{N}$/u.test(before.text) }); return; }
+    if (LOW_QUOTES[atom.text]) low = atom.text;
+    atom.opens = OPENS.test(atom.text) !== reversed.includes(atom.text);
+  }));
+  for (const quotes of evenQuotes.values()) pairEvenQuotes(quotes);
+  return atoms;
+}
+
+/** A token as shown, or a part of a punctuation token whose marks belong to different words (.« in "Hola.« Mundo").
+ * `space`: a space comes before it. `joined`: it stays on the line of what comes before it. `side`: whether a mark stands
+ * before its word or after it. */
+type TokenPiece = { text: string; space: boolean; joined: boolean; side?: "before" | "after" };
+
+/** Lays out the text's tokens, sentence by sentence. A mark stays with the word it belongs to: an opening quote, bracket, ¿
+ * or ¡, or a dash or … that starts a sentence, with the word after it; any other with the word before it. So no two words
+ * are ever joined.
+ *
+ * Nothing takes a space in a script written without spaces (the rule joinWords uses). In other scripts a word takes one, and
+ * so does a mark that belongs to the word after it, except at the start of the text and right after an opening mark. */
+export function tokenLayout(text: readonly (readonly HingeToken[])[], language: string): TokenPiece[][][] {
+  const spaced = spacedScript(language);
+  let previous: Atom | null = null;
+  return readAtoms(text).map((sentence, s) => {
+    const pieces = text[s]!.map((): TokenPiece[] => []);
+    sentence.forEach((atom, i) => {
+      const forward = atom.word || atom.opens || atom.leads;
+      const sameToken = i > 0 && sentence[i - 1]!.token === atom.token;
+      const joined = previous !== null && (previous.opens || previous.leads || !forward);
+      const space = spaced && previous !== null && forward && !previous.opens && !(previous.leads && sameToken);
+      const list = pieces[atom.token]!;
+      if (sameToken && joined && !space) list.at(-1)!.text += atom.text;
+      else list.push({ text: atom.text, space, joined });
+      if (!atom.word) list.at(-1)!.side = atom.opens || atom.leads ? "before" : "after";
+      previous = atom;
+    });
+    return pieces;
+  });
+}
+
+/** Adds pieces to their line, each joined one in the group of the piece before it; lines break only between groups. */
+function tokenGroups(document: Document): (line: HTMLElement, node: HTMLElement, piece: TokenPiece) => void {
   let group: HTMLElement | undefined;
-  return (line, node, { space, joined }) => {
+  return (line, node, { space, joined, side }) => {
     if (space) node.setAttribute("data-space", "before");
+    if (side) node.setAttribute("data-side", side);
     if (!group || !joined) line.append(group = element(document, "span", "lh-hinge__group"));
     group.append(node);
   };
@@ -167,7 +215,8 @@ function hingeText(document: Document, payload: HingePayload, problemId: string,
   for (const [s, sentence] of payload.text.entries()) {
     const line = element(document, "span", "lh-hinge__sentence");
     sentence.forEach((token, t) => {
-      if (!isWordToken(token)) { add(line, element(document, "span", "lh-hinge__punct", token.w), layout[s]![t]!); return; }
+      const pieces = layout[s]![t]!;
+      if (!isWordToken(token)) { for (const piece of pieces) add(line, element(document, "span", "lh-hinge__punct", piece.text), piece); return; }
       const button = readOnly ? null : element(document, "button", "lh-hinge__word");
       const word = button ?? element(document, "span", "lh-hinge__word");
       word.append(element(document, "span", "lh-hinge__pron", token.pronunciation ?? " "), element(document, "span", "lh-hinge__w", token.w));
@@ -181,7 +230,7 @@ function hingeText(document: Document, payload: HingePayload, problemId: string,
         tokenButtons.set(`${s + 1}:${t}`, entry);
         places.set(button, { sentence: s + 1, token: t });
       }
-      add(line, word, layout[s]![t]!);
+      add(line, word, pieces[0]!);
     });
     text.append(line);
   }
@@ -539,9 +588,13 @@ function mountHingeWord(body: HTMLElement, props: Parameters<NonNullable<PluginS
   // Read in the whole text, where a quote may open sentences earlier; here the sentence starts the line.
   const layout = tokenLayout(payload.text, payload.language)[question.sentence - 1] ?? [];
   const add = tokenGroups(document);
-  const nodes = tokens.map((token, t) => {
-    const node = element(document, "span", "lh-hinge__tok", token.w);
-    add(sentence, node, t === 0 ? { space: false, joined: false } : layout[t]!);
+  const nodes = tokens.map((_, t) => {
+    const node = element(document, "span", "lh-hinge__tok");
+    layout[t]!.forEach((piece, p) => {
+      const part = p === 0 ? node : element(document, "span", "lh-hinge__tok");
+      part.textContent = piece.text;
+      add(sentence, part, t + p === 0 ? { ...piece, space: false, joined: false } : piece);
+    });
     return node;
   });
   const wordLine = inLanguage(element(document, "p", "lh-hinge__wordline lh-prose"), payload.language);

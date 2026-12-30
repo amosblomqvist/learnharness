@@ -33,11 +33,11 @@ it("the state: no pick is empty, a pick or \"I don't know\" on the open question
 
 /** The text one line per sentence, its tokens parted by spaces. */
 const tokens = (line: string) => line.split(" ").map(w => ({ w, ...(/\p{L}/u.test(w) ? { meaning: `${w} (tutor)` } : {}) }));
-const spacesBefore = (text: { w: string }[][], language: string) => tokenLayout(text, language).map(line => line.map(token => token.space));
+const spacesBefore = (text: { w: string }[][], language: string) => tokenLayout(text, language).map(line => line.map(([piece]) => piece!.space));
 /** The text as the card shows it: | where a line may break, a space where one is shown. */
 const shown = (language: string, ...lines: string[]) => {
   const text = lines.map(tokens);
-  return tokenLayout(text, language).flatMap((line, s) => line.map(({ space, joined }, t) => `${joined || s + t === 0 ? "" : "|"}${space ? " " : ""}${text[s]![t]!.w}`)).join("");
+  return tokenLayout(text, language).flat(2).map(({ text, space, joined }, i) => `${joined || i === 0 ? "" : "|"}${space ? " " : ""}${text}`).join("");
 };
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -145,6 +145,47 @@ it("a mark stays with its word: closing marks with the word before, opening ones
 it("a mark at the edge of a sentence stays with its word too: a dash with the line it opens, a closing quote with the sentence before", () => {
   assert.equal(shown("es", "Entró .", "— Hola ."), "Entró.| — Hola.");
   assert.equal(shown("es", "“ Hola .", "Adiós .", "” Se fue ."), "“Hola.| Adiós.”| Se| fue.");
+});
+
+it("a mark that is no quote, or a quote left alone, does not shift the quotes after it", () => {
+  assert.equal(shown("en", "It was 5 \" wide .", "She said \" Hello \" ."), "It| was| 5\"| wide.| She| said| \"Hello\".");
+  assert.equal(shown("en", "A 5 \" by 6 \" card .", "She said \" Hello \" ."), "A| 5\"| by| 6\"| card.| She| said| \"Hello\".");
+  assert.equal(shown("en", "She said \" it is 5 \" wide \" .", "\" Yes \" ."), "She| said| \"it| is| 5\"| wide\".| \"Yes\".");
+  assert.equal(shown("en", "In 1984 \" Dune \" came out ."), "In| 1984| \"Dune\"| came| out.", "a quote after a number");
+  assert.equal(shown("en", "\" I am 5 \" , he said .", "\" I am 6 \" ."), "\"I| am| 5\",| he| said.| \"I| am| 6\".");
+  assert.equal(shown("en", "It ended \" there .", "She said \" Hello \" ."), "It| ended\"| there.| She| said| \"Hello\".", "alone");
+  assert.equal(shown("en", "He said \" Hello .", "I am 5 \" .", "\" Yes \" ."), "He| said| \"Hello.| I| am| 5\".| \"Yes\".", "a quote across sentences");
+  assert.equal(shown("en", "It ended ” there .", "She said “ Hello ” ."), "It| ended”| there.| She| said| “Hello”.");
+  assert.equal(shown("de", "Er sagt „ Hallo \" .", "Sie sagt \" ja \" ."), "Er| sagt| „Hallo\".| Sie| sagt| \"ja\".");
+});
+
+it("a mark at the end of a sentence stays with the word that starts the next one, and a token of marks for two words is shown in two parts, so no two words are ever joined", () => {
+  assert.equal(shown("es", "Dijo : «", "Hola . »"), "Dijo:| «Hola.»");
+  assert.equal(shown("es", "Hola .« Mundo » ."), "Hola.| «Mundo».");
+  assert.equal(shown("es", "« Uno »,« dos »"), "«Uno»,| «dos»");
+  assert.equal(shown("es", "Dijo «…» y salió ."), "Dijo| «…»| y| salió.");
+  assert.equal(shown("es", "—¿ Qué ?"), "—¿Qué?");
+  assert.equal(shown("zh", "你好 。“ 走 ”"), "你好。|“走”");
+  for (const line of ["Hola .« Mundo » .", "a \"( b )\" c", "a ?¿ b", "a —« b » c", "\" a .\" b"]) {
+    for (const group of shown("es", line, line).split("|")) assert.ok((group.match(/\p{L}+/gu) ?? []).length <= 1, `${line}: ${group}`);
+  }
+});
+
+it("the submitted card's sentence shows a token of marks for two words in two parts, and lights the right word", async () => {
+  const split = { ...german, text: [tokens("Anna sagt .„ die Straße “ ."), ...german.text.slice(1)] } as HingePayload;
+  const document = newDocument();
+  const container = document.createElement("div");
+  document.body.append(container);
+  const dispose = mountHingeSubmitted(container, { chatId: "c1", problemId: "split", contractVersion: 1, signal: new AbortController().signal, headerContainer: document.createElement("div"),
+    input: { statement: "?", payload: { ...split, modelSolution: "x" } }, submission: { status: "answered", question: 1, choice: "Along the street", tapped: [] },
+    processing: { result: { question: 1, word: "die Straße", correct: true, lookedUp: false } } } as never,
+  { ui: { ...optionWidgets, mountDisclosure, mountBadge: () => ({ update() {}, dispose() {} }) } as never, call: async (op: string) => (op === "practice-progress" ? { answered: ["1"], spans: [{ sentence: 1, tokens: [3, 4] }] } : { words: {} }) });
+  await flush();
+  const line = container.querySelector(".lh-hinge__shown")!;
+  assert.deepEqual([...line.querySelectorAll(".lh-hinge__group")].map(group => group.textContent), ["Anna", "sagt.", "„die", "Straße“."]);
+  assert.deepEqual([...line.querySelectorAll("[data-lit=true]")].map(node => node.textContent), ["die", "Straße"]);
+  assert.deepEqual([...line.querySelectorAll("[data-side]")].map(node => [node.textContent, node.getAttribute("data-side")]), [[".", "after"], ["„", "before"], ["“", "after"], [".", "after"]]);
+  dispose();
 });
 
 it("the card groups each word with its marks and still gives a tap only the word; an answered word keeps its marks", async () => {
