@@ -469,6 +469,12 @@ describe("render — a gap written as underscores", () => {
 	// the incomplete-HTML repair disabled.
 	const mainLive = (md: string) => renderToStaticMarkup(<MessageResponse streaming remend={{ htmlTags: false }}>{md}</MessageResponse>);
 	const mainStatic = (md: string) => renderToStaticMarkup(<MessageResponse remend={{ htmlTags: false }}>{md}</MessageResponse>);
+	// The bidi port (components/md-bidi.ts) gives every markdown block an
+	// explicit dir attribute. These pins predate it and assert CONTENT, not
+	// direction: tolerate the optional dir attribute instead of re-pinning
+	// exact markup (owner ruling via Google, increment 19).
+	const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	const pOpen = String.raw`<p(?: dir="(?:ltr|rtl|auto)")?>`;
 	const gaps = [
 		"Complete: 茶 ___ 水？\n\nWrite the whole question.", "Fill the gap: ___ .", "Fill the gap: ___ .\r\n\r\nNext.",
 		"Fill the gap: ___.", "Fill the gap: _____.", "Fill the gap: ___.\n\nNext.",
@@ -486,12 +492,12 @@ describe("render — a gap written as underscores", () => {
 	it("shows exactly the underscores received at each partial run while streaming", () => {
 		for (let count = 1; count <= 6; count++) {
 			const md = `Fill: ${"_".repeat(count)}`;
-			assert.ok(live(md).includes(`<p>${md}</p>`), JSON.stringify(md));
+			assert.ok(new RegExp(pOpen + reEscape(md) + "</p>").test(live(md)), JSON.stringify(md));
 		}
 	});
 	it("keeps a partial table row's next cell empty rather than injecting underscores", () => {
 		const row = "| a ___ text |";
-		assert.ok(live(row).includes(`<p>${row}</p>`));
+		assert.ok(new RegExp(pOpen + reEscape(row) + "</p>").test(live(row)));
 		const md = `| A | B |\n| --- | --- |\n${row}`;
 		const cells = [...live(md).matchAll(/<td\b[^>]*>(.*?)<\/td>/g)].map(match => match[1]);
 		assert.deepEqual(cells, ["a ___ text", ""]);
@@ -506,14 +512,14 @@ describe("render — a gap written as underscores", () => {
 		const md = "It costs $5; fill ___ now";
 		const html = live(md);
 		assert.equal(html, mainLive(md));
-		assert.ok(html.includes(`<p>${md}__</p>`));
+		assert.ok(new RegExp(pOpen + reEscape(md + "__") + "</p>").test(html));
 	});
 	for (const suffix of [", please", "? Then answer."]) {
 		it(`limitation: punctuation opener in "Fill: ___${suffix}" keeps main's emphasis repair`, () => {
 			const md = `Fill: ___${suffix}`;
 			const html = live(md);
 			assert.equal(html, mainLive(md));
-			assert.ok(html.includes("<p>Fill: _<strong") && html.includes(`>${suffix}</strong></p>`), html);
+			assert.ok(new RegExp(pOpen + "Fill: _<strong").test(html) && html.includes(`>${suffix}</strong></p>`), html);
 		});
 	}
 	it("still closes bold cut off mid-stream, and leaves underscores in code alone", () => {

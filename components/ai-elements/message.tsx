@@ -1,6 +1,7 @@
 "use client";
 
 import { transcriptMath } from "@/components/transcript-math";
+import { useT } from "@/components/i18n";
 import { Button } from "@/components/ui/button";
 import {
   ButtonGroup,
@@ -38,6 +39,7 @@ import {
 import { mdComponents } from "@/components/md-blocks";
 import { repairMathForDisplay, transformMathDelimiters } from "@/src/core";
 import { rehypeGluePunctuation } from "@/components/md-nobreak";
+import { rehypeBidi } from "@/components/md-bidi";
 import { gapBlanksHandlers } from "@/components/md-gap-blanks";
 
 export type MessageProps = HTMLAttributes<HTMLDivElement> & {
@@ -269,10 +271,11 @@ export const MessageBranchPrevious = ({
   ...props
 }: MessageBranchPreviousProps) => {
   const { goToPrevious, totalBranches } = useMessageBranch();
+  const t = useT();
 
   return (
     <Button
-      aria-label="Previous branch"
+      aria-label={t("transcriptDocks.previousBranch")}
       disabled={totalBranches <= 1}
       onClick={goToPrevious}
       size="icon-sm"
@@ -292,10 +295,11 @@ export const MessageBranchNext = ({
   ...props
 }: MessageBranchNextProps) => {
   const { goToNext, totalBranches } = useMessageBranch();
+  const t = useT();
 
   return (
     <Button
-      aria-label="Next branch"
+      aria-label={t("transcriptDocks.nextBranch")}
       disabled={totalBranches <= 1}
       onClick={goToNext}
       size="icon-sm"
@@ -394,6 +398,7 @@ export const streamdownRehypePlugins = [
     harden: [hardenPlugin, { ...hardenOptions, allowedImagePrefixes: [] }],
   }),
   rehypeGluePunctuation,
+  rehypeBidi,
 ] as NonNullable<StreamdownProps["rehypePlugins"]>;
 
 export const MessageResponse = memo(

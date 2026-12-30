@@ -5,6 +5,7 @@ import { pluginQuestionLedgerFor } from "../../agent/plugin-question-tools.ts";
 import { practiceTargetLedgerFor, type PracticeTargetProof } from "../../agent/practice-targets.ts";
 import { selectedPracticeLedgerFor, type SelectedPracticeAppend } from "../../agent/selected-practice.ts";
 import { newMessageId, type LhMessage, type PracticeTargetAnnotation } from "../../core/native-messages.ts";
+import { serverLocale, serverTranslate } from "../i18n.ts";
 
 /**
  * THE NATIVE WIRE (Wave D, owner-approved 2026-09-26): one agent turn, streamed
@@ -310,7 +311,7 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 			try { onSettleFailure?.(err, reportedErrorText); }
 			catch (cleanupError) { console.error("[turn] settlement cleanup failed:", cleanupError); }
 			if (reportedErrorText === undefined) {
-				reportedErrorText = onSettleError?.(err) ?? "An error occurred.";
+				reportedErrorText = onSettleError?.(err) ?? serverTranslate(serverLocale(), "serverErrors.anErrorOccurred");
 				send({ type: "error", errorText: reportedErrorText });
 			}
 		}
@@ -384,7 +385,7 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 				send(localFailureEvent);
 			} else {
 				console.error("[turn] agent loop failed:", err);
-				reportedErrorText = onError?.(err) ?? "An error occurred.";
+				reportedErrorText = onError?.(err) ?? serverTranslate(serverLocale(), "serverErrors.anErrorOccurred");
 				send({ type: "error", errorText: reportedErrorText });
 			}
 			settleWith(false);

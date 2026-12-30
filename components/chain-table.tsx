@@ -65,8 +65,9 @@ import {
 	ListTreeIcon,
 	SearchIcon,
 } from "lucide-react";
-import { chainsForSelection, chainSourceDirectory, folderEntryCheck, toggleSourceEntries, formatChainLine, fuzzyScore, sourceFileLabel } from "@/src/core";
+import { chainsForSelection, chainSourceDirectory, folderEntryCheck, toggleSourceEntries, formatChainLine, fuzzyScore, sourceFileLabel, pluralForm } from "@/src/core";
 import type { GraphChain, GraphNode, SourceDirectory, SourceEntry, SourceFolder, SourceEntrySelection } from "@/src/core";
+import { useT, useAppLocale } from "@/components/i18n";
 import { EditableSourceName, SourceDragRow, sourceNameMatches, SourceFolderTree, type OrganizationChange } from "./source-folder-tree";
 import { chainRow, useChainNavigation } from "./chain-navigation";
 import { useServerEvent, useServerResync } from "./server-events";
@@ -79,6 +80,60 @@ import { DeleteSourceDialog } from "@/components/delete-source-dialog";
 import { LatexGlyph } from "@/components/latex-glyph";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { TreeCell, TreeCheckbox, TreeDisclosure, TreeGuide, TreeHeader, TreeSelectionSpacer, TreeSeparator, treeBranchLayout, treeColumnLayout, treeRowLayout } from "./tree-presentation";
+
+/** The EN mirror of every catalog key this file renders (i18n wave,
+ *  chain-table increment). The value here is byte-identical to the matching
+ *  messages/en.json leaf — INCLUDING the keys this file BORROWS from other
+ *  blocks (sidebar, composerActions, graphView, knowledgeSummary), because
+ *  the drift guard must pin everything the component renders wherever it
+ *  lives. The plural categories are mirrored in full (one/few/many/other)
+ *  so the CLDR selection stays honest. */
+export const CHAIN_TABLE_EN: Record<string, string> = {
+	"chainTable.closeChains": "Close chains",
+	"chainTable.sortName": "Name",
+	"chainTable.sortProps": "Props",
+	"chainTable.sortCreated": "Created",
+	"chainTable.noMatchingChains": "No matching chains.",
+	"chainTable.unlabeled": "unlabeled",
+	"chainTable.selectEverythingBornIn": "Select everything born in {label}",
+	"chainTable.selectSource": "Select source {label}",
+	"chainTable.expandCluster": "Expand cluster {label}",
+	"chainTable.expandSource": "Expand source {label}",
+	"chainTable.notesTag": "notes",
+	"chainTable.selectChain": "Select chain {name}",
+	"chainTable.expandChain": "Expand chain {name}",
+	"chainTable.selectNode": "Select node {name}",
+	"chainTable.selectionSources.one": "{count} source",
+	"chainTable.selectionSources.few": "{count} sources",
+	"chainTable.selectionSources.many": "{count} sources",
+	"chainTable.selectionSources.other": "{count} sources",
+	"chainTable.selectionFolders.one": "{count} folder",
+	"chainTable.selectionFolders.few": "{count} folders",
+	"chainTable.selectionFolders.many": "{count} folders",
+	"chainTable.selectionFolders.other": "{count} folders",
+	"chainTable.donePicking.one": "Done picking — {count} proposition selected",
+	"chainTable.donePicking.few": "Done picking — {count} propositions selected",
+	"chainTable.donePicking.many": "Done picking — {count} propositions selected",
+	"chainTable.donePicking.other": "Done picking — {count} propositions selected",
+	"chainTable.done": "Done",
+	"chainTable.deleteSelectedSources": "Delete selected sources and folders",
+	"chainTable.readFailed": "Could not read source organization.",
+	"chainTable.saveFailed": "Could not save source organization.",
+	"chainTable.deleteFailed": "Could not delete sources.",
+	"sidebar.addFolder": "Add folder",
+	"sidebar.delete": "Delete",
+	"composerActions.clear": "Clear",
+	"graphView.searchNodes": "Search nodes",
+	"graphView.searchPlaceholder": "Search nodes…",
+	"knowledgeSummary.chains.one": "{count} chain",
+	"knowledgeSummary.chains.few": "{count} chains",
+	"knowledgeSummary.chains.many": "{count} chains",
+	"knowledgeSummary.chains.other": "{count} chains",
+	"knowledgeSummary.nodes.one": "{count} node",
+	"knowledgeSummary.nodes.few": "{count} nodes",
+	"knowledgeSummary.nodes.many": "{count} nodes",
+	"knowledgeSummary.nodes.other": "{count} nodes",
+};
 
 /** The sortable columns (owner ruling: all three — consistency). */
 export type ChainSortCol = "name" | "props" | "created";
@@ -169,6 +224,8 @@ export function ChainTableBody({
 	selectMode?: boolean;
 	onSelect?: () => void;
 }) {
+	const t = useT();
+	const locale = useAppLocale();
 	const [creatingFolder, setCreatingFolder] = useState(false);
 	const tableRef = useRef<HTMLDivElement>(null);
 	const searchRef = useRef<HTMLInputElement>(null);
@@ -323,10 +380,10 @@ export function ChainTableBody({
 			    law: later in the DOM). */}
 			<TopBar sidebarToggle={!pickerChrome}>
 				<span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-					{chains.length} {chains.length === 1 ? "chain" : "chains"} · {nodes.length} {nodes.length === 1 ? "node" : "nodes"}
+					{t(`knowledgeSummary.chains.${pluralForm(locale, chains.length)}`, { count: chains.length })} · {t(`knowledgeSummary.nodes.${pluralForm(locale, nodes.length)}`, { count: nodes.length })}
 				</span>
 				<TopBarRecordingSign />
-				{onOrganizationChange && <button type="button" aria-label="Add folder" data-testid="add-source-folder"
+				{onOrganizationChange && <button type="button" aria-label={t("sidebar.addFolder")} data-testid="add-source-folder"
 					onClick={() => setCreatingFolder(true)} className="lh-no-drag rounded-lg p-2 text-muted-foreground hover:bg-accent"><FolderPlusIcon className="size-4" /></button>}
 				<div className="relative min-w-0">
 					<SearchIcon className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -335,13 +392,13 @@ export function ChainTableBody({
 						value={query}
 						data-testid="chain-table-search"
 						onChange={(e) => onQuery(e.target.value)}
-						placeholder="Search nodes…"
-						aria-label="Search nodes"
+						placeholder={t("graphView.searchPlaceholder")}
+						aria-label={t("graphView.searchNodes")}
 						spellCheck={false}
 						className="lh-no-drag h-8 w-56 max-w-full rounded-lg border bg-background pl-8 pr-3 text-xs outline-none placeholder:text-muted-foreground focus:border-ring"
 					/>
 				</div>
-				<HostCloseButton data-testid="chain-table-close" aria-label="Close chains" title="Close chains" onClick={onClose} />
+				<HostCloseButton data-testid="chain-table-close" aria-label={t("chainTable.closeChains")} title={t("chainTable.closeChains")} onClick={onClose} />
 			</TopBar>
 
 			{/* The list: NO per-row lines (owner ruling) — the ONLY horizontal
@@ -361,7 +418,7 @@ export function ChainTableBody({
 						aria-sort={sort.col === "name" ? (sort.dir === 1 ? "ascending" : "descending") : "none"}
 						{...treeColumnLayout({ grow: true, align: "left", className: "flex items-center gap-1 transition-colors hover:text-foreground" })}
 					>
-						Name {dirIcon("name")}
+						{t("chainTable.sortName")} {dirIcon("name")}
 					</button>
 					<button
 						type="button"
@@ -370,7 +427,7 @@ export function ChainTableBody({
 						aria-sort={sort.col === "props" ? (sort.dir === 1 ? "ascending" : "descending") : "none"}
 						{...treeColumnLayout({ widthClassName: "w-14", align: "right", className: "flex items-center justify-end gap-1 transition-colors hover:text-foreground" })}
 					>
-						Props {dirIcon("props")}
+						{t("chainTable.sortProps")} {dirIcon("props")}
 					</button>
 					<button
 						type="button"
@@ -379,7 +436,7 @@ export function ChainTableBody({
 						aria-sort={sort.col === "created" ? (sort.dir === 1 ? "ascending" : "descending") : "none"}
 						{...treeColumnLayout({ widthClassName: "w-20", align: "right", className: "flex items-center justify-end gap-1 transition-colors hover:text-foreground" })}
 					>
-						Created {dirIcon("created")}
+						{t("chainTable.sortCreated")} {dirIcon("created")}
 					</button>
 				</TreeHeader>
 
@@ -392,7 +449,7 @@ export function ChainTableBody({
 				</div>}
 				{groups.length === 0 && (directory?.organization.folders.length ?? 0) === 0 && (
 					<div data-testid="chain-table-nomatch" className="px-4 pt-3 text-xs text-muted-foreground">
-						No matching chains.
+						{t("chainTable.noMatchingChains")}
 					</div>
 				)}
 
@@ -431,24 +488,24 @@ export function ChainTableBody({
 								<TreeGuide selectionColumn depth={0} data-testid={`cluster-thread-${group.key}`} />
 							)}
 							{/* The cluster row: birth-session group header. */}
-							<SourceDragRow {...chainRow(["source", group.key], depth, open)} kind="source" id={group.key} name={group.label ?? "unlabeled"} enabled={Boolean(onOrganizationChange && group.birth)} {...treeRowLayout()}>
+							<SourceDragRow {...chainRow(["source", group.key], depth, open)} kind="source" id={group.key} name={group.label ?? t("chainTable.unlabeled")} enabled={Boolean(onOrganizationChange && group.birth)} {...treeRowLayout()}>
 								<RowCheckbox
 									disabled={selectMode ? group.nodeIds.length === 0 : !directory?.sources.some((s) => s.id === group.birth)}
 									checked={selectMode ? selectedCount === group.nodeIds.length && group.nodeIds.length > 0 : group.birth !== null && selectedSources.has(group.birth)}
 									indeterminate={selectMode ? selectedCount > 0 && selectedCount < group.nodeIds.length : false}
 									onToggle={(next) => { if (selectMode) onToggleNodes(group.nodeIds, next); else if (group.birth) onToggleSource(group.birth, next); }}
 									testid={`cluster-checkbox-${group.key}`}
-									label={selectMode ? `Select everything born in ${group.label ?? "unlabeled"}` : `Select source ${group.label ?? "unlabeled"}`}
+									label={selectMode ? t("chainTable.selectEverythingBornIn", { label: group.label ?? t("chainTable.unlabeled") }) : t("chainTable.selectSource", { label: group.label ?? t("chainTable.unlabeled") })}
 								/>
-								<Expander open={open} onClick={() => toggleCluster(group.key)} testid={`cluster-toggle-${group.key}`} label={`Expand cluster ${group.label ?? "unlabeled"}`} />
-								<button type="button" data-source-icon data-testid={`source-icon-${group.key}`} aria-expanded={open} aria-label={`Expand source ${group.label ?? "unlabeled"}`}
+								<Expander open={open} onClick={() => toggleCluster(group.key)} testid={`cluster-toggle-${group.key}`} label={t("chainTable.expandCluster", { label: group.label ?? t("chainTable.unlabeled") })} />
+								<button type="button" data-source-icon data-testid={`source-icon-${group.key}`} aria-expanded={open} aria-label={t("chainTable.expandSource", { label: group.label ?? t("chainTable.unlabeled") })}
 									onClick={() => toggleCluster(group.key)} className={`flex h-5 w-3.5 shrink-0 items-center justify-center rounded ${empty ? "text-muted-foreground/60" : "text-muted-foreground"} transition-colors hover:bg-accent hover:text-foreground`}>
 									{open ? <BookOpenIcon className="size-3.5 shrink-0" /> : <BookIcon className="size-3.5 shrink-0" />}
 								</button>
 								{onOrganizationChange && group.birth && group.kind !== null
 									? <EditableSourceName name={group.label ?? ""} muted={empty} onSave={(name) => onOrganizationChange({ action: "rename-source", id: group.birth!, name })} />
-									: <span className={`min-w-0 flex-1 truncate text-sm font-medium${empty ? " text-muted-foreground/60" : ""}`}>{group.label ?? <span className="text-muted-foreground/60">unlabeled</span>}</span>}
-								{group.kind === "notes" && <span className="text-[11px] uppercase tracking-widest text-muted-foreground/60">notes</span>}
+									: <span className={`min-w-0 flex-1 truncate text-sm font-medium${empty ? " text-muted-foreground/60" : ""}`}>{group.label ?? <span className="text-muted-foreground/60">{t("chainTable.unlabeled")}</span>}</span>}
+								{group.kind === "notes" && <span className="text-[11px] uppercase tracking-widest text-muted-foreground/60">{t("chainTable.notesTag")}</span>}
 								<TreeCell widthClassName="w-14" align="right" className="text-xs tabular-nums text-muted-foreground">
 									{group.nodeIds.length}
 								</TreeCell>
@@ -486,9 +543,9 @@ export function ChainTableBody({
 													indeterminate={selectedInChain > 0 && selectedInChain < memberIds.length}
 													onToggle={(next) => onToggleNodes(memberIds, next)}
 													testid={`chain-checkbox-${chain.id}`}
-													label={`Select chain ${nameOf(chain.conclusion)}`}
+													label={t("chainTable.selectChain", { name: nameOf(chain.conclusion) })}
 												/> : <TreeSelectionSpacer />}
-												<Expander open={chainOpen} onClick={() => onToggleChain(chain.id)} testid={`chain-toggle-${chain.id}`} label={`Expand chain ${nameOf(chain.conclusion)}`} />
+												<Expander open={chainOpen} onClick={() => onToggleChain(chain.id)} testid={`chain-toggle-${chain.id}`} label={t("chainTable.expandChain", { name: nameOf(chain.conclusion) })} />
 												{/* The chain line: proposition names as faint-outlined
 												    chips. THE LOGIC IS THE PAYLOAD (owner rulings,
 												    2026-09-30): premises join with the LaTeX LAND (∧),
@@ -556,7 +613,7 @@ export function ChainTableBody({
 																checked={selection.has(id)}
 																onToggle={(next) => onToggleNodes([id], next)}
 																testid={`prop-checkbox-${id}`}
-																label={`Select node ${node.name}`}
+																label={t("chainTable.selectNode", { name: node.name })}
 															/> : <TreeSelectionSpacer />}
 															<ToolContentResponse
 																mode="static"
@@ -588,8 +645,8 @@ export function ChainTableBody({
 						className="pointer-events-auto flex items-center gap-3 rounded-full border bg-card py-2 pl-4 pr-2 shadow-lg"
 					>
 						<span data-testid="chain-selected-summary" className="text-xs font-medium">
-							{selectMode ? <>{selection.size} {selection.size === 1 ? "node" : "nodes"} → {derived.length} {derived.length === 1 ? "chain" : "chains"}</>
-								: <>{selectedSources.size} {selectedSources.size === 1 ? "source" : "sources"}{fullySelectedFolders.size > 0 && ` · ${fullySelectedFolders.size} ${fullySelectedFolders.size === 1 ? "folder" : "folders"}`}</>}
+							{selectMode ? <>{t(`knowledgeSummary.nodes.${pluralForm(locale, selection.size)}`, { count: selection.size })} → {t(`knowledgeSummary.chains.${pluralForm(locale, derived.length)}`, { count: derived.length })}</>
+								: <>{t(`chainTable.selectionSources.${pluralForm(locale, selectedSources.size)}`, { count: selectedSources.size })}{fullySelectedFolders.size > 0 && ` · ${t(`chainTable.selectionFolders.${pluralForm(locale, fullySelectedFolders.size)}`, { count: fullySelectedFolders.size })}`}</>}
 						</span>
 						<button
 							type="button"
@@ -597,17 +654,17 @@ export function ChainTableBody({
 							onClick={onClear}
 							className="rounded-full px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 						>
-							Clear
+							{t("composerActions.clear")}
 						</button>
 						{selectMode ? (
 							<button
 								type="button"
 								data-testid="chain-practice-done"
 								onClick={onSelect}
-								aria-label={`Done picking — ${selection.size} ${selection.size === 1 ? "proposition" : "propositions"} selected`}
+								aria-label={t(`chainTable.donePicking.${pluralForm(locale, selection.size)}`, { count: selection.size })}
 								className="flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/80"
 							>
-								Done
+								{t("chainTable.done")}
 							</button>
 						) : (
 							<>
@@ -620,11 +677,11 @@ export function ChainTableBody({
 								type="button"
 								data-testid="chain-delete"
 								onClick={onDelete}
-								aria-label="Delete selected sources and folders"
+								aria-label={t("chainTable.deleteSelectedSources")}
 								className="flex items-center gap-1.5 rounded-full border border-destructive/50 bg-destructive/10 px-3 py-1.5 text-xs font-medium text-destructive transition-colors hover:bg-destructive/20"
 							>
 								<Trash2Icon aria-hidden="true" className="size-3.5" />
-								Delete
+								{t("sidebar.delete")}
 							</button>
 							</>
 						)}
@@ -705,6 +762,7 @@ export function ChainTableOverlay({
 	controlledSelection?: ReadonlySet<string>;
 	onSelectionChange?: (next: ReadonlySet<string>) => void;
 }) {
+	const t = useT();
 	const [query, setQuery] = useState("");
 	const [sort, setSort] = useState<ChainSort>({ col: "name", dir: 1 });
 	const [internalSelection, setInternalSelection] = useState<ReadonlySet<string>>(() => new Set());
@@ -729,6 +787,9 @@ export function ChainTableOverlay({
 	const directoryOpening = useRef(0);
 	const directoryRequest = useRef<AbortController | null>(null);
 	const mutationTail = useRef<Promise<unknown>>(Promise.resolve());
+	// `t` in the deps is memo-stable (use-intl memoizes useTranslations; the
+	// no-provider fallback is the module-level translateEn), so this identity
+	// never churns and the open-effect below never re-fires.
 	const readDirectory = useCallback(async () => {
 		const version = ++requestVersion.current;
 		directoryRequest.current?.abort();
@@ -736,11 +797,11 @@ export function ChainTableOverlay({
 		directoryRequest.current = request;
 		try {
 			const response = await fetch("/api/graph/sources", { cache: "no-store", signal: request.signal });
-			if (!response.ok) throw new Error("Could not read source organization.");
+			if (!response.ok) throw new Error(t("chainTable.readFailed"));
 			const body = await response.json() as SourceDirectory;
 			if (!request.signal.aborted && version === requestVersion.current) { setDirectory(body); setDirectoryPending(false); setDirectoryFailure(""); }
 		} catch (error) { if (!request.signal.aborted && version === requestVersion.current) setDirectoryFailure(error instanceof Error ? error.message : String(error)); }
-	}, []);
+	}, [t]);
 	useEffect(() => {
 		if (open) void readDirectory();
 		return () => {
@@ -762,7 +823,7 @@ export function ChainTableOverlay({
 			try {
 				const response = await fetch("/api/graph/sources", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(action) });
 				const body = await response.json();
-				if (!response.ok) throw new Error(typeof body.error === "string" ? body.error : "Could not save source organization.");
+				if (!response.ok) throw new Error(typeof body.error === "string" ? body.error : t("chainTable.saveFailed"));
 				if (opening === directoryOpening.current) {
 					requestVersion.current++;
 					setDirectory(body as SourceDirectory); setDirectoryPending(false); setDirectoryFailure("");
@@ -874,7 +935,7 @@ export function ChainTableOverlay({
 							const response = await fetch("/api/graph/sources", { method: "DELETE", headers: { "Content-Type": "application/json" },
 								body: JSON.stringify({ sourceIds: deletion?.sources.map((s) => s.id) ?? [], folderIds: deletion?.folders.map((f) => f.id) ?? [], deleteSessions }) });
 							const body = await response.json();
-							if (!response.ok) throw new Error(typeof body.error === "string" ? body.error : "Could not delete sources.");
+							if (!response.ok) throw new Error(typeof body.error === "string" ? body.error : t("chainTable.deleteFailed"));
 							graphRevision = body.graphRevision;
 							if (opening === directoryOpening.current) {
 								requestVersion.current++; setDirectory(body as SourceDirectory); setDirectoryPending(false); setDirectoryFailure("");

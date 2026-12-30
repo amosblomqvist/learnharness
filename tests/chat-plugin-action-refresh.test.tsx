@@ -882,7 +882,7 @@ for (const onQuestion of [false, true]) test(onQuestion ? "a built-in question c
     const context = fixture.owner.manager.shortcutPageContext();
     assert.ok(context?.surface === "session");
     // Both host readers are pure; the SDK freezes the very same wire data.
-    const viewMessages = context.view.messages as readonly LhMessage[];
+    const viewMessages = context.view.messages as unknown as readonly LhMessage[];
     assert.equal(activeProblemOf(viewMessages)?.toolCallId, problem.id);
     assert.equal(pendingQuestionOf(viewMessages)?.toolCallId ?? null, onQuestion ? null : question.id);
     assert.ok(button());

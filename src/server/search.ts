@@ -20,8 +20,10 @@
  */
 
 import { SEARCH_ENGINES, type SearchEngineId, type SearchHit, type SearchProvider, type SearchStatus } from "../core/search.ts";
+import { DEFAULT_APP_LOCALE, type AppLocale } from "../core/i18n.ts";
 import { keyValue } from "./keys.ts";
 import { effectiveSettings } from "./stores.ts";
+import { serverLocale, serverTranslate } from "./i18n.ts";
 
 /** The wire-callable shape the adapters close over (tests inject a stub). */
 type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
@@ -361,11 +363,15 @@ function engineKeys(): Partial<Record<SearchEngineId, string>> {
 
 /** Resolve the search state PURELY from the given pins (testable): the
  *  explicit engine (if pinned) wins but must be keyed; absent pin → first
- *  keyed engine in preference order. Never throws. */
+ *  keyed engine in preference order. Never throws. The `locale` param only
+ *  picks the language of the reason line — it defaults to the factory
+ *  default (EN) so pure-call tests keep their EN pins; the live caller
+ *  (searchStatus) injects the learner's locale. */
 export function resolveSearchEngineFor(
 	pinned: SearchEngineId | undefined,
 	/** Per-engine live keys (absent engine = absent property is fine). */
 	keys: Partial<Record<SearchEngineId, string | undefined>>,
+	locale: AppLocale = DEFAULT_APP_LOCALE,
 ): SearchStatus & { key: string | null } {
 	const pinnedKey = pinned ? keys[pinned] ?? null : null;
 	if (pinned) {
@@ -373,20 +379,23 @@ export function resolveSearchEngineFor(
 			return {
 				available: false,
 				engine: null,
-				reason: `search engine is set to "${pinned}" but its API key is missing — set the ${SEARCH_ENGINES.find((e) => e.id === pinned)?.envVar} key`,
+				reason: serverTranslate(locale, "settings.agent.searchReasonPinnedKeyMissing", {
+					engine: pinned,
+					envVar: SEARCH_ENGINES.find((e) => e.id === pinned)?.envVar,
+				}),
 				key: null,
 			};
 		}
-		return { available: true, engine: pinned, reason: `search engine: ${pinned} (chosen)`, key: pinnedKey };
+		return { available: true, engine: pinned, reason: serverTranslate(locale, "settings.agent.searchReasonPinnedChosen", { engine: pinned }), key: pinnedKey };
 	}
 	for (const { id } of SEARCH_ENGINES) {
 		const key = keys[id] ?? null;
-		if (key) return { available: true, engine: id, reason: `search engine: ${id} (auto)`, key };
+		if (key) return { available: true, engine: id, reason: serverTranslate(locale, "settings.agent.searchReasonAuto", { engine: id }), key };
 	}
 	return {
 		available: false,
 		engine: null,
-		reason: "no search engine configured — set a search API key for Tavily, Brave, Exa, Firecrawl, Ollama, or DeepSeek Search",
+		reason: serverTranslate(locale, "settings.agent.searchReasonNone"),
 		key: null,
 	};
 }
@@ -398,6 +407,7 @@ export function searchStatus(): SearchStatus {
 	const { available, engine, reason } = resolveSearchEngineFor(
 		effectiveSettings().agent.search?.engine,
 		engineKeys(),
+		serverLocale(),
 	);
 	return { available, engine, reason };
 }

@@ -51,6 +51,11 @@ import { ClipboardImageDraft } from "./clipboard-images";
 import { bindStoredReadContents } from "./stored-read-images";
 import { sessionKindRefusal, type SessionKindAdmission } from "./session-kind-admission";
 import { hasUnchangedTranscriptPrefix, isPlayableDemoSteer, keepAssistantTranscriptMounts } from "./transcript-entry-identity";
+// The translate seam: the pure model takes an optional translate function;
+// the app hook injects useT() so the fallback follows the UI language. The
+// default resolves keys in the EN catalog (translateEn), so the pure tests
+// (which construct SessionModel directly) see the exact EN strings.
+import { translateEn, antigravityRuntimeErrorT, claudeCodeRuntimeErrorT, type Translate } from "../src/core";
 
 type NativeQuestionDraft = QuestionDraft & { clipboard?: ClipboardImageDraft };
 class SessionKindUnavailableError extends Error {
@@ -97,6 +102,10 @@ export interface SessionModelDeps {
 	/** Injectable retry timing (tests). */
 	pollMs?: number;
 	waitMaxMs?: number;
+	/** The error-fallback translation seam. Absent (the pure tests) leaves the
+	 *  EN literal; the app hook injects useT() so the fallback follows the UI
+	 *  language. Shared catalog key with the server-side group-2 fallback. */
+	translate?: Translate;
 }
 
 /** A local optimistic id (never a server stamp — absorption and the
@@ -129,8 +138,6 @@ async function turnInFlight(model: SessionModel): Promise<boolean | null> {
 		return null; // network hiccup: keep waiting, the deadline bounds us
 	}
 }
-
-const STREAM_DROPPED = "The connection dropped before the turn completed.";
 
 /** Mark transport failures without confusing JSON/application bugs with drops. */
 class StreamReadError extends Error {
@@ -309,6 +316,11 @@ export interface SessionModelOptions extends SessionModelDeps {
 	onReattachSettled?: () => void;
 }
 
+/** The default error fallback when no translate is injected (the pure tests
+ *  construct SessionModel directly): resolve the key in the EN catalog via
+ *  translateEn. The app hook injects useT(), which follows the UI language. */
+const EN_ERROR_FALLBACK: Translate = translateEn;
+
 export class SessionModel {
 	readonly chatId: string;
 	/** Injectable fetch (tests); defaults to the global. */
@@ -319,6 +331,9 @@ export class SessionModel {
 	private readonly waitMaxMs: number;
 	private readonly pluginRecordBoundPractice: boolean;
 	private readonly kindAdmission?: SessionKindAdmission;
+	/** The error-fallback translation seam (injected; defaults to the EN
+	 *  literal — see SessionModelDeps.translate). */
+	private readonly translate: Translate;
 	private onReattachSettled?: () => void;
 	/** The hook's re-render trigger (set by the adapter). */
 	onChange?: () => void;
@@ -396,6 +411,7 @@ export class SessionModel {
 		this.fetch = opts.fetch ?? ((...args) => globalThis.fetch(...args));
 		this.pollMs = opts.pollMs ?? TURN_POLL_MS;
 		this.waitMaxMs = opts.waitMaxMs ?? TURN_WAIT_MAX_MS;
+		this.translate = opts.translate ?? EN_ERROR_FALLBACK;
 		this.onChange = opts.onChange;
 		this.onReattachSettled = opts.onReattachSettled;
 	}
@@ -424,10 +440,13 @@ export class SessionModel {
 		// Presentation/compaction markers do not resolve a failure. While
 		// trying again, hide the old banner from the first Thinking frame,
 		// but show a new completed failure from this consume immediately.
+		// The persisted EN runtime errors are re-translated HERE (render
+		// time, current locale); unrecognized text and the fallback stay
+		// as-is (the EN seam renders them byte-identical).
 		const providerError =
 			latest !== undefined &&
 			!this.incompleteUsageIds.has(latest.id) && (!live || latest.id === this.liveFailureId)
-				? { message: latest.errorMessage ?? "An error occurred." }
+				? { message: antigravityRuntimeErrorT(latest.errorMessage, this.translate) ?? claudeCodeRuntimeErrorT(latest.errorMessage, this.translate) ?? latest.errorMessage ?? this.translate("serverErrors.anErrorOccurred") }
 				: null;
 		const view = projectView(messages, live, this.pluginRecordBoundPractice);
 		bindStoredReadContents(view, this.base);
@@ -512,13 +531,13 @@ export class SessionModel {
 		if (!response.ok) {
 			const detail = await response.text();
 			if (options.tolerateHttpFailure) return undefined;
-			throw new Error(detail || "Could not sync the saved session.");
+			throw new Error(detail || this.translate("sessionErrors.syncFailed"));
 		}
 		let text: string;
 		try { text = await response.text(); }
 		catch (error) { if (options.recoveringDrop && !options.signal?.aborted) throw new StreamReadError(error); throw error; }
 		const record = JSON.parse(text) as SessionRecordSnapshot;
-		if (!Array.isArray(record.messages)) throw new Error("Could not sync the saved session.");
+		if (!Array.isArray(record.messages)) throw new Error(this.translate("sessionErrors.syncFailed"));
 		if (epoch !== this.canonicalEpoch || ticket < this.canonicalAcknowledged || options.signal?.aborted || options.isCurrent?.() === false) return undefined;
 		const mode = options.adoption ?? "replace";
 		// Returning undefined also prevents callers from certifying a deferred
@@ -541,7 +560,7 @@ export class SessionModel {
 		const ticket = ++this.canonicalIssued;
 		const epoch = this.canonicalEpoch;
 		const response = await this.fetch(`/api/chats/${encodeURIComponent(this.chatId)}?view=stats`, { signal });
-		if (!response.ok) throw new Error("Could not refresh session stats.");
+		if (!response.ok) throw new Error(this.translate("sessionErrors.statsRefreshFailed"));
 		const stats = await response.json() as SessionStatsSnapshot;
 		if (signal?.aborted || epoch !== this.canonicalEpoch || ticket < this.canonicalAcknowledged) return undefined;
 		return stats;
@@ -565,7 +584,7 @@ export class SessionModel {
 			try {
 				const record = await this.readRecord({ allowInFlight: true, isCurrent });
 				if (!isCurrent()) return false;
-				if (this.canonicalEpoch !== epoch) throw new Error("Canonical read was invalidated.");
+				if (this.canonicalEpoch !== epoch) throw new Error(this.translate("sessionErrors.canonicalInvalidated"));
 				// A newer successfully adopted GET is authority too; a merely
 				// issued/pending read cannot suppress this terminal response.
 				if (!record && this.canonicalAcknowledged < requiredTicket) return false;
@@ -611,7 +630,7 @@ export class SessionModel {
 		this.setStatus("submitted");
 		try {
 			const response = await this.fetch(`/api/chats/${encodeURIComponent(this.chatId)}/dismiss`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ input: { type: "dismiss-plugin-question", occurrence, ...(questionId ? { questionId } : {}) } }) });
-			if (!response.ok) throw new Error("The dismissal failed.");
+			if (!response.ok) throw new Error(this.translate("sessionErrors.dismissalFailed"));
 			await response.text();
 			this.invalidateCanonicalReads();
 			await this.reconcile();
@@ -677,7 +696,7 @@ export class SessionModel {
 		if (event.type === "error") {
 			// Loop-level failure (agent.continue threw outside the stream) —
 			// raw text (owner ruling, Wave D): the banner shows exactly this.
-			this.setError(String(event.errorText ?? "An error occurred."));
+			this.setError(String(event.errorText ?? this.translate("serverErrors.anErrorOccurred")));
 			return false;
 		}
 		const agent = event as unknown as AgentEvent;
@@ -763,7 +782,7 @@ export class SessionModel {
 				const result = agent.result as
 					| Pick<ToolResultMessage, "content" | "details">
 					| null;
-				const text = result?.content?.find((c) => c.type === "text")?.text ?? "The tool call failed.";
+				const text = result?.content?.find((c) => c.type === "text")?.text ?? this.translate("sessionErrors.toolCallFailed");
 				this.mutate(() => {
 					this.executions = new Map(this.executions).set(agent.toolCallId, {
 						isError: agent.isError,
@@ -795,7 +814,7 @@ export class SessionModel {
 	/** Consume one SSE body to its [DONE] terminal. The turn-settled
 	 *  terminal (stream-route only) fires the settle hook and ends. */
 	async consumeStream(res: Response, controller = this.consumeAbort, allowRecovery = true): Promise<void> {
-		if (!res.body) throw new Error("The turn stream body is empty.");
+		if (!res.body) throw new Error(this.translate("sessionErrors.streamBodyEmpty"));
 		const reader = res.body.getReader();
 		let sawEvent = false;
 		let sawDone = false;
@@ -846,7 +865,7 @@ export class SessionModel {
 			}
 		}
 		if (this.consumeAbort !== controller || sawDone) return;
-		if (!allowRecovery) throw new StreamReadError(new Error(STREAM_DROPPED));
+		if (!allowRecovery) throw new StreamReadError(new Error(this.translate("sessionErrors.streamDropped")));
 		// One read-only recovery: refresh the canonical base, then replay the
 		// SAME server-owned turn. Never resend the learner's input.
 		await this.resumeStream(true, false);
@@ -855,7 +874,7 @@ export class SessionModel {
 	private async fetchView(url: string, signal: AbortSignal | undefined, recoveringDrop: boolean): Promise<Response> {
 		try {
 			const res = await this.fetch(url, { signal });
-			if (recoveringDrop && !res.ok) throw new Error((await res.text()) || STREAM_DROPPED);
+			if (recoveringDrop && !res.ok) throw new Error((await res.text()) || this.translate("sessionErrors.streamDropped"));
 			return res;
 		} catch (err) {
 			if (recoveringDrop && !signal?.aborted) throw new StreamReadError(err);
@@ -925,7 +944,7 @@ export class SessionModel {
 			}
 			const res = await this.fetchView(`/api/chats/${encodeURIComponent(this.chatId)}/stream`, controller.signal, !allowRecovery);
 			if (this.consumeAbort !== controller) return;
-			if (!res.ok) throw new Error((await res.text()) || "Failed to attach to the running turn.");
+			if (!res.ok) throw new Error((await res.text()) || this.translate("sessionErrors.attachFailed"));
 			await this.consumeStream(res, controller, allowRecovery);
 		} catch (err) {
 			if (this.consumeAbort !== controller || controller.signal.aborted) return; // intentionally cancelled
@@ -937,7 +956,7 @@ export class SessionModel {
 				this.tail = this.tail.filter(m => !this.unconfirmedAnswers.has(m.id));
 				this.unconfirmedAnswers.clear();
 			});
-			this.setError(!allowRecovery && err instanceof StreamReadError ? STREAM_DROPPED : (err as Error).message);
+			this.setError(!allowRecovery && err instanceof StreamReadError ? this.translate("sessionErrors.streamDropped") : (err as Error).message);
 			this.setStatus("error");
 		}
 	}
@@ -991,7 +1010,7 @@ export class SessionModel {
 				if (this.consumeAbort !== controller || !record) return refused();
 				// No verified record/liveness: retain the draft and never guess
 				// whether a lost acknowledgement meant the input was accepted.
-				if (!Array.isArray(record.messages) || typeof record.turnInFlight !== "boolean") throw new Error("An error occurred.");
+				if (!Array.isArray(record.messages) || typeof record.turnInFlight !== "boolean") throw new Error(this.translate("serverErrors.anErrorOccurred"));
 				if (record.turnInFlight) {
 					settleDelivery();
 					await this.resumeStream(false);
@@ -1064,14 +1083,14 @@ export class SessionModel {
 			}
 			if (res.status === 409) {
 				settleDelivery();
-				throw new Error("A turn is already running — try again in a moment.");
+				throw new Error(this.translate("sessionErrors.turnAlreadyRunning"));
 			}
 			if (!res.ok) {
 				settleDelivery();
 				// Keep model/key refusal envelopes verbatim: the page's refusal
 				// flow parses them. Retry's 400s are ordinary user-facing
 				// guidance, so show their error text without JSON syntax.
-				let message = (await res.text()) || `The send failed (${res.status}).`;
+				let message = (await res.text()) || this.translate("sessionErrors.sendFailed", { status: res.status });
 				if ((input.type === "retry" || input.type === "retry-question") && res.status === 400) {
 					try {
 						const refusal = JSON.parse(message) as { error?: unknown } | null;

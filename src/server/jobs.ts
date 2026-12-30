@@ -71,6 +71,7 @@ import {
 import type { TurnInput, UserSteerInput } from "../core/input-events.ts";
 import { hasUnresolvedQuestion, endsInDismissal, endsInQuestionRecovery, newUserSteer, probeHandoffOwed, type LhMessage } from "../core/native-messages.ts";
 import { prepareSubmissionImages, submissionImagePolicyKey } from "./submission-images.ts";
+import { serverLocale } from "./i18n.ts";
 import { fireJobAbort, isJobLive, jobAbortAuthority, type JobDeliveryAuthority } from "../agent/subagents/aborts.ts";
 import { stores, effectiveSettings } from "./stores.ts";
 import { resolveConversationSpec } from "../core/settings-resolution.ts";
@@ -418,7 +419,7 @@ export async function prepareAndSteerChat(chatId: string, input: UserSteerInput)
 	if (!model || !session || steerSessionChecks.get(agent)?.() === false) return "stale";
 	const policy = submissionImagePolicyKey({ model });
 	const { text, id } = input;
-	const images = await prepareSubmissionImages(input.images, { model });
+	const images = await prepareSubmissionImages(input.images, { model }, serverLocale());
 	const currentSession = stores.chatStore.getChat(chatId);
 	if (!currentSession || currentSession.createdAt !== session.createdAt || currentSession.kind !== session.kind) return "stale";
 	const current = state().liveAgents.get(chatId);

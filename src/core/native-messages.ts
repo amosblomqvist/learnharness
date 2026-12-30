@@ -41,7 +41,7 @@ import { QUESTION_TOOLS, type PendingQuestion } from "./pending.ts";
 import { pluginProblemForCall, readPluginProblemSubmission, practiceResultOccurrence, type PluginSavedProblemSnapshot } from "./plugin-problems.ts";
 import { selectedPracticeCloseForCall, selectedPracticeAttemptOf, type SelectedPracticeAttempt, type SelectedPracticeCloseAck, type SelectedPracticePoseAck } from "./plugin-practice.ts";
 import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
-import { ANTIGRAVITY_PROVIDER, ANTIGRAVITY_POSE_UNSYNCHRONIZED, ANTIGRAVITY_POSE_METADATA_UNAVAILABLE, antigravityPoseErrorId } from "./contracts/antigravity.ts";
+import { ANTIGRAVITY_PROVIDER, ANTIGRAVITY_POSE_ERROR_ID_PREFIX, antigravityPoseErrorId } from "./contracts/antigravity.ts";
 import {
 	COMPACTED_HISTORY_HEADER,
 	CONCLUDE_ACK_TEXT,
@@ -1074,9 +1074,11 @@ export function pendingPluginQuestionOf(messages: readonly LhMessage[]): PluginS
 export const danglingPluginQuestionOf = pendingPluginQuestionOf;
 
 /** A host terminal error is bound to the exact AGY assistant occurrence,
- * never an arbitrary later assistant or an unrelated provider's question. */
+ * never an arbitrary later assistant or an unrelated provider's question.
+ * Identity is the stable id prefix (locale-independent), never the visible
+ * error text — which is translated at write time. */
 function nativePoseErrorSnapshot(entry: LhMessage): boolean {
-	return entry.role === "assistant" && entry.provider === ANTIGRAVITY_PROVIDER && entry.stopReason === "error" && (entry.errorMessage === ANTIGRAVITY_POSE_UNSYNCHRONIZED || entry.errorMessage === ANTIGRAVITY_POSE_METADATA_UNAVAILABLE);
+	return entry.role === "assistant" && entry.provider === ANTIGRAVITY_PROVIDER && entry.stopReason === "error" && entry.id.startsWith(ANTIGRAVITY_POSE_ERROR_ID_PREFIX);
 }
 export function nativePoseBlocked(message: LhMessage, tail: readonly LhMessage[]): boolean {
 	return message.role === "assistant" && message.provider === ANTIGRAVITY_PROVIDER && tail.some(entry => nativePoseErrorSnapshot(entry) && entry.id === antigravityPoseErrorId(message.id));

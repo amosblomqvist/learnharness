@@ -12,6 +12,9 @@ export interface ChatGPTStatus {
 		canSignInAgain?: boolean;
 	}[];
 	error: string | null;
+	/** Stable identity of `error` (e.g. "revocation"), independent of the
+	 *  learner's locale. Absent on legacy status shapes. */
+	errorCode?: string | null;
 	catalogError?: string | null;
 }
 export interface ChatGPTControlBridge {

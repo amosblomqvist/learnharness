@@ -6,6 +6,7 @@ import {
 	type DictationEngineId, type DictationLanguage, type DictationSettings, type UserSettings,
 } from "@/src/core";
 import { notifySettingsSaved, onSettingsSaved } from "@/components/settings-signal";
+import { clientTranslate } from "@/components/i18n";
 
 export type DictationRunConfig = Required<DictationSettings>;
 export type ConfirmedDictationRunConfig = DictationRunConfig & { deepgramKeyPresent?: boolean };
@@ -49,11 +50,11 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 				const selectedEngine = isDictationEngineId(body.dictationEngine) || body.dictationEngine === null ? body.dictationEngine : undefined;
 				const deepgramKeyPresent = selectedEngine === "deepgram" && typeof body.deepgramKeyPresent === "boolean" ? body.deepgramKeyPresent : undefined;
 				publish({ section, language: resolve(section).language, selectedEngine, deepgramKeyPresent,
-					error: preserveSaveError && snapshot.error === "Could not save dictation settings. Try again." ? snapshot.error : null });
+					error: preserveSaveError && snapshot.error === clientTranslate("dictationPreferenceErrors.saveFailed") ? snapshot.error : null });
 				return resolve(section);
 			} catch {
 				if (version !== revision) return getConfig();
-				const message = "Could not load dictation settings. Try again.";
+				const message = clientTranslate("dictationPreferenceErrors.loadFailed");
 				publish({ selectedEngine: undefined, error: message });
 				throw new Error(message);
 			} finally {
@@ -91,7 +92,7 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 				return true;
 			} catch {
 				if (changesRouting) unconfirmedSelection = true;
-				publish({ error: "Could not save dictation settings. Try again." });
+				publish({ error: clientTranslate("dictationPreferenceErrors.saveFailed") });
 				return false;
 			} finally {
 				writing = null;
@@ -106,7 +107,7 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 		for (;;) {
 			if (writing) await writing;
 			else if (reading) await reading;
-			else if (unconfirmedSelection) throw new Error("Dictation engine change was not confirmed. Check Settings.");
+			else if (unconfirmedSelection) throw new Error(clientTranslate("dictationPreferenceErrors.engineChangeUnconfirmed"));
 			else if (needsRead || snapshot.section === undefined) await loadConfig();
 			else return resolve(snapshot.section);
 		}
@@ -119,7 +120,7 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 		await getConfig();
 		await loadConfig(true, true);
 		const config = await getConfig();
-		if (snapshot.selectedEngine === undefined) throw new Error("Could not confirm dictation engine. Try again.");
+		if (snapshot.selectedEngine === undefined) throw new Error(clientTranslate("dictationPreferenceErrors.engineConfirmFailed"));
 		return snapshot.selectedEngine === null ? null : { ...config, engine: snapshot.selectedEngine,
 			...(snapshot.selectedEngine === "deepgram" ? { deepgramKeyPresent: snapshot.deepgramKeyPresent } : {}) };
 	}

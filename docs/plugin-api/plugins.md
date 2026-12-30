@@ -336,6 +336,9 @@ export interface PluginBackendContext {
     readonly dataDirectory: string;
     readonly storage: PluginStorage;
     readonly signal: AbortSignal;
+    readonly locale: AppLocale;
+    readonly t: Translate;
+    readonly pluralForm: (count: number) => PluralCategory;
     cleanup(dispose: PluginCleanup): void;
     learning: PluginLearningData;
     inference: PluginInference;
@@ -360,7 +363,7 @@ export interface PluginBackendContext {
 }
 ```
 
-**Related types:** [PluginAgentService](plugin-agents.md#pluginagentservice), [PluginBackgroundTool](plugin-workers.md#pluginbackgroundtool), [PluginCleanup](plugins.md#plugincleanup), [PluginConcludeTypeDefinition](plugin-problems.md#pluginconcludetypedefinition), [PluginInference](plugins.md#plugininference), [PluginInstructions](plugins.md#plugininstructions), [PluginLearningData](plugins.md#pluginlearningdata), [PluginManifest](plugins.md#pluginmanifest), [PluginProblemTypeDefinition](plugin-problems.md#pluginproblemtypedefinition), [PluginQuestionTypeDefinition](plugin-questions.md#pluginquestiontypedefinition), [PluginRecordKindDefinition](plugins.md#pluginrecordkinddefinition), [PluginRecords](plugins.md#pluginrecords), [PluginSelectedProblemTypeDefinition](plugin-problems.md#pluginselectedproblemtypedefinition), [PluginSelectedQuestionTypeDefinition](plugin-questions.md#pluginselectedquestiontypedefinition), [PluginSessionKindDefinition](plugins.md#pluginsessionkinddefinition), [PluginStorage](plugins.md#pluginstorage), [PluginToolContext](plugins.md#plugintoolcontext), [PluginTools](plugins.md#plugintools), [PluginWorkerService](plugin-workers.md#pluginworkerservice), [ServerEvent](events.md#serverevent).
+**Related types:** [AppLocale](i18n.md#applocale), [PluginAgentService](plugin-agents.md#pluginagentservice), [PluginBackgroundTool](plugin-workers.md#pluginbackgroundtool), [PluginCleanup](plugins.md#plugincleanup), [PluginConcludeTypeDefinition](plugin-problems.md#pluginconcludetypedefinition), [PluginInference](plugins.md#plugininference), [PluginInstructions](plugins.md#plugininstructions), [PluginLearningData](plugins.md#pluginlearningdata), [PluginManifest](plugins.md#pluginmanifest), [PluginProblemTypeDefinition](plugin-problems.md#pluginproblemtypedefinition), [PluginQuestionTypeDefinition](plugin-questions.md#pluginquestiontypedefinition), [PluginRecordKindDefinition](plugins.md#pluginrecordkinddefinition), [PluginRecords](plugins.md#pluginrecords), [PluginSelectedProblemTypeDefinition](plugin-problems.md#pluginselectedproblemtypedefinition), [PluginSelectedQuestionTypeDefinition](plugin-questions.md#pluginselectedquestiontypedefinition), [PluginSessionKindDefinition](plugins.md#pluginsessionkinddefinition), [PluginStorage](plugins.md#pluginstorage), [PluginToolContext](plugins.md#plugintoolcontext), [PluginTools](plugins.md#plugintools), [PluginWorkerService](plugin-workers.md#pluginworkerservice), [PluralCategory](i18n.md#pluralcategory), [ServerEvent](events.md#serverevent), [Translate](i18n.md#translate).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -369,6 +372,9 @@ export interface PluginBackendContext {
 - [dataDirectory](#pluginbackendcontext-datadirectory)
 - [storage](#pluginbackendcontext-storage)
 - [signal](#pluginbackendcontext-signal)
+- [locale](#pluginbackendcontext-locale)
+- [t](#pluginbackendcontext-t)
+- [pluralForm](#pluginbackendcontext-pluralform)
 - [cleanup](#pluginbackendcontext-cleanup)
 - [learning](#pluginbackendcontext-learning)
 - [inference](#pluginbackendcontext-inference)
@@ -426,6 +432,40 @@ plugin-owned side effects; abort does not force-stop arbitrary code.
 ```ts
 readonly signal: AbortSignal;
 ```
+
+### PluginBackendContext locale
+
+The learner's UI language captured at activation. Language switching
+requires an app restart, so this stays fixed for the activation's life.
+
+```ts
+readonly locale: AppLocale;
+```
+
+### PluginBackendContext t
+
+Look up UI strings in the learner's catalog: dot-path keys with `{param}`
+interpolation. Missing keys return the raw key (loud). Pair with
+pluralForm for CLDR-correct word forms.
+
+```ts
+readonly t: Translate;
+```
+
+### PluginBackendContext pluralForm
+
+CLDR cardinal-plural category for an integer count, bound to locale.
+Catalogs encode forms as `.one`/`.few`/`.many`/`.other` key suffixes.
+
+```ts
+readonly pluralForm: (count: number) => PluralCategory;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `count` | `number` |
+
+**Returns:** `PluralCategory`.
 
 ### PluginBackendContext cleanup
 
@@ -990,6 +1030,9 @@ subscriptions and UI expire with this activation; backend work is server-owned.
 export interface PluginFrontendContext {
     readonly manifest: PluginManifest;
     readonly signal: AbortSignal;
+    readonly locale: AppLocale;
+    readonly t: Translate;
+    readonly pluralForm: (count: number) => PluralCategory;
     cleanup(dispose: PluginCleanup): void;
     registerView(view: PluginView): () => void;
     registerRecordView(view: PluginRecordView): () => void;
@@ -1037,12 +1080,15 @@ export interface PluginFrontendContext {
 }
 ```
 
-**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginConcludeRenderer](plugin-problems.md#pluginconcluderenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginPageWindowRegistration](plugins.md#pluginpagewindowregistration), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginRecordView](plugins.md#pluginrecordview), [PluginRegisteredPageWindow](plugins.md#pluginregisteredpagewindow), [PluginRegisteredSidePanel](plugins.md#pluginregisteredsidepanel), [PluginSelectedProblemRenderer](plugin-problems.md#pluginselectedproblemrenderer), [PluginSelectedQuestionRenderer](plugin-questions.md#pluginselectedquestionrenderer), [PluginSelectionAction](plugins.md#pluginselectionaction), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidePanelRegistration](plugins.md#pluginsidepanelregistration), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginTopBarItem](plugins.md#plugintopbaritem), [PluginTranscriptEntryAction](plugins.md#plugintranscriptentryaction), [PluginTranscriptEntryActionRegistration](plugins.md#plugintranscriptentryactionregistration), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
+**Related types:** [AppLocale](i18n.md#applocale), [JsonValue](plugin-questions.md#jsonvalue), [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginConcludeRenderer](plugin-problems.md#pluginconcluderenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginPageWindowRegistration](plugins.md#pluginpagewindowregistration), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginRecordView](plugins.md#pluginrecordview), [PluginRegisteredPageWindow](plugins.md#pluginregisteredpagewindow), [PluginRegisteredSidePanel](plugins.md#pluginregisteredsidepanel), [PluginSelectedProblemRenderer](plugin-problems.md#pluginselectedproblemrenderer), [PluginSelectedQuestionRenderer](plugin-questions.md#pluginselectedquestionrenderer), [PluginSelectionAction](plugins.md#pluginselectionaction), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidePanelRegistration](plugins.md#pluginsidepanelregistration), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginTopBarItem](plugins.md#plugintopbaritem), [PluginTranscriptEntryAction](plugins.md#plugintranscriptentryaction), [PluginTranscriptEntryActionRegistration](plugins.md#plugintranscriptentryactionregistration), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [PluralCategory](i18n.md#pluralcategory), [ServerEvent](events.md#serverevent), [Translate](i18n.md#translate).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - [manifest](#pluginfrontendcontext-manifest)
 - [signal](#pluginfrontendcontext-signal)
+- [locale](#pluginfrontendcontext-locale)
+- [t](#pluginfrontendcontext-t)
+- [pluralForm](#pluginfrontendcontext-pluralform)
 - [cleanup](#pluginfrontendcontext-cleanup)
 - [registerView](#pluginfrontendcontext-registerview)
 - [registerRecordView](#pluginfrontendcontext-registerrecordview)
@@ -1090,6 +1136,41 @@ for view widgets and cooperative async work.
 ```ts
 readonly signal: AbortSignal;
 ```
+
+### PluginFrontendContext locale
+
+The learner's UI language captured at activation. Language switching
+requires an app restart (and a page reload), so this stays fixed for the
+activation's life.
+
+```ts
+readonly locale: AppLocale;
+```
+
+### PluginFrontendContext t
+
+Look up UI strings in the learner's catalog: dot-path keys with `{param}`
+interpolation. Missing keys return the raw key (loud). Pair with
+pluralForm for CLDR-correct word forms.
+
+```ts
+readonly t: Translate;
+```
+
+### PluginFrontendContext pluralForm
+
+CLDR cardinal-plural category for an integer count, bound to locale.
+Catalogs encode forms as `.one`/`.few`/`.many`/`.other` key suffixes.
+
+```ts
+readonly pluralForm: (count: number) => PluralCategory;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `count` | `number` |
+
+**Returns:** `PluralCategory`.
 
 ### PluginFrontendContext cleanup
 

@@ -1,14 +1,26 @@
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import type { IncomingMessage } from "node:http";
 import { Readable } from "node:stream";
-import { it } from "node:test";
+import { after, it } from "node:test";
 import { getCloneableBody } from "next/dist/server/body-streams.js";
 import { NextRequest } from "next/server";
 // Installed Next retains this name for its Proxy matcher test helper.
 import { unstable_doesMiddlewareMatch as unstable_doesProxyMatch } from "next/experimental/testing/server";
-import { config, proxy } from "../proxy.ts";
-import { createPluginDocumentConverter, MAX_DOCUMENT_BODY_BYTES } from "../src/server/plugin-documents.ts";
-import { createPluginDocumentRoute, createPluginTransport } from "../src/server/plugin-transport.ts";
+
+// i18n-wave isolation: serverLocale() reads general.locale from the settings
+// record under the LH_DATA_DIR seam, and config.ts resolves DATA_ROOT once at
+// module load. Point storage at a fresh scratch dir BEFORE the first app
+// import so EN pins resolve against an empty record (core-plugins.test.ts idiom).
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-plugin-document-proxy-data-"));
+process.env.LH_DATA_DIR = DATA;
+process.env.LH_AUTH_FILE = path.join(DATA, "auth.json");
+after(() => fs.rmSync(DATA, { recursive: true, force: true }));
+const { config, proxy } = await import("../proxy.ts");
+const { createPluginDocumentConverter, MAX_DOCUMENT_BODY_BYTES } = await import("../src/server/plugin-documents.ts");
+const { createPluginDocumentRoute, createPluginTransport } = await import("../src/server/plugin-transport.ts");
 
 const origin = "http://localhost";
 const documentPath = "/api/plugins/document-one/documents/markdown";

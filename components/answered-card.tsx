@@ -14,6 +14,7 @@ import type { QuestionAnswerData } from "@/src/core";
 import { answeredOptionLetters, answerForPresentation, parseAskInput, parseQuizInput } from "@/src/core";
 import { useAppearance } from "@/components/settings/appearance";
 import { questionCardLabel, questionCardStandIn } from "@/components/question-dock";
+import { useT } from "@/components/i18n";
 import {
 	ANSWER_COLUMN_INSET_CSS,
 	COLUMN_GAP_CSS,
@@ -48,6 +49,7 @@ export function AnsweredCard(props: AnsweredCardProps) {
  * committed answer (including its reasoning) behind Answer, with no verdict.
  */
 function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCardProps) {
+	const t = useT();
 	const answer = answerForPresentation(savedAnswer, input);
 	const optionLetters = answeredOptionLetters(savedAnswer, input);
 
@@ -98,7 +100,7 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 		? { available: cardInner, base: geometry.base, floor: geometry.floor, key: fontKey }
 		: null;
 	const multiSelect = (answer.kind === "quiz" ? parseQuizInput(input)?.multiSelect : parseAskInput(input)?.multiSelect) ?? false;
-	const label = questionCardLabel(answer.tool, answer.kind, answer.questionType);
+	const label = questionCardLabel(answer.tool, answer.kind, answer.questionType, t);
 	const layout = useQuestionLayout({
 		cacheId: `answered|${toolCallId ?? ""}`,
 		request,
@@ -120,7 +122,7 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 				context: detailsRef.current,
 				options: labels,
 				optionLetters: answer.options?.map(({ index }) => optionLetters.get(index)),
-			});
+			}, t);
 			return { root: live.root, ...standIn, media: { question: live.question, options: live.options } };
 		},
 	});
@@ -166,11 +168,11 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 				{label}
 				{isQuiz &&
 					(answer.dontKnow ? (
-						<StatusBadge text="Didn't know" color={QUESTION_NEUTRAL_STATUS_COLOR} />
+						<StatusBadge text={t("practiceCards.didntKnowBadge")} color={QUESTION_NEUTRAL_STATUS_COLOR} />
 					) : answer.correct ? (
-						<StatusBadge text="correct" color="var(--lh-success)" />
+						<StatusBadge text={t("practiceCards.correctBadge")} color="var(--lh-success)" />
 					) : (
-						<StatusBadge text="incorrect" color="var(--lh-error)" />
+						<StatusBadge text={t("practiceCards.incorrectBadge")} color="var(--lh-error)" />
 					))}
 			</div>
 			<QuestionTranscriptPrompt question={answer.questionText} details={parsedDetails} questionRef={questionTextRef} detailsRef={detailsRef} />
@@ -205,14 +207,14 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 							data-testid="answered-other"
 							className="flex items-center gap-2 rounded-lg border border-primary bg-accent px-3 py-1.5"
 						>
-							<span className="whitespace-pre-wrap">“<PathText text={answer.other} />”</span>
+							<span dir="auto" className="whitespace-pre-wrap">“<PathText text={answer.other} />”</span>
 						</div>
 					)}
 				</div>
 			)}
 
 			{freeForm ? <LearnerAnswer text={answer.text} images={answer.images?.answer} /> : <>
-				{answer.text && <div className="lh-prose mt-2 whitespace-pre-wrap">“<PathText text={answer.text} />”</div>}
+				{answer.text && <div dir="auto" className="lh-prose mt-2 whitespace-pre-wrap">“<PathText text={answer.text} />”</div>}
 				<SubmittedImages images={answer.images?.answer} />
 			</>}
 
@@ -227,7 +229,7 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 				<ConfidenceReadout value={answer.confidence} className="mt-3" data-testid="answered-confidence" />
 			)}
 			{answer.dontKnow && isQuiz && (
-				<div className="mt-2 text-sm text-muted-foreground">Answered “I don't know”.</div>
+				<div className="mt-2 text-sm text-muted-foreground">{t("practiceCards.answeredIdontKnow")}</div>
 			)}
 			</div>
 			</div>
@@ -239,7 +241,6 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 				    the accent lift read too light); rail only, heights identical. */
 				<ThinkingBlock
 					testId="your-thinking"
-					label="YOUR THINKING"
 					text={answer.thinking ?? answer.note ?? ""}
 					images={answer.images?.thinking}
 					inCard

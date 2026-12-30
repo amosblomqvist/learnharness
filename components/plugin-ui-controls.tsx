@@ -19,6 +19,7 @@ import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible, claimPluginWidgetKeys } from "./plugin-input-focus";
 import { composingQuestionKey } from "./plugin-question-keys";
 import { cn } from "@/lib/utils";
+import { useT } from "@/components/i18n";
 
 type Report = (error: unknown) => void;
 type RenderContent = (content: PluginUiContent) => ReactNode;
@@ -233,5 +234,6 @@ export function PluginConfidencePicker(props: PluginConfidencePickerProps & { re
 	}} />;
 }
 export function PluginConfidenceReadout({ label, value }: PluginConfidenceReadoutProps) {
-	return <ConfidenceReadout role="img" aria-label={`${label}: ${value} percent`} value={value} />;
+	const t = useT();
+	return <ConfidenceReadout role="img" aria-label={`${label}: ${t("practiceCards.confidencePercent", { value })}`} value={value} />;
 }

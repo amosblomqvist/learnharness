@@ -46,6 +46,8 @@ import {
 	validateChatSettings,
 	validateModelsSettings,
 	writeSettingsRecord,
+	serverLocale,
+	serverTranslateFor,
 	type SettingsBodyResult,
 } from "@/src/server";
 
@@ -55,6 +57,7 @@ export const dynamic = "force-dynamic";
 type AnySectionParser = (body: unknown) => SettingsBodyResult<unknown>;
 
 export async function PUT(request: Request, ctx: { params: Promise<{ section: string }> }) {
+	const t = serverTranslateFor(serverLocale());
 	const { section } = await ctx.params;
 	const parser = (SETTINGS_SECTIONS as Record<string, AnySectionParser>)[section];
 	if (!parser) {
@@ -151,13 +154,13 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 			// settings write fails or the old URL is subsequently restored.
 			clearCustomSttKey();
 		} catch {
-			return Response.json({ error: "Unable to clear the previous custom transcription credential." }, { status: 500 });
+			return Response.json({ error: t("credentialStorageErrors.credentialClearFailed") }, { status: 500 });
 		}
 	}
 	const stored = writeSettingsRecord(next);
 	// Only a successful durable write changes admission. Increasing the
 	// limit immediately drains queued requests; decreasing never cancels active work.
 	refreshWorkerRequestAdmission();
-	const fileAccessError = fileAccessConfigurationError();
+	const fileAccessError = fileAccessConfigurationError(t);
 	return Response.json({ settings: stored, ...(fileAccessError ? { fileAccessError } : {}) });
 }

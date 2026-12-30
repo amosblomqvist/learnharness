@@ -4,17 +4,18 @@ import { useEffect, useRef, useState } from "react";
 import { useOptionalInteractionLayers } from "@/components/interaction-layers";
 import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
 import type { AuthKeyStatus } from "@/src/core";
+import { translateEn, useT, type Translate } from "@/components/i18n";
 
 /** A successful response commits the key; callers refresh their masked rows. */
-export async function changeAuthKey(id: string, value?: string): Promise<string | null> {
+export async function changeAuthKey(id: string, value?: string, translate: Translate = translateEn): Promise<string | null> {
 	const saving = value !== undefined;
 	const response = await fetch(`/api/keys/${encodeURIComponent(id)}`, saving ? {
 		method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ value }),
 	} : { method: "DELETE" }).catch(() => null);
-	if (!response) return `Could not confirm ${saving ? "save" : "deletion"}. Check your connection and try again.`;
+	if (!response) return translate(saving ? "settings.providers.couldNotConfirmSave" : "settings.providers.couldNotConfirmDelete");
 	if (!response.ok) {
 		const body = await response.json().catch(() => null) as { error?: unknown } | null;
-		return typeof body?.error === "string" ? body.error : `${saving ? "Save" : "Delete"} failed (${response.status})`;
+		return typeof body?.error === "string" ? body.error : translate(saving ? "settings.providers.saveFailedStatus" : "settings.providers.deleteFailedStatus", { status: response.status });
 	}
 	return null;
 }
@@ -43,9 +44,10 @@ export function KeyTableRow({
 	onCancel?: () => void;
 	testid: string;
 }) {
+	const t = useT();
 	const envOwned = status.source === "env";
 	const editing = visible && expanded && !envOwned && !!onSave;
-	const fieldText = status.present ? status.masked : "Paste key…";
+	const fieldText = status.present ? status.masked : t("settings.providers.pasteKey");
 	const [value, setValue] = useState("");
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
@@ -90,8 +92,8 @@ export function KeyTableRow({
 			<div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 py-1" data-testid={`${testid}-${editing ? "editor" : "row"}`}>
 				<div className="flex min-w-24 flex-1 flex-wrap items-baseline gap-x-2">
 					<span className="wrap-anywhere font-ui text-xs text-foreground">{label}</span>
-					{docsUrl && !status.present && <a href={docsUrl} target="_blank" rel="noreferrer" aria-label={`Get key for ${label}`}
-						className="text-[10px] whitespace-nowrap text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">key ↗</a>}
+					{docsUrl && !status.present && <a href={docsUrl} target="_blank" rel="noreferrer" aria-label={t("settings.providers.keyLinkAria", { label })}
+						className="text-[10px] whitespace-nowrap text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">{t("settings.providers.keyLink")}</a>}
 				</div>
 				<div className="flex min-w-0 flex-1 basis-44 items-center gap-2">
 					{editing ? <>
@@ -101,26 +103,26 @@ export function KeyTableRow({
 								event.preventDefault();
 								void write(() => onSave(value));
 							}}
-							placeholder={fieldText ?? undefined} aria-label={`${label} key`} data-testid={`${testid}-input`}
+							placeholder={fieldText ?? undefined} aria-label={t("settings.providers.keyAria", { label })} data-testid={`${testid}-input`}
 							disabled={busy} autoComplete="off" spellCheck={false}
 							className={`${fieldClass} text-foreground outline-none placeholder:text-muted-foreground focus:border-muted-foreground/50`} />
 						{value ? <button type="button" data-testid={`${testid}-save`} disabled={busy || !value.trim()}
-							onClick={() => void write(() => onSave(value))} className={`${actionClass} text-foreground`}>Save</button>
+							onClick={() => void write(() => onSave(value))} className={`${actionClass} text-foreground`}>{t("settings.providers.save")}</button>
 							: status.present && status.source === "file" && onDelete && <button type="button" data-testid={`${testid}-delete`}
-								disabled={busy} onClick={() => void write(onDelete)} className={`${actionClass} text-muted-foreground hover:text-error`}>Delete</button>}
+								disabled={busy} onClick={() => void write(onDelete)} className={`${actionClass} text-muted-foreground hover:text-error`}>{t("settings.providers.delete")}</button>}
 						<button type="button" data-testid={`${testid}-cancel`} disabled={busy} onClick={() => finish(!discardOnCancel)}
-							className={`${actionClass} text-muted-foreground hover:text-foreground`}>Cancel</button>
+							className={`${actionClass} text-muted-foreground hover:text-foreground`}>{t("settings.providers.cancel")}</button>
 					</> : !envOwned && onToggle ? <button ref={triggerRef} type="button" onClick={onToggle} data-testid={`${testid}-field`}
-						aria-expanded={false} aria-label={`${label} key: ${status.present ? "Edit saved key" : "Paste key"}`}
+						aria-expanded={false} aria-label={t(status.present ? "settings.providers.keyAriaEdit" : "settings.providers.keyAriaPaste", { label })}
 						className={`${fieldClass} cursor-pointer text-left text-muted-foreground transition-colors hover:border-muted-foreground/50 hover:text-foreground`}>
 						<span data-testid={`${testid}-status`}>{fieldText}</span>
 					</button> : <span data-testid={`${testid}-status`} className={`${fieldClass} flex items-center text-muted-foreground`}>
-						{status.present ? status.masked : "Not set"}
+						{status.present ? status.masked : t("settings.providers.notSet")}
 					</span>}
 				</div>
 			</div>
 			{envOwned && status.present && <p data-testid={`${testid}-env-explanation`} className="wrap-anywhere px-1 pb-1.5 text-xs leading-relaxed text-muted-foreground">
-				Read-only here: set by the <code>{status.id}</code> environment variable. To change it, update the environment and restart LearnHarness.
+				{t("settings.providers.envNotePrefix")}<code>{status.id}</code>{t("settings.providers.envNoteSuffix")}
 			</p>}
 			{editing && hint && <p className="px-1 text-xs text-muted-foreground">{hint}</p>}
 			{error && <p role="alert" data-testid={`${testid}-error`} className="px-1 text-xs text-error">{error}</p>}

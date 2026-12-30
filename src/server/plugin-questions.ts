@@ -15,6 +15,8 @@ import { isTurnRunning } from "./turn-liveness.ts";
 import { getPluginHost } from "./plugins.ts";
 import { classifyChatSessionKind } from "./session-kinds.ts";
 import { projectNativePoseMessages } from "./antigravity-pose.ts";
+import { DEFAULT_APP_LOCALE, type AppLocale } from "../core/i18n.ts";
+import { serverTranslate } from "./i18n.ts";
 
 export type QuestionTypeResolution =
 	| { status: "available"; definition: NativePluginQuestionDefinition; signal: AbortSignal; requireActive(): void }
@@ -43,10 +45,10 @@ function nativeResult(occurrence: PluginQuestionOccurrence, details: PluginQuest
 		content: nativeAnswerContent(text, details.kind === "plugin-question" ? details.images : undefined), isError: false, timestamp: Date.now(),
 	} as LhMessage;
 }
-function requireCurrent(messages: readonly LhMessage[], input: { questionId?: string; occurrence: PluginQuestionOccurrence }): PluginSavedQuestionSnapshot {
+function requireCurrent(messages: readonly LhMessage[], input: { questionId?: string; occurrence: PluginQuestionOccurrence }, locale: AppLocale = DEFAULT_APP_LOCALE): PluginSavedQuestionSnapshot {
 	const pending = pendingPluginQuestionOf(messages);
 	if (!pending || input.questionId !== pending.questionId || !samePluginQuestionOccurrence(input.occurrence, pending.occurrence))
-		throw new ChatInputError("This question is no longer pending. Sync the saved session before trying again.");
+		throw new ChatInputError(serverTranslate(locale, "serverErrors.questionNoLongerPending"));
 	return pending;
 }
 
@@ -57,19 +59,19 @@ function supportsQuestion(snapshot: PluginSavedQuestionSnapshot, definition: Nat
 	return definition.id === snapshot.typeId && definition.contractVersion === snapshot.contractVersion
 		&& matchesPluginQuestionAvailability(snapshot, definition) && (!requiresGrading(snapshot) || typeof definition.gradeAnswer === "function");
 }
-function gradingOutcome(value: unknown): PluginQuestionGradingOutcome {
+function gradingOutcome(value: unknown, locale: AppLocale = DEFAULT_APP_LOCALE): PluginQuestionGradingOutcome {
 	let copy;
 	try { copy = clonePluginQuestionJson(value); }
-	catch { throw new ChatInputError("Invalid question grading outcome"); }
+	catch { throw new ChatInputError(serverTranslate(locale, "serverErrors.invalidGradingOutcome")); }
 	if (!copy || typeof copy !== "object" || Array.isArray(copy) || Object.keys(copy).length !== 1 ||
 		!(Object.hasOwn(copy, "result") || (Object.hasOwn(copy, "error") && typeof copy.error === "string")))
-		throw new ChatInputError("Invalid question grading outcome");
+		throw new ChatInputError(serverTranslate(locale, "serverErrors.invalidGradingOutcome"));
 	return freezePluginQuestionValue(copy) as PluginQuestionGradingOutcome;
 }
-function gradingError(error: unknown): string {
+function gradingError(error: unknown, locale: AppLocale = DEFAULT_APP_LOCALE): string {
 	// A plugin may throw any value, including an object with a throwing message getter.
 	try { if (error instanceof Error && typeof error.message === "string") return error.message; } catch { /* safe generic below */ }
-	return "An error occurred.";
+	return serverTranslate(locale, "serverErrors.anErrorOccurred");
 }
 
 export interface PreparedPluginQuestionSubmission {
@@ -80,32 +82,32 @@ export interface PreparedPluginQuestionSubmission {
 }
 
 /** Synchronous validation/capture only. The caller owns session exclusion and the single write-ahead. */
-export function preparePluginQuestionSubmission(record: { id: string; messages: LhMessage[] }, input: PluginQuestionAnswerInput, resolve: QuestionTypeResolver): PreparedPluginQuestionSubmission {
-	const snapshot = requireCurrent(record.messages, input);
+export function preparePluginQuestionSubmission(record: { id: string; messages: LhMessage[] }, input: PluginQuestionAnswerInput, resolve: QuestionTypeResolver, locale: AppLocale = DEFAULT_APP_LOCALE): PreparedPluginQuestionSubmission {
+	const snapshot = requireCurrent(record.messages, input, locale);
 	const savedContract = JSON.stringify(snapshot), chatId = record.id;
 	const resolution = resolve(snapshot.pluginId, snapshot.typeId, snapshot.contractVersion);
-	if (resolution.status !== "available" || !supportsQuestion(snapshot, resolution.definition)) throw new ChatInputError("Question unavailable");
+	if (resolution.status !== "available" || !supportsQuestion(snapshot, resolution.definition)) throw new ChatInputError(serverTranslate(locale, "question.unavailable"));
 	const { signal: activationSignal, requireActive } = resolution;
 	const gradeAnswer = resolution.definition.gradeAnswer;
 	const requireAuthority = (signal?: AbortSignal) => {
 		// This exact captured closure proves activation AND registration identity, even after re-registration.
 		try { requireActive.call(resolution); }
-		catch { throw new ChatInputError("Question unavailable"); }
-		if (activationSignal.aborted || signal?.aborted) throw new ChatInputError("Question unavailable");
+		catch { throw new ChatInputError(serverTranslate(locale, "question.unavailable")); }
+		if (activationSignal.aborted || signal?.aborted) throw new ChatInputError(serverTranslate(locale, "question.unavailable"));
 	};
 	requireAuthority();
 	const readingApplicable = pluginQuestionNeedsReveal(snapshot);
 	let images: PluginSubmissionImages | undefined;
 	try { images = input.images === undefined ? undefined : validatePluginSubmissionImages(input.images); }
-	catch (error) { throw new ChatInputError(error instanceof Error ? error.message : "Invalid submitted images"); }
+	catch (error) { throw new ChatInputError(error instanceof Error ? error.message : serverTranslate(locale, "serverErrors.invalidSubmittedImages")); }
 	if (Object.hasOwn(input, "thinking") && (!snapshot.showThinking || typeof input.thinking !== "string"))
-		throw new ChatInputError("Thinking is not applicable to this question");
+		throw new ChatInputError(serverTranslate(locale, "serverErrors.thinkingNotApplicable"));
 	if (Object.hasOwn(input, "readingThinking") && (!readingApplicable || typeof input.readingThinking !== "string"))
-		throw new ChatInputError("Reading thinking is not applicable to this question");
+		throw new ChatInputError(serverTranslate(locale, "serverErrors.readingThinkingNotApplicable"));
 	if (!snapshot.showThinking && images?.thinking?.length)
-		throw new ChatInputError("Thinking images are not applicable to this question");
+		throw new ChatInputError(serverTranslate(locale, "serverErrors.thinkingImagesNotApplicable"));
 	if (!readingApplicable && images?.readingThinking?.length)
-		throw new ChatInputError("Reading thinking images are not applicable to this question");
+		throw new ChatInputError(serverTranslate(locale, "serverErrors.readingThinkingImagesNotApplicable"));
 	const answer = validatePluginQuestionAnswer(snapshot, { chatId: record.id, answer: input.answer }, resolution.definition);
 	if (!answer.ok) throw new ChatInputError(answer.problems.join("\n"));
 	requireAuthority();
@@ -141,7 +143,7 @@ export function preparePluginQuestionSubmission(record: { id: string; messages: 
 			} catch (error) {
 				// Only our signal/authority determines cancellation, never a callback error's name.
 				requireAuthority(combined);
-				outcome = { error: gradingError(error) };
+				outcome = { error: gradingError(error, locale) };
 			}
 			requireAuthority(combined);
 			gradingSettled = true;
@@ -149,11 +151,11 @@ export function preparePluginQuestionSubmission(record: { id: string; messages: 
 		} } : {}),
 		finish(current, grading) {
 			requireAuthority(gradingSignal);
-			const pending = requireCurrent(current.messages, snapshot);
+			const pending = requireCurrent(current.messages, snapshot, locale);
 			if (current.id !== chatId || JSON.stringify(pending) !== savedContract)
-				throw new ChatInputError("This question changed. Sync the saved session before trying again.");
-			if (requiresGrading(snapshot) && !gradingSettled) throw new ChatInputError("Question grading has not completed");
-			const outcome = requiresGrading(snapshot) ? gradingOutcome(grading) : undefined;
+				throw new ChatInputError(serverTranslate(locale, "serverErrors.questionChanged"));
+			if (requiresGrading(snapshot) && !gradingSettled) throw new ChatInputError(serverTranslate(locale, "serverErrors.gradingNotCompleted"));
+			const outcome = requiresGrading(snapshot) ? gradingOutcome(grading, locale) : undefined;
 			const envelope: PluginQuestionAnswer = { ...accepted,
 				...(outcome ? { grading: outcome } : {}), answeredAt: new Date().toISOString() };
 			return [nativeResult(snapshot.occurrence, envelope, JSON.stringify({ ...envelope, images: undefined }))];
@@ -162,9 +164,9 @@ export function preparePluginQuestionSubmission(record: { id: string; messages: 
 }
 
 /** Historical synchronous callers can only submit saved ungraded questions. */
-export function preparePluginQuestionAnswer(record: { id: string; messages: LhMessage[] }, input: PluginQuestionAnswerInput, resolve: QuestionTypeResolver): LhMessage[] {
-	const prepared = preparePluginQuestionSubmission(record, input, resolve);
-	if (prepared.grade) throw new ChatInputError("This question requires grading before acceptance");
+export function preparePluginQuestionAnswer(record: { id: string; messages: LhMessage[] }, input: PluginQuestionAnswerInput, resolve: QuestionTypeResolver, locale: AppLocale = DEFAULT_APP_LOCALE): LhMessage[] {
+	const prepared = preparePluginQuestionSubmission(record, input, resolve, locale);
+	if (prepared.grade) throw new ChatInputError(serverTranslate(locale, "serverErrors.requiresGrading"));
 	return prepared.finish(record);
 }
 
@@ -188,16 +190,16 @@ function unreadablePending(messages: readonly LhMessage[]): { occurrence: Plugin
 	};
 }
 
-export function preparePluginQuestionDismissal(record: { messages: LhMessage[] }, input: PluginQuestionDismissInput): LhMessage[] {
+export function preparePluginQuestionDismissal(record: { messages: LhMessage[] }, input: PluginQuestionDismissInput, locale: AppLocale = DEFAULT_APP_LOCALE): LhMessage[] {
 	const pending = pendingPluginQuestionOf(record.messages);
 	if (pending) {
-		const snapshot = requireCurrent(record.messages, input);
+		const snapshot = requireCurrent(record.messages, input, locale);
 		return [cancellation(snapshot.occurrence, snapshot.questionId, "dismissed")];
 	}
 	const unreadable = unreadablePending(record.messages);
 	if (!unreadable || !samePluginQuestionOccurrence(unreadable.occurrence, input.occurrence) ||
 		(input.questionId !== undefined && input.questionId !== unreadable.questionId))
-		throw new ChatInputError("This question is no longer pending. Sync the saved session before trying again.");
+		throw new ChatInputError(serverTranslate(locale, "serverErrors.questionNoLongerPending"));
 	return [cancellation(unreadable.occurrence, unreadable.questionId, "dismissed")];
 }
 

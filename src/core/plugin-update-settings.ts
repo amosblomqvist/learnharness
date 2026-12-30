@@ -1,3 +1,5 @@
+import { translateEn, type Translate } from "./i18n.ts";
+
 /** Internal Settings transport, not part of the plugin API or PluginInfo. */
 export type PluginUpdateSettings = { version: string | null; failure?: string } & (
 	| { source: "core" | "manual" | "modified" | "unverified" }
@@ -14,4 +16,4 @@ export type PluginUpdateSettings = { version: string | null; failure?: string } 
 	}
 );
 
-export const pluginVersionLabel = (version: string | null | undefined) => version ? `Version ${version}` : "Version unknown";
+export const pluginVersionLabel = (version: string | null | undefined, translate: Translate = translateEn) => version ? translate("settings.plugins.versionLabel", { version }) : translate("settings.plugins.versionUnknown");

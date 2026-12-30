@@ -72,8 +72,9 @@ import { PluginGraphActions } from "@/components/plugin-chrome";
 import { SettingsSlider as SettingSlider, ThinSelect } from "@/components/settings/controls";
 import Link from "next/link";
 import { FileTextIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
-import { graphFolderIds, graphFolderVisibleIds, incrementalLayout, propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphSnapshot } from "@/src/core";
+import { graphFolderIds, graphFolderVisibleIds, incrementalLayout, pluralForm, propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphSnapshot } from "@/src/core";
 import { planCostLabel } from "@/components/usage-format";
+import { translateEn, useAppLocale, useT, type Translate } from "@/components/i18n";
 import { CLUSTER_LIGHTNESS, GraphCanvasRenderer, type GraphRenderSettings } from "./graph-canvas.ts";
 import { useAppearance } from "@/components/settings/appearance";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
@@ -133,6 +134,91 @@ const CAMERA_STORAGE_KEY = "lh.graph.camera.v1";
 // src/core/render-settings.ts (shared with the server store + tests).
 
 type RenderSettings = GraphRenderSettings;
+
+// The graph view's UI strings render through the catalog; this EN mirror stays
+// exported as a drift-guard fixture (the activity-dock-i18n pattern). Every
+// value here is byte-identical to the matching messages/en.json leaf —
+// INCLUDING the keys graph-view borrows from other blocks (knowledgeSummary,
+// sidebar, settings.graph) and the chainsControl pair (shared with the
+// minimal home's chrome survivors), because the drift guard must pin
+// everything the view renders, wherever it lives. The plural categories are
+// mirrored in full (one/few/many/other) so the CLDR selection stays honest.
+export const GRAPH_VIEW_EN: Record<string, string> = {
+	"graphView.knowledgeGraph": "Knowledge graph",
+	"graphView.unableToLoad": "Unable to load knowledge graph.",
+	"graphView.searchNodes": "Search nodes",
+	"graphView.searchPlaceholder": "Search nodes…",
+	"graphView.noMatchingNodes": "No matching nodes.",
+	"graphView.costsHint": "Graph costs — click for details",
+	"graphView.pipelineCosts": "Graph pipeline costs",
+	"graphView.unpricedRuns.one": "{count} unpriced",
+	"graphView.unpricedRuns.few": "{count} unpriced",
+	"graphView.unpricedRuns.many": "{count} unpriced",
+	"graphView.unpricedRuns.other": "{count} unpriced",
+	"graphView.unpricedRun": "+1 unpriced",
+	"graphView.tokensIn": "in",
+	"graphView.tokensOut": "out",
+	"graphView.displaySettings": "Graph display settings",
+	"graphView.nodeSize": "Node size",
+	"graphView.edgeWidth": "Edge width",
+	"graphView.arrowheadSize": "Arrowhead size",
+	"graphView.labelSize": "Label size",
+	"graphView.labelsUntilZoom": "Labels until zoom",
+	"graphView.regions": "Regions",
+	"graphView.backgroundColors": "Background colors",
+	"graphView.dilation": "Dilation",
+	"graphView.blur": "Blur",
+	"graphView.edgeAlpha": "Edge alpha",
+	"graphView.bitmapResolution": "Bitmap resolution",
+	"graphView.clusterLabels": "Cluster labels",
+	"graphView.clusterLabelSize": "Cluster label size",
+	"graphView.physics": "Physics",
+	"graphView.nodeRepulsion": "Node repulsion",
+	"graphView.edgeAttraction": "Edge attraction",
+	"graphView.edgeLength": "Edge length",
+	"graphView.centralPull": "Central pull",
+	"graphView.clusterPull": "Cluster pull",
+	"graphView.friction": "Friction",
+	"graphView.depthAnchor": "Depth anchor",
+	"graphView.depthModeOff": "Off",
+	"graphView.depthModeVertical": "Vertical (up)",
+	"graphView.depthModeRadial": "Radial (outward)",
+	"graphView.depthStrength": "Depth strength",
+	"graphView.depthSpacing": "Depth spacing",
+	"graphView.baseRingRadius": "Base ring radius",
+	"graphView.off": "off",
+	"graphView.noSessionsRecorded": "No sessions recorded.",
+	"graphView.auditStage": "Audit",
+	"graphView.phaseQueued": "Queued",
+	"graphView.phaseExtracting": "Extracting",
+	"graphView.phaseWaiting": "Waiting",
+	"graphView.phaseAuditing": "Auditing",
+	"graphView.phaseMerging": "Merging",
+	"graphView.timeNow": "now",
+	"graphView.timeMinutes": "{count}m",
+	"graphView.timeHours": "{count}h",
+	"graphView.timeDays": "{count}d",
+	"graphView.timeSeconds": "{count}s",
+	"knowledgeSummary.emptyBegin": "Start a session to begin learning.",
+	"knowledgeSummary.emptyAttach": "Attach your material with the paperclip or drag and drop.",
+	"chainsControl.button": "Chains",
+	"chainsControl.hint": "Every reasoning chain",
+	"sidebar.delete": "Delete",
+	"sidebar.sessions": "Sessions",
+	"settings.graph.extractionLabel": "Extraction",
+};
+
+/** Extraction phase id → catalog key (the id→key map pattern, like
+ *  errorCode). Unknown ids fall through to the raw id (translateIn returns
+ *  the key on a miss). The pill renders these capitalized — the catalog
+ *  values carry the capital, so the old CSS `capitalize` class is gone. */
+const PHASE_KEY: Record<string, string> = {
+	queued: "graphView.phaseQueued",
+	extracting: "graphView.phaseExtracting",
+	waiting: "graphView.phaseWaiting",
+	auditing: "graphView.phaseAuditing",
+	merging: "graphView.phaseMerging",
+};
 
 /**
  * Pure filter predicate for the search panel: a node is visible when the
@@ -266,14 +352,17 @@ function fmtTokens(n: number | undefined): string {
 	return `${(n / 1_000_000).toFixed(2)}M`;
 }
 
-/** Relative time for run rows: "now", "12m", "3h", "2d". */
-function timeAgo(startedAt: number): string {
+/** Relative time for run rows: "now", "12m", "3h", "2d". The tokens are
+ *  catalog entries (RU renders «сейчас» / «12м» / «3ч» / «2д»); the default
+ *  (translateEn) stays byte-identical to the EN catalog. Exported for the
+ *  i18n drift guard. */
+export function timeAgo(startedAt: number, translate: Translate = translateEn): string {
 	const mins = Math.round((Date.now() - startedAt) / 60_000);
-	if (mins < 1) return "now";
-	if (mins < 60) return `${mins}m`;
+	if (mins < 1) return translate("graphView.timeNow");
+	if (mins < 60) return translate("graphView.timeMinutes", { count: mins });
 	const hours = Math.round(mins / 60);
-	if (hours < 24) return `${hours}h`;
-	return `${Math.round(hours / 24)}d`;
+	if (hours < 24) return translate("graphView.timeHours", { count: hours });
+	return translate("graphView.timeDays", { count: Math.round(hours / 24) });
 }
 
 /** Run/stage cost at 3 decimals (pipeline pennies are real money at this
@@ -323,6 +412,7 @@ export function displayCostTotals(costs: Pick<GraphCostSummary, "stages">): {
 /** Exported for the chains home (graph rendering off, owner
  * 2026-10-06): the same bare cumulative-dollars pill + panel. */
 export function GraphCostControl({ costs }: { costs: GraphCostSummary }) {
+	const t = useT();
 	const [open, setOpen] = useState(false);
 	// Click anywhere outside (or Escape) closes the panel — the root
 	// wraps button + panel, so the toggle itself keeps working.
@@ -333,7 +423,7 @@ export function GraphCostControl({ costs }: { costs: GraphCostSummary }) {
 		<div ref={rootRef} className="relative">
 			<Hint
 				// Trimmed (owner, subtlety round 2026-09-25).
-				label="Graph costs — click for details"
+				label={t("graphView.costsHint")}
 				side="bottom"
 			>
 				<button
@@ -367,9 +457,11 @@ export function GraphCostControl({ costs }: { costs: GraphCostSummary }) {
  * naming-kind runs never reach the list.
  */
 function GraphCostPanel({ costs }: { costs: GraphCostSummary }) {
+	const t = useT();
+	const locale = useAppLocale();
 	const stageRows: [string, GraphCostSummary["stages"]["extraction"]][] = [
-		["Extraction", costs.stages.extraction],
-		["Audit", costs.stages.audit],
+		[t("settings.graph.extractionLabel"), costs.stages.extraction],
+		[t("graphView.auditStage"), costs.stages.audit],
 	];
 	// The displayed figures come from displayCostTotals (naming excluded —
 	// the pill and this panel must agree).
@@ -378,12 +470,12 @@ function GraphCostPanel({ costs }: { costs: GraphCostSummary }) {
 		<div className="w-80 max-w-[calc(100vw-1.5rem)] rounded-xl border bg-card/95 p-3 text-xs shadow-lg backdrop-blur">
 			<div className="mb-2 flex items-baseline justify-between">
 				<span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-					Graph pipeline costs
+					{t("graphView.pipelineCosts")}
 				</span>
 				<span className="text-foreground tabular-nums">
 					{graphUsageLabel(costs)}
 					{unpricedRuns > 0 && (
-						<span className="text-muted-foreground"> · {unpricedRuns} unpriced</span>
+						<span className="text-muted-foreground">{" · " + t(`graphView.unpricedRuns.${pluralForm(locale, unpricedRuns)}`, { count: unpricedRuns })}</span>
 					)}
 				</span>
 			</div>
@@ -394,11 +486,13 @@ function GraphCostPanel({ costs }: { costs: GraphCostSummary }) {
 						<span className="min-w-0 text-right tabular-nums">
 							{fmtRunCost(stage.runs - stage.unpricedRuns - (stage.subscriptionRuns ?? 0) <= 0 ? null : stage.dollars, graphProviders(stage))}
 							{stage.unpricedRuns > 0 && (stage.runs - stage.unpricedRuns - (stage.subscriptionRuns ?? 0) > 0 || (stage.subscriptionRuns ?? 0) > 0) && (
-								<span className="text-muted-foreground"> +{stage.unpricedRuns} unpriced</span>
+								<span className="text-muted-foreground">{" +" + t(`graphView.unpricedRuns.${pluralForm(locale, stage.unpricedRuns)}`, { count: stage.unpricedRuns })}</span>
 							)}
 							<span className="text-muted-foreground">
 								{" "}
-								· {fmtTokens(stage.tokens.inputTokens)} in / {fmtTokens(stage.tokens.outputTokens)} out
+								· {fmtTokens(stage.tokens.inputTokens)}{" "}
+								{t("graphView.tokensIn")} / {fmtTokens(stage.tokens.outputTokens)}{" "}
+								{t("graphView.tokensOut")}
 							</span>
 						</span>
 					</div>
@@ -408,7 +502,7 @@ function GraphCostPanel({ costs }: { costs: GraphCostSummary }) {
 				{costs.runs.map((run) => (
 						<div key={run.startedAt} className="flex items-baseline justify-between gap-2 text-[11px]">
 							<span className="min-w-0 flex-1 truncate text-muted-foreground">
-								<span className="text-foreground/70">{timeAgo(run.startedAt)}</span>{" "}
+								<span className="text-foreground/70">{timeAgo(run.startedAt, t)}</span>{" "}
 								{run.title}
 								{run.merged && (
 									<span className="text-muted-foreground">
@@ -417,7 +511,7 @@ function GraphCostPanel({ costs }: { costs: GraphCostSummary }) {
 									</span>
 								)}
 							</span>
-							<span className="shrink-0 tabular-nums">{fmtRunCost(run.dollars, graphProviders(run))}{run.dollars === null && run.subscriptionRuns === 1 ? " +1 unpriced" : ""}</span>
+							<span className="shrink-0 tabular-nums">{fmtRunCost(run.dollars, graphProviders(run))}{run.dollars === null && run.subscriptionRuns === 1 ? " " + t("graphView.unpricedRun") : ""}</span>
 						</div>
 					))}
 			</div>
@@ -438,6 +532,7 @@ function GraphSettingsControl({
 	settings: GraphRenderSettings;
 	changeSettings: (update: (cur: RenderSettings) => RenderSettings) => void;
 }) {
+	const t = useT();
 	const [open, setOpen] = useState(false);
 	// Click anywhere outside (or Escape) closes the panel (2026-09-17) —
 	// the root wraps button + panel, so the toggle itself keeps working.
@@ -450,7 +545,7 @@ function GraphSettingsControl({
 		<div ref={rootRef} className="relative">
 			<Hint
 				// User language (tooltip wave) — "rendering" is internal.
-				label="Graph display settings"
+				label={t("graphView.displaySettings")}
 				side="bottom"
 			>
 				<button
@@ -483,7 +578,7 @@ function GraphSettingsControl({
 							    number — src/core/render-settings.ts). Physics keeps the
 							    fine-grained log sliders (step 5). */}
 							<SettingSlider
-								label="Node size"
+								label={t("graphView.nodeSize")}
 								min={0}
 								max={100}
 								step={10}
@@ -493,7 +588,7 @@ function GraphSettingsControl({
 									changeSettings((cur) => ({ ...cur, nodeSize: fromLadderPosition(p, NODE_SIZE_LADDER) }))}
 							/>
 							<SettingSlider
-								label="Edge width"
+								label={t("graphView.edgeWidth")}
 								min={0}
 								max={100}
 								step={10}
@@ -503,7 +598,7 @@ function GraphSettingsControl({
 									changeSettings((cur) => ({ ...cur, edgeWidth: fromLadderPosition(p, EDGE_WIDTH_LADDER) }))}
 							/>
 							<SettingSlider
-								label="Arrowhead size"
+								label={t("graphView.arrowheadSize")}
 								min={0}
 								max={100}
 								step={10}
@@ -513,7 +608,7 @@ function GraphSettingsControl({
 									changeSettings((cur) => ({ ...cur, arrowLength: fromLadderPosition(p, ARROW_LENGTH_LADDER) }))}
 							/>
 							<SettingSlider
-								label="Label size"
+								label={t("graphView.labelSize")}
 								min={0}
 								max={100}
 								step={10}
@@ -524,7 +619,7 @@ function GraphSettingsControl({
 							/>
 							{/* Display is absolute (ratio / 0.5): "1×" is the default, dead-center (owner, 2026-10-07). */}
 							<SettingSlider
-								label="Labels until zoom"
+								label={t("graphView.labelsUntilZoom")}
 								min={0}
 								max={100}
 								step={10}
@@ -542,10 +637,10 @@ function GraphSettingsControl({
 						    the paint. */}
 						<div className="mt-1.5 flex flex-col gap-1.5 border-t pt-1.5">
 							<span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-								Regions
+								{t("graphView.regions")}
 							</span>
 							<label className="flex cursor-pointer items-center justify-between text-[11px] text-muted-foreground">
-								<span>Background colors</span>
+								<span>{t("graphView.backgroundColors")}</span>
 								<input
 									type="checkbox"
 									checked={settings.regions.enabled}
@@ -558,7 +653,7 @@ function GraphSettingsControl({
 								/>
 							</label>
 							<SettingSlider
-								label="Dilation"
+								label={t("graphView.dilation")}
 								disabled={!regionTuning.enabled}
 								min={0}
 								max={100}
@@ -572,7 +667,7 @@ function GraphSettingsControl({
 									}))}
 							/>
 							<SettingSlider
-								label="Blur"
+								label={t("graphView.blur")}
 								disabled={!regionTuning.enabled}
 								min={0}
 								max={100}
@@ -587,7 +682,7 @@ function GraphSettingsControl({
 								}
 							/>
 							<SettingSlider
-								label="Edge alpha"
+								label={t("graphView.edgeAlpha")}
 								disabled={!regionTuning.enabled}
 								min={0}
 								max={100}
@@ -601,8 +696,8 @@ function GraphSettingsControl({
 									}))}
 							/>
 							<div className={`flex items-center justify-between gap-2 text-[11px] text-muted-foreground${!regionTuning.enabled ? " opacity-40" : ""}`}>
-								<span>Bitmap resolution</span>
-								<ThinSelect ariaLabel="Bitmap resolution" disabled={!regionTuning.enabled} value={String(regionTuning.bitmap)}
+								<span>{t("graphView.bitmapResolution")}</span>
+								<ThinSelect ariaLabel={t("graphView.bitmapResolution")} disabled={!regionTuning.enabled} value={String(regionTuning.bitmap)}
 									options={REGION_BITMAP_OPTIONS.map(o => ({ value: String(o), label: String(o) }))}
 									onChange={value => changeSettings(cur => ({ ...cur, regions: { ...cur.regions, bitmap: Number(value) } }))} />
 							</div>
@@ -612,7 +707,7 @@ function GraphSettingsControl({
 							    their own clusterLabels toggle. Size is screen px
 							    (constant at any zoom, unlike node labels). */}
 							<label className="flex cursor-pointer items-center justify-between text-[11px] text-muted-foreground">
-								<span>Cluster labels</span>
+								<span>{t("graphView.clusterLabels")}</span>
 								<input
 									type="checkbox"
 									checked={settings.clusterLabels}
@@ -621,7 +716,7 @@ function GraphSettingsControl({
 								/>
 							</label>
 							<SettingSlider
-								label="Cluster label size"
+								label={t("graphView.clusterLabelSize")}
 								disabled={!settings.clusterLabels}
 								min={0}
 								max={100}
@@ -647,10 +742,10 @@ function GraphSettingsControl({
 						    anchor + its gray-out-able controls last. */}
 						<div className="mt-1.5 flex flex-col gap-1.5 border-t pt-1.5">
 							<span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-								Physics
+								{t("graphView.physics")}
 							</span>
 							<SettingSlider
-								label="Node repulsion"
+								label={t("graphView.nodeRepulsion")}
 								min={0}
 								max={100}
 								step={5}
@@ -663,7 +758,7 @@ function GraphSettingsControl({
 									}))}
 							/>
 							<SettingSlider
-								label="Edge attraction"
+								label={t("graphView.edgeAttraction")}
 								min={0}
 								max={100}
 								step={5}
@@ -676,7 +771,7 @@ function GraphSettingsControl({
 									}))}
 							/>
 							<SettingSlider
-								label="Edge length"
+								label={t("graphView.edgeLength")}
 								min={0}
 								max={100}
 								step={5}
@@ -689,7 +784,7 @@ function GraphSettingsControl({
 									}))}
 							/>
 							<SettingSlider
-								label="Central pull"
+								label={t("graphView.centralPull")}
 								min={0}
 								max={100}
 								step={5}
@@ -702,12 +797,12 @@ function GraphSettingsControl({
 									}))}
 							/>
 							<SettingSlider
-								label="Cluster pull"
+								label={t("graphView.clusterPull")}
 								min={0}
 								max={100}
 								step={5}
 								value={toOffSliderPosition(physicsTuning.clusterPull, CLUSTER_PULL_RANGE.min, CLUSTER_PULL_RANGE.max)}
-								display={physicsTuning.clusterPull <= 0 ? "off" : sizeDisplay(physicsTuning.clusterPull)}
+								display={physicsTuning.clusterPull <= 0 ? t("graphView.off") : sizeDisplay(physicsTuning.clusterPull)}
 								onChange={(p) =>
 									changeSettings((cur) => ({
 										...cur,
@@ -715,7 +810,7 @@ function GraphSettingsControl({
 									}))}
 							/>
 							<SettingSlider
-								label="Friction"
+								label={t("graphView.friction")}
 								min={0}
 								max={100}
 								step={5}
@@ -732,13 +827,13 @@ function GraphSettingsControl({
 							    controls at the very bottom — the grayed group reads
 							    as a self-contained sub-section. */}
 							<div className="flex items-center justify-between gap-2 text-xs">
-								Depth anchor
-								<ThinSelect ariaLabel="Depth anchor" value={physicsTuning.depthMode}
-									options={[{ value: "off", label: "Off" }, { value: "vertical", label: "Vertical (up)" }, { value: "radial", label: "Radial (outward)" }]}
+								{t("graphView.depthAnchor")}
+								<ThinSelect ariaLabel={t("graphView.depthAnchor")} value={physicsTuning.depthMode}
+									options={[{ value: "off", label: t("graphView.depthModeOff") }, { value: "vertical", label: t("graphView.depthModeVertical") }, { value: "radial", label: t("graphView.depthModeRadial") }]}
 									onChange={depthMode => changeSettings(cur => ({ ...cur, physics: { ...cur.physics, depthMode } }))} />
 							</div>
 							<SettingSlider
-								label="Depth strength"
+								label={t("graphView.depthStrength")}
 								disabled={physicsTuning.depthMode === "off"}
 								min={0}
 								max={100}
@@ -752,7 +847,7 @@ function GraphSettingsControl({
 									}))}
 							/>
 							<SettingSlider
-								label="Depth spacing"
+								label={t("graphView.depthSpacing")}
 								disabled={physicsTuning.depthMode === "off"}
 								min={0}
 								max={100}
@@ -766,7 +861,7 @@ function GraphSettingsControl({
 									}))}
 							/>
 							<SettingSlider
-								label="Base ring radius"
+								label={t("graphView.baseRingRadius")}
 								disabled={physicsTuning.depthMode !== "radial"}
 								min={0}
 								max={100}
@@ -822,13 +917,14 @@ export function GraphChromeRow({
 	 *  2026-09-29). */
 	onOpenChains: () => void;
 }) {
+	const t = useT();
 	return (
 		<>
 			{!isEmpty && (
 				<div className="graph-chrome-fade-in w-56 min-w-0 shrink rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur">
 					<Hint
 						// ⌘F focuses node search (surface-scoped registry action).
-						label="Search nodes"
+						label={t("graphView.searchNodes")}
 						action="find"
 						side="bottom"
 					>
@@ -838,22 +934,22 @@ export function GraphChromeRow({
 							ref={searchInputRef}
 							value={query}
 							onChange={(e) => onQuery(e.target.value)}
-							placeholder="Search nodes…"
-							aria-label="Search nodes"
+							placeholder={t("graphView.searchPlaceholder")}
+							aria-label={t("graphView.searchNodes")}
 							spellCheck={false}
 							className="h-7 w-full rounded-lg border bg-background pl-8 text-xs outline-none placeholder:text-muted-foreground focus:border-ring"
 						/>
 					</div>
 					</Hint>
 					{noMatch && (
-						<div className="px-1.5 pt-1 text-[11px] text-muted-foreground">No matching nodes.</div>
+						<div className="px-1.5 pt-1 text-[11px] text-muted-foreground">{t("graphView.noMatchingNodes")}</div>
 					)}
 				</div>
 			)}
 			{/* The chain table (chains overlay, owner plan 2026-09-29). Own
 			    container (36px band), between the search and Import. */}
 			<div className="graph-chrome-fade-in shrink-0 rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur">
-					<Hint label="Every reasoning chain" side="bottom">
+					<Hint label={t("chainsControl.hint")} side="bottom">
 						<button
 							type="button"
 							onClick={onOpenChains}
@@ -861,7 +957,7 @@ export function GraphChromeRow({
 							className="flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs text-muted-foreground transition-colors hover:bg-accent"
 						>
 							<ListTreeIcon className="size-3" />
-							Chains
+							{t("chainsControl.button")}
 						</button>
 					</Hint>
 				</div>
@@ -892,14 +988,15 @@ const NODE_CARD_TYPE = "[--font-prose:var(--font-ui)] " +
 	"[&_[data-streamdown=inline-code]]:[font-size:inherit] [&_[data-streamdown=inline-code]]:[color:inherit]";
 /** The empty graph keeps the first action clear without zero-valued statistics. */
 export function GraphEmptyState() {
+	const t = useT();
 	return (
 		<div className="flex h-full w-full items-center justify-center px-4">
 			<div className="flex flex-col items-center gap-3 text-center text-muted-foreground">
 				<WaypointsIcon className="size-10 opacity-40" strokeWidth={1.25} />
-				<div className="text-lg font-medium text-foreground">Knowledge graph</div>
+				<div className="text-lg font-medium text-foreground">{t("graphView.knowledgeGraph")}</div>
 				<div className="max-w-sm text-sm">
-					<p>Start a session to begin learning.</p>
-					<p className="mt-1 text-xs">Attach your material with the paperclip or drag and drop.</p>
+					<p>{t("knowledgeSummary.emptyBegin")}</p>
+					<p className="mt-1 text-xs">{t("knowledgeSummary.emptyAttach")}</p>
 				</div>
 			</div>
 		</div>
@@ -972,6 +1069,7 @@ export function GraphView({
 	onPracticeSelectionChange?: (nodes: { id: string; name: string; statement: string }[]) => void;
 	onChainSelectClose?: () => void;
 }) {
+	const t = useT();
 	const containerRef = useRef<HTMLDivElement | null>(null);
 	const interactions = useInteractionLayers();
 	const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1525,7 +1623,7 @@ export function GraphView({
 				<div className="h-full w-full" aria-busy="true" />
 			) : snapshot === null ? (
 				<div className="flex h-full w-full items-center justify-center px-4 text-center text-sm text-muted-foreground" role="status">
-					Unable to load knowledge graph.
+					{t("graphView.unableToLoad")}
 				</div>
 			) : isEmpty ? (
 				<GraphEmptyState />
@@ -1567,7 +1665,7 @@ export function GraphView({
 						}}
 						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
 					>
-						Delete
+						{t("sidebar.delete")}
 					</button>
 				</MenuShell>
 			)}
@@ -1659,9 +1757,9 @@ export function GraphView({
 					className="flex items-center gap-2 rounded-full border bg-card/85 px-3 py-1.5 text-xs text-muted-foreground shadow-lg backdrop-blur"
 				>
 					<Loader2Icon className="size-3.5 shrink-0 animate-spin" />
-					<span className="capitalize">{run.phase}</span>
+					<span>{t(PHASE_KEY[run.phase] ?? run.phase)}</span>
 					<span className="max-w-48 truncate text-foreground">{run.title}</span>
-					<span className="tabular-nums">{Math.max(0, Math.round((Date.now() - run.startedAt) / 1000))}s</span>
+					<span className="tabular-nums">{t("graphView.timeSeconds", { count: Math.max(0, Math.round((Date.now() - run.startedAt) / 1000)) })}</span>
 				</div>
 			))}
 			</div>
@@ -1680,7 +1778,7 @@ export function GraphView({
 					<NodeCardText name={selected.node.name} statement={selected.node.statement} />
 					{selected.sourceIds.length > 0 ? (
 						<div className="mt-3 flex flex-col gap-1">
-							<div className="text-xs text-muted-foreground">Sessions</div>
+							<div className="text-xs text-muted-foreground">{t("sidebar.sessions")}</div>
 							{selected.sourceIds.map((sourceId) => {
 								// An imported-notes file: a STATIC entry — the path,
 								// plain text, never a link (no session to open).
@@ -1709,7 +1807,7 @@ export function GraphView({
 							})}
 						</div>
 					) : (
-						<div className="mt-3 text-xs text-muted-foreground">No sessions recorded.</div>
+						<div className="mt-3 text-xs text-muted-foreground">{t("graphView.noSessionsRecorded")}</div>
 					)}
 				</div>
 			)}

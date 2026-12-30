@@ -84,9 +84,13 @@ test("unreadable settings cannot fall back to a legacy Deepgram key", async (t) 
 	const read = fs.readFileSync;
 	// The independent file-access read succeeds. It must not serve as proof
 	// that the subsequent authoritative settings snapshot was readable.
+	// inc-16: GET /api/settings now resolves the learner locale FIRST (one
+	// extra SETTINGS_FILE read for serverLocale()), so the read topology is
+	// #1 locale lookup (allowed), #2 file-access check (allowed — the pinned
+	// success), #3 authoritative snapshot (the synthetic EACCES target).
 	let settingsReads = 0;
 	t.mock.method(fs, "readFileSync", (...args: unknown[]) => {
-		if (args[0] === SETTINGS_FILE && ++settingsReads > 1) throw Object.assign(new Error("synthetic unreadable settings"), { code: "EACCES" });
+		if (args[0] === SETTINGS_FILE && ++settingsReads > 2) throw Object.assign(new Error("synthetic unreadable settings"), { code: "EACCES" });
 		return Reflect.apply(read, fs, args);
 	});
 	const body = await (await getSettings()).json();

@@ -7,6 +7,7 @@ import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { useSessionMermaid } from "./session-overlay";
+import { useT } from "./i18n";
 
 /** Native field owners choose the draft lifetime; the hook only binds the
  * eligible editor, rendering and acknowledgment to that draft. */
@@ -68,8 +69,9 @@ function ClipboardThumbnail({ image, label, remove }: { image: ClipboardImage; l
 export type LearnerImageClipboard = ReturnType<typeof useLearnerImageClipboard>;
 
 export function LearnerImageStrip({ clipboard }: { clipboard: LearnerImageClipboard }) {
+	const t = useT();
 	return <>
-		{clipboard.images.length > 0 && <ul aria-label="Images to send" data-testid="pending-images" className="flex min-w-0 gap-2 overflow-x-auto px-2 pt-2">
+		{clipboard.images.length > 0 && <ul aria-label={t("findAttachDictation.imagesToSend")} data-testid="pending-images" className="flex min-w-0 gap-2 overflow-x-auto px-2 pt-2">
 			{clipboard.images.map((image, index) => <ClipboardThumbnail key={image.id} image={image} label={image.file.name || `pasted image ${index + 1}`} remove={() => clipboard.remove(image.id)} />)}
 		</ul>}
 		{clipboard.notice && <p role="status" className="px-2 pt-1 text-xs text-muted-foreground">{clipboard.notice}</p>}

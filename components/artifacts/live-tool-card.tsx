@@ -5,6 +5,7 @@ import { BrailleSpinner } from "@/components/braille-spinner";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { toolActivityLabel } from "@/src/core";
 import type { ArtifactPartProps } from "@/src/core";
+import { useT } from "@/components/i18n";
 
 /**
  * The LIVE tool-input card (owner, streaming round 2026-10-01): what a
@@ -28,6 +29,7 @@ interface StreamingToolPart {
 }
 
 export function LiveToolCard({ part }: ArtifactPartProps) {
+	const t = useT();
 	const p = part as StreamingToolPart;
 	const tool = p.type.replace(/^tool-/, "");
 	const inp = (p.input ?? {}) as Record<string, unknown>;
@@ -39,6 +41,7 @@ export function LiveToolCard({ part }: ArtifactPartProps) {
 	else if (typeof inp.session === "string" && inp.session) arg = inp.session;
 
 	const hasInput = p.input != null && Object.keys(inp).length > 0;
+	const label = toolActivityLabel(tool, t);
 
 	return (
 		<details
@@ -47,15 +50,15 @@ export function LiveToolCard({ part }: ArtifactPartProps) {
 			className="group w-full max-w-2xl select-none"
 		>
 			<TranscriptSummary>
-				<BrailleSpinner label={`${toolActivityLabel(tool)} — live`} />
+				<BrailleSpinner label={`${label}${t("toolActivity.liveSuffix")}`} />
 				<Shimmer duration={1} className="text-xs">
-					{toolActivityLabel(tool)}
+					{label}
 				</Shimmer>
 				{arg && <span className="truncate">{arg}</span>}
 				<TranscriptChevron />
 			</TranscriptSummary>
 			<div className="mt-2 rounded-xl border bg-card p-3 text-xs">
-				<div className="mb-1 font-medium uppercase tracking-wide text-muted-foreground">Input (streaming)</div>
+				<div className="mb-1 font-medium uppercase tracking-wide text-muted-foreground">{t("toolActivity.inputStreaming")}</div>
 				<pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed">
 					{hasInput ? JSON.stringify(p.input, null, 2) : "…"}
 				</pre>

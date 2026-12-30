@@ -1,4 +1,6 @@
 import { IMPORT_EXTENSIONS, MAX_IMPORT_BYTES, validNotesPath } from "@/lib/notes-import-limits";
+import { DEFAULT_APP_LOCALE, pluralForm, type AppLocale } from "@/src/core";
+import { domLocale, translateEn, type Translate } from "@/components/i18n";
 import type { NotesImportResult } from "./notes-import";
 
 export const notesPath = (file: File): string => file.webkitRelativePath || file.name;
@@ -6,15 +8,15 @@ export const notesPath = (file: File): string => file.webkitRelativePath || file
  * the chosen root. The root is segment 0 and stays importable even when hidden. */
 const hiddenInFolder = (file: File): boolean => file.webkitRelativePath.split("/").slice(1).some((part) => part.startsWith("."));
 /** From the last dot of the file name, lower-cased. A dot that starts the name (".DS_Store") or ends it ("notes.") is not an extension. */
-const extensionLabel = (name: string): string => {
+export const extensionLabel = (name: string, translate: Translate = translateEn): string => {
 	const dot = name.lastIndexOf(".");
-	return dot > 0 && dot < name.length - 1 ? name.slice(dot).toLowerCase() : "no extension";
+	return dot > 0 && dot < name.length - 1 ? name.slice(dot).toLowerCase() : translate("notesImport.noExtension");
 };
 /** One line per reason for a whole pick, so a big folder cannot flood the error list. */
-const unsupportedSummary = (extensions: readonly string[]): string =>
-	`Skipped ${extensions.length} ${extensions.length === 1 ? "file that isn't" : "files that aren't"} text, Markdown, or PDF (${[...new Set(extensions)].join(", ")}).`;
-const unsafeSummary = (count: number): string =>
-	`Skipped ${count} ${count === 1 ? "file with a name" : "files with names"} the import can't use (e.g. a ':' in the name).`;
+export const unsupportedSummary = (extensions: readonly string[], translate: Translate = translateEn, locale: AppLocale = DEFAULT_APP_LOCALE): string =>
+	translate(`notesImport.unsupportedSummary.${pluralForm(locale, extensions.length)}`, { count: extensions.length, extensions: [...new Set(extensions)].join(", ") });
+export const unsafeSummary = (count: number, translate: Translate = translateEn, locale: AppLocale = DEFAULT_APP_LOCALE): string =>
+	translate(`notesImport.unsafeSummary.${pluralForm(locale, count)}`, { count });
 export interface ImportQueueSnapshot {
 	importing: boolean;
 	errors: string[];
@@ -26,7 +28,7 @@ export const EMPTY_IMPORT_QUEUE: ImportQueueSnapshot = { importing: false, error
 /** PR198's refill-on-completion, one-request-per-file transport, extended to
  * accept later selections. One instance per page, NOT three workers per click.
  * Only pending/in-flight Files are retained; no retry or persisted upload queue. */
-export function createNotesImportQueue(post: (files: readonly File[]) => Promise<NotesImportResult[]>) {
+export function createNotesImportQueue(post: (files: readonly File[]) => Promise<NotesImportResult[]>, translate: Translate = translateEn) {
 	const listeners = new Set<() => void>();
 	const pending: { file: File; index: number }[] = [];
 	const failures = new Map<number, string>();
@@ -47,7 +49,7 @@ export function createNotesImportQueue(post: (files: readonly File[]) => Promise
 			void (async () => {
 				try {
 					const [r] = await send(file);
-					if (!r) throw new Error("Invalid import response. Check the graph before retrying.");
+					if (!r) throw new Error(translate("notesImport.invalidResponse"));
 					if (!r.ok) {
 						const details = [r.provider, r.missing?.join(", "), r.slots?.join(", ")].filter(Boolean);
 						failures.set(index, `${r.filePath}: ${r.error}${r.code ? `\n${[r.code, ...details].join(" — ")}` : ""}`);
@@ -76,12 +78,12 @@ export function createNotesImportQueue(post: (files: readonly File[]) => Promise
 				const path = notesPath(file);
 				if (file.webkitRelativePath && hiddenInFolder(file)) continue;
 				if (!validNotesPath(path, file.name)) unsafe.push(index);
-				else if (!IMPORT_EXTENSIONS.test(file.name)) unsupported.push({ index, extension: extensionLabel(file.name) });
-				else if (file.size > MAX_IMPORT_BYTES) failures.set(index, `${path}: Too big. Max 25 MB.`);
+				else if (!IMPORT_EXTENSIONS.test(file.name)) unsupported.push({ index, extension: extensionLabel(file.name, translate) });
+				else if (file.size > MAX_IMPORT_BYTES) failures.set(index, `${path}: ${translate("notesImport.tooBig")}`);
 				else pending.push({ file, index });
 			}
-			if (unsafe.length > 0) failures.set(unsafe[0]!, unsafeSummary(unsafe.length));
-			if (unsupported.length > 0) failures.set(unsupported[0]!.index, unsupportedSummary(unsupported.map(({ extension }) => extension)));
+			if (unsafe.length > 0) failures.set(unsafe[0]!, unsafeSummary(unsafe.length, translate, domLocale()));
+			if (unsupported.length > 0) failures.set(unsupported[0]!.index, unsupportedSummary(unsupported.map(({ extension }) => extension), translate, domLocale()));
 			const hadWork = active > 0 || pending.length > 0;
 			pump();
 			publish(!hadWork);

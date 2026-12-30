@@ -5,6 +5,7 @@ import type { ChatSettings, ModelCatalogEntry, ModelCatalogResponse, ModelsSetti
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { prettyModel } from "@/components/usage-format";
 import { ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
+import { useT } from "@/components/i18n";
 import { composeSlotModel } from "@/components/settings/agent-section";
 import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
@@ -39,6 +40,21 @@ export function longestThinkingLabel(levels?: readonly ThinkingLevel[], level?: 
 	return Math.max(1, level ? (THINKING_LABEL[level] ?? level).length : 0,
 		...(levels ?? Object.keys(THINKING_LABEL)).map(item => (THINKING_LABEL[item] ?? item).length));
 }
+/** EN mirror of every catalog key this file renders — byte-identical to
+ *  messages/en.json (drift-guard pinned). Borrowed keys (the keyboard
+ *  action label, the thinking label, the settings footer, the loading
+ *  line) are included: the mirror pins everything the component renders,
+ *  wherever the keys live. */
+export const MODEL_PICKER_EN: Record<string, string> = {
+	"settings.keyboard.actions.open-model-picker": "Model selector",
+	"modelMenu.thinking": "Thinking",
+	"settings.agent.noModelsFooter": "No models — add a provider key in Providers",
+	"modelMenu.loading": "Loading…",
+	"modelPicker.noThinkingLevels": "{model} has no thinking levels.",
+	"modelPicker.pickModelFirst": "Pick a model first.",
+	"modelPicker.unreachable": "Could not reach the server — try again.",
+	"modelPicker.settingsRejected": "settings rejected ({status})",
+};
 
 /** provider:id → known contextWindow over the cached catalog, mirroring
  * the server's catalogContextLimits join. CLI aliases have no global
@@ -70,6 +86,7 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 	seed?: ModelDisplaySeed;
 	onFit?: (modelCells: number, thinkingCells: number) => void;
 }) {
+	const t = useT();
 	const { catalog, refresh } = useModelCatalog();
 	const [models, setModels] = useState<ModelsSettings | null>();
 	// A successful read with no settings is a legacy session; undefined
@@ -201,7 +218,7 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 				});
 				if (!res.ok) {
 					const body = (await res.json().catch(() => ({}))) as { error?: string };
-					setError(body.error ?? `settings rejected (${res.status})`);
+					setError(body.error ?? t("modelPicker.settingsRejected", { status: res.status }));
 					return;
 				}
 				// Server truth, never the request body (fix wave): a pick
@@ -214,10 +231,10 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 				setOpen(null);
 				notifySettingsSaved("models");
 			} catch {
-				setError("Could not reach the server — try again.");
+				setError(t("modelPicker.unreachable"));
 			}
 		},
-		[],
+		[t],
 	);
 
 	// The session write seam (chat mode): PUT the per-chat settings route
@@ -236,17 +253,17 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 				});
 				if (!res.ok) {
 					const body = (await res.json().catch(() => ({}))) as { error?: string };
-					setError(body.error ?? `settings rejected (${res.status})`);
+					setError(body.error ?? t("modelPicker.settingsRejected", { status: res.status }));
 					return;
 				}
 				const stored = (await res.json().catch(() => null)) as { settings?: ChatSettings } | null;
 				setSession({ settings: stored?.settings ?? next });
 				setOpen(null);
 			} catch {
-				setError("Could not reach the server — try again.");
+				setError(t("modelPicker.unreachable"));
 			}
 		},
-		[chatId],
+		[chatId, t],
 	);
 
 	// One apply seam over both write paths: a pick names provider + id +
@@ -322,7 +339,7 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 		<div ref={containerRef} className="lh-composer-model relative flex items-center gap-1.5" data-testid="model-control"
 			style={{ "--lh-thinking-label-width": `${modelLabelCells(thinkingLabel)}ch` } as CSSProperties}>
 			<Hint
-				label={displayId ? `${displayProvider ? `${displayProvider}:` : ""}${displayId}` : "Model selector"}
+				label={displayId ? `${displayProvider ? `${displayProvider}:` : ""}${displayId}` : t("settings.keyboard.actions.open-model-picker")}
 				action="open-model-picker"
 				side="bottom"
 			>
@@ -336,7 +353,7 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 				// "Thinking" + its real shortcut via the registry (owner interlude
 				// 2026-09-25): ⇧⇥ cycles the level, so "Thinking (⇧⇥)" —
 				// rebind-live like every Hint suffix.
-				label="Thinking"
+				label={t("modelMenu.thinking")}
 				action="cycle-thinking"
 				side="bottom"
 			>
@@ -369,7 +386,7 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 						onPick={pickModel}
 						footer={
 							catalog && catalog.models.length === 0
-								? "No models — add a provider key in Providers"
+								? t("settings.agent.noModelsFooter")
 								: undefined
 						}
 					/>
@@ -388,7 +405,7 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 						levels={catalog ? levels : []}
 						effectiveLevel={effectiveLevel}
 						onPick={(level) => apply(effectiveProvider ?? "", effectiveId ?? "", level as ThinkingLevel)}
-						empty={catalog ? (effectiveId ? `${prettyModel(effectiveId)} has no thinking levels.` : "Pick a model first.") : "Loading…"}
+						empty={catalog ? (effectiveId ? t("modelPicker.noThinkingLevels", { model: prettyModel(effectiveId) }) : t("modelPicker.pickModelFirst")) : t("modelMenu.loading")}
 					/>
 					{error && <div className="mt-1 text-destructive">{error}</div>}
 				</MenuShell>

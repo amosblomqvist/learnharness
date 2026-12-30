@@ -1,14 +1,14 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { closeLiveAcpSession, commitLiveAcpSession, verifyAcpResumePrefix } from "../agent/antigravity/acp-agent.ts";
 import { sameAntigravityResume, type StoredChatRecord } from "../core/antigravity-resume.ts";
-import { ANTIGRAVITY_PROVIDER, ANTIGRAVITY_POSE_UNSYNCHRONIZED, antigravityPoseErrorId } from "../core/contracts/antigravity.ts";
+import { ANTIGRAVITY_PROVIDER, antigravityPoseErrorId } from "../core/contracts/antigravity.ts";
+import { DEFAULT_APP_LOCALE, type AppLocale } from "../core/i18n.ts";
 import { hasPendingAcpLearnerWriteFailure } from "../core/input-events.ts";
 import { nativePoseBlocked, nativePoseSources, pendingPluginQuestionOf, type LhMessage } from "../core/native-messages.ts";
 import type { ChatStore } from "../core/ports.ts";
+import { serverTranslate } from "./i18n.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { nativeTurnFailure, rememberTurnFailure, type NativeSettlementFailure } from "./turn-runs.ts";
-
-const CONTINUATION_UNSYNCHRONIZED = "Antigravity finished, but its native continuation is not synchronized. It cannot be safely resumed.";
 
 function liveNativeFailures(record: StoredChatRecord): readonly NativeSettlementFailure[] {
 	const failures = nativeTurnFailure(record.id);
@@ -73,19 +73,24 @@ function recordNativeFailures(store: ChatStore, record: StoredChatRecord, failur
 }
 
 /** Settlement may only mark poses authored by this attempt, never an old
- * pending call encountered while continuing from canonical history. */
-export function markUnsynchronizedNativePose(store: ChatStore, id: string, turnMessages: readonly LhMessage[]): { marked: boolean; nativeFailures: readonly NativeSettlementFailure[] } {
+ * pending call encountered while continuing from canonical history. The
+ * visible error text is translated at write time (locale defaults to EN, so
+ * pure-call tests stay byte-identical); identity rides the id prefix. */
+export function markUnsynchronizedNativePose(store: ChatStore, id: string, turnMessages: readonly LhMessage[], locale: AppLocale = DEFAULT_APP_LOCALE): { marked: boolean; nativeFailures: readonly NativeSettlementFailure[] } {
 	const saved = store.getChat(id);
 	if (!saved || !turnMessages.length) return { marked: false, nativeFailures: [] };
 	const currentIds = new Set(turnMessages.map(message => message.id));
-	const failures = nativePoseSources(saved.messages).filter(pose => currentIds.has(pose.id)).map(pose => ({ messageId: pose.id, errorMessage: ANTIGRAVITY_POSE_UNSYNCHRONIZED, pose: true }));
+	const errorMessage = serverTranslate(locale, "antigravityPose.poseUnsynchronized");
+	const failures = nativePoseSources(saved.messages).filter(pose => currentIds.has(pose.id)).map(pose => ({ messageId: pose.id, errorMessage, pose: true }));
 	return { marked: failures.length > 0, nativeFailures: recordNativeFailures(store, saved, failures) };
 }
 
-export function settleNativeResume(store: ChatStore, id: string, selection: { modelId: string; thinkingLevel: ThinkingLevel }, aborted: boolean, turnMessages: readonly LhMessage[], discardReference = false): void {
+export function settleNativeResume(store: ChatStore, id: string, selection: { modelId: string; thinkingLevel: ThinkingLevel }, aborted: boolean, turnMessages: readonly LhMessage[], discardReference = false, locale: AppLocale = DEFAULT_APP_LOCALE): void {
 	const saved = store.getChat(id);
 	const latest = turnMessages.findLast(message => message.role === "assistant");
 	const successful = !aborted && latest?.role === "assistant" && latest.stopReason !== "error" && latest.stopReason !== "aborted";
+	const poseUnsynchronized = serverTranslate(locale, "antigravityPose.poseUnsynchronized");
+	const continuationUnsynchronized = serverTranslate(locale, "antigravityPose.continuationUnsynchronized");
 	try {
 		if (aborted || !saved) void closeLiveAcpSession(id);
 		else {
@@ -97,7 +102,7 @@ export function settleNativeResume(store: ChatStore, id: string, selection: { mo
 					void closeLiveAcpSession(id);
 					return;
 				}
-				if (discardReference) throw new Error(CONTINUATION_UNSYNCHRONIZED);
+				if (discardReference) throw new Error(continuationUnsynchronized);
 				store.saveAntigravityResume(id, reference);
 				const persisted = store.getChat(id);
 				if (persisted && sameAntigravityResume(persisted.antigravityResume, reference) && verifyAcpResumePrefix({ owner: id, reference, messages: persisted.messages, ...selection })) return;
@@ -107,14 +112,14 @@ export function settleNativeResume(store: ChatStore, id: string, selection: { mo
 		void closeLiveAcpSession(id);
 		console.error(`[chat ${id}] could not publish Antigravity resume reference`, error);
 	}
-	const { marked, nativeFailures } = markUnsynchronizedNativePose(store, id, turnMessages);
+	const { marked, nativeFailures } = markUnsynchronizedNativePose(store, id, turnMessages, locale);
 	if (marked) {
 		void closeLiveAcpSession(id);
-		if (successful) throw new NativePoseSettlementError(ANTIGRAVITY_POSE_UNSYNCHRONIZED, nativeFailures);
-		if (nativeFailures.length) rememberTurnFailure(id, ANTIGRAVITY_POSE_UNSYNCHRONIZED, nativeFailures);
+		if (successful) throw new NativePoseSettlementError(poseUnsynchronized, nativeFailures);
+		if (nativeFailures.length) rememberTurnFailure(id, poseUnsynchronized, nativeFailures);
 	} else if (successful && saved) {
 		void closeLiveAcpSession(id);
-		const failures = recordNativeFailures(store, saved, [{ messageId: latest.id, errorMessage: CONTINUATION_UNSYNCHRONIZED, pose: false }]);
-		throw new NativePoseSettlementError(CONTINUATION_UNSYNCHRONIZED, failures);
+		const failures = recordNativeFailures(store, saved, [{ messageId: latest.id, errorMessage: continuationUnsynchronized, pose: false }]);
+		throw new NativePoseSettlementError(continuationUnsynchronized, failures);
 	}
 }

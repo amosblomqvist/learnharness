@@ -1,4 +1,5 @@
 import type { PluginAction, PluginActionContext, PluginFrontendContext, PluginPageWindowRegistration, PluginSettingsSchema, PluginSidePanelContext, PluginSurfaceProps, PluginSurfaceTarget, PluginWidgetHandle } from "learnharness-plugin-api";
+import { enDefault } from "./i18n-defaults.ts";
 import { abortable } from "./abort.ts";
 import { exportSheet } from "./capture.ts";
 import { acceptedPoseKeys, observedPose, parsePoseResponse } from "./poses.ts";
@@ -23,6 +24,9 @@ interface PagePad {
   mounted: MountedSheet;
 }
 export async function activate(ctx: PluginFrontendContext): Promise<() => void> {
+  // i18n seam: scope host-provided translations under this plugin's namespace prefix.
+  const hostT = typeof ctx?.t === 'function' ? ctx.t : undefined;
+  const tr = hostT ? (key: string, values?: Record<string, unknown>) => hostT('pluginDrawingPad.' + key, values) : enDefault;
   let disposed = false, open: OpenPad | undefined, current: Settings | undefined;
   let pageWindow: PluginPageWindowRegistration | undefined;
   const pagePads = new Map<PluginSurfaceTarget, PagePad>();
@@ -48,7 +52,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
   }, state => {
     if (open?.session === state) close(open);
     for (const [target, pad] of pagePads) if (pad.session === state && !pad.signal.aborted) closeOpening(target);
-  }, activeInk);
+  }, activeInk, tr);
   function livePagePad(target: PluginSurfaceTarget): PagePad | undefined {
     const pad = pagePads.get(target);
     return pad && !pad.signal.aborted ? pad : undefined;
@@ -59,7 +63,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
   }
   function mountPagePad(container: HTMLElement, context: PluginSidePanelContext): void | (() => void) {
     if (disposed || ctx.signal.aborted || context.signal.aborted) return;
-    if (context.surface !== "session") throw new Error("Drawing Pad requires a session view.");
+    if (context.surface !== "session") throw new Error(tr("errors.requiresSessionView"));
     const { sessionId, kind, surfaceTarget: target, signal, view } = context;
     pendingOpens.delete(target);
     if (kind !== "teaching" && kind !== "practice") return;
@@ -97,7 +101,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
   }
   function toggle(context: SessionAction): void {
     if (context.kind !== "teaching" && context.kind !== "practice") return;
-    if (!context.view) throw new Error("This LearnHarness build does not expose the session view context required by Drawing Pad.");
+    if (!context.view) throw new Error(tr("errors.noViewContext"));
     if (pageWindow) {
       const target = context.surfaceTarget;
       if (pendingOpens.has(target) || livePagePad(target)) closeOpening(target);
@@ -122,7 +126,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     open = pad;
     try {
       pad.handle = ctx.ui.openSurface(context.surfaceTarget, {
-        title: "Drawing pad", background: "opaque",
+        title: tr("meta.surfaceTitle"), background: "opaque",
         content(container, signal) {
           if (pad.closed || signal.aborted) return;
           const mounted = mountSheet(container, ctx, sheets, state, context.view.input, signal);
@@ -151,7 +155,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     get name() {
       const id = pageSessions.get(ctx.app.pathname());
       const state = id ? sheets.sessions.get(id) : undefined;
-      return state && sheets.pending(state) ? "Draw (unsent)" : "Draw";
+      return state && sheets.pending(state) ? tr("actions.drawUnsent") : tr("actions.draw");
     },
     run(context) { if (context.surface === "session") toggle(context); },
   };
@@ -162,19 +166,19 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     return mounted?.canUseEditingShortcuts() ? mounted : undefined;
   }
   const undoAction: PluginAction = {
-    id: "undo", name: "Undo drawing",
+    id: "undo", name: tr("actions.undoDrawing"),
     shortcut: { scope: { sessions: ["teaching", "practice"] }, defaultBinding: "mod+z" },
     disabled: context => !editingPad(context)?.canUndo(),
     run(context) { editingPad(context)?.undo(); },
   };
   const toggleToolsAction: PluginAction = {
-    id: "toggle-pen-eraser", name: "Toggle pen/eraser",
+    id: "toggle-pen-eraser", name: tr("actions.togglePenEraser"),
     shortcut: { scope: { sessions: ["teaching", "practice"] }, defaultBinding: "mod+shift+e" },
     disabled: context => !editingPad(context),
     run(context) { editingPad(context)?.togglePenEraser(); },
   };
   const penEraserActions: PluginAction[] = ([
-    ["pen", "Pen"], ["eraser", "Eraser"],
+    ["pen", tr("actions.pen")], ["eraser", tr("actions.eraser")],
   ] as const).map(([id, name]) => ({
     id, name,
     shortcut: { scope: { views: ["drawing-pad"] } },
@@ -182,16 +186,16 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     run(context) { editingPad(context)?.selectTool(id); },
   }));
   const handAction: PluginAction = {
-    id: "hand", name: "Hand",
+    id: "hand", name: tr("actions.hand"),
     shortcut: { scope: { sessions: ["teaching", "practice"] }, defaultBinding: "mod+shift+h" },
     disabled: context => !editingPad(context),
     run(context) { editingPad(context)?.selectTool("hand"); },
   };
   // One-key shortcuts, so they are limited to the pad itself.
   const zoomActions: PluginAction[] = ([
-    ["zoom-out", "Zoom drawing out", "-", "zoomOut"],
-    ["zoom-in", "Zoom drawing in", "=", "zoomIn"],
-    ["zoom-reset", "Reset drawing zoom", "0", "resetZoom"],
+    ["zoom-out", tr("actions.zoomOut"), "-", "zoomOut"],
+    ["zoom-in", tr("actions.zoomIn"), "=", "zoomIn"],
+    ["zoom-reset", tr("actions.resetZoom"), "0", "resetZoom"],
   ] as const).map(([id, name, defaultBinding, method]) => ({
     id, name,
     // Holding a step key keeps stepping.
@@ -200,20 +204,19 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     run(context) { editingPad(context)?.[method](); },
   }));
   const rows = (value: Settings): PluginSettingsSchema["rows"] => [...([
-    { key: "darkInkColor", label: "Dark mode ink color" },
-    { key: "lightInkColor", label: "Light mode ink color" },
+    { key: "darkInkColor", label: tr("settings.darkInkLabel") },
+    { key: "lightInkColor", label: tr("settings.lightInkLabel") },
   ] as const).map(({ key, label }) => ({
     key, type: "text" as const, label, value: value[key],
-    description: "Six-digit hex color. Recolors all unsent ink when this app theme mode is active.", validate: colorError,
+    description: tr("settings.inkDescription"), validate: (invalid: unknown) => colorError(invalid, tr),
     async onChange(color: string) { applySettings(await ctx.call("set-ink-color", { [key]: color })); },
   })), {
-    key: "imageScale", type: "number", label: "Image scale", value: value.imageScale, min: 0, max: 100,
-    description: "Export percentage (default 50%). Applied before the fixed 2000 × 2000 pixel cap. Does not change the drawing surface.",
-    validate: imageScaleError,
+    key: "imageScale", type: "number", label: tr("settings.imageScaleLabel"), value: value.imageScale, min: 0, max: 100,
+    description: tr("settings.imageScaleDescription"), validate: (invalid: unknown) => imageScaleError(invalid, tr),
     async onChange(imageScale) { applySettings(await ctx.call("set-image-scale", { imageScale })); },
   }, {
-    key: "showQuestion", type: "toggle", label: "Show question", value: value.showQuestion,
-    description: "Show the question on the drawing pad and include it in the image you send. Off by default.",
+    key: "showQuestion", type: "toggle", label: tr("settings.showQuestionLabel"), value: value.showQuestion,
+    description: tr("settings.showQuestionDescription"),
     onChange: setShowQuestion,
   }];
   async function setShowQuestion(showQuestion: boolean): Promise<void> {
@@ -221,7 +224,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
   }
   function applySettings(value: unknown): void {
     if (disposed || ctx.signal.aborted) return;
-    const next = parseSettings(value);
+    const next = parseSettings(value, tr);
     if (current && next.revision <= current.revision) return;
     current = next; sheets.setImageScale(next.imageScale); sheets.setShowQuestion(next.showQuestion);
     const palette = appPalette();
@@ -274,7 +277,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     const value = await abortable(ctx.call("get-session-poses", { sessionId: state.id }), signal);
     signal.throwIfAborted();
     if (disposed || sheets.sessions.get(state.id) !== state || ticket !== state.readTicket) return;
-    sheets.observePoses(state, parsePoseResponse(value, state.id));
+    sheets.observePoses(state, parsePoseResponse(value, state.id, tr));
   }
   const report = (error: unknown) => { if (!disposed && !ctx.signal.aborted) console.error("Drawing Pad resync failed; retaining existing work.", error); };
   const dispose = () => {
@@ -307,7 +310,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     await refreshSettings();
     if (disposed || ctx.signal.aborted) return dispose;
     if (typeof ctx.registerPageWindow === "function") {
-      const registration = ctx.registerPageWindow({ id: "drawing-pad", title: "Drawing pad", presentation: "surface", background: "opaque", dockable: true, mount: mountPagePad });
+      const registration = ctx.registerPageWindow({ id: "drawing-pad", title: tr("meta.surfaceTitle"), presentation: "surface", background: "opaque", dockable: true, mount: mountPagePad });
       // Earlier development hosts offered registered windows without close;
       // they cannot toggle a passively restored pad without revealing its tab.
       if (typeof registration.close === "function") {
@@ -351,9 +354,9 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
         const answering = questionOccurrence(context);
         const captured = sheets.capture(state, answering, context.messages);
         if (!captured) return;
-        const result = captured.sendImage ? appendDrawing(input, await exportSheet(captured, context.signal)) : input;
+        const result = captured.sendImage ? appendDrawing(input, await exportSheet(captured, context.signal, tr)) : input;
         context.signal.throwIfAborted();
-        if (state.draft?.id !== captured.draft.id) throw new Error("The captured drawing sheet was reset. Review the current input and submit again.");
+        if (state.draft?.id !== captured.draft.id) throw new Error(tr("errors.sheetReset"));
         context.onAccepted(() => { if (!disposed && !ctx.signal.aborted) sheets.accepted(captured, answering); });
         return result;
       },

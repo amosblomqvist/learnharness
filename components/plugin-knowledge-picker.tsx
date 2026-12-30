@@ -9,6 +9,7 @@ import { HostDialog } from "@/components/host-dialog";
 import { InteractionLayerOwner, useInteractionLayer, useInteractionLayers, useOptionalInteractionLayers, type InteractionLayer, type OpeningLease } from "@/components/interaction-layers";
 import { HostContentRootContext, HostRouteLifetimeContext, type HostRouteLifetime } from "./host-content-root";
 import { onRightPanelEntryHidden } from "./right-panel-state";
+import { useT } from "./i18n";
 
 /** One replaceable selector slot in the shared controller, not a private stack. */
 const PICKER_SLOT = "knowledge-picker";
@@ -26,12 +27,15 @@ function PanePicker({ origin, openingLease, onClose, children }: {
 	origin: PickerOrigin; openingLease: OpeningLease; onClose: () => "closed"; children: ReactNode;
 }) {
 	const controller = useInteractionLayers();
+	const t = useT();
 	const root = useRef<HTMLDivElement>(null);
 	const popup = useRef<HTMLDivElement>(null);
 	const entered = useRef(false);
 	const focusInitial = useCallback(() => {
 		if (controller.getTopLayer()?.id !== PICKER_LAYER) return;
-		const search = root.current?.querySelector<HTMLElement>('input[aria-label="Search nodes"]');
+		// The search input's aria-label is translated (graphView.searchNodes),
+		// so the focus selector uses the stable testid instead.
+		const search = root.current?.querySelector<HTMLElement>('[data-testid="chain-table-search"]');
 		if (search && controller.isElementEligible(search)) search.focus({ preventScroll: true });
 	}, [controller]);
 	// Snapshot authority before registration cleanup; covered/expired views do
@@ -53,7 +57,7 @@ function PanePicker({ origin, openingLease, onClose, children }: {
 		entered.current = true; focusInitial();
 	}, [layer.isTop, focusInitial]);
 	return createPortal(<InteractionLayerOwner.Provider value={layer.id}>
-		<div ref={root} role="region" aria-label="Pick nodes" data-plugin-knowledge-picker-pane=""
+		<div ref={root} role="region" aria-label={t("composerActions.pickNodes")} data-plugin-knowledge-picker-pane=""
 			className="absolute inset-0" style={{ zIndex: 100 + layer.order }}>
 			{children}
 			<div ref={popup} data-interaction-popup-host={layer.id}
@@ -68,6 +72,7 @@ export function PluginKnowledgePicker({ value, onChange, disabled, signal, onErr
 	onError: (error: unknown) => void;
 }) {
 	const controller = useOptionalInteractionLayers();
+	const t = useT();
 	const pane = useContext(HostContentRootContext);
 	const route = useContext(HostRouteLifetimeContext);
 	const origin = useRef<PickerOrigin | null>(null);
@@ -169,7 +174,7 @@ export function PluginKnowledgePicker({ value, onChange, disabled, signal, onErr
 		void (async () => {
 			try {
 				const response = await fetch("/api/graph", { signal: request.signal });
-				if (!response.ok) throw new Error("Could not read knowledge graph.");
+				if (!response.ok) throw new Error(t("pluginKnowledgePicker.readFailed"));
 				const graph = await response.json() as GraphSnapshot;
 				if (!alive.current || signal.aborted || request.signal.aborted || pending.current !== request || latest.current.disabled || !owner.owns()) return;
 				graphCache.current = graph; setSnapshot(graph); promote();
@@ -193,7 +198,7 @@ export function PluginKnowledgePicker({ value, onChange, disabled, signal, onErr
 		<NodePickerControl count={new Set(value).size} onOpen={show} onClear={() => change([])} disabled={disabled} triggerRef={trigger} />
 		{visible && source && (source.modal
 			? <HostDialog open layerId={PICKER_LAYER} ownerId={source.owner?.id ?? null} openingLease={lease.current!}
-				onClose={close} aria-label="Pick nodes" frame={<div className="absolute inset-0" />}>{table}</HostDialog>
+				onClose={close} aria-label={t("composerActions.pickNodes")} frame={<div className="absolute inset-0" />}>{table}</HostDialog>
 			: <PanePicker origin={source} openingLease={lease.current!} onClose={close}>{table}</PanePicker>)}
 	</>;
 }

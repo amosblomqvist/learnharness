@@ -21,6 +21,7 @@ import type { LhMessage } from "../core/native-messages.ts";
 import { activeProblemOf, danglingQuestionOf } from "../core/native-messages.ts";
 import { phaseAt3Lh } from "../core/phases.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
+import { serverLocale, serverTranslate } from "../server/i18n.ts";
 
 function chatFile(id: string): string {
 	if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error(`Invalid chat id: ${id}`);
@@ -74,7 +75,7 @@ function createChat(title: string, kind?: "practice" | PluginSessionKindId, bind
 	const now = new Date().toISOString();
 	const record: SavedChatRecord = {
 		id: `chat_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`,
-		title: title.trim() || "Untitled session",
+		title: title.trim() || serverTranslate(serverLocale(), "sidebar.untitledSession"),
 		createdAt: now,
 		updatedAt: now,
 		messages: [],
@@ -190,7 +191,7 @@ export async function* readSavedChatsForEvidence(
 	let directory: fs.Dir;
 	try {
 		const info = await fs.promises.lstat(/* turbopackIgnore: true */ PATHS.chats);
-		if (!info.isDirectory()) throw new Error("Saved sessions path is not a directory");
+		if (!info.isDirectory()) throw new Error(serverTranslate(serverLocale(), "chatStoreErrors.savedSessionsNotDirectory"));
 		directory = await fs.promises.opendir(/* turbopackIgnore: true */ PATHS.chats);
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
@@ -405,7 +406,7 @@ function saveSettings(id: string, settings: ChatSettings): void {
 function renameChat(id: string, title: string): StoredChatRecord {
 	const record = getStoredChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
-	record.title = title.trim() || "Untitled session";
+	record.title = title.trim() || serverTranslate(serverLocale(), "sidebar.untitledSession");
 	writeChat(record, "metadata");
 	emit("chats-changed", {});
 	return publicChat(record);
@@ -467,7 +468,7 @@ function getSideAntigravityResume(id: string, threadId: string): AntigravityResu
 function saveSideAntigravityResume(id: string, thread: SideChatThread, expected: AntigravityResumeReference | undefined, reference?: AntigravityResumeReference, messages?: SideChatThread["messages"]): void {
 	const record = getStoredChat(id);
 	const stored = record?.sideChats?.find(entry => entry.id === thread.id);
-	if (!record || !stored || stored.createdAt !== thread.createdAt || JSON.stringify(stored.anchor) !== JSON.stringify(thread.anchor) || JSON.stringify(stored.messages) !== JSON.stringify(thread.messages) || !sameAntigravityResume(stored.antigravityResume, expected)) throw new Error("Native side thread or reference changed or was removed");
+	if (!record || !stored || stored.createdAt !== thread.createdAt || JSON.stringify(stored.anchor) !== JSON.stringify(thread.anchor) || JSON.stringify(stored.messages) !== JSON.stringify(thread.messages) || !sameAntigravityResume(stored.antigravityResume, expected)) throw new Error(serverTranslate(serverLocale(), "chatStoreErrors.nativeSideThreadChanged"));
 	// Optional settlement replacement shares this exact compare-and-save
 	// barrier with the private ref, without overwriting the live open flag.
 	if (messages) stored.messages = messages;

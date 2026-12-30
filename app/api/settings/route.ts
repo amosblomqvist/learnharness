@@ -16,13 +16,13 @@
  * with live legacy Deepgram key presence.
  */
 
-import { readSettingsSnapshot, fileAccessConfigurationError, keyValue } from "@/src/server";
+import { readSettingsSnapshot, fileAccessConfigurationError, keyValue, serverLocale, serverTranslateFor } from "@/src/server";
 import { selectedDictationEngine } from "@/src/core";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-	const fileAccessError = fileAccessConfigurationError();
+	const fileAccessError = fileAccessConfigurationError(serverTranslateFor(serverLocale()));
 	const { settings, dictationRoutingValid } = readSettingsSnapshot();
 	// Runtime selection, not part of the saved record: only an explicit
 	// choice or an existing Deepgram key enables dictation. Reconfirmed

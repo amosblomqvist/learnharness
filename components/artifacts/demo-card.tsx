@@ -14,6 +14,8 @@ import { findSurfaceBoundary } from "@/components/plugin-surface-targets";
 import type { PanelIntent } from "@/components/right-panel-layout";
 import { Button } from "@/components/ui/button";
 import type { ArtifactPartProps, DemoResult, PluginSurfaceTarget } from "@/src/core";
+import { translateEn, type Translate } from "@/src/core";
+import { useT, clientTranslate } from "@/components/i18n";
 
 /**
  * Demo artifact card (W6): while the part is input-available, a job activity
@@ -68,7 +70,7 @@ const MIN_HEIGHT = 80;
 const MAX_HEIGHT = 2400;
 
 /** Pure reducer over incoming postMessage data (contracts.ts DemoBridgeMessage). */
-export function reduceDemoBridgeState(state: DemoBridgeState, data: unknown): DemoBridgeState {
+export function reduceDemoBridgeState(state: DemoBridgeState, data: unknown, translate: Translate = translateEn): DemoBridgeState {
 	if (typeof data !== "object" || data === null) return state;
 	const message = data as { type?: unknown; height?: unknown; message?: unknown };
 	if (message.type === "demo-resize") {
@@ -77,7 +79,7 @@ export function reduceDemoBridgeState(state: DemoBridgeState, data: unknown): De
 		return height === state.height ? state : { ...state, height };
 	}
 	if (message.type === "demo-error") {
-		const text = typeof message.message === "string" && message.message.trim() ? message.message : "unknown error";
+		const text = typeof message.message === "string" && message.message.trim() ? message.message : translate("demoCard.unknownError");
 		return text === state.error ? state : { ...state, error: text };
 	}
 	return state;
@@ -113,11 +115,12 @@ export function DemoOutputCard({
 	restore?: boolean;
 	onOpenChange?(id: string, running: boolean): void;
 }) {
+	const t = useT();
 	const result = output as DemoResult | undefined;
 	if (!result || typeof result.html !== "string" || typeof result.title !== "string") {
 		return (
 			<div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
-				Demo completed, but the result could not be displayed.
+				{t("demoCard.displayFailed")}
 			</div>
 		);
 	}
@@ -126,10 +129,10 @@ export function DemoOutputCard({
 		return (
 			<div className="rounded-xl border bg-card p-4 text-card-foreground" data-testid="demo-card-failed">
 				<div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-					Interactive demo
-					<span className="rounded bg-error/15 px-1.5 py-0.5 text-error">failed</span>
+					{t("demoCard.interactiveDemo")}
+					<span className="rounded bg-error/15 px-1.5 py-0.5 text-error">{t("demoCard.failedBadge")}</span>
 				</div>
-				<p className="mt-2 text-sm text-muted-foreground">{result.notes ?? "The demo could not be built."}</p>
+				<p className="mt-2 text-sm text-muted-foreground">{result.notes ?? t("demoCard.buildFailed")}</p>
 			</div>
 		);
 	}
@@ -159,6 +162,7 @@ function DemoPresentation({ title, html, messageId, initialInverted, pageTarget,
 	restore: boolean;
 	onOpenChange?(id: string, running: boolean): void;
 }) {
+	const t = useT();
 	const actions = useContext(ChatActionsContext);
 	const original = useRef<HTMLDivElement>(null);
 	const live = useRef<DemoMount | null>(null);
@@ -241,8 +245,9 @@ function DemoPresentation({ title, html, messageId, initialInverted, pageTarget,
 }
 
 function DemoHeading({ title, children }: { title: string; children: ReactNode }) {
+	const t = useT();
 	return <span className="flex w-full min-w-0 items-center justify-between gap-3">
-		<span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">Interactive demo</span>
+		<span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">{t("demoCard.interactiveDemo")}</span>
 		<span className="flex min-w-0 items-center gap-2">
 			<span className="min-w-0 truncate text-right text-xs font-medium tracking-wide text-foreground" title={title}>{title}</span>
 			{children}
@@ -259,6 +264,7 @@ function DemoFrame({ title, html, dock, docked, inverted, onInvert, sourcePendin
 	onInvert(next: boolean): void;
 	sourcePending: boolean;
 }) {
+	const t = useT();
 	const actions = useContext(ChatActionsContext);
 	const frameRef = useRef<HTMLDivElement>(null);
 	const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -286,7 +292,7 @@ function DemoFrame({ title, html, dock, docked, inverted, onInvert, sourcePendin
 			// Only messages from THIS demo's iframe (the sandbox gives it an
 			// opaque origin; the window reference still matches).
 			if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) return;
-			setState((prev) => reduceDemoBridgeState(prev, event.data));
+			setState((prev) => reduceDemoBridgeState(prev, event.data, clientTranslate));
 		};
 		window.addEventListener("message", onMessage);
 		return () => window.removeEventListener("message", onMessage);
@@ -330,14 +336,14 @@ function DemoFrame({ title, html, dock, docked, inverted, onInvert, sourcePendin
 				<Toggle
 					checked={inverted}
 					onChange={onInvert}
-					label="Invert demo brightness"
-					title="Invert colors"
+					label={t("demoCard.invertBrightness")}
+					title={t("demoCard.invertColors")}
 					discIcon={<InvertDiscIcon className="size-3" />}
 				/>
 				<button
 					type="button"
-					aria-label="Download demo as HTML"
-					title="Download as HTML"
+					aria-label={t("demoCard.downloadAria")}
+					title={t("demoCard.downloadTitle")}
 					onClick={() => downloadFile(`${slugFilename(title)}.html`, html, "text/html")}
 					data-testid="demo-download"
 					className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
@@ -358,12 +364,13 @@ export function DemoErrorChip({
 	message: string;
 	onSend?: () => void;
 }) {
+	const t = useT();
 	return (
 		<div
 			className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-error/10 px-3 py-2 text-sm text-error"
 			data-testid="demo-error-chip"
 		>
-			<span className="font-medium">This demo threw an error</span>
+			<span className="font-medium">{t("demoCard.threwErrorHeading")}</span>
 			<span className="min-w-0 flex-1 truncate font-mono text-xs" title={message}>
 				{message}
 			</span>
@@ -374,7 +381,7 @@ export function DemoErrorChip({
 					className="rounded-md border border-error/40 px-2 py-1 text-xs font-medium hover:bg-error/15"
 					data-testid="demo-error-send"
 				>
-					Send to teacher
+					{t("demoCard.sendToTeacher")}
 				</button>
 			)}
 		</div>

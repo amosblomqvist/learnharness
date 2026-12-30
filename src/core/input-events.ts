@@ -106,15 +106,15 @@ export type DismissInput =
 
 /** Parse and validate a dismissal event off a request body. */
 export function parseDismissInput(input: unknown): DismissInput {
-	if (typeof input !== "object" || input === null) throw new ChatInputError("input must be an object");
+	if (typeof input !== "object" || input === null) throw new ChatInputError("input must be an object", "chatInputErrors.inputMustBeAnObject");
 	const i = input as Record<string, unknown>;
 	if (i.type === "dismiss-plugin-question") {
-		if (i.questionId !== undefined && (typeof i.questionId !== "string" || !i.questionId)) throw new ChatInputError("dismiss-plugin-question requires a valid questionId");
+		if (i.questionId !== undefined && (typeof i.questionId !== "string" || !i.questionId)) throw new ChatInputError("dismiss-plugin-question requires a valid questionId", "chatInputErrors.dismissPluginQuestionRequiresValidQuestionId");
 		return { type: "dismiss-plugin-question", ...(i.questionId !== undefined ? { questionId: i.questionId as string } : {}), occurrence: parsePluginQuestionOccurrence(i.occurrence) };
 	}
 	if (i.type === "dismiss-problem") {
 		if (typeof i.problemCallId !== "string" || i.problemCallId.length === 0) {
-			throw new ChatInputError("dismiss-problem input requires problemCallId");
+			throw new ChatInputError("dismiss-problem input requires problemCallId", "chatInputErrors.dismissProblemRequiresProblemCallId");
 		}
 		if (i.selected !== undefined) {
 			const target = i.selected as { occurrence?: unknown; problemId?: unknown } | null;
@@ -124,16 +124,16 @@ export function parseDismissInput(input: unknown): DismissInput {
 		}
 		return { type: "dismiss-problem", problemCallId: i.problemCallId };
 	}
-	if (i.type !== "dismiss") throw new ChatInputError(`unknown input type: ${String(i.type)}`);
+	if (i.type !== "dismiss") throw new ChatInputError(`unknown input type: ${String(i.type)}`, "chatInputErrors.unknownInputType", { type: String(i.type) });
 	if (typeof i.toolCallId !== "string" || i.toolCallId.length === 0) {
-		throw new ChatInputError("dismiss input requires toolCallId");
+		throw new ChatInputError("dismiss input requires toolCallId", "chatInputErrors.dismissRequiresToolCallId");
 	}
 	const answer = i.answer as QuestionAnswerData | undefined;
 	if (typeof answer !== "object" || answer === null) {
-		throw new ChatInputError("dismiss input requires the dismissal answer object");
+		throw new ChatInputError("dismiss input requires the dismissal answer object", "chatInputErrors.dismissRequiresAnswerObject");
 	}
 	if (answer.dismissed !== true) {
-		throw new ChatInputError("dismiss input's answer must be a dismissal (dismissed: true)");
+		throw new ChatInputError("dismiss input's answer must be a dismissal (dismissed: true)", "chatInputErrors.dismissAnswerMustBeDismissal");
 	}
 	return { type: "dismiss", toolCallId: i.toolCallId, answer };
 }
@@ -149,15 +149,15 @@ export type UserSteerInput = { type: "steer"; id: string; text: string; images?:
 
 /** Parse and validate a steer event off a request body. */
 export function parseUserSteerInput(input: unknown): UserSteerInput {
-	if (typeof input !== "object" || input === null) throw new ChatInputError("input must be an object");
+	if (typeof input !== "object" || input === null) throw new ChatInputError("input must be an object", "chatInputErrors.inputMustBeAnObject");
 	const i = input as Record<string, unknown>;
-	if (i.type !== "steer") throw new ChatInputError(`unknown input type: ${String(i.type)}`);
+	if (i.type !== "steer") throw new ChatInputError(`unknown input type: ${String(i.type)}`, "chatInputErrors.unknownInputType", { type: String(i.type) });
 	if (typeof i.id !== "string" || i.id.length === 0) {
-		throw new ChatInputError("steer input requires a client-minted id");
+		throw new ChatInputError("steer input requires a client-minted id", "chatInputErrors.steerRequiresClientMintedId");
 	}
 	const images = parseImages(i.images);
 	if (typeof i.text !== "string" || (!i.text.trim() && !images)) {
-		throw new ChatInputError("steer input requires non-empty text or images");
+		throw new ChatInputError("steer input requires non-empty text or images", "chatInputErrors.steerRequiresNonEmptyTextOrImages");
 	}
 	return { type: "steer", id: i.id, text: i.text, ...(images ? { images } : {}) };
 }
@@ -167,11 +167,11 @@ export function parseUserSteerInput(input: unknown): UserSteerInput {
  *  practice variant — the ACTIVE problem). */
 export function dismissAppends(record: { messages: LhMessage[] }, input: DismissInput): LhMessage[] {
 	assertPluginQuestionInputAllowed(record.messages, input);
-	if (input.type === "dismiss-plugin-question") throw new ChatInputError("Plugin question dismissal requires canonical server validation");
+	if (input.type === "dismiss-plugin-question") throw new ChatInputError("Plugin question dismissal requires canonical server validation", "chatInputErrors.pluginQuestionDismissalRequiresCanonicalValidation");
 	if (input.type === "dismiss-problem") {
 		const active = activeProblemOf(record.messages);
 		if (!active || active.toolCallId !== input.problemCallId) {
-			throw new ChatInputError("dismiss-problem input targets no active problem");
+			throw new ChatInputError("dismiss-problem input targets no active problem", "chatInputErrors.dismissProblemTargetsNoActiveProblem");
 		}
 		if (active.pluginProblem?.protocolVersion === 2) {
 			const occurrence = activeProblemOccurrenceOf(record.messages);
@@ -185,16 +185,29 @@ export function dismissAppends(record: { messages: LhMessage[] }, input: Dismiss
 	}
 	const pending = danglingQuestionOf(record.messages);
 	if (!pending || pending.toolCallId !== input.toolCallId) {
-		throw new ChatInputError("dismiss input targets no pending question call");
+		throw new ChatInputError("dismiss input targets no pending question call", "chatInputErrors.dismissTargetsNoPendingQuestionCall");
 	}
 	if (input.answer.kind !== toolQuestionKind(pending.tool)) {
-		throw new ChatInputError("dismiss input's answer kind does not match the question");
+		throw new ChatInputError("dismiss input's answer kind does not match the question", "chatInputErrors.dismissAnswerKindMismatch");
 	}
 	return [newAnswerResult(input.toolCallId, pending.tool, input.answer)];
 }
 
-/** A malformed input event (the honest 400 — the orphan-trap discipline). */
-export class ChatInputError extends Error {}
+/** A malformed input event (the honest 400 — the orphan-trap discipline).
+ *  The `message` stays EN verbatim — the pure-core pins and the EN default
+ *  both read it, and the core must stay pure (no catalog import). An optional
+ *  `catalogKey`/`catalogValues` ride alongside so a SERVER catch site can
+ *  re-translate the same event into the learner's locale (serverTranslate);
+ *  a catch site without a key passes the message through untouched. */
+export class ChatInputError extends Error {
+	readonly catalogKey: string | undefined;
+	readonly catalogValues: Record<string, unknown> | undefined;
+	constructor(message: string, catalogKey?: string, catalogValues?: Record<string, unknown>) {
+		super(message);
+		this.catalogKey = catalogKey;
+		this.catalogValues = catalogValues;
+	}
+}
 
 /** New-question gate only: builtin semantics/settings are unchanged. Call
  * before effects and again against saved truth. New protocol requests still
@@ -203,14 +216,14 @@ export function assertPluginQuestionInputAllowed(messages: readonly LhMessage[],
 	const type = input && typeof input === "object" ? (input as { type?: unknown }).type : undefined;
 	if (type === "plugin-question-answer" || type === "dismiss-plugin-question") return;
 	if (pluginQuestionCallsOf(messages).some(call => call.status === "answerable" || call.status === "unreadable")) {
-		throw new ChatInputError("Answer or dismiss the pending plugin question first");
+		throw new ChatInputError("Answer or dismiss the pending plugin question first", "chatInputErrors.answerOrDismissPendingPluginQuestionFirst");
 	}
 }
 
 function parsePluginQuestionOccurrence(value: unknown): PluginQuestionOccurrence {
-	if (!value || typeof value !== "object") throw new ChatInputError("Plugin question input requires an exact occurrence");
+	if (!value || typeof value !== "object") throw new ChatInputError("Plugin question input requires an exact occurrence", "chatInputErrors.pluginQuestionRequiresExactOccurrence");
 	const o = value as Record<string, unknown>;
-	if (typeof o.messageId !== "string" || !o.messageId || typeof o.toolCallId !== "string" || !o.toolCallId || typeof o.toolName !== "string" || !o.toolName || typeof o.contentIndex !== "number" || !Number.isSafeInteger(o.contentIndex) || o.contentIndex < 0) throw new ChatInputError("Plugin question input requires an exact occurrence");
+	if (typeof o.messageId !== "string" || !o.messageId || typeof o.toolCallId !== "string" || !o.toolCallId || typeof o.toolName !== "string" || !o.toolName || typeof o.contentIndex !== "number" || !Number.isSafeInteger(o.contentIndex) || o.contentIndex < 0) throw new ChatInputError("Plugin question input requires an exact occurrence", "chatInputErrors.pluginQuestionRequiresExactOccurrence");
 	return { messageId: o.messageId, contentIndex: o.contentIndex, toolCallId: o.toolCallId, toolName: o.toolName };
 }
 
@@ -219,55 +232,55 @@ function parseImages(value: unknown): ImageContent[] | undefined {
 	try {
 		const images = validatePluginSubmissionImageArray(value);
 		return images.length ? images : undefined;
-	} catch (error) { throw new ChatInputError(error instanceof Error ? error.message : "Invalid submission images"); }
+	} catch (error) { const inner = error instanceof Error ? error.message : undefined; throw new ChatInputError(inner ?? "Invalid submission images", inner ? undefined : "chatInputErrors.invalidSubmissionImages"); }
 }
 function parseImageChannels(value: unknown): PluginSubmissionImages | undefined {
 	if (value === undefined) return undefined;
 	try {
 		const images = validatePluginSubmissionImages(value);
 		return Object.keys(images).length ? images : undefined;
-	} catch (error) { throw new ChatInputError(error instanceof Error ? error.message : "Invalid submission image channels"); }
+	} catch (error) { const inner = error instanceof Error ? error.message : undefined; throw new ChatInputError(inner ?? "Invalid submission image channels", inner ? undefined : "chatInputErrors.invalidSubmissionImageChannels"); }
 }
 function parseOptionalOccurrence(value: unknown, images: unknown): PluginSubmissionOccurrence | undefined {
 	if (value !== undefined) return parsePluginQuestionOccurrence(value);
-	if (images) throw new ChatInputError("Image-bearing submissions require an exact occurrence");
+	if (images) throw new ChatInputError("Image-bearing submissions require an exact occurrence", "chatInputErrors.imageBearingRequiresExactOccurrence");
 	return undefined;
 }
 
 /** Parse and validate an input event off a request body. */
 export function parseChatInput(input: unknown): ChatInput {
-	if (typeof input !== "object" || input === null) throw new ChatInputError("input must be an object");
+	if (typeof input !== "object" || input === null) throw new ChatInputError("input must be an object", "chatInputErrors.inputMustBeAnObject");
 	const i = input as Record<string, unknown>;
 	switch (i.type) {
 		case "plugin-problem-submission": {
-			if (typeof i.problemId !== "string" || !i.problemId) throw new ChatInputError("plugin-problem-submission requires problemId");
-			if (!isPluginQuestionJson(i.submission)) throw new ChatInputError("plugin-problem-submission requires finite JSON submission");
-			if (i.thinking !== undefined && typeof i.thinking !== "string") throw new ChatInputError("Problem thinking must be text");
+			if (typeof i.problemId !== "string" || !i.problemId) throw new ChatInputError("plugin-problem-submission requires problemId", "chatInputErrors.pluginProblemSubmissionRequiresProblemId");
+			if (!isPluginQuestionJson(i.submission)) throw new ChatInputError("plugin-problem-submission requires finite JSON submission", "chatInputErrors.pluginProblemSubmissionRequiresFiniteJson");
+			if (i.thinking !== undefined && typeof i.thinking !== "string") throw new ChatInputError("Problem thinking must be text", "serverErrors.problemThinkingMustBeText");
 			let images;
 			try { images = i.images === undefined ? undefined : preparePluginProblemSubmissionImages(i.images); }
-			catch { throw new ChatInputError("Invalid problem submission images"); }
+			catch { throw new ChatInputError("Invalid problem submission images", "serverErrors.invalidProblemImages"); }
 			return { type: "plugin-problem-submission", problemId: i.problemId, occurrence: parsePluginQuestionOccurrence(i.occurrence), submission: i.submission, ...(i.thinking !== undefined ? { thinking: i.thinking as string } : {}), ...(images ? { images } : {}) };
 		}
 		case "plugin-question-answer": {
-			if (typeof i.questionId !== "string" || !i.questionId) throw new ChatInputError("plugin-question-answer requires questionId");
-			if (!isPluginQuestionJson(i.answer)) throw new ChatInputError("plugin-question-answer requires finite JSON answer");
-			if ((i.thinking !== undefined && typeof i.thinking !== "string") || (i.readingThinking !== undefined && typeof i.readingThinking !== "string")) throw new ChatInputError("Plugin question thinking must be text");
+			if (typeof i.questionId !== "string" || !i.questionId) throw new ChatInputError("plugin-question-answer requires questionId", "chatInputErrors.pluginQuestionAnswerRequiresQuestionId");
+			if (!isPluginQuestionJson(i.answer)) throw new ChatInputError("plugin-question-answer requires finite JSON answer", "chatInputErrors.pluginQuestionAnswerRequiresFiniteJson");
+			if ((i.thinking !== undefined && typeof i.thinking !== "string") || (i.readingThinking !== undefined && typeof i.readingThinking !== "string")) throw new ChatInputError("Plugin question thinking must be text", "chatInputErrors.pluginQuestionThinkingMustBeText");
 			const images = parseImageChannels(i.images);
 			return { type: "plugin-question-answer", questionId: i.questionId, occurrence: parsePluginQuestionOccurrence(i.occurrence), answer: i.answer, ...(i.thinking !== undefined ? { thinking: i.thinking as string } : {}), ...(i.readingThinking !== undefined ? { readingThinking: i.readingThinking as string } : {}), ...(images ? { images } : {}) };
 		}
 		case "text": {
 			const images = parseImages(i.images);
 			if (typeof i.text !== "string" || (!i.text.trim() && !images)) {
-				throw new ChatInputError("text input requires non-empty text or images");
+				throw new ChatInputError("text input requires non-empty text or images", "chatInputErrors.textInputRequiresNonEmptyTextOrImages");
 			}
 			return { type: "text", text: i.text, ...(images ? { images } : {}) };
 		}
 		case "answer": {
 			if (typeof i.toolCallId !== "string" || i.toolCallId.length === 0) {
-				throw new ChatInputError("answer input requires toolCallId");
+				throw new ChatInputError("answer input requires toolCallId", "chatInputErrors.answerRequiresToolCallId");
 			}
 			if (typeof i.answer !== "object" || i.answer === null) {
-				throw new ChatInputError("answer input requires the graded answer object");
+				throw new ChatInputError("answer input requires the graded answer object", "chatInputErrors.answerRequiresGradedAnswerObject");
 			}
 			const answer = i.answer as QuestionAnswerData;
 			const images = parseImageChannels(answer.images);
@@ -282,24 +295,24 @@ export function parseChatInput(input: unknown): ChatInput {
 		case "retry-question":
 			if (typeof i.messageId !== "string" || !i.messageId || typeof i.toolCallId !== "string" || !i.toolCallId ||
 				typeof i.contentIndex !== "number" || !Number.isSafeInteger(i.contentIndex) || i.contentIndex < 0) {
-				throw new ChatInputError("retry-question input requires an exact question occurrence");
+				throw new ChatInputError("retry-question input requires an exact question occurrence", "chatInputErrors.retryQuestionRequiresExactOccurrence");
 			}
 			return { type: "retry-question", messageId: i.messageId, contentIndex: i.contentIndex, toolCallId: i.toolCallId };
 		case "thinking": {
 			if (typeof i.problemCallId !== "string" || i.problemCallId.length === 0) {
-				throw new ChatInputError("thinking input requires problemCallId");
+				throw new ChatInputError("thinking input requires problemCallId", "chatInputErrors.thinkingRequiresProblemCallId");
 			}
 			const images = parseImages(i.images);
 			const occurrence = parseOptionalOccurrence(i.occurrence, images);
 			if (typeof i.text !== "string" || (!i.text.trim() && !images)) {
-				throw new ChatInputError("thinking input requires non-empty text or images");
+				throw new ChatInputError("thinking input requires non-empty text or images", "chatInputErrors.thinkingRequiresNonEmptyTextOrImages");
 			}
 			return { type: "thinking", problemCallId: i.problemCallId, text: i.text, ...(images ? { images } : {}), ...(occurrence ? { occurrence } : {}) };
 		}
 		case "next":
 			return { type: "next" };
 		default:
-			throw new ChatInputError(`unknown input type: ${String(i.type)}`);
+			throw new ChatInputError(`unknown input type: ${String(i.type)}`, "chatInputErrors.unknownInputType", { type: String(i.type) });
 	}
 }
 
@@ -320,15 +333,15 @@ export function inputAppends(
 	assertNativeSubmissionTarget(record.messages, input);
 	switch (input.type) {
 		case "plugin-problem-submission":
-			throw new ChatInputError("Plugin problem submissions require canonical server validation");
+			throw new ChatInputError("Plugin problem submissions require canonical server validation", "chatInputErrors.pluginProblemSubmissionsRequireCanonicalValidation");
 		case "plugin-question-answer":
-			throw new ChatInputError("Plugin question answers require canonical server validation");
+			throw new ChatInputError("Plugin question answers require canonical server validation", "chatInputErrors.pluginQuestionAnswersRequireCanonicalValidation");
 		case "text":
 			return [...dismissalConclusion(record), newUserMessage(input.text, input.images)];
 		case "answer": {
 			const pending = danglingQuestionOf(record.messages);
 			if (!pending || pending.toolCallId !== input.toolCallId) {
-				throw new ChatInputError("answer input targets no pending question call");
+				throw new ChatInputError("answer input targets no pending question call", "chatInputErrors.answerTargetsNoPendingQuestionCall");
 			}
 			return [newAnswerResult(input.toolCallId, pending.tool, input.answer)];
 		}
@@ -343,9 +356,9 @@ export function inputAppends(
 		case "thinking": {
 			const active = activeProblemOf(record.messages);
 			if (!active || active.toolCallId !== input.problemCallId) {
-				throw new ChatInputError("thinking input targets no active problem");
+				throw new ChatInputError("thinking input targets no active problem", "chatInputErrors.thinkingTargetsNoActiveProblem");
 			}
-			if (active.pluginProblem) throw new ChatInputError("This problem requires its registered submission editor");
+			if (active.pluginProblem) throw new ChatInputError("This problem requires its registered submission editor", "chatInputErrors.problemRequiresRegisteredSubmissionEditor");
 			return [...dismissalConclusion(record), newThinkingMessage(input.problemCallId, input.text, input.images)];
 		}
 		case "next": {
@@ -354,10 +367,10 @@ export function inputAppends(
 			// active (mid-problem input rides the dock), and the client gates
 			// make violations unreachable in practice anyway.
 			if (shapeOfRecord(record) !== "practice") {
-				throw new ChatInputError("next input is a practice-session affordance");
+				throw new ChatInputError("next input is a practice-session affordance", "chatInputErrors.nextInputIsPracticeAffordance");
 			}
 			if (activeProblemOf(record.messages)) {
-				throw new ChatInputError("next input requires no active problem");
+				throw new ChatInputError("next input requires no active problem", "chatInputErrors.nextInputRequiresNoActiveProblem");
 			}
 			return [...dismissalConclusion(record), newNextMessage()];
 		}
@@ -372,7 +385,7 @@ export function assertNativeSubmissionTarget(messages: readonly LhMessage[], inp
 		? Object.values(input.answer.images ?? {}).some(images => images?.length)
 		: !!input.images?.length;
 	if (!input.occurrence) {
-		if (hasImages) throw new ChatInputError("Image-bearing submissions require an exact occurrence");
+		if (hasImages) throw new ChatInputError("Image-bearing submissions require an exact occurrence", "chatInputErrors.imageBearingRequiresExactOccurrence");
 		return;
 	}
 	let occurrence: PluginSubmissionOccurrence | undefined;
@@ -386,7 +399,7 @@ export function assertNativeSubmissionTarget(messages: readonly LhMessage[], inp
 		if (active?.toolCallId === input.problemCallId) occurrence = active;
 	}
 	if (!occurrence || occurrence.messageId !== input.occurrence.messageId || occurrence.contentIndex !== input.occurrence.contentIndex || occurrence.toolCallId !== input.occurrence.toolCallId || occurrence.toolName !== input.occurrence.toolName) {
-		throw new ChatInputError("Submission target is no longer active. Refresh the session.");
+		throw new ChatInputError("Submission target is no longer active. Refresh the session.", "chatInputErrors.submissionTargetNoLongerActive");
 	}
 }
 
@@ -400,8 +413,8 @@ export function questionRecoveryAppends(
 	assertPluginQuestionInputAllowed(messages, input);
 	const calls = questionCallsOf(messages);
 	const target = calls.find(call => call.messageId === input.messageId && call.contentIndex === input.contentIndex && call.toolCallId === input.toolCallId);
-	if (!target || target.status !== "malformed") throw new ChatInputError("This malformed question is no longer available to retry. Refresh the session.");
-	if (calls.some(call => call.status === "answerable")) throw new ChatInputError("Answer or discard the remaining question before retrying this one.");
+	if (!target || target.status !== "malformed") throw new ChatInputError("This malformed question is no longer available to retry. Refresh the session.", "chatInputErrors.malformedQuestionNoLongerAvailableToRetry");
+	if (calls.some(call => call.status === "answerable")) throw new ChatInputError("Answer or discard the remaining question before retrying this one.", "chatInputErrors.answerOrDiscardRemainingBeforeRetrying");
 	return calls.filter(call => call.status === "malformed").map(call => ({
 		id: newMessageId(), role: "toolResult", toolCallId: call.toolCallId, toolName: call.tool,
 		content: [{ type: "text", text: `Tool call "${call.tool}" could not be displayed as a complete question. The learner requested a replacement, not an answer. Re-issue the question with complete, valid arguments.` }],
@@ -442,11 +455,11 @@ export function retryDrops(messages: readonly LhMessage[]): Set<string> {
 	if (ids.size === 0) {
 		const failure = failedResponseAtEnd(messages);
 		if (failure) {
-			throw new ChatInputError(`${failure.errorMessage ?? "An error occurred."}\n\nThis response cannot be retried after compaction. Send a new message to continue.`);
+			throw new ChatInputError(`${failure.errorMessage ?? "An error occurred."}\n\nThis response cannot be retried after compaction. Send a new message to continue.`, "chatInputErrors.retryAfterCompaction", { inner: failure.errorMessage ?? "An error occurred." });
 		}
-		throw new ChatInputError("retry input requires a failed turn to retry");
+		throw new ChatInputError("retry input requires a failed turn to retry", "chatInputErrors.retryRequiresFailedTurn");
 	}
-	if (!before || before.role === "assistant") throw new ChatInputError("retry input leaves no input to continue from");
+	if (!before || before.role === "assistant") throw new ChatInputError("retry input leaves no input to continue from", "chatInputErrors.retryLeavesNoInputToContinueFrom");
 	return ids;
 }
 

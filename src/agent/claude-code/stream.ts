@@ -25,6 +25,7 @@ import type { AnthropicEffort } from "@earendil-works/pi-ai/api/anthropic-messag
 import { parseStreamingJson, parseToolCallArguments } from "@earendil-works/pi-ai/utils/json-parse";
 
 import { externalCliEnv } from "../../core/auth-env.ts";
+import { translateEn, type Translate } from "../../core/i18n.ts";
 import { SEND_TO_USER_TOOL, type LhMessage } from "../../core/native-messages.ts";
 import { QUIZ_MECHANIC_PAIRS } from "../../core/pending.ts";
 import { offerWorkerContinuation } from "../worker-request-admission.ts";
@@ -75,7 +76,11 @@ const STOP_REASONS: Record<string, StopReason> = {
 	refusal: "error",
 };
 
-const REFUSAL_MESSAGE = "The model refused to complete the request";
+// The refusal BASE is the EN anchor for claudeCodeRuntime.modelRefused: the
+// throw site localizes it through the translate seam, and this constant stays
+// byte-identical to the EN catalog leaf (drift-guarded by
+// tests/claude-code-runtime-i18n.test.ts). Exported so the guard can import it.
+export const REFUSAL_MESSAGE = "The model refused to complete the request";
 const ABORT_MESSAGE = "Request was aborted";
 const START_FAILED_MESSAGE = "claude CLI failed to start";
 const NO_STOP_REASON_MESSAGE = "claude CLI ended the message without a stop reason";
@@ -154,10 +159,13 @@ function getAssistantErrorMessage(error: string, text: string): string {
 	return error === NOT_SIGNED_IN_ERROR ? ClaudeCodeError.NotSignedIn : text || error;
 }
 
-function formatRefusalMessage(details?: CliStopDetails): string {
+// The CLI's category/explanation suffix is raw CLI diagnostic data and passes
+// through verbatim (locked increment-10b decision); only the BASE is localized.
+function formatRefusalMessage(details?: CliStopDetails, translate: Translate = translateEn): string {
 	const category = details?.category?.trim();
 	const explanation = details?.explanation?.trim();
-	const label = category ? `${REFUSAL_MESSAGE} (${category})` : REFUSAL_MESSAGE;
+	const base = translate("claudeCodeRuntime.modelRefused");
+	const label = category ? `${base} (${category})` : base;
 	return explanation ? `${label}: ${explanation}` : label;
 }
 
@@ -219,6 +227,11 @@ class ClaudeTurn {
 		model: Model<Api>,
 		private readonly harnessToolNames: ReadonlySet<string>,
 		private readonly sessionId: string | undefined,
+		// The INTERPOLATED host copies (refusal base, unhandled stop reason) are
+		// localized HERE, at the write site, through this seam (the increment-7
+		// piEngineForSpec pattern). The EN default keeps the pre-i18n text
+		// byte-identical (drift-guarded by tests/claude-code-runtime-i18n.test.ts).
+		private readonly translate: Translate = translateEn,
 	) {
 		this.output = createOutput(model);
 		this.switchedQuizTools = switchedQuizToolNames(harnessToolNames);
@@ -505,7 +518,7 @@ class ClaudeTurn {
 
 		if (!mapped) {
 			this.output.stopReason = "error";
-			this.output.errorMessage = `Unhandled stop reason: ${stopReason}`;
+			this.output.errorMessage = this.translate("claudeCodeRuntime.unhandledStopReason", { reason: stopReason });
 			return;
 		}
 
@@ -520,13 +533,13 @@ class ClaudeTurn {
 	private finish(): void {
 		if (this.finished) return;
 		if (this.assistantRefused) {
-			this.fail(formatRefusalMessage(this.refusalDetails), "error");
+			this.fail(formatRefusalMessage(this.refusalDetails, this.translate), "error");
 			return;
 		}
 		const { stopReason } = this.output;
 
 		if (stopReason === "error") {
-			this.fail(this.output.errorMessage ?? formatRefusalMessage(this.refusalDetails), "error");
+			this.fail(this.output.errorMessage ?? formatRefusalMessage(this.refusalDetails, this.translate), "error");
 			return;
 		}
 
@@ -915,11 +928,11 @@ async function startProcess(
 	cliProcess.start(toStreamJsonLine(input.userContent), options?.signal);
 }
 
-export function createClaudeCodeStreamFunction(runClaude: RunClaude): StreamFunction<Api, ClaudeStreamOptions> {
+export function createClaudeCodeStreamFunction(runClaude: RunClaude, translate: Translate = translateEn): StreamFunction<Api, ClaudeStreamOptions> {
 	const owner = Symbol("claude-code stream owner");
 	return (model, context, options) => {
 		const stream = createAssistantMessageEventStream();
-		const turn = new ClaudeTurn(stream, model, new Set(getCurrentTools(context.messages).map((tool) => tool.name)), options?.sessionId);
+		const turn = new ClaudeTurn(stream, model, new Set(getCurrentTools(context.messages).map((tool) => tool.name)), options?.sessionId, translate);
 
 		const env = toClaudeEnv();
 		// An existing child must not retain stale authentication/routing after env changes.
@@ -939,3 +952,24 @@ export function createClaudeCodeStreamFunction(runClaude: RunClaude): StreamFunc
 }
 
 export const streamClaudeCode = createClaudeCodeStreamFunction(createClaudeLauncher());
+
+// The production stream function for the learner's locale. piEngineForSpec runs
+// PER REQUEST, and a fresh stream function carries a fresh `owner` Symbol — which
+// would break claude-code's live-process reuse (the question tool holds its call
+// until the learner answers, across requests). So instances are CACHED by their
+// translate identity: the EN default IS the module-level streamClaudeCode (byte-
+// identical to the pre-i18n production instance), and every other locale gets one
+// stable instance. The cache stays bounded because serverTranslateFor memoizes
+// its closures per locale (src/server/i18n.ts). The launcher and the stream
+// function MUST share the same translate — this is the one production caller.
+const streamByTranslate = new Map<Translate, StreamFunction<Api, ClaudeStreamOptions>>();
+
+export function claudeCodeStreamFor(translate: Translate = translateEn): StreamFunction<Api, ClaudeStreamOptions> {
+	if (translate === translateEn) return streamClaudeCode;
+	let stream = streamByTranslate.get(translate);
+	if (!stream) {
+		stream = createClaudeCodeStreamFunction(createClaudeLauncher({ translate }), translate);
+		streamByTranslate.set(translate, stream);
+	}
+	return stream;
+}

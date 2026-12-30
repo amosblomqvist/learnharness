@@ -1,17 +1,18 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { KEYBOARD_ACTIONS, KEYMAP_CHANGED_EVENT, loadOverrides, pluginShortcutId, pluginShortcutMatches, resolvePluginShortcuts, eventBinding, focusKeepsKey, keyOrigin, type PluginAction, type PluginPageActionContext, type PluginShortcutCandidate, type KeymapOverrides } from "@/src/core";
+import { KEYBOARD_ACTIONS, KEYMAP_CHANGED_EVENT, loadOverrides, pluginDisplayName, pluginShortcutId, pluginShortcutMatches, resolvePluginShortcuts, eventBinding, focusKeepsKey, keyOrigin, type PluginAction, type PluginPageActionContext, type PluginShortcutCandidate, type KeymapOverrides } from "@/src/core";
+import { translateEn, useT, type Translate } from "@/components/i18n";
 import { usePlugins } from "./plugins";
 import type { FrontendPlugin, PluginFrontendManager } from "./plugin-manager";
 import { isInteractionElementVisible, type InteractionLayersController } from "./interaction-layers";
 import { claimHeldKey, type HeldRepeat } from "./held-keys";
 import { findCurrentSurfaceBoundary } from "./plugin-surface-targets";
 
-export function pluginShortcutCandidates(plugins: readonly FrontendPlugin[]): PluginShortcutCandidate[] {
+export function pluginShortcutCandidates(plugins: readonly FrontendPlugin[], translate: Translate = translateEn): PluginShortcutCandidate[] {
 	return plugins.flatMap(plugin => !plugin.info.enabled || plugin.phase !== "active" ? [] : (plugin.shortcuts ?? []).flatMap(({ actionId, shortcut }) => {
 		const action = plugin.actions.find(action => action.id === actionId);
-		return action ? [{ id: pluginShortcutId(plugin.info.id, actionId), pluginId: plugin.info.id, actionId, pluginName: plugin.info.manifest?.name ?? plugin.info.id, name: action.name, shortcut }] : [];
+		return action ? [{ id: pluginShortcutId(plugin.info.id, actionId), pluginId: plugin.info.id, actionId, pluginName: pluginDisplayName(plugin.info, translate), name: action.name, shortcut }] : [];
 	}));
 }
 export function coreShortcutBindings(overrides: KeymapOverrides = loadOverrides()): Map<string, string> {
@@ -33,7 +34,8 @@ export function useKeymapRevision() {
 export function usePluginShortcutRows() {
 	const { snapshot } = usePlugins();
 	useKeymapRevision();
-	const candidates = pluginShortcutCandidates(snapshot.plugins), overrides = loadOverrides();
+	const t = useT();
+	const candidates = pluginShortcutCandidates(snapshot.plugins, t), overrides = loadOverrides();
 	return { candidates, rows: resolvePluginShortcuts(candidates, overrides, coreShortcutBindings(overrides)) };
 }
 export function usePluginShortcutPage(pathname: string, read: () => PluginPageActionContext | undefined) {
@@ -41,9 +43,9 @@ export function usePluginShortcutPage(pathname: string, read: () => PluginPageAc
 	const latest = useRef(read); latest.current = read;
 	useLayoutEffect(() => manager?.registerShortcutPage(pathname, () => latest.current()), [manager, pathname]);
 }
-export function pluginShortcutScopeLabel(candidate: PluginShortcutCandidate): string {
+export function pluginShortcutScopeLabel(candidate: PluginShortcutCandidate, translate: Translate = translateEn): string {
 	const scope = candidate.shortcut.scope;
-	return scope === "app" ? "App-wide" : [...(scope.sessions ?? []).map(kind => kind.charAt(0).toUpperCase() + kind.slice(1)), ...(scope.views?.length ? [`Views: ${scope.views.join(", ")}`] : [])].join(" · ");
+	return scope === "app" ? translate("settings.keyboard.appWide") : [...(scope.sessions ?? []).map(kind => translate(kind === "teaching" ? "settings.keyboard.teaching" : kind === "free" ? "settings.keyboard.free" : "settings.keyboard.practice")), ...(scope.views?.length ? [translate("settings.keyboard.views", { views: scope.views.join(", ") })] : [])].join(" · ");
 }
 
 /** The registered plugin view holding the keys: the one containing focus, or

@@ -15,6 +15,7 @@
 
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { after, describe, it } from "node:test";
 import {
@@ -25,20 +26,29 @@ import {
 	fauxToolCall,
 	type FauxResponseStep,
 } from "@earendil-works/pi-ai";
-import { createTeacherAgent } from "../src/agent/teacher-agent.ts";
-import { createTeacherTools } from "../src/agent/tools.ts";
-import { handleChatInput, handleChatRequest } from "../src/server/chat-handler.ts";
-import { effectiveSettings } from "../src/server/stores.ts";
-import { isTurnRunning } from "../src/server/turn-liveness.ts";
-import { deliverJobResult, registerLiveAgent, setTurnRunner, steerLiveChat, unregisterLiveAgent } from "../src/server/jobs.ts";
-import { SessionModel } from "../components/session-core.ts";
-import { buildSubagentSteer } from "../src/core/contracts.ts";
-import { abortTurn, runningTurn, settledTurnResponse } from "../src/server/turn-runs.ts";
-import { chatStore } from "../src/store/chats.ts";
-import { jobStore } from "../src/store/jobs.ts";
-import { buildAnswer, dismissedAnswer, normalizeOptions, resolveCorrect, type QuestionData } from "../src/core/question-core.ts";
-import { danglingQuestionOf, endsInDismissal, needsContinuation, newAnswerResult, newUserMessage } from "../src/core/native-messages.ts";
-import { projectView } from "../src/core/view.ts";
+import type { QuestionData } from "../src/core/question-core.ts";
+
+// Set the storage seam BEFORE any app/config-loading imports (i18n wave:
+// serverLocale() reads the settings record — a learner-chosen locale must
+// never leak into these English pins).
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "lh-chat-flow-"));
+process.env.LH_DATA_DIR = path.join(scratch, "data");
+
+const { createTeacherAgent } = await import("../src/agent/teacher-agent.ts");
+const { createTeacherTools } = await import("../src/agent/tools.ts");
+const { handleChatInput, handleChatRequest } = await import("../src/server/chat-handler.ts");
+const { effectiveSettings } = await import("../src/server/stores.ts");
+const { isTurnRunning } = await import("../src/server/turn-liveness.ts");
+const { deliverJobResult, registerLiveAgent, setTurnRunner, steerLiveChat, unregisterLiveAgent } = await import("../src/server/jobs.ts");
+const { SessionModel } = await import("../components/session-core.ts");
+const { buildSubagentSteer } = await import("../src/core/contracts.ts");
+const { abortTurn, runningTurn, settledTurnResponse } = await import("../src/server/turn-runs.ts");
+const { chatStore } = await import("../src/store/chats.ts");
+const { jobStore } = await import("../src/store/jobs.ts");
+const { buildAnswer, dismissedAnswer, normalizeOptions, resolveCorrect } = await import("../src/core/question-core.ts");
+const { danglingQuestionOf, endsInDismissal, needsContinuation, newAnswerResult, newUserMessage } = await import("../src/core/native-messages.ts");
+const { projectView } = await import("../src/core/view.ts");
+const { PATHS } = await import("../config.ts");
 import type { PiEngine } from "../src/agent/models.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 
@@ -50,7 +60,6 @@ const steerRoute = await import("../app/api/chats/[id]/steer/route.ts");
 const streamRoute = await import("../app/api/chats/[id]/stream/route.ts");
 const recordRoute = await import("../app/api/chats/[id]/route.ts");
 const chatSettingsRoute = await import("../app/api/chats/[id]/settings/route.ts");
-import { PATHS } from "../config.ts";
 
 // The key-presence turn gate (provider-key interlude, 2026-09-25): scripted
 // turns pin openrouter per chat — the gate reads env-first truth, so the
@@ -273,6 +282,7 @@ after(() => {
 			/* already gone */
 		}
 	}
+	fs.rmSync(scratch, { recursive: true, force: true });
 });
 
 describe("teacher chat flow (scripted model)", () => {

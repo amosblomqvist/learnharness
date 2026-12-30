@@ -1,12 +1,13 @@
 /** Process-local source exclusion, shared across Next route module instances.
  * This is a reservation, not deletion intent to resume after a restart. */
 interface DeletionReservations { __lhChatDeletionReservations?: Map<string, object> }
+import { translateEn, type Translate } from "../core/i18n.ts";
 const host = globalThis as typeof globalThis & DeletionReservations;
 const reservations = host.__lhChatDeletionReservations ??= new Map();
 
 export const deletionPending = { code: "chat_deletion_pending", error: "This session is being deleted — try again when deletion finishes." } as const;
 export const chatDeletionReserved = (id: string): boolean => reservations.has(id);
-export const deletionPendingResponse = () => Response.json(deletionPending, { status: 409 });
+export const deletionPendingResponse = (translate: Translate = translateEn) => Response.json({ ...deletionPending, error: translate("sessionDeletionErrors.deletionPending") }, { status: 409 });
 
 export interface ChatDeletionReservation {
 	requireActive(chatId?: string): void;

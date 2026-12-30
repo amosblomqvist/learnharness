@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, type KeyboardEvent as 
 import { HostDialog } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { Hint } from "@/components/ui/hint";
+import { useT } from "@/components/i18n";
 import { useScrollbarPadding } from "@/components/scrollbar-padding";
 
 /** Shared setup chrome. Readiness, provider selection and persistence belong to its caller. */
@@ -56,6 +57,7 @@ export function SetupDialogFrame({ title, testid, onClose, initialFocusRef, retu
 		document.addEventListener("keydown", recoverBodyTab);
 		return () => document.removeEventListener("keydown", recoverBodyTab);
 	}, [cycleControls, cycle]);
+	const t = useT();
 	const prefix = testid === "setup-dialog" ? "setup" : testid;
 	return <HostDialog open onClose={() => { onClose(); return "closed"; }} aria-label={title} ownerId={ownerId}
 		initialFocusRef={initialFocusRef} returnFocusTarget={returnFocusTarget} returnFocusFallback={returnFocusFallback}
@@ -66,8 +68,8 @@ export function SetupDialogFrame({ title, testid, onClose, initialFocusRef, retu
 			onClick={event => event.stopPropagation()} />}>
 		<header className="flex h-15 shrink-0 items-center gap-3 border-b border-border px-5">
 			<h2 ref={heading} tabIndex={-1} className="font-title text-2xl tracking-tight">{title}</h2>
-			<Hint label="Close" binding="escape" side="left">
-				<button type="button" aria-label="Close setup" data-testid={`${prefix}-close`} onClick={onClose}
+			<Hint label={t("setupDialog.closeHint")} binding="escape" side="left">
+				<button type="button" aria-label={t("setupDialog.closeAria")} data-testid={`${prefix}-close`} onClick={onClose}
 					className="ml-auto text-muted-foreground transition-colors hover:text-foreground">✕</button>
 			</Hint>
 		</header>

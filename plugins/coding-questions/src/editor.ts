@@ -5,21 +5,23 @@ import { bracketMatching, indentUnit, LanguageDescription, syntaxHighlighting } 
 import { languages } from "@codemirror/language-data";
 import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
 import type { PluginQuestionAnswerState, PluginQuestionEditorHandle, PluginQuestionEditorProps, PluginProblemEditorHandle, PluginProblemEditorProps } from "learnharness-plugin-api";
+import type { Translate } from "learnharness-plugin-api";
 import { isReady, normalizeLineEndings, type CodingPayload, type CodingQuestionPayload } from "./contract.ts";
 import { supportsSyntaxDiagnostics, syntaxDiagnosticsExtension } from "./diagnostics.ts";
+import { enDefault } from "./i18n-defaults.ts";
 
 export function findLanguage(name: string): LanguageDescription | null {
   return LanguageDescription.matchLanguageName(languages, name.trim(), false);
 }
 
-function codeFromAnswer(answer: PluginQuestionAnswerState): string {
+function codeFromAnswer(answer: PluginQuestionAnswerState, t: Translate = enDefault): string {
   if (answer.status === "empty") return "";
-  if (typeof answer.value !== "string") throw new Error("Coding answers must be strings.");
+  if (typeof answer.value !== "string") throw new Error(t("errors.answersMustBeStrings"));
   return normalizeLineEndings(answer.value);
 }
 
 /** Every editor is owned by one host mount; no global editor or plugin draft store. */
-function createCodeView(container: HTMLElement, language: string, code: string, active: boolean, onChange?: (code: string) => void) {
+function createCodeView(container: HTMLElement, language: string, code: string, active: boolean, onChange?: (code: string) => void, t: Translate = enDefault) {
   const document = container.ownerDocument;
   const frame = document.createElement("div");
   frame.className = "lh-coding-question";
@@ -50,7 +52,7 @@ function createCodeView(container: HTMLElement, language: string, code: string, 
         EditorState.tabSize.of(4),
         indentUnit.of("    "),
         syntaxHighlighting(oneDarkHighlightStyle),
-        EditorView.contentAttributes.of({ "aria-label": onChange ? "Code answer" : "Submitted code" }),
+        EditorView.contentAttributes.of({ "aria-label": onChange ? t("editor.codeAnswer") : t("editor.submittedCode") }),
         editable.of([EditorState.readOnly.of(!active), EditorView.editable.of(active)]),
         languageSupport.of([]),
         keymap.of([...standardKeymap, ...historyKeymap].filter(binding => ![binding.key, binding.mac, binding.win, binding.linux].some(key => key !== undefined && reservedKeys.has(key)))),
@@ -62,20 +64,20 @@ function createCodeView(container: HTMLElement, language: string, code: string, 
   });
 
   const languageDescription = findLanguage(language);
-  if (!languageDescription) status.textContent = "Plain text";
+  if (!languageDescription) status.textContent = t("editor.plainText");
   else {
-    status.textContent = "Loading highlighting…";
+    status.textContent = t("editor.loadingHighlighting");
     void languageDescription.load().then(support => {
       if (disposed) return;
       // Catalog support may include tag insertion, completion keymaps or other
       // editing helpers. Install only its language/parser, never those extras.
       view.dispatch({ effects: languageSupport.reconfigure([
         support.language,
-        ...(onChange && supportsSyntaxDiagnostics(languageDescription.name) ? [syntaxDiagnosticsExtension()] : []),
+        ...(onChange && supportsSyntaxDiagnostics(languageDescription.name) ? [syntaxDiagnosticsExtension(t)] : []),
       ]) });
       status.textContent = "";
     }).catch(() => {
-      if (!disposed) status.textContent = "Plain text";
+      if (!disposed) status.textContent = t("editor.plainText");
     });
   }
 
@@ -182,18 +184,18 @@ type CodeEditorProps = Pick<PluginQuestionEditorProps, "answer" | "active" | "si
   readonly input: { payload: Pick<CodingPayload, "language" | "starterCode"> };
 };
 
-function mountCodeEditor(container: HTMLElement, props: CodeEditorProps): PluginQuestionEditorHandle {
+function mountCodeEditor(container: HTMLElement, props: CodeEditorProps, t: Translate = enDefault): PluginQuestionEditorHandle {
   let disposed = false;
   let active = props.active;
   let widthMeasurement: AbortController | undefined;
   const starter = normalizeLineEndings(props.input.payload.starterCode ?? "");
-  const initialCode = props.answer.status === "empty" ? starter : codeFromAnswer(props.answer);
+  const initialCode = props.answer.status === "empty" ? starter : codeFromAnswer(props.answer, t);
   const publish = (code: string) => {
     if (!disposed && !props.signal.aborted) props.onChange({ status: isReady(code) ? "ready" : "unready", value: code });
   };
   const editor = createCodeView(container, props.input.payload.language, initialCode, active, code => {
     if (active) publish(code);
-  });
+  }, t);
   const dispose = () => {
     if (disposed) return;
     disposed = true;
@@ -210,7 +212,7 @@ function mountCodeEditor(container: HTMLElement, props: CodeEditorProps): Plugin
     update(next) {
       if (disposed) return;
       active = next.active;
-      editor.update(codeFromAnswer(next.answer), active);
+      editor.update(codeFromAnswer(next.answer, t), active);
     },
     focus() { if (!disposed && active) editor.view.focus(); },
     getPreferredContentWidth() {
@@ -228,16 +230,16 @@ function mountCodeEditor(container: HTMLElement, props: CodeEditorProps): Plugin
   };
 }
 
-export function mountAnswerEditor(container: HTMLElement, props: PluginQuestionEditorProps<CodingQuestionPayload>): PluginQuestionEditorHandle {
-  return mountCodeEditor(container, props);
+export function mountAnswerEditor(container: HTMLElement, props: PluginQuestionEditorProps<CodingQuestionPayload>, t: Translate = enDefault): PluginQuestionEditorHandle {
+  return mountCodeEditor(container, props, t);
 }
 
 /** Adapt only the public controlled-state vocabulary; no fabricated question identity. */
-export function mountSubmissionEditor(container: HTMLElement, props: PluginProblemEditorProps<CodingPayload>): PluginProblemEditorHandle {
+export function mountSubmissionEditor(container: HTMLElement, props: PluginProblemEditorProps<CodingPayload>, t: Translate = enDefault): PluginProblemEditorHandle {
   const handle = mountCodeEditor(container, {
     input: props.input, signal: props.signal, active: props.active,
     answer: props.submission, onChange: props.onChange,
-  });
+  }, t);
   return {
     ...handle,
     update(next) { handle.update({ answer: next.submission, active: next.active }); },
@@ -248,8 +250,8 @@ export function mountAnswered(container: HTMLElement, props: {
   readonly input: { payload: Pick<CodingPayload, "language"> };
   readonly signal: AbortSignal;
   readonly answer: string;
-}): () => void {
-  const editor = createCodeView(container, props.input.payload.language, props.answer, false);
+}, t: Translate = enDefault): () => void {
+  const editor = createCodeView(container, props.input.payload.language, props.answer, false, undefined, t);
   const dispose = () => {
     props.signal.removeEventListener("abort", dispose);
     editor.dispose();

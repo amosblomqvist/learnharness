@@ -2,6 +2,7 @@
 
 import type { RefObject } from "react";
 import type { AuthKeyStatus, DictationEngineId } from "@/src/core";
+import { useT } from "@/components/i18n";
 import { DictationLanguageSetting } from "@/components/dictation-language";
 import { DICTATION_KEY_IDS } from "@/components/dictation-engines";
 import { CustomDictationSettings, DictationEngineSetting, GroqDictationModelSetting, ParakeetDictationSettings } from "./dictation-settings";
@@ -32,6 +33,7 @@ export function DictationGroup({ engine, statuses, openRow, toggleEditor, foldEd
 	onLocalModelReady?: (ready: boolean) => void;
 	setup?: boolean;
 }) {
+	const t = useT();
 	const body = <>
 		<DictationEngineSetting focusRef={engineFocus} />
 		{statuses && KEY_ROWS.map(item => {
@@ -49,11 +51,11 @@ export function DictationGroup({ engine, statuses, openRow, toggleEditor, foldEd
 			{engine === "groq" && <GroqDictationModelSetting />}
 			<DictationLanguageSetting />
 			{engine === "deepgram" && statuses && !statuses.some(status => status.id === DICTATION_KEY_IDS.deepgram && status.source === "env") && <p data-testid="dictation-setup-hint" className="px-1 text-[11px] leading-relaxed text-muted-foreground/70">
-				Create a <a href="https://console.deepgram.com/" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">Deepgram API key</a> with the Member role or higher, then add it above.
+				{t("settings.providers.dictationCreatePrefix")}<a href="https://console.deepgram.com/" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">{t("settings.providers.deepgramApiKeyLink")}</a>{t("settings.providers.dictationCreateSuffix")}
 			</p>}
-			{(engine === "openai" || engine === "groq") && <p className="text-[11px] text-muted-foreground/70">Audio is sent to {engine === "openai" ? "OpenAI" : "Groq"} using your API key.</p>}
+			{(engine === "openai" || engine === "groq") && <p className="text-[11px] text-muted-foreground/70">{t("settings.providers.audioSentPrefix")}{engine === "openai" ? "OpenAI" : "Groq"}{t("settings.providers.audioSentSuffix")}</p>}
 		</>}
 	</>;
 	return setup ? <div data-testid="group-dictation" className="flex flex-col gap-2">{body}</div>
-		: <SettingsGroup label="Dictation" testid="group-dictation">{body}</SettingsGroup>;
+		: <SettingsGroup label={t("settings.providers.groups.dictation")} testid="group-dictation">{body}</SettingsGroup>;
 }

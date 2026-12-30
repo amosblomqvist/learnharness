@@ -1,11 +1,12 @@
 import type { PluginBadgeProps } from "@/src/core";
+import { clientTranslate } from "@/components/i18n";
 
 export function validateBadge({ text, color }: PluginBadgeProps) {
-	if (typeof text !== "string") throw new TypeError("Badge text must be a string.");
+	if (typeof text !== "string") throw new TypeError(clientTranslate("pluginChromeMeta.badgeTextMustBeString"));
 	if (color !== undefined && (typeof color !== "string" || !color.trim() ||
 		!globalThis.CSS?.supports("color", color) ||
 		!globalThis.CSS.supports("background-color", `color-mix(in oklab, ${color} 15%, transparent)`))) {
-		throw new TypeError("Badge color must be a valid CSS color supporting a background tint.");
+		throw new TypeError(clientTranslate("pluginChromeMeta.badgeColorInvalid"));
 	}
 }
 
@@ -19,9 +20,9 @@ export function readOutcomeBadge<T>(format: ((outcome: Readonly<T>) => PluginBad
 		if (descriptor && typeof (descriptor as Partial<PromiseLike<unknown>>).then === "function") {
 			// JavaScript plugins can violate the synchronous contract with a rejected promise.
 			void Promise.resolve(descriptor).catch(() => {});
-			throw new TypeError("Badge formatter must return synchronously.");
+			throw new TypeError(clientTranslate("pluginChromeMeta.badgeFormatterAsync"));
 		}
-		if (!descriptor || typeof descriptor !== "object" || Array.isArray(descriptor)) throw new TypeError("Badge formatter must return a badge or undefined.");
+		if (!descriptor || typeof descriptor !== "object" || Array.isArray(descriptor)) throw new TypeError(clientTranslate("pluginChromeMeta.badgeFormatterShape"));
 		const { text, color } = descriptor;
 		const badge = { text, color };
 		validateBadge(badge);

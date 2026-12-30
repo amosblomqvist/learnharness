@@ -2,6 +2,7 @@
 
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import { HostMarkdown } from "@/components/host-markdown";
+import { useT } from "@/components/i18n";
 import { cn } from "@/lib/utils";
 
 export function PromptText({ text, preview, fieldRef, onChange, busy }: {
@@ -12,6 +13,7 @@ export function PromptText({ text, preview, fieldRef, onChange, busy }: {
 	busy?: boolean;
 }) {
 	const gutter = useRef<HTMLDivElement>(null);
+	const t = useT();
 	const lines = text.split(/\r\n|\r|\n/);
 	const wrapping = "whitespace-pre-wrap [overflow-wrap:anywhere]";
 	function syncGutter(field: HTMLTextAreaElement) {
@@ -46,7 +48,7 @@ export function PromptText({ text, preview, fieldRef, onChange, busy }: {
 				</div>
 				<textarea
 					ref={fieldRef}
-					aria-label={onChange ? "Override Markdown" : "Default Markdown"}
+					aria-label={onChange ? t("settings.agent.promptsOverrideAria") : t("settings.agent.promptsDefaultAria")}
 					value={text}
 					readOnly={!onChange || busy}
 					spellCheck={false}
@@ -57,7 +59,7 @@ export function PromptText({ text, preview, fieldRef, onChange, busy }: {
 				/>
 			</div>
 		</div>
-		{preview && <div className="h-full overflow-auto p-4" tabIndex={0} aria-label="Rendered Markdown">
+		{preview && <div className="h-full overflow-auto p-4" tabIndex={0} aria-label={t("settings.agent.promptsRenderedAria")}>
 			<HostMarkdown text={text} />
 		</div>}
 	</div>;

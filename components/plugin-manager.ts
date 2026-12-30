@@ -8,10 +8,11 @@ import type {
 	PluginQuestionGradingOutcome, JsonValue, PluginProblemRenderer, PluginConcludeRenderer, PluginProblemEditorProps, PluginProblemMountContext, PluginProblemProcessingOutcome,
 } from "@/src/core";
 
-import { normalizePluginIcon, preparePluginShortcut, copyPluginSubmissionTarget, preparePluginSubmissionInterceptor, isSessionKindId, isPluginSessionShape, PLUGIN_KIND_LOCAL_ID_PATTERN, type PluginSubmissionInterceptor, type PluginSubmissionTarget } from "../src/core/index.ts";
+import { normalizePluginIcon, preparePluginShortcut, copyPluginSubmissionTarget, preparePluginSubmissionInterceptor, isSessionKindId, isPluginSessionShape, PLUGIN_KIND_LOCAL_ID_PATTERN, pluralForm, type PluginSubmissionInterceptor, type PluginSubmissionTarget } from "../src/core/index.ts";
 import { orderSubmissionInterceptors, type SubmissionInterceptorRegistration } from "./plugin-submission-runner.ts";
 import { bindPluginContentScope } from "./plugin-content-scope";
 import { findCurrentSurfaceBoundary, findSurfaceBoundary, type SurfaceBoundary } from "./plugin-surface-targets";
+import { clientTranslate, domLocale } from "./i18n";
 
 export type PluginMount = (container: HTMLElement, signal: AbortSignal) => ReturnType<PluginView["mount"]>;
 export interface PluginRendererRegistration<T> {
@@ -196,11 +197,11 @@ export function pluginViewPath(pluginId: string, viewId: string): string {
 export function pluginAssetUrl(info: PluginInfo, path: string): string {
 	return `/api/plugins/${encodeURIComponent(info.id)}/assets/${encodeURIComponent(path)}?revision=${encodeURIComponent(info.revision)}`;
 }
-function message(error: unknown, fallback = "Unknown plugin error"): string {
+function message(error: unknown, fallback?: string): string {
 	try {
 		const detail = error instanceof Error ? error.message : String(error);
-		return typeof detail === "string" ? detail : fallback;
-	} catch { return fallback; }
+		return typeof detail === "string" ? detail : fallback ?? clientTranslate("pluginManagerErrors.unknownPluginError");
+	} catch { return fallback ?? clientTranslate("pluginManagerErrors.unknownPluginError"); }
 }
 
 function copyTranscriptEntry({ id, sessionId, kind, author, streaming }: PluginTranscriptEntry): PluginTranscriptEntry {
@@ -223,7 +224,7 @@ function bindBadgeFormatter<T extends (...args: never[]) => unknown>(renderer: o
 }
 
 function validateSettingsSchema(value: unknown): asserts value is import("@/src/core/plugin-ui").PluginSettingsSchema {
-	const invalid = (detail: string): never => { throw new Error(`Plugin settings mount must be a function or a valid row schema: ${detail}`); };
+	const invalid = (detail: string): never => { throw new Error(clientTranslate("pluginManagerErrors.settingsMountSchema", { detail })); };
 	if (!value || typeof value !== "object" || Array.isArray(value) || !Array.isArray((value as { rows?: unknown }).rows)) invalid("rows must be an array");
 	const keys = new Set<string>();
 	for (const row of (value as { rows: Record<string, unknown>[] }).rows) {
@@ -323,7 +324,7 @@ export class PluginFrontendManager {
 			if (!isCurrent()) return;
 			const detail = message(error, "");
 			// Error coercion can itself unregister this renderer.
-			if (isCurrent()) this.report(life, detail.trim() ? `Badge formatter failed: ${detail}` : "Badge formatter failed.");
+			if (isCurrent()) this.report(life, detail.trim() ? clientTranslate("pluginManagerErrors.badgeFormatterFailedDetail", { detail }) : clientTranslate("pluginManagerErrors.badgeFormatterFailed"));
 		};
 		const registration: SavedRendererRegistration<T> = Object.freeze({ pluginId: life.id, renderer, isCurrent, report });
 		entries.set(renderer.id, registration);
@@ -386,7 +387,7 @@ export class PluginFrontendManager {
 	private async json(url: string, init?: RequestInit): Promise<unknown> {
 		const response = await this.host.fetch(url, init);
 		const body = await response.json();
-		if (!response.ok) throw new Error((body as { error?: string }).error ?? `Request failed (${response.status})`);
+		if (!response.ok) throw new Error((body as { error?: string }).error ?? clientTranslate("pluginManagerErrors.requestFailed", { status: response.status }));
 		return body;
 	}
 	private fenceCommunity(confirmed = false) {
@@ -460,17 +461,17 @@ export class PluginFrontendManager {
 		const register = <T extends PluginView | PluginAction>(map: Map<string, T>, item: T, callback: "mount" | "run") => {
 			if (!this.current(life)) return () => {};
 			if (!item || typeof item.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(item.id)) {
-				throw new Error("Plugin registration id must be a route-safe string of 1–128 characters, starting with a letter or number");
+				throw new Error(clientTranslate("pluginManagerErrors.registrationId"));
 			}
-			if (typeof item.name !== "string" || !item.name.trim()) throw new Error("Plugin registration name must be a nonempty string");
+			if (typeof item.name !== "string" || !item.name.trim()) throw new Error(clientTranslate("pluginManagerErrors.registrationName"));
 			const handler = callback === "mount" ? (item as PluginView).mount : (item as PluginAction).run;
-			if (typeof handler !== "function") throw new Error(`Plugin registration ${callback} must be a function`);
+			if (typeof handler !== "function") throw new Error(clientTranslate("pluginManagerErrors.registrationHandler", { callback }));
 			if (callback === "run") {
 				const action = item as PluginAction;
-				if (action.icon !== undefined && typeof action.icon !== "string") throw new Error("Plugin action icon must be SVG markup");
-				if (action.disabled !== undefined && typeof action.disabled !== "boolean" && typeof action.disabled !== "function") throw new Error("Plugin action disabled must be boolean or a predicate");
+				if (action.icon !== undefined && typeof action.icon !== "string") throw new Error(clientTranslate("pluginManagerErrors.actionIcon"));
+				if (action.disabled !== undefined && typeof action.disabled !== "boolean" && typeof action.disabled !== "function") throw new Error(clientTranslate("pluginManagerErrors.actionDisabled"));
 			}
-			if (map.has(item.id)) throw new Error(`Duplicate plugin registration: ${item.id}`);
+			if (map.has(item.id)) throw new Error(clientTranslate("pluginManagerErrors.duplicateRegistration", { id: item.id }));
 			if (callback === "run" && (item as PluginAction).shortcut !== undefined) life.shortcuts.set(item.id, preparePluginShortcut((item as PluginAction).shortcut));
 			map.set(item.id, item); this.publish();
 			let registered = true;
@@ -490,12 +491,12 @@ export class PluginFrontendManager {
 		) => {
 			if (!this.current(life)) return () => {};
 			const key = renderer && (kind === "language" ? (renderer as PluginCodeBlockRenderer).language : (renderer as PluginToolRenderer).toolName);
-			if (typeof key !== "string" || !key.trim()) rejectRenderer(`Plugin renderer ${kind} must be a nonempty string`);
-			if (typeof renderer.mount !== "function") rejectRenderer("Plugin renderer mount must be a function");
+			if (typeof key !== "string" || !key.trim()) rejectRenderer(clientTranslate("pluginManagerErrors.rendererKindString", { kind }));
+			if (typeof renderer.mount !== "function") rejectRenderer(clientTranslate("pluginManagerErrors.rendererMount"));
 			const reserved = kind === "language" ? this.host.reservedCodeBlockLanguages : this.host.reservedToolNames;
-			if (reserved?.includes(key)) rejectRenderer(`Plugin renderer ${kind} is reserved by the host: ${key}`);
+			if (reserved?.includes(key)) rejectRenderer(clientTranslate("pluginManagerErrors.rendererReserved", { kind, key }));
 			const existing = kind === "language" ? this.getCodeBlock(key) : this.getToolRenderer(key);
-			if (existing) rejectRenderer(`Duplicate plugin renderer ${kind}: ${key}`);
+			if (existing) rejectRenderer(clientTranslate("pluginManagerErrors.duplicateRenderer", { kind, key }));
 			// Snapshot the key/callback without losing class-method receivers.
 			const presentation = kind === "toolName" ? (renderer as PluginToolRenderer).backgroundPresentation : undefined;
 			if (presentation !== undefined && !["collapsed", "card", "plain"].includes(presentation)) rejectRenderer("Invalid plugin worker result presentation");
@@ -521,7 +522,7 @@ export class PluginFrontendManager {
 		const registerSettings = ((settings: PluginSettingsRegistration) => {
 			if (!this.current(life)) return typeof settings === "function" ? () => {} : { update() {}, dispose() {} };
 			if (typeof settings !== "function") validateSettingsSchema(settings);
-			if (life.settings) throw new Error("Plugin settings are already registered");
+			if (life.settings) throw new Error(clientTranslate("pluginManagerErrors.settingsAlreadyRegistered"));
 			let owned = settings;
 			life.settings = owned; this.publish();
 			let registered = true;
@@ -549,8 +550,16 @@ export class PluginFrontendManager {
 			};
 		const thisManager = this;
 		let ui: import("@/src/core/plugin-ui").PluginUi | undefined;
+		// i18n-wave inc-14-base: the activation captures the learner's language ONCE
+		// (language switching requires an Electron restart + page reload), so the
+		// snapshot cannot drift inside an activation. t rides the established
+		// live-DOM-read seam (clientTranslate); equivalent under that invariant.
+		const uiLocale = domLocale();
 		const context: PluginFrontendContext = {
 			manifest, signal: life.controller.signal,
+			locale: uiLocale,
+			t: clientTranslate,
+			pluralForm: count => pluralForm(uiLocale, count),
 			cleanup: cleanup => { this.addCleanup(life, cleanup); },
 			registerView: view => register(life.views, view, "mount"),
 			registerRecordView: view => {
@@ -566,9 +575,9 @@ export class PluginFrontendManager {
 				const inert = { dispose() {} };
 				if (!this.current(life)) return { open: () => inert, dispose() {} };
 				if (!panel || typeof panel.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(panel.id) ||
-					typeof panel.title !== "string" || !panel.title.trim() || typeof panel.mount !== "function") throw new Error("Invalid side panel registration: requires a route-safe ID, nonblank title and mount function");
+					typeof panel.title !== "string" || !panel.title.trim() || typeof panel.mount !== "function") throw new Error(clientTranslate("pluginManagerErrors.sidePanelRegistration"));
 				const { id, title } = panel;
-				if (life.sidePanels.has(id)) throw new Error(`Duplicate side panel registration: ${id}`);
+				if (life.sidePanels.has(id)) throw new Error(clientTranslate("pluginManagerErrors.duplicateSidePanel", { id }));
 				const mount = panel.mount.bind(panel);
 				const controller = new AbortController();
 				const abort = () => controller.abort();
@@ -580,7 +589,7 @@ export class PluginFrontendManager {
 						const off = this.mount(life.id, (child, signal) => {
 							if (!current() || signal.aborted) return;
 							const context = readContext(signal);
-							if (!context) throw new Error("Side panel view is no longer available");
+							if (!context) throw new Error(clientTranslate("pluginManagerErrors.sidePanelViewGone"));
 							return mount(child, context);
 						}, container, onError);
 						return off;
@@ -590,7 +599,7 @@ export class PluginFrontendManager {
 				return {
 					open: target => {
 						if (!current()) return inert;
-						if (!this.host.openRegisteredSidePanel) throw new Error("Registered side panel host is unavailable");
+						if (!this.host.openRegisteredSidePanel) throw new Error(clientTranslate("pluginManagerErrors.sidePanelHostUnavailable"));
 						return this.host.openRegisteredSidePanel(source, target);
 					},
 					dispose: () => {
@@ -649,17 +658,17 @@ export class PluginFrontendManager {
 			registerAction: action => register(life.actions, action, "run"),
 			placeAction: placement => {
 				if (!this.current(life)) return () => {};
-				if (!placement || typeof placement.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(placement.id)) throw new Error("Plugin placement id must be a route-safe string");
-				if (!life.actions.has(placement.actionId)) throw new Error("Plugin placement must reference a registered action");
-				if (!["top-bar", "sidebar", "graph"].includes(placement.location)) throw new Error("Unknown plugin action placement");
+				if (!placement || typeof placement.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(placement.id)) throw new Error(clientTranslate("pluginManagerErrors.placementId"));
+				if (!life.actions.has(placement.actionId)) throw new Error(clientTranslate("pluginManagerErrors.placementReferencesAction"));
+				if (!["top-bar", "sidebar", "graph"].includes(placement.location)) throw new Error(clientTranslate("pluginManagerErrors.unknownPlacement"));
 				if (placement.location === "top-bar") {
-					if (placement.iconOnly !== undefined && typeof placement.iconOnly !== "boolean") throw new Error("Plugin top-bar placement iconOnly must be a boolean");
-					if (placement.sessions !== undefined && (!Array.isArray(placement.sessions) || placement.sessions.some(kind => !isPluginSessionShape(kind)))) throw new Error("Invalid plugin top-bar session targets");
-					if (placement.sessionKindIds !== undefined && (!Array.isArray(placement.sessionKindIds) || !placement.sessionKindIds.every(isSessionKindId))) throw new Error("Invalid plugin top-bar session kind targets");
-					if (placement.views !== undefined && (!Array.isArray(placement.views) || placement.views.some(id => typeof id !== "string" || !id))) throw new Error("Invalid plugin top-bar view targets");
-					if (!placement.sessions?.length && !placement.sessionKindIds?.length && !placement.views?.length) throw new Error("Plugin top-bar placement requires explicit session or view targets");
+					if (placement.iconOnly !== undefined && typeof placement.iconOnly !== "boolean") throw new Error(clientTranslate("pluginManagerErrors.topBarIconOnly"));
+					if (placement.sessions !== undefined && (!Array.isArray(placement.sessions) || placement.sessions.some(kind => !isPluginSessionShape(kind)))) throw new Error(clientTranslate("pluginManagerErrors.topBarSessionTargets"));
+					if (placement.sessionKindIds !== undefined && (!Array.isArray(placement.sessionKindIds) || !placement.sessionKindIds.every(isSessionKindId))) throw new Error(clientTranslate("pluginManagerErrors.topBarSessionKindTargets"));
+					if (placement.views !== undefined && (!Array.isArray(placement.views) || placement.views.some(id => typeof id !== "string" || !id))) throw new Error(clientTranslate("pluginManagerErrors.topBarViewTargets"));
+					if (!placement.sessions?.length && !placement.sessionKindIds?.length && !placement.views?.length) throw new Error(clientTranslate("pluginManagerErrors.topBarNeedsTargets"));
 				}
-				if (life.placements.has(placement.id)) throw new Error(`Duplicate plugin placement: ${placement.id}`);
+				if (life.placements.has(placement.id)) throw new Error(clientTranslate("pluginManagerErrors.duplicatePlacement", { id: placement.id }));
 				const owned = Object.freeze({ ...placement, ...(placement.location === "top-bar" ? {
 					...(placement.sessions ? { sessions: [...placement.sessions] } : {}), ...(placement.sessionKindIds ? { sessionKindIds: [...placement.sessionKindIds] } : {}),
 					...(placement.views ? { views: [...placement.views] } : {}),
@@ -672,13 +681,13 @@ export class PluginFrontendManager {
 				if (!item || typeof item.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(item.id) ||
 					typeof item.label !== "string" || !item.label.trim() || typeof item.mount !== "function" ||
 					!Number.isFinite(item.width) || item.width <= 0 || item.width > 192) {
-					throw new Error("Invalid top-bar item: requires a route-safe ID, nonblank label, mount function and width in (0, 192]");
+					throw new Error(clientTranslate("pluginManagerErrors.invalidTopBarItem"));
 				}
 				if (item.sessions !== undefined && (!Array.isArray(item.sessions) || item.sessions.some(kind => !isPluginSessionShape(kind))) ||
 					item.views !== undefined && (!Array.isArray(item.views) || item.views.some(id => typeof id !== "string" || !id)) ||
-					!item.sessions?.length && !item.views?.length) throw new Error("Top-bar item requires explicit session or own view targets");
+					!item.sessions?.length && !item.views?.length) throw new Error(clientTranslate("pluginManagerErrors.topBarItemTargets"));
 				const { id, label, width } = item;
-				if (life.topBarItems.has(id)) throw new Error(`Duplicate top-bar item: ${id}`);
+				if (life.topBarItems.has(id)) throw new Error(clientTranslate("pluginManagerErrors.duplicateTopBarItem", { id }));
 				const mount = item.mount.bind(item);
 				const mounts = new Set<() => void>();
 				const current = () => this.current(life) && life.topBarItems.get(id) === source;
@@ -715,7 +724,7 @@ export class PluginFrontendManager {
 				if (!this.current(life)) return () => {};
 				const validated = preparePluginSubmissionInterceptor(definition);
 				const interceptor = Object.freeze({ ...validated, intercept: definition.intercept.bind(definition), ...(definition.hasPendingInput ? { hasPendingInput: definition.hasPendingInput.bind(definition) } : {}) });
-				if (life.submissionInterceptors.has(interceptor.id)) throw new Error(`Duplicate submission interceptor: ${interceptor.id}`);
+				if (life.submissionInterceptors.has(interceptor.id)) throw new Error(clientTranslate("pluginManagerErrors.duplicateInterceptor", { id: interceptor.id }));
 				const controller = new AbortController();
 				const abort = () => controller.abort();
 				life.controller.signal.addEventListener("abort", abort, { once: true });
@@ -732,7 +741,7 @@ export class PluginFrontendManager {
 			},
 			get ui() {
 				if (!ui) {
-					if (!thisManager.host.createUi) throw new Error("Plugin UI host is unavailable");
+					if (!thisManager.host.createUi) throw new Error(clientTranslate("pluginManagerErrors.uiHostUnavailable"));
 					ui = thisManager.host.createUi({ signal: life.controller.signal, pluginId: life.id, onError: error => thisManager.report(life, error) });
 				}
 				return ui;
@@ -741,11 +750,11 @@ export class PluginFrontendManager {
 			registerToolRenderer: renderer => registerRenderer(life.toolRenderers, renderer, "toolName"),
 			registerQuestionRenderer: renderer => {
 				if (!this.current(life)) return () => {};
-				if (!renderer || typeof renderer.id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(renderer.id)) rejectRenderer("Invalid question renderer id");
-				if (!Array.isArray(renderer.supportedContractVersions) || !renderer.supportedContractVersions.length || renderer.supportedContractVersions.some(v => !Number.isSafeInteger(v) || v < 1) || new Set(renderer.supportedContractVersions).size !== renderer.supportedContractVersions.length) rejectRenderer("Invalid question renderer contract versions");
-				if (typeof renderer.mountAnswerEditor !== "function" || (renderer.mountQuestion !== undefined && typeof renderer.mountQuestion !== "function") || (renderer.mountAnswered !== undefined && typeof renderer.mountAnswered !== "function")) rejectRenderer("Invalid question renderer mount");
-				if (renderer.availability !== undefined && renderer.availability !== "selected") rejectRenderer("Invalid question renderer availability");
-				if (life.questionRenderers.has(renderer.id)) rejectRenderer(`Duplicate question renderer: ${renderer.id}`);
+				if (!renderer || typeof renderer.id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(renderer.id)) rejectRenderer(clientTranslate("pluginManagerErrors.questionRendererId"));
+				if (!Array.isArray(renderer.supportedContractVersions) || !renderer.supportedContractVersions.length || renderer.supportedContractVersions.some(v => !Number.isSafeInteger(v) || v < 1) || new Set(renderer.supportedContractVersions).size !== renderer.supportedContractVersions.length) rejectRenderer(clientTranslate("pluginManagerErrors.questionRendererVersions"));
+				if (typeof renderer.mountAnswerEditor !== "function" || (renderer.mountQuestion !== undefined && typeof renderer.mountQuestion !== "function") || (renderer.mountAnswered !== undefined && typeof renderer.mountAnswered !== "function")) rejectRenderer(clientTranslate("pluginManagerErrors.questionRendererMount"));
+				if (renderer.availability !== undefined && renderer.availability !== "selected") rejectRenderer(clientTranslate("pluginManagerErrors.questionRendererAvailability"));
+				if (life.questionRenderers.has(renderer.id)) rejectRenderer(clientTranslate("pluginManagerErrors.duplicateQuestionRenderer", { id: renderer.id }));
 				const bound: QuestionRendererRegistration["renderer"] = renderer;
 				const { format, failure } = bindBadgeFormatter(renderer, () => renderer.formatGradingBadge, "formatGradingBadge");
 				const owned = Object.freeze({ id: bound.id, ...(bound.availability ? { availability: bound.availability } : {}),
@@ -758,11 +767,11 @@ export class PluginFrontendManager {
 			},
 			registerProblemRenderer: (renderer: HostProblemRenderer) => {
 				if (!this.current(life)) return () => {};
-				if (!renderer || typeof renderer.id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(renderer.id)) rejectRenderer("Invalid problem renderer id");
-				if (!Array.isArray(renderer.supportedContractVersions) || !renderer.supportedContractVersions.length || renderer.supportedContractVersions.some(v => !Number.isSafeInteger(v) || v < 1) || new Set(renderer.supportedContractVersions).size !== renderer.supportedContractVersions.length) rejectRenderer("Invalid problem renderer contract versions");
-				if (typeof renderer.mountSubmissionEditor !== "function" || (renderer.mountSubmitted !== undefined && typeof renderer.mountSubmitted !== "function")) rejectRenderer("Invalid problem renderer mount");
-				if (life.problemRenderers.has(renderer.id)) rejectRenderer(`Duplicate problem renderer: ${renderer.id}`);
-				if (renderer.availability !== undefined && renderer.availability !== "selected") rejectRenderer("Invalid problem renderer availability");
+				if (!renderer || typeof renderer.id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(renderer.id)) rejectRenderer(clientTranslate("pluginManagerErrors.problemRendererId"));
+				if (!Array.isArray(renderer.supportedContractVersions) || !renderer.supportedContractVersions.length || renderer.supportedContractVersions.some(v => !Number.isSafeInteger(v) || v < 1) || new Set(renderer.supportedContractVersions).size !== renderer.supportedContractVersions.length) rejectRenderer(clientTranslate("pluginManagerErrors.problemRendererVersions"));
+				if (typeof renderer.mountSubmissionEditor !== "function" || (renderer.mountSubmitted !== undefined && typeof renderer.mountSubmitted !== "function")) rejectRenderer(clientTranslate("pluginManagerErrors.problemRendererMount"));
+				if (life.problemRenderers.has(renderer.id)) rejectRenderer(clientTranslate("pluginManagerErrors.duplicateProblemRenderer", { id: renderer.id }));
+				if (renderer.availability !== undefined && renderer.availability !== "selected") rejectRenderer(clientTranslate("pluginManagerErrors.problemRendererAvailability"));
 				const { format, failure } = bindBadgeFormatter(renderer, () => renderer.formatProcessingBadge, "formatProcessingBadge");
 				const owned = Object.freeze({ id: renderer.id, ...(renderer.availability ? { availability: renderer.availability } : {}),
 					supportedContractVersions: Object.freeze([...renderer.supportedContractVersions]) as unknown as number[],
@@ -787,23 +796,23 @@ export class PluginFrontendManager {
 			},
 			registerSettings,
 			call: async <T>(operation: string, input?: unknown) => {
-				if (!this.current(life)) throw new Error("Plugin is no longer active");
+				if (!this.current(life)) throw new Error(clientTranslate("pluginManagerErrors.noLongerActive"));
 				const body = await this.json(`/api/plugins/${encodeURIComponent(info.id)}/call`, {
 					method: "POST", headers: { "content-type": "application/json" },
 					body: JSON.stringify({ operation, ...(input === undefined ? {} : { input }) }), signal: life.controller.signal,
 				}) as { result: T };
-				if (!this.current(life)) throw new Error("Plugin is no longer active");
+				if (!this.current(life)) throw new Error(clientTranslate("pluginManagerErrors.noLongerActive"));
 				return body.result;
 			},
 			documents: {
 				toMarkdown: async (file, options) => {
 					const signal = options?.signal ? AbortSignal.any([life.controller.signal, options.signal]) : life.controller.signal;
 					const requireCurrent = () => {
-						if (!this.current(life)) throw new Error("Plugin is no longer active");
+						if (!this.current(life)) throw new Error(clientTranslate("pluginManagerErrors.noLongerActive"));
 						signal.throwIfAborted();
 					};
 					requireCurrent();
-					if (!(file instanceof File)) throw new TypeError("Document conversion requires a File");
+					if (!(file instanceof File)) throw new TypeError(clientTranslate("pluginManagerErrors.documentConversionFile"));
 					const form = new FormData(); form.append("file", file);
 					try {
 						const result = await this.json(`/api/plugins/${encodeURIComponent(info.id)}/documents/markdown`, {
@@ -827,11 +836,11 @@ export class PluginFrontendManager {
 		};
 		try {
 			if (manifest.styles && this.host.style) {
-				this.addCleanup(life, this.host.style(pluginAssetUrl(info, manifest.styles), () => this.report(life, new Error("Plugin stylesheet could not be loaded"))));
+				this.addCleanup(life, this.host.style(pluginAssetUrl(info, manifest.styles), () => this.report(life, new Error(clientTranslate("pluginManagerErrors.stylesheetCouldNotLoad")))));
 			}
 			const frontend = await this.host.importModule(pluginAssetUrl(info, manifest.main!));
 			if (!this.current(life)) return;
-			if (typeof frontend.activate !== "function") throw new Error("Plugin frontend must export activate(context)");
+			if (typeof frontend.activate !== "function") throw new Error(clientTranslate("pluginManagerErrors.frontendMustExportActivate"));
 			const cleanup = await frontend.activate(context);
 			if (typeof cleanup === "function") this.addCleanup(life, cleanup);
 			if (!this.current(life)) return;
@@ -895,34 +904,34 @@ export class PluginFrontendManager {
 		const { id, name } = listing;
 		// Owned by this window, not by Browse. Dismissing the dialog neither
 		// cancels the request nor claims to undo a completed publication.
-		this.publish({ catalogOperation: { id, phase: "pending", message: `${action === "Update" ? "Updating" : "Installing"} ${name}…` } });
+		this.publish({ catalogOperation: { id, phase: "pending", message: clientTranslate(action === "Update" ? "pluginCatalog.updatingPending" : "pluginCatalog.installingPending", { name }) } });
 		try {
 			const { restartRequired } = await this.json(`/api/plugin-catalog/${encodeURIComponent(id)}`, {
 				method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, sha256: release.sha256 }),
 			}) as { restartRequired: boolean };
 			this.publish({ catalogOperation: { id, phase: "success", message: restartRequired
-				? `${name} was updated and is off. Restart LearnHarness before enabling it.`
-				: `${name} was installed and is off. Enable it from Installed if you trust it.` } });
+				? clientTranslate("pluginCatalog.updatedOffRestart", { name })
+				: clientTranslate("pluginCatalog.installedOff", { name }) } });
 			await this.reload(false);
 		} catch (error) {
-			this.publish({ catalogOperation: { id, phase: "error", message: `Could not ${action.toLowerCase()} ${name}: ${message(error)}` } });
+			this.publish({ catalogOperation: { id, phase: "error", message: clientTranslate(action === "Update" ? "pluginCatalog.couldNotUpdate" : "pluginCatalog.couldNotInstall", { name, error: message(error) }) } });
 		}
 	}
 	async uninstallFromCatalog(info: PluginInfo) {
 		const { id, repository, revision } = info;
 		if (this.disposed || !this.snapshot.communityEnabled || this.snapshot.communityChanging || !repository || !this.snapshot.catalogUninstallableIds?.includes(id) || this.snapshot.catalogOperation?.phase === "pending" || this.pending.has(id)) return;
 		const name = info.manifest?.name ?? id;
-		this.publish({ catalogOperation: { id, phase: "pending", message: `Uninstalling ${name}…` } });
+		this.publish({ catalogOperation: { id, phase: "pending", message: clientTranslate("pluginCatalog.uninstallingPending", { name }) } });
 		try {
 			await this.json(`/api/plugin-catalog/${encodeURIComponent(id)}`, {
 				method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ repository, revision }),
 			});
 			this.host.pruneSidePanelIntents?.(pluginId => pluginId !== id);
 			this.host.prunePageWindowIntents?.(pluginId => pluginId !== id);
-			this.publish({ catalogOperation: { id, phase: "success", message: `${name} was uninstalled. Its saved data was kept.` } });
+			this.publish({ catalogOperation: { id, phase: "success", message: clientTranslate("pluginCatalog.uninstalledKept", { name }) } });
 			await this.reload(false);
 		} catch (error) {
-			this.publish({ catalogOperation: { id, phase: "error", message: `Could not uninstall ${name}: ${message(error)}` } });
+			this.publish({ catalogOperation: { id, phase: "error", message: clientTranslate("pluginCatalog.couldNotUninstall", { name, error: message(error) }) } });
 		}
 	}
 	async refresh() {
@@ -1003,15 +1012,15 @@ export class PluginFrontendManager {
 	}
 	private registerSelectionAction(life: Lifecycle, action: PluginSelectionAction): () => void {
 		if (!this.current(life)) return () => {};
-		if (!action || typeof action.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(action.id)) throw new Error("Plugin selection action id must be a route-safe string");
-		if (typeof action.name !== "string" || !action.name.trim()) throw new Error("Plugin selection action name must be a nonempty string");
-		if (action.ariaLabel !== undefined && (typeof action.ariaLabel !== "string" || !action.ariaLabel.trim())) throw new Error("Plugin selection action ariaLabel must be a nonempty string");
-		if (action.icon !== undefined && typeof action.icon !== "string") throw new Error("Plugin selection action icon must be SVG markup");
-		if (action.visible !== undefined && typeof action.visible !== "function") throw new Error("Plugin selection action visible must be a predicate");
-		if (action.disabledLabel !== undefined && typeof action.disabledLabel !== "function") throw new Error("Plugin selection action disabledLabel must be a predicate");
-		if (action.otherPluginSessions !== undefined && typeof action.otherPluginSessions !== "boolean") throw new Error("Plugin selection action otherPluginSessions must be true or false");
-		if (typeof action.run !== "function") throw new Error("Plugin selection action run must be a function");
-		if (life.selectionActions.has(action.id)) throw new Error(`Duplicate plugin selection action: ${action.id}`);
+		if (!action || typeof action.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(action.id)) throw new Error(clientTranslate("pluginManagerErrors.selectionActionId"));
+		if (typeof action.name !== "string" || !action.name.trim()) throw new Error(clientTranslate("pluginManagerErrors.selectionActionName"));
+		if (action.ariaLabel !== undefined && (typeof action.ariaLabel !== "string" || !action.ariaLabel.trim())) throw new Error(clientTranslate("pluginManagerErrors.selectionActionAriaLabel"));
+		if (action.icon !== undefined && typeof action.icon !== "string") throw new Error(clientTranslate("pluginManagerErrors.selectionActionIcon"));
+		if (action.visible !== undefined && typeof action.visible !== "function") throw new Error(clientTranslate("pluginManagerErrors.selectionActionVisible"));
+		if (action.disabledLabel !== undefined && typeof action.disabledLabel !== "function") throw new Error(clientTranslate("pluginManagerErrors.selectionActionDisabledLabel"));
+		if (action.otherPluginSessions !== undefined && typeof action.otherPluginSessions !== "boolean") throw new Error(clientTranslate("pluginManagerErrors.selectionActionOtherPluginSessions"));
+		if (typeof action.run !== "function") throw new Error(clientTranslate("pluginManagerErrors.selectionActionRun"));
+		if (life.selectionActions.has(action.id)) throw new Error(clientTranslate("pluginManagerErrors.duplicateSelectionAction", { id: action.id }));
 		const controller = new AbortController();
 		const owned = Object.freeze({ id: action.id, name: action.name, ariaLabel: action.ariaLabel, icon: action.icon, otherPluginSessions: action.otherPluginSessions ?? false,
 			visible: action.visible?.bind(action), disabledLabel: action.disabledLabel?.bind(action), run: action.run.bind(action) });
@@ -1053,21 +1062,21 @@ export class PluginFrontendManager {
 					// Invalid JS predicates can return rejected promises. Report the
 					// contract violation without leaking an unhandled rejection.
 					void Promise.resolve(visible).catch(() => {});
-					throw new Error("visible must return a boolean");
+					throw new Error(clientTranslate("pluginManagerErrors.visibleReturnsBoolean"));
 				}
 				if (!visible) return null;
 			}
 			const reason = action.disabledLabel ? action.disabledLabel(selection) : null;
 			if (reason !== null && typeof reason !== "string") {
 				void Promise.resolve(reason).catch(() => {});
-				throw new Error("disabledLabel must return a string or null");
+				throw new Error(clientTranslate("pluginManagerErrors.disabledLabelReturns"));
 			}
 			if (!this.selectionOwner(life.id, registration) || !this.selectionPageCurrent(selection)) return null;
 			return { disabledLabel: reason?.trim() ? reason : null, busy: life.selectionBusy.has(registration) };
 		} catch (error) {
 			// Predicates can run during React render. Deduplicate failures before
 			// publishing on a later microtask, and never report to a successor.
-			const failure = `Selection action ${action.id}: ${message(error)}`;
+			const failure = clientTranslate("pluginManagerErrors.selectionActionPrefix", { id: action.id, error: message(error) });
 			if (!this.selectionPredicateErrors.has(registration)) {
 				this.selectionPredicateErrors.add(registration);
 				queueMicrotask(() => { if (this.selectionOwner(life.id, registration)) this.report(life, failure); });

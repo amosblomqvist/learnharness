@@ -2,14 +2,23 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { it, type TestContext } from "node:test";
-import { PluginFrontendManager } from "../components/plugin-manager.ts";
+import { after, it, type TestContext } from "node:test";
 import type { PluginFrontendContext } from "../src/core/plugins.ts";
-import { createPluginHost } from "../src/server/plugin-host.ts";
-import { createPluginDocumentRoute, createPluginTransport } from "../src/server/plugin-transport.ts";
-import { createPluginDocumentConverter } from "../src/server/plugin-documents.ts";
-import { convertPdf } from "../src/agent/subagents/pdf-ops.ts";
 import { tinyPdf } from "./helpers/tiny-pdf.ts";
+
+// i18n-wave isolation: serverLocale() reads general.locale from the settings
+// record under the LH_DATA_DIR seam, and config.ts resolves DATA_ROOT once at
+// module load. Point storage at a fresh scratch dir BEFORE the first app
+// import so EN pins resolve against an empty record (core-plugins.test.ts idiom).
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-plugin-document-integration-data-"));
+process.env.LH_DATA_DIR = DATA;
+process.env.LH_AUTH_FILE = path.join(DATA, "auth.json");
+after(() => fs.rmSync(DATA, { recursive: true, force: true }));
+const { PluginFrontendManager } = await import("../components/plugin-manager.ts");
+const { createPluginHost } = await import("../src/server/plugin-host.ts");
+const { createPluginDocumentRoute, createPluginTransport } = await import("../src/server/plugin-transport.ts");
+const { createPluginDocumentConverter } = await import("../src/server/plugin-documents.ts");
+const { convertPdf } = await import("../src/agent/subagents/pdf-ops.ts");
 
 const tick = async () => { for (let i = 0; i < 16; i++) await Promise.resolve(); };
 function deferred<T>() {

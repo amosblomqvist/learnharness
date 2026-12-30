@@ -35,6 +35,7 @@ function appWindow() {
 	}
 	const app = Object.assign(new EventEmitter(), {
 		isPackaged: true, name: "LearnHarness", setName() {},
+		commandLine: { appendSwitch() {} },
 		getPath: () => "/fixture/user-data", setPath() {},
 		requestSingleInstanceLock: () => false, quit() {}, whenReady: async () => {},
 	});

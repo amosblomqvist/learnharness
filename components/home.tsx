@@ -26,6 +26,7 @@ import { MenuShell } from "@/components/menu-shell";
 import { PluginMountPoint, usePlugins } from "@/components/plugins";
 import { SessionKindIcon } from "@/components/session-kind-icon";
 import { GRAPH_RECORD_ID, kindCatalog, kindsForRecord, type HomeRecord } from "@/components/session-kind-catalog";
+import { useT } from "@/components/i18n";
 
 /** Home's shown record, persisted client-side (stage C, owner C2). */
 const HOME_RECORD_KEY = "lh:home-record";
@@ -55,6 +56,7 @@ function RecordSwitcher({ records, current, onPick }: { records: readonly HomeRe
 	const [open, setOpen] = useState(false);
 	const triggerRef = useRef<HTMLButtonElement>(null);
 	const interactions = useInteractionLayers();
+	const t = useT();
 	useEffect(() => {
 		if (!open) return;
 		const dismissOutside = (event: PointerEvent) => {
@@ -73,7 +75,7 @@ function RecordSwitcher({ records, current, onPick }: { records: readonly HomeRe
 			data-testid="home-record-switcher"
 			aria-controls={open ? "home-record-options" : undefined}
 			aria-expanded={open}
-			aria-label={`Shown record: ${current.label}`}
+			aria-label={`${t("home.shownRecordAria")}: ${current.label}`}
 			onClick={() => setOpen((value) => !value)}
 			className={`${RECORD_TRIGGER} lh-no-drag bg-background/80 text-muted-foreground transition-colors hover:text-foreground`}
 		>
@@ -87,7 +89,7 @@ function RecordSwitcher({ records, current, onPick }: { records: readonly HomeRe
 			onClose={(reason) => { setOpen(false); if (reason === "escape") triggerRef.current?.focus(); return "closed"; }}
 			menuClass="flex w-56 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
 		>
-			<div id="home-record-options" role="group" aria-label="Shown record" className="contents">
+			<div id="home-record-options" role="group" aria-label={t("home.shownRecordAria")} className="contents">
 			{records.map((record) => (
 				<button
 					key={record.id}
@@ -123,6 +125,7 @@ export function Home({
 	 * changing the setting applies on the next visit home. */
 	rendering?: boolean;
 }) {
+	const t = useT();
 	const controller = useOptionalInteractionLayers();
 	const router = useRouter();
 	const pathname = usePathname();
@@ -376,7 +379,7 @@ export function Home({
 									onClick={() => setSetupOpen(true)}
 									className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
 								>
-									Set up your models
+									{t("setupCta.setupYourModels")}
 								</button>
 							)
 						)}
@@ -395,9 +398,9 @@ export function Home({
 							busy={false}
 							starting={busy}
 							canSend={!!topic.trim() || dictation.active}
-							sendLabel="Start session"
+							sendLabel={t("home.startSession")}
 							onEscape={dictation.active ? dictation.cancel : undefined}
-							placeholder={shape === "free" ? "Ask anything…" : practiceShaped ? "What do you want to practice?" : "What do you want to learn?"}
+							placeholder={shape === "free" ? t("home.placeholder.free") : practiceShaped ? t("home.placeholder.practice") : t("home.placeholder.teach")}
 							autoFocus
 						/>
 					</div>

@@ -2,6 +2,7 @@
 
 import { useLayoutEffect, useRef, useState } from "react";
 import { XIcon } from "lucide-react";
+import { useT } from "@/components/i18n";
 import type { Dictation, DictationSetupRequest } from "@/components/dictation";
 import { DictationSetupDialog } from "@/components/dictation-setup-dialog";
 import { useOptionalInteractionLayers, type InteractionLayersController, type LayerId } from "@/components/interaction-layers";
@@ -22,6 +23,7 @@ function inputFor(scope: HTMLElement, layers: InteractionLayersController | null
 /** Feedback lives in the initiating input. Only missing setup can open a
  * dialog, and only if the asynchronous attempt hasn't lost focus authority. */
 export function DictationNotice({ error, setupRequest, clearError }: Pick<Dictation, "error" | "setupRequest" | "clearError">) {
+	const t = useT();
 	const anchor = useRef<HTMLDivElement>(null);
 	const layers = useOptionalInteractionLayers();
 	const [offer, setOffer] = useState<{ request: DictationSetupRequest; ownerId: LayerId | null; input?: HTMLElement } | null>(null);
@@ -44,7 +46,7 @@ export function DictationNotice({ error, setupRequest, clearError }: Pick<Dictat
 	return <div ref={anchor} data-testid="dictation-error-notice"
 		className="pointer-events-auto mx-auto mb-2 flex w-fit max-w-full items-center gap-2 rounded-lg border border-border bg-card px-2 py-1 font-ui text-xs">
 		<p role="alert" className="min-w-0 text-destructive [overflow-wrap:anywhere]">{error}</p>
-		<button type="button" aria-label="Dismiss dictation notice" data-testid="dictation-notice-dismiss"
+		<button type="button" aria-label={t("dictation.dismissNotice")} data-testid="dictation-notice-dismiss"
 			onKeyDown={event => {
 				if (!event.altKey && !event.ctrlKey && !event.metaKey && (event.key === "Enter" || event.key === " ")) event.stopPropagation();
 			}}

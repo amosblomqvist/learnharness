@@ -25,6 +25,9 @@ const { runInNewContext } = require("node:vm");
 const [mainFile, userData] = process.argv.slice(1);
 const app = Object.assign(new EventEmitter(), {
 	setName() {}, getPath: () => userData, setPath() {}, requestSingleInstanceLock: () => false, quit() {},
+	// The i18n wave pins --lang at startup (main.cjs app.commandLine.appendSwitch);
+	// the sandbox stub needs the surface or the boot line throws before the lock.
+	commandLine: { appendSwitch() {} },
 });
 let mirrors = 0;
 const requireMain = createRequire(mainFile);
@@ -88,7 +91,7 @@ it("keeps the healthy mirror and records unexpected stdout and unrelated uncaugh
 	Object.defineProperty(runtime, "stdout", { get() { stdoutReads++; return stdout; } });
 	const file: string[] = [], mirrored: string[] = [];
 	const requireMain = createRequire(mainFile);
-	const app = { setName() {}, getPath: () => "/fixture", requestSingleInstanceLock: () => false, quit() {} };
+	const app = { setName() {}, getPath: () => "/fixture", requestSingleInstanceLock: () => false, quit() {}, commandLine: { appendSwitch() {} } };
 	const context = {
 		require: (id: string) => id === "electron" ? { app } : id === "node:fs"
 			? { mkdirSync() {}, appendFileSync: (_: string, line: string) => file.push(line) }

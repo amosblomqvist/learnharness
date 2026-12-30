@@ -1,14 +1,33 @@
-import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode } from "react";
+import { useLayoutEffect, useRef, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { GlyphMark } from "@/components/ui/glyph-mark";
 
 // Shared with the detached native layout stand-in; no selection or grading policy.
 export const QC_OPTION_LIST = "flex flex-col gap-2 pb-2";
-export const QC_OPTION_ROW = "flex items-center gap-3 rounded-lg border px-3 py-2 text-left text-sm outline-none transition-colors";
+export const QC_OPTION_ROW = "qc-opt-row flex items-center gap-3 rounded-lg border px-3 py-2 text-start text-sm outline-none transition-colors";
 export const QC_OPTION_MARK = "flex size-4 shrink-0 items-center justify-center border";
 // Let markdown wrap or scroll locally rather than widening the row.
-export const QC_OPTION_LABEL = "min-w-0";
+export const QC_OPTION_LABEL = "qc-opt-label min-w-0";
 export const QC_OPTION_LETTER = "text-[0.625rem] font-medium leading-none";
+/** Marks the row `data-rtl` when its label text resolves right-to-left, so the
+ *  CSS can mirror the row (mark on the right). Reads the BROWSER's resolved
+ *  `direction` of the first text block (dir="auto", components/md-bidi.ts):
+ *  CSS `:dir()` can't be used — the CSS build lowers it to `:lang()`, which
+ *  ignores dir="auto". Runs every render; toggling an attribute is cheap. */
+function useRtlRowMark() {
+	const label = useRef<HTMLSpanElement>(null);
+	useLayoutEffect(() => {
+		const el = label.current;
+		const row = el?.parentElement;
+		if (!el || !row) return;
+		const first = el.querySelector("p, li, h1, h2, h3, h4, h5, h6") ?? el;
+		const view = el.ownerDocument.defaultView;
+		if (typeof view?.getComputedStyle !== "function") return; // non-browser DOM (tests)
+		row.toggleAttribute("data-rtl", view.getComputedStyle(first).direction === "rtl");
+	});
+	return label;
+}
+
 export const ANSWERED_OPTION_LIST = "flex flex-col gap-1.5 text-sm";
 
 export function QuestionOptionMark({ multiple, selected, letter }: { multiple: boolean; selected: boolean; letter?: string }) {
@@ -23,11 +42,12 @@ export function QuestionOptionMark({ multiple, selected, letter }: { multiple: b
 export function QuestionOptionRow({ multiple, selected, highlighted, letter, children, className, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & {
 	multiple: boolean; selected: boolean; highlighted?: boolean; letter?: string; children: ReactNode;
 }) {
+	const labelRef = useRtlRowMark();
 	return <button type="button" role={multiple ? "checkbox" : "radio"} aria-checked={selected} {...props}
 		className={cn(QC_OPTION_ROW, selected ? "border-primary bg-accent" : "hover:bg-accent/50",
 			highlighted && !selected && "ring-1 ring-border bg-accent/40", className)}>
 		<QuestionOptionMark multiple={multiple} selected={selected} letter={letter} />
-		<span className={QC_OPTION_LABEL}>{children}</span>
+		<span ref={labelRef} dir="auto" className={QC_OPTION_LABEL}>{children}</span>
 	</button>;
 }
 
@@ -35,7 +55,8 @@ export function QuestionOptionRow({ multiple, selected, highlighted, letter, chi
 export function AnsweredOptionRow({ selected, correct, letter, children, className, ...props }: HTMLAttributes<HTMLDivElement> & {
 	selected: boolean; correct?: boolean; letter?: string; children: ReactNode;
 }) {
-	return <div {...props} className={cn("flex items-center gap-2 rounded-lg border px-3 py-1.5",
+	const labelRef = useRtlRowMark();
+	return <div {...props} className={cn("qc-opt-row flex items-center gap-2 rounded-lg border px-3 py-1.5",
 		selected && correct === true && "border-success/60 bg-success/10",
 		selected && correct === false && "border-error/60 bg-error/10",
 		selected && correct === undefined && "border-primary bg-accent",
@@ -45,6 +66,6 @@ export function AnsweredOptionRow({ selected, correct, letter, children, classNa
 			className={cn("flex shrink-0 items-center", correct && "text-success", selected && !correct && "text-error")}>
 			{(correct || selected) && <GlyphMark kind={correct ? "check" : "x"} className="size-3.5" />}
 		</span>}
-		<span data-answered-option-label="" className={cn(QC_OPTION_LABEL, !selected && "text-muted-foreground")}>{children}</span>
+		<span ref={labelRef} dir="auto" data-answered-option-label="" className={cn(QC_OPTION_LABEL, !selected && "text-muted-foreground")}>{children}</span>
 	</div>;
 }

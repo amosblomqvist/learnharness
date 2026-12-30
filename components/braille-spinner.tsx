@@ -1,4 +1,5 @@
 import { cn } from "@/lib/utils";
+import { useT } from "@/components/i18n";
 
 /**
  * THE BRAILLE SPINNER (owner, minimal-color round): the one working-state
@@ -36,19 +37,21 @@ export const SPINNER_FRAMES = FRAMES.length;
 
 export function BrailleSpinner({
 	className,
-	label = "Working",
+	label,
 }: {
 	/** Sizing/position classes; height drives the scale (width is the cell's 1:2 aspect). */
 	className?: string;
-	/** The accessible name of the state this spinner announces. */
+	/** The accessible name of the state this spinner announces. Absent →
+	 *  the catalog's default working label (i18n wave). */
 	label?: string;
 }) {
+	const t = useT();
 	return (
 		<svg
 			viewBox="0 0 4 8"
 			data-testid="braille-spinner"
 			role="status"
-			aria-label={label}
+			aria-label={label ?? t("spinnerLabels.working")}
 			className={cn("h-3 w-auto shrink-0 text-foreground", className)}
 		>
 			{FRAMES.map((frame, k) => (

@@ -6,19 +6,32 @@ import fsDefault, * as fs from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import * as path from "node:path";
 import { tmpdir } from "node:os";
-import { test, type TestContext } from "node:test";
+import { after, test, type TestContext } from "node:test";
 import { crc32, deflateRawSync } from "node:zlib";
 import { COMMUNITY_FEED_URL, COMMUNITY_README_IMAGE_LIMIT, COMMUNITY_README_LIMIT, COMMUNITY_README_MARKDOWN_LIMIT, communityReadmeAsset, communityReadmeImagePath, communityRepositoryFile, communityListingReport, communityReleaseAsset, compatibleCommunityRelease, parseCommunityFeed, parseCommunityReadme, type CommunityRelease } from "../src/core/community-catalog.ts";
-import { createCommunityPluginCatalog } from "../src/server/community-plugin-catalog.ts";
+import type { PluginHostDependencies } from "../src/server/plugin-host.ts";
 import { communityReadmeReferences } from "../src/server/community-readme-references.ts";
-import { createPluginHost, type PluginHostDependencies } from "../src/server/plugin-host.ts";
-import { createPluginTransport } from "../src/server/plugin-transport.ts";
 import { readCommunityPluginZip } from "../src/server/community-plugin-zip.ts";
 import { verifyCommunityPluginPackage } from "../src/server/community-plugin-package.ts";
-import { publishCatalogFiles, removeCatalogFiles } from "../src/server/community-plugin-files.ts";
 import coreIds from "../core-plugins.json";
 import { recoverPluginTaskRecords } from "../src/store/plugin-task-records.ts";
 import { communityReleaseAsset as releaseAsset080, compatibleCommunityRelease as compatibleRelease080, parseCommunityFeed as parseFeed080 } from "./fixtures/community-catalog-v0.8.0/community-catalog.ts";
+
+// i18n-wave isolation: serverLocale() reads general.locale from the settings
+// record under the LH_DATA_DIR seam, and config.ts resolves DATA_ROOT once at
+// module load. Point storage at a fresh scratch dir BEFORE importing any app
+// module that reaches plugin-host (→ ./i18n → store/settings → config), so EN
+// pins resolve against an empty record (chat-flow.test.ts idiom). community-
+// plugin-files.ts joins the dynamic block below: its i18n edge would otherwise
+// load config.ts with the machine DATA_ROOT before these env assignments run.
+const DATA = fs.mkdtempSync(path.join(tmpdir(), "lh-community-catalog-data-"));
+process.env.LH_DATA_DIR = DATA;
+process.env.LH_AUTH_FILE = path.join(DATA, "auth.json");
+after(() => fs.rmSync(DATA, { recursive: true, force: true }));
+const { createCommunityPluginCatalog } = await import("../src/server/community-plugin-catalog.ts");
+const { createPluginHost } = await import("../src/server/plugin-host.ts");
+const { createPluginTransport } = await import("../src/server/plugin-transport.ts");
+const { publishCatalogFiles, removeCatalogFiles } = await import("../src/server/community-plugin-files.ts");
 
 const id = "fixture-plugin", repo = "example/fixture-plugin";
 const manifest = (version: string, extra = {}) => JSON.stringify({ id, version, name: "Fixture plugin", minAppVersion: "0.7.0", apiVersion: 1, backend: "backend.cjs", main: "main.js", ...extra });

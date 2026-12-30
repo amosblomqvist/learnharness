@@ -34,6 +34,15 @@ describe("parseGeneralSettingsBody", () => {
 		assert.equal(parseGeneralSettingsBody("x").ok, false);
 		assert.equal(parseGeneralSettingsBody({ autoUpdate: "yes" }).ok, false);
 	});
+
+	it("parses and rejects locale (i18n wave)", () => {
+		const ru = parseGeneralSettingsBody({ locale: "ru" });
+		assert.ok(ru.ok);
+		assert.deepEqual(ru.settings, { locale: "ru" });
+		const bad = parseGeneralSettingsBody({ locale: "de" });
+		assert.equal(bad.ok, false);
+		if (!bad.ok) assert.match(bad.error, /locale must be one of: en, ru/);
+	});
 });
 
 describe("parseAgentSettingsBody", () => {

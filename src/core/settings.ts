@@ -37,6 +37,11 @@ import type { ModelRole } from "../../config.ts";
 import type { ChatSettings } from "./contracts/chat.ts";
 import { isSearchEngineId, type SearchEngineId } from "./search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel, type DictationEngineId, type DictationLanguage, type GroqDictationModel } from "./dictation.ts";
+import { APP_LOCALES, DEFAULT_APP_LOCALE, isAppLocale, translateEn, translateIn, type AppLocale, type Translate } from "./i18n.ts";
+import en from "../../messages/en.json" with { type: "json" };
+import ru from "../../messages/ru.json" with { type: "json" };
+import ar from "../../messages/ar.json" with { type: "json" };
+import ko from "../../messages/ko.json" with { type: "json" };
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
 import { parsePluginKindId } from "./session-kinds.ts";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides } from "./themes.ts";
@@ -120,20 +125,31 @@ export interface ModelsNotConfigured {
 	/** Which slot tiers the refused action needs ("strong" | "cheap" | "vision"). */
 	missing: ModelSlotName[];
 }
-export function modelsNotConfigured(missing: ModelSlotName[]): ModelsNotConfigured {
+/** EN anchor for the refusal text (drift-guard pins the EN catalog value to
+ *  it); the generator itself reads the catalog via `translate`. */
+export const MODELS_NOT_CONFIGURED_ERROR = "No model configured — set up your models first";
+export function modelsNotConfigured(missing: ModelSlotName[], translate: Translate = translateEn): ModelsNotConfigured {
 	return {
-		error: "No model configured — set up your models first",
+		error: translate("byokRefusals.modelsNotConfigured"),
 		code: MODELS_NOT_CONFIGURED_CODE,
 		missing,
 	};
 }
 
+/** Locale-tolerant identity (increment-3 recognition-set pattern): a refusal
+ *  saved in one UI language must be recognized in EVERY supported locale.
+ *  job.error carries a " (missing: tier)" suffix, so the matcher uses
+ *  startsWith, not equality. The EN catalog value equals the EN anchor
+ *  (pinned by the drift-guard), so legacy EN messages stay recognized. */
+const BYOK_CATALOGS: Record<AppLocale, unknown> = { en, ru, ar, ko };
+const MODELS_NOT_CONFIGURED_BASES: readonly string[] = APP_LOCALES.map((locale) => translateIn(BYOK_CATALOGS[locale], "byokRefusals.modelsNotConfigured"));
+
 /** The refusal error text (BYOK, 2026-09-22): job/turn surfaces compose the
  *  record wording around this prefix; UI consumers detect refused work by
- *  it (info tone, not scary-error) — the envelope's home module owns the
- *  string so the writer and the matcher can never drift. */
+ *  it (info tone, not scary-error). The catalog (both locales) owns the
+ *  string; the drift-guard pins the EN value to MODELS_NOT_CONFIGURED_ERROR. */
 export function isModelsRefusal(error: string | undefined): boolean {
-	return !!error && error.startsWith(modelsNotConfigured([]).error);
+	return !!error && MODELS_NOT_CONFIGURED_BASES.some((base) => error.startsWith(base));
 }
 /** The typed throw for in-process seams (extraction pipeline): callers
  *  catch it to skip honestly (trigger) or surface the 503 envelope
@@ -165,32 +181,45 @@ export interface ProviderKeyMissing {
 	/** Which slot tiers the refused action resolves to that provider. */
 	slots: ModelSlotName[];
 }
-/** The refusal wording's invariant tail — the matcher below keys on it
- * (the label prefix varies by provider). */
-const PROVIDER_KEY_MISSING_TAIL = "key is set — add one in Settings → Providers";
-/** The tail before the section was renamed; job records saved then still carry it. */
-const LEGACY_PROVIDER_KEY_MISSING_TAIL = "key is set — add one in Settings → Keys";
-const CLAUDE_CODE_UNAVAILABLE = "Claude Code is unavailable. Enable and set it up in Settings → Providers.";
-const ANTIGRAVITY_UNAVAILABLE = "Antigravity (ACP) is unavailable. Enable and set it up in Settings → Providers.";
-export function providerKeyMissing(provider: string, slots: ModelSlotName[]): ProviderKeyMissing {
+/** The refusal wording's invariant tails — the matcher keys on them (the
+ * label prefix varies by provider). EN anchor + the RU counterpart (the RU
+ * catalog value ends with it; the drift-guard pins that) + the legacy EN
+ * tail for job records saved before the section was renamed. */
+export const PROVIDER_KEY_MISSING_TAIL = "key is set — add one in Settings → Providers";
+export const PROVIDER_KEY_MISSING_RU_TAIL = "не задан — добавьте его в разделе «Провайдеры»";
+export const LEGACY_PROVIDER_KEY_MISSING_TAIL = "key is set — add one in Settings → Keys";
+export const CLAUDE_CODE_UNAVAILABLE = "Claude Code is unavailable. Enable and set it up in Settings → Providers.";
+export const ANTIGRAVITY_UNAVAILABLE = "Antigravity (ACP) is unavailable. Enable and set it up in Settings → Providers.";
+export function providerKeyMissing(provider: string, slots: ModelSlotName[], translate: Translate = translateEn): ProviderKeyMissing {
 	const label = AUTH_PROVIDER_KEYS.find((p) => p.id === provider)?.label ?? provider;
 	return {
 		error: provider === CLAUDE_CODE_PROVIDER
-			? CLAUDE_CODE_UNAVAILABLE
+			? translate("byokRefusals.claudeCodeUnavailable")
 			: provider === ANTIGRAVITY_PROVIDER
-				? ANTIGRAVITY_UNAVAILABLE
-				: `No ${label} ${PROVIDER_KEY_MISSING_TAIL}`,
+				? translate("byokRefusals.antigravityUnavailable")
+				: translate("byokRefusals.providerKeyMissing", { label }),
 		code: PROVIDER_KEY_MISSING_CODE,
 		provider,
 		slots,
 	};
 }
-/** The refusal error text (same discipline as isModelsRefusal): UI
- * consumers detect key-refused work by the wording (info tone, not
- * scary-error) — the envelope's home module owns the string so the
- * writer and the matcher can never drift. */
+/** Locale-tolerant recognition (same discipline as isModelsRefusal): the
+ * regular wording carries a per-provider {label}, so the matcher keys on the
+ * invariant tails (EN + RU + legacy EN); the Claude/Antigravity strings are
+ * matched exactly, in every locale (built from the catalogs; the EN values
+ * equal the EN anchor constants, pinned by the drift-guard). */
+const PROVIDER_KEY_MISSING_TAILS: readonly string[] = [PROVIDER_KEY_MISSING_TAIL, PROVIDER_KEY_MISSING_RU_TAIL, LEGACY_PROVIDER_KEY_MISSING_TAIL];
+const PROVIDER_UNAVAILABLE_TEXTS: ReadonlySet<string> = new Set(
+	APP_LOCALES.flatMap((locale) => [
+		translateIn(BYOK_CATALOGS[locale], "byokRefusals.claudeCodeUnavailable"),
+		translateIn(BYOK_CATALOGS[locale], "byokRefusals.antigravityUnavailable"),
+	]),
+);
+
+/** The refusal error text: UI consumers detect key-refused work by the
+ * wording (info tone, not scary-error) across every supported locale. */
 export function isProviderKeyRefusal(error: string | undefined): boolean {
-	return !!error && (error.endsWith(PROVIDER_KEY_MISSING_TAIL) || error.endsWith(LEGACY_PROVIDER_KEY_MISSING_TAIL) || error === CLAUDE_CODE_UNAVAILABLE || error === ANTIGRAVITY_UNAVAILABLE);
+	return !!error && (PROVIDER_KEY_MISSING_TAILS.some((tail) => error.endsWith(tail)) || PROVIDER_UNAVAILABLE_TEXTS.has(error));
 }
 /** The typed throw for in-process seams (extraction pipeline) — the
  * ProviderKeyMissing sibling of ModelsNotConfiguredError: callers catch
@@ -350,6 +379,8 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 export interface GeneralSettings {
 	/** Automatic startup/24h update checks (default ON). Manual checks bypass this. */
 	autoUpdate?: boolean;
+	/** UI language (i18n wave). Absent resolves to the factory default. */
+	locale?: AppLocale;
 }
 
 /** One app-wide dictation preference, shared by every composer. */
@@ -618,7 +649,7 @@ export interface FactorySettings {
 export const FACTORY_SETTINGS: FactorySettings = {
 	version: CURRENT_SETTINGS_VERSION,
 	agent: { workerRequestConcurrency: 8 },
-	general: { autoUpdate: true },
+	general: { autoUpdate: true, locale: DEFAULT_APP_LOCALE },
 	dictation: { engine: "deepgram", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo" },
 	appearance: {
 		theme: "default",
@@ -672,6 +703,9 @@ function sanitizeGeneral(raw: Record<string, unknown>): GeneralSettings {
 	const out: GeneralSettings = {};
 	const autoUpdate = boolOrDrop(raw.autoUpdate);
 	if (autoUpdate !== undefined) out.autoUpdate = autoUpdate;
+	// Invalid locales DROP (resolve to the factory default), per the
+	// sanitizer contract — never throw on a stale record.
+	if (isAppLocale(raw.locale)) out.locale = raw.locale;
 	return out;
 }
 

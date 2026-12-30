@@ -3,6 +3,7 @@
 import { TranscriptChevron, transcriptDisclosureTriggerClass } from "@/components/transcript-entry";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { useDisclosure } from "@/components/disclosure-store";
+import { useT } from "@/components/i18n";
 import { cn } from "@/lib/utils";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { ComponentProps } from "react";
@@ -28,11 +29,12 @@ function LearnerRail({ className, ...props }: ComponentProps<"div">) {
 /** The recorded answer is not a thinking disclosure. It stays readable even
  * when the learner collapses all thinking rows. */
 export function LearnerAnswer({ text, images }: { text?: string; images?: readonly Readonly<ImageContent>[] }) {
+	const t = useT();
 	if (!text && !images?.length) return null;
 	return (
 		<LearnerRail data-testid="your-answer" className="mt-2">
-			<div className="font-medium uppercase tracking-wide text-muted-foreground">Your answer</div>
-			{text && <div className="lh-prose mt-1.5 whitespace-pre-wrap text-foreground"><PathText text={text} /></div>}
+			<div className="font-medium uppercase tracking-wide text-muted-foreground">{t("practiceCards.yourAnswerEyebrow")}</div>
+			{text && <div dir="auto" className="lh-prose mt-1.5 whitespace-pre-wrap text-foreground"><PathText text={text} /></div>}
 			<SubmittedImages images={images} />
 		</LearnerRail>
 	);
@@ -68,7 +70,7 @@ export function LearnerAnswer({ text, images }: { text?: string; images?: readon
  *  every row through the disclosure store. */
 
 export function ThinkingBlock({
-	label = "YOUR THINKING",
+	label,
 	text,
 	images,
 	testId,
@@ -76,6 +78,7 @@ export function ThinkingBlock({
 	inCard = false,
 	className,
 }: {
+	/** Pre-translated override; absent → the catalog's learner-row label. */
 	label?: string;
 	text: string;
 	images?: readonly Readonly<ImageContent>[];
@@ -86,6 +89,7 @@ export function ThinkingBlock({
 	inCard?: boolean;
 	className?: string;
 }) {
+	const t = useT();
 	const [open, setOpen] = useDisclosure("userThinking");
 	return (
 		/* The rail GROUPS and the rail IS THE MISSING CHARACTER (owner
@@ -113,7 +117,7 @@ export function ThinkingBlock({
 				aria-expanded={open}
 				className={cn(transcriptDisclosureTriggerClass, "font-medium uppercase tracking-wide")}
 			>
-				{label}
+				{label ?? t("thinkingBlock.yourLabel")}
 				<TranscriptChevron />
 			</button>
 			{open && (

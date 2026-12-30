@@ -1,0 +1,1156 @@
+{
+	"sidebar": {
+		"rename": "이름 변경",
+		"home": "홈",
+		"sessions": "세션",
+		"untitledSession": "제목 없는 세션",
+		"openSidebar": "사이드바 열기",
+		"closeSidebar": "사이드바 닫기",
+		"filterAll": "전체",
+		"createTeachingSr": "새 학습 세션 만들기",
+		"createPracticeSr": "새 연습 세션 만들기",
+		"searchPlaceholder": "검색…",
+		"noMatch": "일치하는 세션이 없습니다.",
+		"empty": "아직 세션이 없습니다.",
+		"moveOutsideFolders": "폴더 밖으로 이동",
+		"exportMarkdown": "마크다운으로 내보내기…",
+		"deleteEllipsis": "삭제…",
+		"newSubfolder": "새 하위 폴더",
+		"practiceSession": "연습 세션",
+		"time": {
+			"justNow": "방금 전",
+			"minutesAgo": "{count}분 전",
+			"hoursAgo": "{count}시간 전",
+			"daysAgo": "{count}일 전"
+		},
+		"folderDeleteFailedStatus": "폴더를 삭제하지 못했습니다({status}).",
+		"folderDeleteFailedNetwork": "폴더를 삭제하지 못했습니다 — 네트워크 오류입니다.",
+		"meta": {
+			"compacting": "컨텍스트 압축 중",
+			"working": "작업 중…"
+		},
+		"practice": "연습",
+		"settings": "설정",
+		"renameSession": "세션 이름 변경",
+		"teaching": "학습",
+		"searchSessions": "세션 검색",
+		"addFolder": "폴더 추가"
+	},
+	"settings": {
+		"keyboard": {
+			"reset": "초기화",
+			"scopes": {
+				"global": "전역",
+				"chat": "채팅"
+			},
+			"fixedHint": "고정 — 이 화면의 기본 동작",
+			"unbound": "지정 안 됨",
+			"rebind": "변경",
+			"storedFooter": "이 기기(lh:keymap)에 변경된 단축키만 저장됩니다.",
+			"resetAll": "모두 기본값으로 초기화",
+			"pressKeys": "키를 누르세요…",
+			"invalidBinding": "Mod/Alt 조합이나 기능 키를 사용하세요. Escape, Tab, Enter는 예약되어 있습니다.",
+			"pluginActionUnavailable": "이 플러그인 동작은 더 이상 사용할 수 없습니다.",
+			"actions": {
+				"open-model-picker": "모델 선택"
+			},
+			"cheatSheetTitle": "키보드 단축키",
+			"escToClose": "Esc로 닫기"
+		},
+		"providers": {
+			"groups": {
+				"search": "검색",
+				"subscriptions": "구독",
+				"dictation": "음성 받아쓰기",
+				"modelApiKeys": "모델 API 키",
+				"externalCli": "외부 CLI"
+			},
+			"pasteKey": "키 붙여넣기…",
+			"saveFailedStatus": "저장 실패 ({status})",
+			"customEndpoint": "사용자 지정 엔드포인트",
+			"unableToLoadCustom": "사용자 지정 구성을 불러오지 못했습니다.",
+			"notSet": "설정 안 됨",
+			"keyLink": "키 발급 ↗",
+			"addProvider": "+ 프로바이더 추가",
+			"deepgramApiKeyLink": "Deepgram API",
+			"couldNotConfirmSave": "저장을 확인하지 못했습니다. 연결을 확인하고 다시 시도하세요.",
+			"couldNotConfirmDelete": "삭제를 확인하지 못했습니다. 연결을 확인하고 다시 시도하세요.",
+			"disconnectFailed": "연결 해제 실패.",
+			"disconnectFailedConnection": "연결을 해제하지 못했습니다. 연결을 확인하세요.",
+			"loadingKeys": "키 불러오는 중…",
+			"dictationCreatePrefix": "Member 이상 역할로",
+			"dictationCreateSuffix": "키를 만든 뒤 위에 추가하세요.",
+			"loadingCustom": "사용자 지정 구성 불러오는 중…",
+			"customStatusKeyless": "키 없음",
+			"customStatusApiKeyMissing": "API 키 없음",
+			"unableToInspectKey": "적용 중인 키를 확인하지 못했습니다. 구성을 다시 불러온 뒤 다시 시도하세요.",
+			"saveFailedConnection": "저장하지 못했습니다. 연결을 확인하세요.",
+			"connectFailedStatus": "연결 실패 ({status})",
+			"connectFailedConnection": "연결하지 못했습니다. 연결을 확인하세요.",
+			"baseUrlPlaceholder": "기본 URL (예: http://localhost:11434/v1)",
+			"baseUrlAria": "사용자 지정 엔드포인트 기본 URL",
+			"modelIdsPlaceholder": "모델 ID, 쉼표로 구분 — 선택 사항이며 엔드포인트에 /models 목록이 없을 때 필요합니다",
+			"modelIdsAria": "사용자 지정 엔드포인트 모델 ID",
+			"authentication": "인증",
+			"authenticationAria": "사용자 지정 엔드포인트 인증",
+			"keyless": "키 없음",
+			"envOwnedHint": "적용 중인 키는 환경 변수에서 옵니다. 바꾸려면 환경 변수를 변경하세요.",
+			"allowReuse": "이 URL에 기존 적용 키를 다시 사용하도록 허용",
+			"leaveBlankKeepKey": "비워 두면 적용 중인 키를 유지합니다",
+			"customApiKeyAria": "사용자 지정 엔드포인트 API 키",
+			"connecting": "연결 중…",
+			"userPin": "사용자 지정",
+			"reportedValue": "보고값 {value}",
+			"fallbackValue": "기본값 {value}",
+			"contextAria": "{id} 컨텍스트 창(토큰)",
+			"maxOutputAria": "{id} 최대 출력 토큰",
+			"reasoningAria": "{id} 추론 강도 지원",
+			"reasoningUseReported": "추론 강도: 보고값 사용",
+			"reasoningSupported": "추론 강도: 지원",
+			"reasoningNotSupported": "추론 강도: 지원 안 함",
+			"saveLimits": "한도 저장",
+			"budgetHelp": "예산 고정값은 백엔드 컨텍스트 크기를 바꾸지 않습니다. 비워 두면 보고된 한도를, 없으면 기본값(컨텍스트 8192 / 출력 4096)을 씁니다. 사용자 지정 엔드포인트의 가격은 알 수 없습니다.",
+			"reasoningHelp": "추론 지원은 기능 선언일 뿐입니다. 추론 강도 선택의 ‘끔’이 사용자 지정 백엔드의 기본 사고 기능을 끄지 못할 수 있습니다.",
+			"reloadConfiguration": "구성 다시 불러오기"
+		},
+		"plugins": {
+			"enabled": "켜짐",
+			"disabled": "꺼짐",
+			"uninstall": "제거",
+			"noCorePlugins": "사용할 수 있는 기본 플러그인이 없습니다.",
+			"noCommunityPlugins": "설치된 커뮤니티 플러그인이 없습니다.",
+			"restrictedMode": "제한 모드",
+			"restrictedHintAllowed": "저장된 선택은 그대로 두고 커뮤니티 플러그인을 끕니다.",
+			"turnOnRestricted": "제한 모드 켜기",
+			"exitRestricted": "제한 모드 끄기",
+			"exitResumes": "제한 모드를 끄면 이전에 켜 둔 플러그인이 다시 실행됩니다.",
+			"retrySavingRestricted": "제한 모드 저장 다시 시도",
+			"buildAPlugin": "플러그인 만들기",
+			"authoringSkill": "작성 스킬",
+			"authoringSkillHint": "코딩 에이전트용 플러그인 작성 스킬을 내려받으세요.",
+			"downloadAuthoringSkill": "작성 스킬 내려받기",
+			"manualInstallation": "수동 설치",
+			"manualStep1Prefix": "데스크톱에서는 설치된 플러그인 옆의 폴더 버튼을 사용하거나, LearnHarness 데이터 폴더 안의",
+			"manualStep1Suffix": "폴더를 찾으세요.",
+			"manualStep2Prefix": "플러그인을 플러그인 ID와 같은 이름의 폴더에 복사하거나 클론하세요. 미리 빌드된 플러그인에는",
+			"manualStep2Suffix": " 파일이 있습니다. 없다면 프로젝트의 빌드 안내를 따르세요.",
+			"manualStep3": "설치된 플러그인을 새로 고친 뒤, 신뢰하는 플러그인이면 켜세요.",
+			"manualStep4Prefix": "불러온 코드를 바꾼 뒤에는 LearnHarness를 다시 시작하세요. 업데이트할 때는 플러그인의",
+			"manualStep4Suffix": "폴더를 보존하세요.",
+			"installedPlugins": "설치된 플러그인",
+			"refreshPlugins": "플러그인 새로 고침",
+			"openPluginsFolder": "플러그인 폴더 열기",
+			"couldNotOpenFolder": "플러그인 폴더를 열지 못했습니다.",
+			"communityCatalog": "커뮤니티 카탈로그",
+			"communityCatalogHint": "커뮤니티가 만든 플러그인을 찾아 설치합니다.",
+			"browse": "둘러보기",
+			"catalogSourceAria": "{name} 카탈로그 소스: {repository}",
+			"uninstallAria": "{name} 제거",
+			"disableBeforeUninstall": "제거하기 전에 플러그인을 끄세요",
+			"uninstallKeepsData": "빌드를 제거하고 저장된 데이터는 유지합니다",
+			"loadingSettings": "플러그인 설정 불러오는 중…",
+			"settingsCouldNotLoad": "플러그인 설정을 불러오지 못했습니다.",
+			"noSettingsAvailable": "설정할 항목이 없습니다.",
+			"settingsForAria": "{name} 설정",
+			"enableAria": "{name} 켜기",
+			"trustWarning": "커뮤니티 플러그인은 검토되지 않은 서드파티 코드를 실행합니다. 샌드박스 없이 실행되므로 채팅과 자격 증명을 포함한 로컬 파일을 읽거나 바꿀 수 있고, 네트워크 요청도 보낼 수 있습니다.",
+			"updateCheckFailed": "플러그인 업데이트 상태를 확인하지 못했습니다.",
+			"checkingUpdateStatus": "플러그인 업데이트 상태 확인 중…",
+			"recoveryNeedsAttention": "업데이트 복구가 필요합니다",
+			"installedManually": "수동으로 설치됨",
+			"modifiedLocally": "로컬에서 수정됨",
+			"versionAvailable": "버전 {version} 사용 가능",
+			"downloadingUpdate": "업데이트 다운로드 중…",
+			"checkingStagedUpdate": "준비된 업데이트 확인 중…",
+			"waitingToFinish": "버전 {version}이(가) 마무리를 기다리는 중입니다",
+			"readyRestart": "준비됐습니다. 다시 시작하면 마무리됩니다.",
+			"upToDate": "최신 버전입니다",
+			"noCompatibleReleaseListed": "호환되는 릴리스가 없습니다",
+			"catalogUnavailable": "카탈로그를 사용할 수 없습니다",
+			"stageFailed": "이 업데이트를 준비하지 못했습니다.",
+			"saveAutomaticFailed": "자동 업데이트 설정을 저장하지 못했습니다.",
+			"updateCatalogSourceAria": "카탈로그 소스: {repository}",
+			"updateNow": "지금 업데이트",
+			"automaticUpdatesHint": "켜면 시작할 때와 하루에 최대 한 번 업데이트를 확인합니다. 확인된 업데이트는 LearnHarness를 다음에 시작할 때 마무리됩니다."
+		},
+		"agent": {
+			"promptsDefaultVersion": "기본값",
+			"slots": {
+				"strong": "고성능",
+				"cheap": "저비용",
+				"vision": "비전",
+				"strongRoster": "세션의 주 모델",
+				"cheapRoster": "조사, 데모 제작, 채점을 맡는 보조 에이전트",
+				"visionRoster": "그림을 그리고 PDF를 읽는 보조 에이전트"
+			},
+			"groupModels": "모델",
+			"workerConcurrencyLabel": "동시 워커 요청 수",
+			"groupTools": "도구",
+			"fileAccessLabel": "파일 접근",
+			"groupPrompts": "시스템 프롬프트",
+			"searchEngineLabel": "검색 엔진",
+			"cacheRetention": {
+				"heading": "캐시 유지",
+				"option": {
+					"default": {
+						"label": "Pi 기본값",
+						"description": "옵션을 설정하지 않습니다. Pi의 기본 동작과 환경 변수 재정의가 적용됩니다."
+					},
+					"none": {
+						"label": "캐싱 요청 안 함",
+						"description": "Pi의 기본 none 설정을 전달합니다. 프로바이더가 여전히 자동으로 캐시할 수 있습니다."
+					},
+					"short": {
+						"label": "짧은 보존",
+						"description": "Pi의 기본 short 설정을 전달합니다. 보존 기간은 프로바이더와 모델에 따라 다릅니다."
+					},
+					"long": {
+						"label": "긴 보존",
+						"description": "Pi의 기본 long 설정을 전달합니다. 캐시 쓰기 비용이 더 높을 수 있습니다."
+					}
+				},
+				"description": "Pi에 보내는 캐시 보존 설정을 정합니다. 지원 여부와 기간은 프로바이더와 모델에 따라 다릅니다. 캐시 적중을 보장하지는 않습니다.",
+				"trigger": {
+					"default": "캐시: 기본"
+				}
+			},
+			"promptsMarkdown": "마크다운",
+			"promptsOverrideAria": "재정의 마크다운",
+			"promptsDefaultAria": "기본 마크다운",
+			"promptsRenderedAria": "렌더링된 마크다운",
+			"promptsViewDefault": "기본값 보기",
+			"promptsEditOverride": "재정의 편집",
+			"promptsAddOverride": "+ 재정의 추가",
+			"promptsInUse": "사용 중:",
+			"promptsYourVersion": "내 버전",
+			"promptsToggleLabel": "{name}에 내 재정의 사용",
+			"promptsToggleTitle": "기본값 대신 내 재정의 사용",
+			"promptsAddOverrideTitle": "재정의 추가",
+			"promptsSaveActivationFailed": "재정의를 저장했지만 적용하지 못했습니다. 아래에서 다시 적용해 보세요.",
+			"promptsSaveFailed": "재정의를 저장하지 못했습니다. 편집한 내용은 그대로 있습니다.",
+			"promptsSettingsBusy": "설정을 아직 저장하는 중입니다. 저장이 끝난 뒤 재정의를 다시 삭제해 보세요.",
+			"promptsDeleteFailed": "재정의를 삭제하지 못했습니다.",
+			"promptsDisplayLabel": "프롬프트 표시",
+			"promptsPreview": "미리보기",
+			"promptsDiscardQuestion": "저장하지 않은 변경 사항을 버릴까요?",
+			"promptsKeepEditing": "계속 편집",
+			"promptsDiscardChanges": "변경 사항 버리기",
+			"promptsDeleteOverride": "재정의 삭제",
+			"promptsRetryActivation": "다시 적용",
+			"promptsSaveActivate": "저장 후 적용",
+			"modelCatalog": "모델 카탈로그",
+			"checkPi": "Pi에서 새 모델 확인",
+			"workerConcurrencyInvalid": "안전하게 표현할 수 있는 양의 정수를 입력하세요.",
+			"sections": {
+				"teacher": "교사",
+				"prober": "진단",
+				"shared": "공통"
+			},
+			"usedBy": "사용처: {usage}",
+			"keyMark": "✓ 키",
+			"noKeyMark": "· 키 없음",
+			"hideAdvanced": "고급 설정 숨기기",
+			"showAdvanced": "고급 설정 보기",
+			"noModelsFooter": "모델이 없습니다 — 프로바이더에서 프로바이더 키를 추가하세요",
+			"workerConcurrencyHint": "백그라운드 작업자의 동시 모델 요청 최대 수입니다. 직접 대화는 제한하지 않습니다.",
+			"graphToolsLabel": "그래프 도구",
+			"graphToolsHintOn": "세션 사이에 교사가 지식 지도를 참고하도록 합니다",
+			"graphToolsHintOff": "그래프가 꺼져 있습니다",
+			"graphToolsToggle": "그래프 도구",
+			"quizzingLabel": "퀴즈",
+			"quizzingHint": "두 교사가 이해도를 확인하는 방식",
+			"quizzingMechanicsAria": "퀴즈 방식",
+			"quizzingChoice": "객관식",
+			"quizzingFree": "자유 회상",
+			"toolRowLabel": "도구: {id}",
+			"folderPathInvalid": "절대 경로나 ~/folder를 입력하세요.",
+			"fileAccessHintOpen": "보호된 위치를 제외한 로컬 소스 전체에 접근",
+			"fileAccessHintRestricted": "목록의 폴더와 하위 폴더만",
+			"fileAccessHintEmpty": "제한됨: 허용된 폴더가 없습니다. 접근하려면 폴더를 추가하세요.",
+			"restrictLabel": "목록의 폴더로 제한",
+			"folderPathAria": "허용할 폴더 경로",
+			"folderPathPlaceholder": "절대 경로 또는 ~/folder",
+			"removeFolderAria": "{folder} 제거",
+			"compactionThresholdLabel": "압축 기준",
+			"compactionThresholdAria": "압축 기준",
+			"includeReasoningLabel": "토큰 추정에 추론 포함 (OpenAI Responses 전용)",
+			"includeReasoningHint": "일치하는 OpenAI Responses 모델에서 다시 보내는 추론을 반영하려고 저장된 출력 토큰 사용량을 씁니다. 끄면 원래의 텍스트 기반 추정을 씁니다.",
+			"promptsIntro": "스위치로 기본값과 저장한 재정의 중에서 고르세요.",
+			"promptsLoadFailed": "프롬프트 구간을 불러오지 못했습니다.",
+			"promptsRefreshing": "프롬프트 구간 새로 고치는 중…",
+			"promptsLoading": "프롬프트 구간 불러오는 중…",
+			"promptsSwitchFailed": "프롬프트 버전을 바꾸지 못했습니다.",
+			"refreshPending": "새로 고치는 중…",
+			"refreshUpdated": "모델 카탈로그를 업데이트했습니다.",
+			"refreshUnchanged": "카탈로그 변경 사항이 없습니다.",
+			"refreshNoProviders": "카탈로그 새로 고침을 지원하는 구성된 프로바이더가 없습니다.",
+			"refreshFailed": "새로 고치지 못했습니다. 현재 카탈로그는 계속 사용할 수 있습니다.",
+			"catalogLoadError": "모델 카탈로그를 불러오지 못했습니다. 연결을 확인하고 다시 시도하세요."
+		},
+		"subscriptions": {
+			"continueButton": "계속",
+			"privacyNoticeWeb": "선택한 작업을 실행하려고 프롬프트, 도구 결과, 관련 세션 컨텍스트를 {label}에 보냅니다. 자격 증명은 LearnHarness가 실행 중인 컴퓨터에 소유자만 읽을 수 있는 평문 파일로 저장됩니다. 프로바이더 약관, 데이터 사용 정책, 요금제 한도가 적용됩니다. 이 연결은 API 키로 대체되지 않습니다.",
+			"privacyNotice": "선택한 작업을 실행하려고 프롬프트, 도구 결과, 관련 세션 컨텍스트를 {label}에 보냅니다. 자격 증명은 이 기기에 소유자만 읽을 수 있는 평문 파일로 저장됩니다. 프로바이더 약관, 데이터 사용 정책, 요금제 한도가 적용됩니다. 이 연결은 API 키로 대체되지 않습니다.",
+			"disconnectBodyWeb": "LearnHarness에서 {label} 연결을 해제할까요? 이 연결을 쓰는 작업이 중지되고, LearnHarness가 실행 중인 컴퓨터에서 저장된 자격 증명이 삭제됩니다. 구독이 취소되거나 프로바이더 쪽 접근 권한이 철회되지는 않습니다. 저장된 모델 선택은 다시 연결하거나 바꿀 때까지 사용할 수 없습니다.",
+			"disconnectBody": "LearnHarness에서 {label} 연결을 해제할까요? 이 연결을 쓰는 작업이 중지되고, 이 기기에서 저장된 자격 증명이 삭제됩니다. 구독이 취소되거나 프로바이더 쪽 접근 권한이 철회되지는 않습니다. 저장된 모델 선택은 다시 연결하거나 바꿀 때까지 사용할 수 없습니다.",
+			"disconnectTitle": "{label} 연결을 해제할까요?",
+			"allowBackgroundUse": "백그라운드 사용 허용",
+			"desktopRequiredHint": "구독 로그인은 데스크톱 앱의 비공개 서버 연결이 필요합니다. API 키 연결은 여기서 계속 사용할 수 있습니다.",
+			"deviceCodePrefix": "기기 코드:",
+			"browserOpenFailed": "브라우저를 열지 못했습니다. 다시 시도하세요.",
+			"openBrowser": "브라우저 열기",
+			"selectOption": "선택…",
+			"copilotPolicyNotice": "Pi의 기본 Copilot 로그인은 정책이 아직 설정되지 않은 모델을 추가로 켤 수 있습니다. 정책에서 명시적으로 끈 모델은 켜지지 않습니다. 조직 제한은 계속 적용됩니다.",
+			"backgroundHint": "LearnHarness 보조 에이전트와 자동 후속 작업이 이 연결을 사용하도록 허용합니다.",
+			"controlError": "연결을 변경하지 못했습니다. 다시 시도하세요."
+		},
+		"dictation": {
+			"downloadButton": "다운로드",
+			"configuredPlaceholder": "설정됨",
+			"notConfigured": "미설정",
+			"dictationLanguageLabel": "받아쓰기 언어",
+			"dictationEngineAria": "받아쓰기 엔진",
+			"languageHintLabel": "언어 힌트",
+			"dictationLanguageHintAria": "받아쓰기 언어 힌트",
+			"searchDictationLanguagesAria": "받아쓰기 언어 검색",
+			"searchLanguagesPlaceholder": "언어 검색…",
+			"noLanguagesMatch": "일치하는 언어가 없습니다.",
+			"engineNotConfirmed": "엔진이 확인되지 않음",
+			"chooseEngine": "엔진 선택",
+			"engineLabel": "엔진",
+			"groqModelAria": "Groq 받아쓰기 모델",
+			"chooseModel": "모델 선택",
+			"couldNotCheckSpeechModel": "음성 모델을 확인하지 못했습니다",
+			"couldNotChangeSpeechModel": "음성 모델을 변경하지 못했습니다",
+			"checkingModel": "모델 확인 중…",
+			"speechDownloadAria": "음성 모델 다운로드",
+			"europeanLanguagesHint": "유럽 언어 25개",
+			"audioProcessedLocally": "오디오는 클라우드 받아쓰기 서비스 없이 LearnHarness가 실행 중인 컴퓨터에서 처리됩니다.",
+			"couldNotCheckServerKey": "받아쓰기 서버 키를 확인하지 못했습니다",
+			"enterBaseUrlAndModel": "HTTP(S) API 기본 URL과 모델 이름을 입력하세요",
+			"couldNotSaveServerKey": "받아쓰기 서버 키를 저장하지 못했습니다",
+			"transcriptionServer": "받아쓰기 서버",
+			"baseUrlLabel": "기본 URL",
+			"openaiCompatHint": "OpenAI 호환 API 기본 주소 (필요하면 /v1 포함)",
+			"serverBaseUrlAria": "받아쓰기 서버 기본 URL",
+			"serverModelAria": "받아쓰기 서버 모델",
+			"optionalBoundHint": "선택 사항이며 이 서버에만 연결됩니다",
+			"serverKeyAria": "받아쓰기 서버 키",
+			"notSetPlaceholder": "설정 안 됨",
+			"deleteKeyButton": "키 삭제",
+			"audioSentToServer": "오디오가 이 서버로 전송됩니다. localhost는 LearnHarness가 실행 중인 컴퓨터를 뜻합니다."
+		},
+		"pluginBrowser": {
+			"install": "설치",
+			"update": "업데이트",
+			"browseCommunityPlugins": "커뮤니티 플러그인 둘러보기",
+			"installed": "설치됨",
+			"catalogRequestFailed": "커뮤니티 카탈로그 요청에 실패했습니다.",
+			"searchPlugins": "플러그인 검색",
+			"searchPlaceholder": "플러그인 검색…",
+			"backToCatalog": "카탈로그로 돌아가기",
+			"refreshBrowse": "목록 새로 고침",
+			"loadingCommunity": "커뮤니티 플러그인 불러오는 중…",
+			"noMatches": "일치하는 플러그인이 없습니다.",
+			"openAria": "{name} 열기",
+			"seededFrom": "초기 목록 출처:",
+			"creditList": "RA!DEN의 awesome 목록",
+			"thanksAuthors": ". 플러그인 작성자분들께 감사드립니다.",
+			"detailsForAria": "{name} 상세 정보",
+			"closeBrowse": "둘러보기 닫기",
+			"noCompatibleRelease": "호환되는 패키지 릴리스가 없습니다",
+			"cannotUninstallFromCatalog": "이 빌드는 카탈로그에서 제거할 수 없습니다",
+			"notFromCatalogSource": " (이 카탈로그 소스에서 설치하지 않음)",
+			"source": "소스",
+			"pluginBugs": "플러그인 버그",
+			"listingProblem": "목록 문제",
+			"reportSecurity": "보안 문제 신고",
+			"readmeCouldNotLoad": "플러그인 README를 불러오지 못했습니다.",
+			"retryReadme": "README 다시 시도",
+			"loadingReadme": "README 불러오는 중…",
+			"noReadmeSnapshot": "README 스냅숏이 없습니다. 플러그인 소스를 확인하세요.",
+			"readmeSource": "README 소스",
+			"readmeLicenses": "README 라이선스",
+			"sortPlugins": "플러그인 정렬",
+			"sortAZ": "이름순",
+			"sortMostDownloaded": "다운로드순"
+		},
+		"update": {
+			"unknownVersion": "알 수 없음",
+			"releaseNotes": "릴리스 노트",
+			"checkForUpdates": "업데이트 확인",
+			"manualHint": "확인 시 사용 가능한 업데이트를 다운로드합니다. 다운로드된 업데이트는 앱을 종료할 때 설치됩니다.",
+			"autoUpdateHint": "앱 시작 시 및 24시간마다 확인합니다. 이 옵션을 꺼도 이미 진행 중이거나 설치 준비가 된 업데이트는 중단되지 않습니다.",
+			"error": "업데이트를 확인할 수 없습니다. 나중에 다시 시도하세요.",
+			"checking": "업데이트 확인 중…",
+			"downloadingVersion": "버전 {version} 다운로드 중…",
+			"downloadingUpdate": "업데이트 다운로드 중…",
+			"upToDate": "마지막 확인 기준 최신 버전입니다.",
+			"versionReady": "버전 {version}이(가) 준비되었습니다. 앱을 종료하면 설치됩니다.",
+			"updateReady": "업데이트가 준비되었습니다. 앱을 종료하면 설치됩니다.",
+			"spinnerDownloading": "업데이트 다운로드 중",
+			"spinnerChecking": "업데이트 확인 중"
+		},
+		"appearance": {
+			"disclosures": {
+				"userThinking": "내 생각",
+				"agentThinking": "에이전트 사고 과정",
+				"why": "이유 설명"
+			},
+			"themeLabel": "테마",
+			"colorsHeading": "색상",
+			"colorsHint": "· 테마 위에 덮어쓰며, 테마를 바꿔도 유지됩니다",
+			"typographyHeading": "타이포그래피",
+			"readingFontEmpty": "비움 = {font}",
+			"chooseInstalledFonts": "설치된 글꼴에서 선택",
+			"readingFontSizeLabel": "본문 글꼴 크기",
+			"sessionNamesSerifLabel": "세션 제목 세리프체",
+			"transcriptWidthLabel": "대화 영역 최대 너비",
+			"transcriptFull": "전체",
+			"headingWeightLabel": "제목 굵기",
+			"startExpandedHeading": "기본 펼침",
+			"resetAll": "모두 초기화",
+			"invalidJson": "{name}은(는) 올바른 JSON이 아닙니다",
+			"importFailedStatus": "가져오기 실패 ({status})",
+			"importFailedNetwork": "가져오기 실패 (네트워크)",
+			"exportJson": "JSON 내보내기",
+			"removeTheme": "{name} 제거",
+			"importJson": "JSON 가져오기",
+			"nameModeColors": "이름 · 모드 · 색상",
+			"useFont": "“{customFamily}” 사용",
+			"colors": {
+				"background": "배경",
+				"accent": "강조색",
+				"accentNote": "포커스 링, 토글, 선택 영역",
+				"surface": "표면",
+				"surfaceNote": "카드, 입력란, 사이드바",
+				"bold": "굵게",
+				"border": "테두리",
+				"italic": "기울임",
+				"text": "텍스트",
+				"code": "인라인 코드",
+				"textMuted": "흐린 텍스트",
+				"success": "성공",
+				"warning": "경고"
+			},
+			"commonFamiliesCouldNotRead": "자주 쓰는 글꼴 — 설치된 글꼴을 읽지 못했습니다",
+			"commonFamiliesNeedDesktop": "자주 쓰는 글꼴 — 설치된 글꼴 목록은 데스크톱 앱에서 볼 수 있습니다",
+			"yourInstalledFonts": "설치된 글꼴"
+		},
+		"dialog": {
+			"closeSettings": "설정 닫기",
+			"settingsSections": "설정 섹션",
+			"loadingSettings": "설정을 불러오는 중…",
+			"settingsCouldNotBeLoaded": "설정을 불러올 수 없습니다. 새로고침해 다시 시도하세요.",
+			"title": "설정"
+		},
+		"nav": {
+			"providers": "프로바이더",
+			"agent": "에이전트",
+			"appearance": "외관",
+			"keyboard": "키보드",
+			"general": "일반",
+			"corePlugins": "기본 플러그인",
+			"communityPlugins": "커뮤니티 플러그인",
+			"storedOnThisDevice": "이 기기에 저장됨"
+		},
+		"language": {
+			"label": "언어"
+		},
+		"graph": {
+			"extractionHint": "끔 = 그래프에 새 내용이 추가되지 않음",
+			"renderingLabel": "그래프 렌더링",
+			"renderingHint": "끔 = 홈 화면에 체인 보기를 표시함",
+			"chunkBudgetLabel": "추출 청크 예산",
+			"extractionLabel": "추출"
+		},
+		"antigravity": {
+			"status": {
+				"meetsMinimum": "버전 {version} · 최소 요구 사항 충족"
+			},
+			"loadFailed": "Antigravity 설정을 불러오지 못했습니다.",
+			"saveFailed": "Antigravity 설정을 저장하지 못했습니다.",
+			"installLead": "터미널에서 Antigravity CLI(agy)를 설치하고 로그인한 뒤, 모델 섹션에서 모델을 선택하세요.",
+			"nativePermissions": "Antigravity는 자체 도구 권한을 사용합니다. CLI가 이미 허용한 동작은 LearnHarness 승인을 요청하지 않을 수 있습니다."
+		},
+		"claudeCode": {
+			"loadFailed": "Claude Code 설정을 불러오지 못했습니다.",
+			"saveFailed": "Claude Code 설정을 저장하지 못했습니다.",
+			"installLead": "터미널에서 Claude Code를 설치하고 인증한 뒤, 모델 섹션에서 모델을 선택하세요.",
+			"disclaimer": "AI의 사실 주장은 직접 확인하세요. 부정확하거나, 불완전하거나, 오해를 부르거나, 오래된 내용일 수 있습니다."
+		},
+		"chatgpt": {
+			"privacyNoticeWeb": "LearnHarness는 ChatGPT 계정 정보와 자격 증명을 LearnHarness가 실행 중인 컴퓨터의 암호화되지 않은 로컬 파일에 저장합니다. 이 연결을 사용하면 관련 대화 컨텍스트, 학습 자료, 도구 결과가 OpenAI로 직접 전송됩니다. ChatGPT 요금제 한도가 적용되며, 추가 크레딧은 LearnHarness가 아닌 ChatGPT에서 승인하고 관리합니다. 같은 컴퓨터의 브라우저에서 ChatGPT 로그인을 완료하세요.",
+			"disconnectTitle": "계정 연결을 해제할까요?",
+			"disconnectBody": "저장된 계정과 자격 증명을 이 기기에서 삭제합니다.",
+			"disconnectAccount": "계정 연결 해제",
+			"savedAccountAria": "저장된 ChatGPT 계정",
+			"addAnotherAccount": "다른 계정 또는 워크스페이스 추가",
+			"openaiPrivacy": "OpenAI 개인정보 보호",
+			"manageUsage": "사용량 관리",
+			"unavailableHint": "ChatGPT 로그인은 데스크톱 앱에서만 할 수 있습니다. API 키 연결은 여기서 계속 사용할 수 있습니다.",
+			"waitingPending": "브라우저 로그인을 기다리는 중…",
+			"manageAccountAria": "ChatGPT 계정 관리",
+			"addAccounts": "계정 추가",
+			"continueWith": "ChatGPT로 계속하기",
+			"privacyNotice": "LearnHarness는 ChatGPT 계정 정보와 자격 증명을 이 기기의 암호화되지 않은 로컬 파일에 저장합니다. 이 연결을 사용하면 관련 대화 컨텍스트, 학습 자료, 도구 결과가 OpenAI로 직접 전송됩니다. ChatGPT 요금제 한도가 적용되며, 추가 크레딧은 LearnHarness가 아닌 ChatGPT에서 승인하고 관리합니다.",
+			"backgroundHint": "백그라운드 작업도 ChatGPT 요금제 사용량에 포함됩니다.",
+			"backgroundLabel": "모든 ChatGPT 계정에 백그라운드 사용 허용",
+			"revocationWarning": "이 기기에서는 계정 연결을 해제했지만 원격 철회는 확인하지 못했습니다.",
+			"controlError": "ChatGPT 연결을 변경하지 못했습니다. 다시 시도하세요."
+		}
+	},
+	"graphView": {
+		"depthModeOff": "끔",
+		"knowledgeGraph": "지식 그래프",
+		"phaseQueued": "대기 중",
+		"costsHint": "그래프 비용 — 클릭하면 자세히 보기",
+		"auditStage": "검수",
+		"pipelineCosts": "그래프 파이프라인 비용",
+		"unpricedRun": " +가격 미산정 1건",
+		"displaySettings": "그래프 표시 설정",
+		"nodeSize": "노드 크기",
+		"edgeWidth": "간선 두께",
+		"arrowheadSize": "화살촉 크기",
+		"labelSize": "라벨 크기",
+		"labelsUntilZoom": "줌 전 라벨",
+		"regions": "영역",
+		"backgroundColors": "배경색",
+		"dilation": "팽창",
+		"blur": "흐림",
+		"edgeAlpha": "간선 투명도",
+		"bitmapResolution": "비트맵 해상도",
+		"clusterLabels": "클러스터 라벨",
+		"clusterLabelSize": "클러스터 라벨 크기",
+		"physics": "물리",
+		"nodeRepulsion": "노드 반발력",
+		"edgeAttraction": "간선 인력",
+		"edgeLength": "간선 길이",
+		"centralPull": "중심 인력",
+		"clusterPull": "클러스터 인력",
+		"friction": "마찰",
+		"depthAnchor": "깊이 기준",
+		"depthModeVertical": "수직 (위)",
+		"depthModeRadial": "방사형 (바깥)",
+		"depthStrength": "깊이 강도",
+		"depthSpacing": "깊이 간격",
+		"baseRingRadius": "기본 고리 반지름",
+		"searchNodes": "노드 검색",
+		"searchPlaceholder": "노드 검색…",
+		"noMatchingNodes": "일치하는 노드가 없습니다.",
+		"unableToLoad": "지식 그래프를 불러올 수 없습니다.",
+		"noSessionsRecorded": "기록된 세션이 없습니다."
+	},
+	"pluginFlashcards": {
+		"review": {
+			"next": "다음"
+		},
+		"dialogs": {
+			"create": "만들기"
+		},
+		"tree": {
+			"columnPropositions": "명제"
+		}
+	},
+	"chainTable": {
+		"done": "완료",
+		"closeChains": "체인 닫기",
+		"sortProps": "명제",
+		"sortCreated": "생성일",
+		"noMatchingChains": "일치하는 체인이 없습니다.",
+		"unlabeled": "이름 없음",
+		"notesTag": "노트",
+		"selectNode": "{name} 노드 선택",
+		"deleteSelectedSources": "선택한 소스와 폴더 삭제",
+		"readFailed": "소스 구성을 읽지 못했습니다.",
+		"deleteFailed": "소스를 삭제하지 못했습니다.",
+		"selectionSources": {
+			"one": "소스 {count}개"
+		},
+		"selectionFolders": {
+			"one": "폴더 {count}개"
+		},
+		"sortName": "이름",
+		"saveFailed": "소스 구성을 저장하지 못했습니다."
+	},
+	"composer": {
+		"send": "전송",
+		"defaultPlaceholder": "질문하거나, 답변하거나, 수업 방향을 요청하세요…",
+		"nextProblem": "다음 문제"
+	},
+	"transcriptDocks": {
+		"submitShort": "제출",
+		"openDockButton": "열기",
+		"contextCompacted": "컨텍스트가 압축되었습니다",
+		"historyCompacted": "이전 대화 압축됨",
+		"scrollToBottom": "맨 아래로 이동",
+		"typeYourAnswerPlaceholder": "답변을 입력하세요…",
+		"thinkingWhileReading": "읽으면서 생각하기",
+		"readingThoughtPlaceholder": "읽으면서 떠오르는 생각을 적으세요.",
+		"checkYourUnderstanding": "이해도 확인",
+		"confidenceAria": "확신도 — 선택한 답이 맞을 확률",
+		"confidenceTitle": "선택한 답이 맞을 확률입니다 — 50%는 동전 던지기와 같습니다. ←/→로 조정하세요.",
+		"whyThisAnswerPlaceholder": "왜 이 답인가요? 떠오르는 대로 적으세요.",
+		"compactingSession": "세션 압축 중…",
+		"enterSubmitsHint": "↵ 제출 · ⇧↵ 줄바꿈",
+		"submitAnswer": "답변 제출",
+		"practiceDockPlaceholder": "여기서 풀면서 생각을 적어 보세요.",
+		"submitThinking": "생각 제출",
+		"questionDismissed": "질문을 닫았습니다",
+		"preparingProblem": "문제 준비 중…",
+		"malformedQuestion": "이 질문을 표시하지 못했습니다.",
+		"malformedRetryContinuation": " 다시 시도하거나 메시지를 보내 계속하세요.",
+		"malformedRetryTitle": "모델에 대체 질문을 요청합니다.",
+		"retryQuestion": "질문 다시 시도",
+		"previousBranch": "이전 분기",
+		"nextBranch": "다음 분기"
+	},
+	"modelMenu": {
+		"refresh": "새로고침",
+		"unpriced": "가격 미정",
+		"searchModels": "모델 검색…",
+		"noModelsMatch": "일치하는 모델이 없습니다.",
+		"subscriptionConnection": "구독 연결",
+		"usdPerMillion": "입력/출력 토큰 100만 개당 USD",
+		"priceUnavailable": "가격 정보 없음",
+		"cliBilling": "CLI 요금",
+		"noThinkingLevels": "사고 수준이 없습니다.",
+		"searchProviders": "프로바이더 검색…",
+		"noProvidersMatch": "일치하는 프로바이더가 없습니다.",
+		"cliBillingTooltip": "요금은 외부 CLI 설정에 따라 정해지며, LearnHarness는 추정하지 않습니다."
+	},
+	"setupDialog": {
+		"needed": "필수",
+		"closeAria": "설정 닫기",
+		"pickersIntro": "각 티어에 사용할 모델을 선택하세요. 대화를 시작하려면 세 가지 모두 필요합니다.",
+		"rosterStrong": "진단(Prober), 교사(Teacher)",
+		"rosterCheap": "리서처, 데모 빌더, 추출기, 감사자",
+		"rosterVision": "시각 자료 생성기 + PDF 리더",
+		"pickModel": "모델 선택…",
+		"noVisionModels": "이미지를 지원하는 모델이 없습니다. 비전 모델에 접근할 수 있는 프로바이더 키를 추가하세요.",
+		"saveModels": "모델 저장",
+		"saveFailedTryAgain": "저장에 실패했습니다. 연결을 확인하고 다시 시도하세요."
+	},
+	"deleteDialog": {
+		"folder": {
+			"label": "폴더 삭제",
+			"heading": "폴더를 삭제할까요?",
+			"body": "이 폴더와 그 안의 {what}를 영구히 삭제합니다 — {records}.{graphNote}{notes} 되돌릴 수 없습니다.",
+			"records": "세션의 메시지, 백그라운드 작업, 추출 기록이 함께 사라집니다",
+			"recordsNoRecords": "세션의 메시지와 백그라운드 작업이 함께 사라집니다",
+			"graphNote": "아래 항목을 선택하지 않으면 그래프에 추가된 내용은 그대로 유지됩니다."
+		},
+		"session": {
+			"label": "세션 삭제",
+			"heading": "세션을 삭제할까요?",
+			"body": "이 세션을 영구히 삭제합니다. 메시지, 백그라운드 작업, 추출 기록이 함께 사라집니다. 그래프에 추가된 내용은 아래 항목을 선택하지 않으면 남습니다. 되돌릴 수 없습니다."
+		},
+		"tryAgain": "다시 시도",
+		"traces": {
+			"session": {
+				"title": "그래프 흔적도 함께 제거",
+				"body": "이 세션의 주제, 연결, 이벤트도 그래프에서 제거됩니다. 다른 세션이나 가져온 노트도 다루는 주제는 남고, 이 세션만 만든 주제는 완전히 제거됩니다."
+			},
+			"folder": {
+				"title": "그래프 흔적도 함께 제거",
+				"body": "이 세션들의 주제, 연결, 이벤트도 그래프에서 제거됩니다. 다른 세션이나 가져온 노트도 다루는 주제는 남고, 이 세션들만 만든 주제는 완전히 제거됩니다."
+			}
+		},
+		"deleteFailedNetwork": "삭제 실패 — 네트워크 오류입니다. 다시 시도하세요.",
+		"folderChanged": "폴더가 변경되어 아무것도 삭제하지 않았습니다.",
+		"sessionPhrase": {
+			"one": "세션 {count}개"
+		},
+		"subfolderPhrase": {
+			"one": "하위 폴더 {count}개"
+		}
+	},
+	"home": {
+		"placeholder": {
+			"teach": "무엇을 배우고 싶나요?",
+			"practice": "무엇을 연습하고 싶나요?"
+		},
+		"startSession": "세션 시작"
+	},
+	"setupCta": {
+		"setupYourModels": "모델 설정",
+		"addProviderKey": "프로바이더 키 추가"
+	},
+	"chainsControl": {
+		"button": "체인",
+		"hint": "모든 추론 체인"
+	},
+	"newSession": {
+		"titlePractice": "새 연습 세션",
+		"descriptionTeach": "교사가 이미 알고 있는 내용을 먼저 진단하며 수업을 시작합니다.",
+		"descriptionPractice": "지식 그래프에서 노드를 선택하거나, 연습하고 싶은 내용을 설명하거나, 직접 문제를 가져오세요.",
+		"startFailure": "세션을 열지 못했습니다. 메시지는 그대로 있습니다. 다시 보내 보세요."
+	},
+	"composerActions": {
+		"pickNodes": "노드 선택",
+		"nodesSelected": {
+			"one": "{count}개 노드 선택됨"
+		}
+	},
+	"knowledgeSummary": {
+		"propositions": {
+			"one": "명제 {count}개"
+		},
+		"chains": {
+			"one": "체인 {count}개"
+		},
+		"teachSessions": {
+			"one": "학습 세션 {count}개"
+		},
+		"practiceSessions": {
+			"one": "연습 세션 {count}개"
+		},
+		"importedNotes": {
+			"one": "가져온 노트 {count}개"
+		},
+		"emptyBegin": "세션을 시작해 학습을 시작해 보세요.",
+		"emptyAttach": "클립 아이콘이나 드래그 앤 드롭으로 학습 자료를 첨부할 수 있습니다.",
+		"nodes": {
+			"one": "노드 {count}개"
+		}
+	},
+	"pluginChromeMeta": {
+		"backToHome": "홈으로 돌아가기",
+		"metadataTrigger": "메타데이터",
+		"modeLabel": "모드",
+		"targetsLabel": "대상",
+		"outcomeLabel": "결과",
+		"hintRungLabel": "힌트 단계",
+		"missClassLabel": "오답 유형",
+		"retestLabel": "재시험",
+		"pluginNotInstalled": "플러그인이 설치되어 있지 않습니다.",
+		"pluginDisabled": "이 플러그인은 꺼져 있습니다.",
+		"pluginViewUnavailable": "이 플러그인 화면을 사용할 수 없습니다.",
+		"pluginHeading": "플러그인",
+		"pluginSettings": "플러그인 설정",
+		"loadingPlugin": "플러그인 불러오는 중…",
+		"closeDialog": "대화 상자 닫기",
+		"notSelectedState": "선택 안 됨",
+		"correctOptionSuffix": ", 정답 선택지",
+		"incorrectOptionSuffix": ", 오답 선택지",
+		"valueOutOfRange": "값이 허용 범위를 벗어났습니다.",
+		"codeBlockLabel": "플러그인 코드 블록 ({language})",
+		"toolRendererLabel": "플러그인 도구 ({toolName})",
+		"messagePlaceholder": "메시지…",
+		"pluginGraphActions": "플러그인 그래프 동작",
+		"morePluginActions": "플러그인 동작 더 보기",
+		"submissionTooLarge": "제출물이 너무 큽니다. 이미지를 하나 빼거나 더 작은 이미지를 붙여 넣으세요. 입력한 내용은 그대로 남아 있습니다.",
+		"pastedImageUnreadable": "붙여 넣은 이미지를 읽지 못했습니다. 입력한 내용은 그대로 남아 있습니다.",
+		"topBarUnavailable": "{label}: 사용할 수 없음"
+	},
+	"findAttachDictation": {
+		"attachFiles": "파일 첨부",
+		"findInSession": "세션 내 검색",
+		"findInSessionPlaceholder": "세션 내 검색…",
+		"previousMatch": "이전 항목",
+		"nextMatch": "다음 항목",
+		"dropZoneNoPaths": "사용할 수 있는 로컬 파일 경로가 없습니다. 컴퓨터에 있는 파일이나 폴더를 끌어다 놓으세요.",
+		"dropZoneOpenChat": "파일 경로를 첨부하려면 채팅을 여세요.",
+		"dropZoneSomeItems": "끌어다 놓은 항목 중 일부는 파일 경로가 없습니다.",
+		"dropToAttachPaths": "놓아서 파일 경로 첨부",
+		"dismissAttachmentNotice": "첨부 알림 닫기",
+		"browserNotice": "로컬 파일 경로는 데스크톱 앱에서만 첨부할 수 있습니다. 대신 전체 경로를 붙여 넣을 수 있습니다.",
+		"couldNotChooseFolder": "폴더를 선택하지 못했습니다. 다시 시도하세요.",
+		"attachFilesOrFolder": "파일 또는 폴더 첨부",
+		"imagesToSend": "보낼 이미지",
+		"deepgramConnectionLost": "Deepgram 연결이 끊겼습니다",
+		"couldNotConnectToDeepgram": "Deepgram에 연결하지 못했습니다",
+		"deepgramConnectionTimedOut": "Deepgram 연결 시간이 초과되었습니다",
+		"parakeetModelMissing": "Parakeet 음성 모델을 내려받으세요",
+		"transcriptionServerMissing": "받아쓰기 서버를 설정하세요",
+		"couldNotCheckDictationCredentials": "받아쓰기 자격 증명을 확인하지 못했습니다",
+		"dictationNeedsOpenaiKey": "받아쓰기에 OpenAI API 키가 필요합니다",
+		"dictationNeedsGroqKey": "받아쓰기에 Groq API 키가 필요합니다",
+		"dictationNeedsDeepgramKey": "받아쓰기에 Deepgram 키가 필요합니다",
+		"sessionFind": "세션 내 검색",
+		"closeFind": "검색 닫기"
+	},
+	"practiceCards": {
+		"whyToggle": "이유",
+		"yourAnswerEyebrow": "내 답변",
+		"outcomeSolved": "해결됨",
+		"outcomeSolvedWithHints": "힌트로 해결",
+		"outcomeMovedOn": "넘어감",
+		"outcomeSurrendered": "포기",
+		"outcomeDismissed": "닫힘",
+		"problemDismissed": "문제를 닫았습니다.",
+		"concluded": "종료",
+		"otherPlaceholder": "직접 답을 입력하세요…",
+		"skippedDash": "— 건너뜀",
+		"didntKnowBadge": "몰랐음",
+		"answeredIdontKnow": "“모르겠어요”라고 답했습니다.",
+		"hideWhy": "이유 숨기기",
+		"whyPrefix": "이유:",
+		"answerPrefix": "정답:"
+	},
+	"phaseDivider": {
+		"planSeam": {
+			"one": "계획 · 노드 {count}개"
+		}
+	},
+	"sideThread": {
+		"askActionName": "질문",
+		"question": "보조 질문",
+		"placeholderSide": "간단한 질문을 입력하세요…",
+		"dockConversation": "패널 고정",
+		"floatConversation": "패널 띄우기",
+		"pinToSide": "측면에 고정",
+		"unpinToFloat": "고정 해제",
+		"goToCurrentStep": "현재 단계로 이동",
+		"closeConversation": "보조 패널 닫기",
+		"stopAnswer": "중지",
+		"sendQuestion": "전송",
+		"retryAnswer": "답변 다시 시도",
+		"startDictation": "보조 질문 받아쓰기 시작",
+		"stopDictation": "보조 질문 받아쓰기 중지",
+		"askActionAria": "이 선택 영역에 대해 보조 질문하기",
+		"shortenSelection": "선택 영역을 줄이세요",
+		"placeholderPassage": "이 부분에 대해 질문하기…",
+		"placeholderFollowUp": "후속 질문하기…",
+		"showQuotedAria": "인용한 교사 텍스트 보기",
+		"showInLesson": "수업에서 보기",
+		"micLevelAria": "마이크 입력 레벨",
+		"conversationUnreachable": "보조 대화에 연결하지 못했습니다.",
+		"answerNoStream": "보조 답변에 응답 스트림이 없습니다.",
+		"answerFailed": "보조 답변에 실패했습니다.",
+		"answerDisconnected": "보조 답변 연결이 끊겼습니다. 대화를 다시 열어 연결하세요.",
+		"stopped": "중지됨",
+		"answering": "답변 중",
+		"dictateQuestion": "보조 질문 받아쓰기"
+	},
+	"selectionToolbar": {
+		"citeActionName": "인용",
+		"toolbarAria": "선택 영역 동작",
+		"citeActionAria": "선택 영역을 입력란에 인용"
+	},
+	"chat": {
+		"planChip": "계획",
+		"evaluating": "평가 중",
+		"evaluatingShimmer": "평가 중…",
+		"thinkingShimmer": "생각 중…",
+		"openSideConversation": "보조 대화 열기",
+		"askSideQuestion": "보조 질문하기",
+		"sessionViewInactive": "이 세션 화면은 더 이상 활성 상태가 아닙니다.",
+		"sessionTitle": "세션 제목",
+		"renameThisSession": "이 세션 이름 변경",
+		"closePlan": "계획 닫기",
+		"openFullPlan": "전체 계획 열기",
+		"you": "나",
+		"retrying": "다시 시도하는 중…",
+		"answerOrDiscardFirst": "남은 질문에 먼저 답하거나 버리세요.",
+		"compactingShimmer": "컨텍스트 압축 중…",
+		"somethingWentWrong": "문제가 발생했습니다: {message}",
+		"nextPlaceholder": "무엇이든 질문하거나, Enter를 눌러 다음 문제로 넘어가세요.",
+		"retrySyncing": "다시 동기화",
+		"retry": "다시 시도",
+		"thinking": "생각 중",
+		"syncFailed": "저장된 세션을 동기화하지 못했습니다."
+	},
+	"abortTurn": {
+		"turn": {
+			"title": "이 턴을 중단할까요?",
+			"line": "지금까지 작성된 부분 응답은 대화 기록에 남습니다.",
+			"action": "중단"
+		},
+		"question": {
+			"title": "이 질문을 건너뛸까요?",
+			"line": "건너뜀 — 교사가 이 질문 없이 다음으로 넘어갑니다."
+		},
+		"problem": {
+			"title": "이 문제를 폐기할까요?",
+			"line": "문제가 취소되며 풀이는 공개되지 않습니다.",
+			"action": "폐기"
+		},
+		"busySuffix": " 진행 중인 턴도 함께 중지됩니다."
+	},
+	"graphPlanOverlay": {
+		"zoomIn": "확대",
+		"zoomOut": "축소",
+		"showFolderAria": "{name} 폴더 표시",
+		"graphFilteredByFolder": "폴더로 필터링된 그래프",
+		"showFolders": "폴더 표시",
+		"folderFilter": "폴더 필터",
+		"showAll": "모두 표시",
+		"noFoldersYet": "아직 그래프 자료가 들어 있는 폴더가 없습니다.",
+		"graphContext": "그래프 컨텍스트",
+		"mediaDiagram": "다이어그램",
+		"fitImageView": "이미지를 화면에 맞추기",
+		"fitDiagramView": "다이어그램을 화면에 맞추기",
+		"dragToPanScrollToZoom": "드래그로 이동 · 스크롤로 확대/축소",
+		"renderingDiagram": "다이어그램 렌더링 중…",
+		"planDiagram": "계획 다이어그램",
+		"theFullPlan": "전체 계획",
+		"fitPlanToScreen": "계획을 화면에 맞추기",
+		"noPlanYet": "이 세션에는 아직 계획이 없습니다."
+	},
+	"notesImport": {
+		"extracting": "추출 중…",
+		"invalidResponse": "가져오기 응답이 올바르지 않습니다. 다시 시도하기 전에 그래프를 확인하세요.",
+		"importFailed": {
+			"other": "가져오기 요청 실패 (HTTP {status}){detail} 다시 시도하기 전에 그래프를 확인하세요."
+		},
+		"extractFiles": "파일 추출…",
+		"lessonsHint": "수업 자료는 대신 세션에 첨부하세요.",
+		"noExtension": "확장자 없음",
+		"unsafeSummary": {
+			"one": "가져올 수 없는 이름(예: 이름에 ':'가 있음)의 파일 {count}개를 건너뛰었습니다."
+		}
+	},
+	"artifacts": {
+		"sourcesHeading": "소스",
+		"openSubmittedImageFullscreen": "제출한 이미지를 전체 화면으로 열기",
+		"figureCompletedNotDisplayed": "그림을 완성했지만 결과를 표시하지 못했습니다.",
+		"kindFigure": "그림",
+		"figureNotDrawn": "그림을 그리지 못했습니다.",
+		"snapshotNotLoaded": "이미지 스냅숏을 불러오지 못했습니다.",
+		"loadingImage": "이미지 불러오는 중…",
+		"invertFigureBrightness": "그림 밝기 반전",
+		"downloadFigureAsSvg": "그림을 SVG로 내려받기",
+		"downloadAsSvg": "SVG로 내려받기",
+		"openFigureFullscreen": "그림을 전체 화면으로 열기",
+		"openFullscreen": "전체 화면으로 열기",
+		"running": "실행 중…",
+		"backgroundJobRecoveryFailed": "백그라운드 작업 복구/전달에 실패했습니다",
+		"subAgentNotDisplayed": "보조 에이전트가 작업을 마쳤지만 결과를 표시하지 못했습니다.",
+		"abortedByLearner": "학습자가 중단함",
+		"readingComplete": "읽기 완료",
+		"researchKind": "조사",
+		"completeWord": "완료",
+		"taskDetails": "작업 상세",
+		"pdfReadingCompletedNotDisplayed": "PDF 읽기를 마쳤지만 결과를 표시하지 못했습니다.",
+		"pdfBrief": "PDF 요약",
+		"researchCompletedNotDisplayed": "조사를 마쳤지만 결과를 표시하지 못했습니다.",
+		"researchBrief": "조사 요약",
+		"imageShownNotDisplayed": "이미지를 보여 줬지만 표시하지 못했습니다.",
+		"downloadImage": "이미지 내려받기",
+		"openImageFullscreen": "이미지를 전체 화면으로 열기",
+		"invertColors": "색상 반전",
+		"failedBadge": "실패"
+	},
+	"updateBanner": {
+		"ready": "LearnHarness {version} 설치 준비 완료",
+		"restartHint": "— 재시작하여 설치를 완료하세요.",
+		"dismiss": "업데이트 알림 닫기"
+	},
+	"dictation": {
+		"startDictation": "받아쓰기 시작",
+		"stopDictation": "받아쓰기 중지",
+		"failed": "받아쓰기 실패",
+		"chooseEngine": "설정에서 받아쓰기 엔진을 선택하세요.",
+		"microphoneDenied": "마이크 권한이 거부되었습니다",
+		"unavailable": "받아쓰기를 사용할 수 없습니다",
+		"dictate": "받아쓰기",
+		"dictationFailed": "받아쓰기 실패: {error}",
+		"stopDictationEsc": "받아쓰기 중지 (Esc)",
+		"activeElsewhere": "다른 곳에서 받아쓰기가 진행 중입니다"
+	},
+	"extractionCoverage": {
+		"running": "실행 중",
+		"errStart": "추출을 시작하지 못했습니다.",
+		"errReach": "서버에 연결하지 못해 추출을 시작할 수 없습니다.",
+		"errStatus": "추출 상태를 새로 고치지 못했습니다.",
+		"extracting": "추출 중…",
+		"fullyExtracted": "모두 추출됨",
+		"unextractedMessages": {
+			"one": "미추출 메시지 {count}개"
+		},
+		"extract": "추출",
+		"ringAria": "이 세션에서 아직 그래프에 반영되지 않은 양",
+		"title": "추출 범위",
+		"uncovered": "미추출",
+		"covered": "추출됨",
+		"messages": "메시지",
+		"chunkThreshold": "청크 기준",
+		"lastExtraction": "마지막 추출",
+		"status": "상태"
+	},
+	"imageHandling": {
+		"submittedImageAlt": "제출한 이미지",
+		"previewAria": "{label} 미리보기",
+		"removeAria": "{label} 제거"
+	},
+	"statsBar": {
+		"sessionStats": "세션 통계",
+		"contextLastCall": "컨텍스트 (마지막 호출)",
+		"usage": "사용량",
+		"totalCost": "총 비용",
+		"cacheHitRate": "캐시 적중률",
+		"manageChatgptUsage": "ChatGPT 사용량 관리",
+		"unpricedTurns": "가격 미산정 턴",
+		"turns": "턴"
+	},
+	"startupMessage": {
+		"closeAnnouncement": "공지 닫기"
+	},
+	"sourceFolderTree": {
+		"folderName": "폴더 이름",
+		"sourceOrFolderName": "소스 또는 폴더 이름",
+		"selectFolder": "{name} 폴더 선택",
+		"selectFolderContents": "{name} 폴더 내용 선택",
+		"expandFolder": "{name} 폴더 펼치기",
+		"newSubfolderIn": "{name} 안에 새 하위 폴더"
+	},
+	"citationsMarkdown": {
+		"imageNotAvailable": "이미지를 사용할 수 없습니다",
+		"editCitationComment": "인용 댓글 편집",
+		"commentOnSelectedText": "선택한 텍스트에 댓글 달기",
+		"citationKeyboardHint": "Enter로 인용 댓글을 저장합니다. Command/Ctrl+Enter로 저장하고 보내며, Shift+Enter로 줄을 바꿉니다.",
+		"optionalCommentPlaceholder": "댓글 추가(선택 사항)...",
+		"commentsCharLimit": "댓글은 최대 8,000자까지 쓸 수 있습니다.",
+		"shortenComment": "댓글을 줄이세요",
+		"goToSource": "원문으로 이동",
+		"viewCitedTextAria": "인용한 교사 텍스트 보기: {label}",
+		"quotedTextAria": "인용한 교사 텍스트: {label}",
+		"addCommentToCitation": "인용에 댓글 추가",
+		"diagramFailedToRender": "다이어그램을 렌더링하지 못했습니다",
+		"showDiagramSource": "다이어그램 소스 보기",
+		"copyDiagramSource": "다이어그램 소스 복사",
+		"openFullScreenHyphenated": "전체 화면으로 열기",
+		"expandDiagram": "다이어그램 확대",
+		"copyCode": "코드 복사",
+		"copyTable": "표 복사",
+		"copyEquationSource": "수식 소스 복사"
+	},
+	"deleteSource": {
+		"label": "소스 삭제",
+		"heading": "선택한 소스와 폴더를 삭제할까요?",
+		"contributions": "이 소스들이 명제와 추론 체인에 기여한 내용을 제거합니다. 다른 소스도 뒷받침하는 지식은 남고, 이 소스들만 뒷받침하는 지식은 제거됩니다.",
+		"recordsLine": "가져온 소스 기록은 제거되지만 디스크의 원본 파일은 바뀌지 않습니다. 선택한 폴더는 비어 있을 때만 제거되며, 남겨 둔 세션에 필요한 폴더는 유지됩니다.",
+		"sessionsCheckbox": {
+			"one": "선택한 세션 {count}개도 삭제"
+		},
+		"sessionsCheckboxBody": "선택하지 않으면 대화는 현재 폴더에 그대로 남고 다시 추출할 수 있습니다. 어느 쪽이든 그래프 기여와 추출 범위는 지워집니다. 선택하면 메시지와 백그라운드 작업도 영구히 삭제됩니다."
+	},
+	"deleteNode": {
+		"label": "노드 삭제",
+		"heading": {
+			"nodesAndFolders": "노드를 삭제하고 빈 폴더를 제거할까요?",
+			"foldersOnly": "빈 폴더를 제거할까요?",
+			"single": "노드를 삭제할까요?"
+		},
+		"permanence": {
+			"single": "이 노드를 영구히 삭제합니다 — 되돌릴 수 없습니다."
+		},
+		"namedFoldersPrefix": "이름이 표시된 빈 폴더만 제거됩니다. ",
+		"sourcesKept": "세션, 가져온 소스 기록, 비어 있지 않은 폴더는 유지됩니다.",
+		"folderUnavailable": "폴더 제거를 사용할 수 없습니다.",
+		"extractionRetryLine": "추출이 진행 중입니다 — 활동 독이 비면 다시 시도하세요."
+	},
+	"question": {
+		"dismiss": "질문 닫기"
+	},
+	"spinnerLabels": {
+		"working": "작업 중"
+	},
+	"thinkingBlock": {
+		"yourLabel": "내 생각",
+		"streaming": "생각 중...",
+		"agentLabel": "에이전트의 생각"
+	},
+	"pluginKnowledgePicker": {
+		"readFailed": "지식 그래프를 읽지 못했습니다."
+	},
+	"modelPicker": {
+		"settingsRejected": "설정이 거부되었습니다 ({status})",
+		"unreachable": "서버에 연결하지 못했습니다 — 다시 시도하세요.",
+		"pickModelFirst": "먼저 모델을 고르세요."
+	},
+	"workerResults": {},
+	"probeDone": {
+		"heading": "진단 평가",
+		"retried": "진단 에이전트가 다시 시도했습니다: {error}",
+		"malformed": "평가 형식이 잘못되어 진단 에이전트가 고친 평가로 다시 시도했습니다.",
+		"writing": "평가 작성 중…"
+	},
+	"toolActivity": {
+		"inputStreaming": "입력 (스트리밍)"
+	},
+	"dispatchCard": {
+		"kindResearch": "조사 에이전트",
+		"kindDemo": "데모 에이전트",
+		"kindVisual": "그림 에이전트",
+		"setupModels": "모델 설정",
+		"addKey": "키 추가"
+	},
+	"demoCard": {
+		"unknownError": "알 수 없는 오류",
+		"displayFailed": "데모를 완성했지만 결과를 표시하지 못했습니다.",
+		"interactiveDemo": "인터랙티브 데모",
+		"buildFailed": "데모를 만들지 못했습니다.",
+		"invertBrightness": "데모 밝기 반전",
+		"downloadAria": "데모를 HTML로 내려받기",
+		"downloadTitle": "HTML로 내려받기",
+		"threwErrorHeading": "이 데모에서 오류가 발생했습니다",
+		"sendToTeacher": "교사에게 보내기"
+	},
+	"activityDock": {
+		"backgroundAgents": "백그라운드 에이전트",
+		"totalCostHint": "총 실행 비용 (추정)",
+		"kindResearch": "조사 담당",
+		"kindDemo": "데모 제작",
+		"kindVisual": "그림 제작",
+		"abortFailed": "중단 실패 — 다시 시도하세요",
+		"endProcess": "이 백그라운드 프로세스 종료",
+		"cost": "비용",
+		"steps": "단계",
+		"openSession": "세션 열기 →",
+		"stopping": "중지하는 중…"
+	},
+	"pluginCatalog": {
+		"updatingPending": "{name} 업데이트 중…",
+		"installingPending": "{name} 설치 중…",
+		"updatedOffRestart": "{name}을(를) 업데이트했고 꺼져 있습니다. 켜기 전에 LearnHarness를 다시 시작하세요.",
+		"installedOff": "{name}을(를) 설치했고 꺼져 있습니다. 신뢰한다면 설치된 플러그인에서 켜세요.",
+		"couldNotUpdate": "{name}을(를) 업데이트하지 못했습니다: {error}",
+		"couldNotInstall": "{name}을(를) 설치하지 못했습니다: {error}",
+		"uninstallingPending": "{name} 제거 중…",
+		"uninstalledKept": "{name}을(를) 제거했습니다. 저장된 데이터는 유지됩니다."
+	},
+	"sourceDirectory": {
+		"readFailed": "폴더를 읽지 못했습니다.",
+		"saveFailed": "폴더를 저장하지 못했습니다."
+	},
+	"subscriptionClientErrors": {
+		"statusUnavailable": "구독 상태를 사용할 수 없습니다.",
+		"connectionChangeFailed": "구독 연결을 변경하지 못했습니다.",
+		"allowSignInTab": "로그인 탭이 열리도록 허용한 뒤 다시 시도하세요.",
+		"invalidSignInAction": "잘못된 로그인 동작입니다.",
+		"signInTabClosed": "로그인 탭이 닫혔습니다. 취소한 뒤 다시 시도하세요."
+	},
+	"serverErrors": {
+		"anErrorOccurred": "오류가 발생했습니다."
+	},
+	"sessionErrors": {
+		"statsRefreshFailed": "세션 통계를 새로 고치지 못했습니다.",
+		"dismissalFailed": "닫기에 실패했습니다.",
+		"toolCallFailed": "도구 호출에 실패했습니다.",
+		"attachFailed": "실행 중인 턴에 연결하지 못했습니다.",
+		"turnAlreadyRunning": "이미 턴이 실행 중입니다 — 잠시 후 다시 시도하세요.",
+		"sendFailed": "보내기 실패 ({status}).",
+		"streamDropped": "턴이 끝나기 전에 연결이 끊겼습니다."
+	},
+	"pluginManagerErrors": {
+		"requestFailed": "요청 실패 ({status})"
+	},
+	"dictationPreferenceErrors": {
+		"loadFailed": "받아쓰기 설정을 불러오지 못했습니다. 다시 시도하세요.",
+		"saveFailed": "받아쓰기 설정을 저장하지 못했습니다. 다시 시도하세요."
+	},
+	"antigravityPose": {
+		"sideThreadReplacement": "이 답변을 재사용할 수 있는 Antigravity 세션에 연결하지 못했습니다."
+	},
+	"rightPanel": {
+		"hidePanel": "오른쪽 패널 숨기기",
+		"showPanel": "오른쪽 패널 보기",
+		"panelAria": "오른쪽 패널",
+		"resizePanel": "오른쪽 패널 크기 조절",
+		"closeTab": "{title} 닫기",
+		"tabsAria": "오른쪽 패널 탭",
+		"moreTabsAria": "오른쪽 패널 탭 더 보기"
+	}
+}

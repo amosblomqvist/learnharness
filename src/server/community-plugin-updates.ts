@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { COMMUNITY_ZIP_LIMIT, REPOSITORY_PATTERN, SHA256_PATTERN, type CommunityRelease } from "../core/community-catalog.ts";
 import { PLUGIN_ID_PATTERN } from "../core/plugins.ts";
 import { verifyCommunityPluginPackage } from "./community-plugin-package.ts";
+import { serverLocale, serverTranslate } from "./i18n";
 
 export interface StagedCommunityUpdate {
 	id: string;
@@ -22,13 +23,13 @@ const fingerprint = (info: fs.Stats) => `${info.dev}:${info.ino}:${info.size}:${
 function parseBinding(value: Record<string, unknown>, id: string): StagedCommunityUpdate {
 	if (!value || typeof value.repository !== "string" || !REPOSITORY_PATTERN.test(value.repository) ||
 		typeof value.version !== "string" || !versionPattern.test(value.version) ||
-		![value.sha256, value.installedRevision, value.installedTree].every(value => typeof value === "string" && SHA256_PATTERN.test(value))) throw new Error("Invalid pending update metadata");
+		![value.sha256, value.installedRevision, value.installedTree].every(value => typeof value === "string" && SHA256_PATTERN.test(value))) throw new Error(serverTranslate(serverLocale(), "pluginUpdateStoreErrors.invalidPendingMetadata"));
 	return { id, repository: value.repository, version: value.version, sha256: value.sha256 as string, installedRevision: value.installedRevision as string, installedTree: value.installedTree as string };
 }
 
 function parseHeader(bytes: Buffer, id: string): StagedCommunityUpdate {
 	const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-	if (!value || value.format !== 1 || value.id !== id) throw new Error("Invalid pending update metadata");
+	if (!value || value.format !== 1 || value.id !== id) throw new Error(serverTranslate(serverLocale(), "pluginUpdateStoreErrors.invalidPendingMetadata"));
 	return parseBinding(value, id);
 }
 
@@ -36,7 +37,7 @@ function readExact(fd: number, length: number, position: number): Buffer {
 	const bytes = Buffer.alloc(length);
 	for (let offset = 0; offset < length;) {
 		const size = fs.readSync(fd, bytes, offset, length - offset, position + offset);
-		if (!size) throw new Error("Incomplete pending update");
+		if (!size) throw new Error(serverTranslate(serverLocale(), "pluginUpdateStoreErrors.incompletePendingUpdate"));
 		offset += size;
 	}
 	return bytes;
@@ -50,11 +51,11 @@ export function createCommunityUpdateStore(pluginDirectory: string) {
 		if (create && !stat(root)) fs.mkdirSync(root, { mode: 0o700 });
 		const info = stat(root);
 		if (!info) return false;
-		if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("Unsafe pending update folder");
+		if (!info.isDirectory() || info.isSymbolicLink()) throw new Error(serverTranslate(serverLocale(), "pluginUpdateStoreErrors.unsafePendingFolder"));
 		return true;
 	}
 	function filename(id: string, suffix: "pending" | "failed" = "pending") {
-		if (!catalogUpdateId(id)) throw new Error("Invalid pending update ID");
+		if (!catalogUpdateId(id)) throw new Error(serverTranslate(serverLocale(), "pluginUpdateStoreErrors.invalidPendingId"));
 		return path.join(/* turbopackIgnore: true */ root, `${id}.${suffix}`);
 	}
 	function publish(file: string, chunks: Buffer[], beforePublish?: () => void) {
@@ -69,7 +70,7 @@ export function createCommunityUpdateStore(pluginDirectory: string) {
 			beforePublish?.();
 			checkRoot();
 			const old = stat(file);
-			if (old && (!old.isFile() || old.isSymbolicLink() || old.nlink !== 1)) throw new Error("Unsafe update storage file");
+			if (old && (!old.isFile() || old.isSymbolicLink() || old.nlink !== 1)) throw new Error(serverTranslate(serverLocale(), "pluginUpdateStoreErrors.unsafeStorageFile"));
 			fs.renameSync(temp, file);
 		} finally { if (checkRoot() && stat(temp)) fs.unlinkSync(temp); }
 	}
@@ -92,23 +93,23 @@ export function createCommunityUpdateStore(pluginDirectory: string) {
 		read(id: string, withZip = false): { metadata: StagedCommunityUpdate; zip?: Buffer } | undefined {
 			const file = filename(id), before = checkRoot() ? stat(file) : undefined;
 			if (!before) return;
-			if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1) throw new Error("Unsafe pending update file");
+			if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1) throw new Error(serverTranslate(serverLocale(), "pluginUpdateStoreErrors.unsafePendingFile"));
 			const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
 			try {
 				const opened = fs.fstatSync(fd);
-				if (!opened.isFile() || opened.nlink !== 1 || fingerprint(opened) !== fingerprint(before) || opened.size > 4 + MAX_HEADER + COMMUNITY_ZIP_LIMIT) throw new Error("Invalid pending update file");
+				if (!opened.isFile() || opened.nlink !== 1 || fingerprint(opened) !== fingerprint(before) || opened.size > 4 + MAX_HEADER + COMMUNITY_ZIP_LIMIT) throw new Error(serverTranslate(serverLocale(), "pluginUpdateStoreErrors.invalidPendingFile"));
 				const length = readExact(fd, 4, 0).readUInt32BE();
 				const zipSize = opened.size - 4 - length;
-				if (!length || length > MAX_HEADER || zipSize <= 0 || zipSize > COMMUNITY_ZIP_LIMIT) throw new Error("Invalid pending update size");
+				if (!length || length > MAX_HEADER || zipSize <= 0 || zipSize > COMMUNITY_ZIP_LIMIT) throw new Error(serverTranslate(serverLocale(), "pluginUpdateStoreErrors.invalidPendingSize"));
 				const metadata = parseHeader(readExact(fd, length, 4), id);
 				const zip = withZip ? readExact(fd, zipSize, 4 + length) : undefined;
-				if (fingerprint(fs.fstatSync(fd)) !== fingerprint(opened)) throw new Error("Pending update changed during verification");
+				if (fingerprint(fs.fstatSync(fd)) !== fingerprint(opened)) throw new Error(serverTranslate(serverLocale(), "pluginUpdateStoreErrors.pendingChangedDuringVerification"));
 				return { metadata, zip };
 			} finally { fs.closeSync(fd); }
 		},
 		write(metadata: StagedCommunityUpdate, zip: Buffer, beforePublish: () => void) {
 			const header = Buffer.from(JSON.stringify({ format: 1, ...metadata }));
-			if (!header.length || header.length > MAX_HEADER || !zip.length || zip.length > COMMUNITY_ZIP_LIMIT) throw new Error("Invalid pending update size");
+			if (!header.length || header.length > MAX_HEADER || !zip.length || zip.length > COMMUNITY_ZIP_LIMIT) throw new Error(serverTranslate(serverLocale(), "pluginUpdateStoreErrors.invalidPendingSize"));
 			const length = Buffer.alloc(4);
 			length.writeUInt32BE(header.length);
 			publish(filename(metadata.id), [length, header, zip], beforePublish);
@@ -116,18 +117,18 @@ export function createCommunityUpdateStore(pluginDirectory: string) {
 		readFailure(id: string): StagedCommunityUpdate | undefined {
 			const file = filename(id, "failed"), before = checkRoot() ? stat(file) : undefined;
 			if (!before) return;
-			if (!before.isFile() || before.nlink !== 1 || before.size > MAX_HEADER) throw new Error("Unsafe update failure receipt");
+			if (!before.isFile() || before.nlink !== 1 || before.size > MAX_HEADER) throw new Error(serverTranslate(serverLocale(), "pluginUpdateStoreErrors.unsafeFailureReceipt"));
 			const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
 			try {
-				if (fingerprint(fs.fstatSync(fd)) !== fingerprint(before)) throw new Error("Update failure receipt changed");
+				if (fingerprint(fs.fstatSync(fd)) !== fingerprint(before)) throw new Error(serverTranslate(serverLocale(), "pluginUpdateStoreErrors.failureReceiptChanged"));
 				const json = readExact(fd, before.size, 0);
-				if (fingerprint(fs.fstatSync(fd)) !== fingerprint(before)) throw new Error("Update failure receipt changed");
+				if (fingerprint(fs.fstatSync(fd)) !== fingerprint(before)) throw new Error(serverTranslate(serverLocale(), "pluginUpdateStoreErrors.failureReceiptChanged"));
 				return parseBinding(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(json)), id);
 			} finally { fs.closeSync(fd); }
 		},
 		writeFailure({ id, repository, version, sha256, installedRevision, installedTree }: StagedCommunityUpdate) {
 			const bytes = Buffer.from(JSON.stringify({ repository, version, sha256, installedRevision, installedTree }));
-			if (bytes.length > MAX_HEADER) throw new Error("Invalid update failure receipt size");
+			if (bytes.length > MAX_HEADER) throw new Error(serverTranslate(serverLocale(), "pluginUpdateStoreErrors.invalidReceiptSize"));
 			publish(filename(id, "failed"), [bytes]);
 		},
 		discardFailure(id: string) {

@@ -69,12 +69,18 @@ export type { NativeSubscriptionProviderId, NativeSubscriptionLogicalId, NativeS
 export * from "./cost-summary.ts";
 export { CLAUDE_CODE_PROVIDER, CLAUDE_CODE_MINIMUM_VERSION, CLAUDE_CODE_MODEL_ALIASES, type ClaudeCodeStatus } from "./contracts/claude-code.ts";
 export { ANTIGRAVITY_PROVIDER, ANTIGRAVITY_MINIMUM_VERSION, isAntigravitySideContinuationUnavailable, type AntigravityStatus } from "./contracts/antigravity.ts";
+export { antigravityRuntimeErrorT } from "./antigravity-runtime.ts";
+export { CLAUDE_CODE_RUNTIME_EN, claudeCodeRuntimeErrorT } from "./claude-code-runtime.ts";
 export { parseAntigravityVersion } from "./antigravity-version.ts";
 export * from "./fuzzy.ts";
 // settings.ts + settings-resolution.ts (settings-storage wave, 2026-09-19):
 // the user-settings record's shape/sanitizer (pure) and its fully-resolved
 // view. Browser-safe — the Wave-4 panel imports these directly.
 export * from "./settings.ts";
+// i18n.ts (i18n wave): the app-locale vocabulary — pure, browser-safe; the
+// settings sanitizer, the settings API parser, and the next-intl request
+// config all share this one definition.
+export * from "./i18n.ts";
 export * from "./file-access.ts";
 // themes.ts (theme wave, 2026-11-04): the 12-color theme vocabulary, the
 // presets and the theme → CSS-token adapter — pure, shared by the layout,
@@ -108,6 +114,10 @@ export * from "./session-markdown.ts";
 // thread lookup and the side model's lesson document. Pure, browser-safe.
 export * from "./side-chat.ts";
 export * from "./plugins.ts";
+// plugin-display.ts (i18n wave, plugin-manifest increment): the display-name/
+// description helpers — a separate module so plugins.ts keeps no runtime
+// i18n.ts edge (the plain-Node build paths consume plugins.ts directly).
+export * from "./plugin-display.ts";
 export { normalizePluginIcon } from "./plugin-icon.ts";
 export { COMMUNITY_CREDIT_URL, COMMUNITY_SECURITY_URL, COMMUNITY_README_IMAGE_COUNT, communityListingReport, communityReadmeBase, communityReadmeImagePath, communitySource, type CommunityOffer, type CommunityReadme } from "./community-catalog.ts";
 export { pluginVersionLabel, type PluginUpdateSettings } from "./plugin-update-settings.ts";

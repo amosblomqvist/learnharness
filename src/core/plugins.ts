@@ -13,6 +13,8 @@ export type { LhMessage } from "./native-messages.ts";
 export type { ModelCatalogResponse } from "./contracts/models.ts";
 export type { GraphSnapshot, GraphNode, GraphChain, SessionCheckpoint, CoverageEntry, NotesSource, Position } from "./contracts.ts";
 import type { ServerEvent } from "./events.ts";
+import type { AppLocale, PluralCategory, Translate } from "./i18n.ts";
+export type { AppLocale, PluralCategory, Translate } from "./i18n.ts";
 import type { PluginAgentService, PluginCallPurpose, PluginModelSpec } from "./plugin-agents.ts";
 import type { PluginBackgroundMeta, PluginBackgroundTool, PluginWorkerService } from "./plugin-workers.ts";
 export type * from "./plugin-workers.ts";
@@ -421,6 +423,16 @@ export interface PluginBackendContext {
 	/** Aborted when this backend activation ends. Recheck after awaits before
 	 * plugin-owned side effects; abort does not force-stop arbitrary code. */
 	readonly signal: AbortSignal;
+	/** The learner's UI language captured at activation. Language switching
+	 * requires an app restart, so this stays fixed for the activation's life. */
+	readonly locale: AppLocale;
+	/** Look up UI strings in the learner's catalog: dot-path keys with `{param}`
+	 * interpolation. Missing keys return the raw key (loud). Pair with
+	 * pluralForm for CLDR-correct word forms. */
+	readonly t: Translate;
+	/** CLDR cardinal-plural category for an integer count, bound to locale.
+	 * Catalogs encode forms as `.one`/`.few`/`.many`/`.other` key suffixes. */
+	readonly pluralForm: (count: number) => PluralCategory;
 	/** Register resource cleanup for deactivation, also supported as activate's
 	 * return value. A cleanup registered after expiry is still invoked. */
 	cleanup(dispose: PluginCleanup): void;
@@ -759,6 +771,17 @@ export interface PluginFrontendContext {
 	/** Aborted when this window's activation ends. Use shorter per-mount signals
 	 * for view widgets and cooperative async work. */
 	readonly signal: AbortSignal;
+	/** The learner's UI language captured at activation. Language switching
+	 * requires an app restart (and a page reload), so this stays fixed for the
+	 * activation's life. */
+	readonly locale: AppLocale;
+	/** Look up UI strings in the learner's catalog: dot-path keys with `{param}`
+	 * interpolation. Missing keys return the raw key (loud). Pair with
+	 * pluralForm for CLDR-correct word forms. */
+	readonly t: Translate;
+	/** CLDR cardinal-plural category for an integer count, bound to locale.
+	 * Catalogs encode forms as `.one`/`.few`/`.many`/`.other` key suffixes. */
+	readonly pluralForm: (count: number) => PluralCategory;
 	/** Register sync/async resource cleanup for deactivation; late registrations
 	 * are still invoked. An activation may also return a cleanup function. */
 	cleanup(dispose: PluginCleanup): void;

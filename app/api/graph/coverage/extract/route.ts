@@ -9,7 +9,7 @@
  * checkpoints coverage per successful batch; later failures are reflected
  * in session coverage.
  */
-import { ModelsNotConfiguredError, ProviderKeyMissingError } from "@/src/core";
+import { ModelsNotConfiguredError, modelsNotConfigured, ProviderKeyMissingError, providerKeyMissing } from "@/src/core";
 import {
 	extraction,
 	ExtractionStageUnavailableError,
@@ -21,31 +21,36 @@ import {
 	chatDeletionReserved,
 	deletionPendingResponse,
 	stores,
+	serverLocale,
+	serverTranslateFor,
 } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
+	// Locale seam: every refusal below is rendered in the learner's locale
+	// at this boundary (the pure agent layer stays EN-default).
+	const t = serverTranslateFor(serverLocale());
 	let body: unknown;
 	try {
 		body = await request.json();
 	} catch {
-		return Response.json({ error: "Invalid JSON body" }, { status: 400 });
+		return Response.json({ error: t("serverErrors.invalidJsonBody") }, { status: 400 });
 	}
 	if (!body || typeof body !== "object" || Array.isArray(body)) {
-		return Response.json({ error: "Body must be {chatId: string}" }, { status: 400 });
+		return Response.json({ error: t("extractionErrors.bodyMustBeChatId") }, { status: 400 });
 	}
 	const chatId = (body as { chatId?: unknown }).chatId;
 	if (typeof chatId !== "string" || chatId === "") {
-		return Response.json({ error: "Body must be {chatId: string}" }, { status: 400 });
+		return Response.json({ error: t("extractionErrors.bodyMustBeChatId") }, { status: 400 });
 	}
 	const record = getChat(chatId);
 	if (!record) {
-		return Response.json({ error: "Unknown chat" }, { status: 404 });
+		return Response.json({ error: t("serverErrors.unknownChat") }, { status: 404 });
 	}
 	if (chatDeletionReserved(chatId)) return deletionPendingResponse();
 	if (record.kind === "practice") {
-		return Response.json({ error: "Practice sessions do not extract into the knowledge graph." }, { status: 400 });
+		return Response.json({ error: t("extractionErrors.practiceNoExtract") }, { status: 400 });
 	}
 	try {
 		let canUseGraphRecord: ((chat: typeof record | null) => boolean) | undefined;
@@ -93,10 +98,10 @@ export async function POST(request: Request) {
 		const started = await extraction.startExtraction(chatId, canUseGraphRecord, sessionSignal);
 		if (started.status === "deletion_pending") return deletionPendingResponse();
 		if (started.status === "already_running") {
-			return Response.json({ error: "An extraction run is already in flight for this session" }, { status: 409 });
+			return Response.json({ error: t("extractionErrors.alreadyRunning") }, { status: 409 });
 		}
 		if (started.status === "not_found") {
-			return Response.json({ error: "Unknown chat" }, { status: 404 });
+			return Response.json({ error: t("serverErrors.unknownChat") }, { status: 404 });
 		}
 		if (started.status === "nothing_uncovered" || started.status === "cancelled") {
 			return Response.json({ started: false }, { status: 200 });
@@ -108,16 +113,23 @@ export async function POST(request: Request) {
 		});
 		return Response.json({ started: true }, { status: 202 });
 	} catch (err: unknown) {
+		// Increment 4 (BYOK envelopes): the pure agent layer's typed errors
+		// carry EN defaults; REGENERATE the refusal text in the learner's
+		// locale at this boundary so no EN leak reaches the UI (`t` is the
+		// handler-level locale seam).
 		if (err instanceof ModelsNotConfiguredError) {
-			return Response.json(err.envelope, { status: 503 });
+			return Response.json(modelsNotConfigured(err.envelope.missing, t), { status: 503 });
 		}
 		if (err instanceof ProviderKeyMissingError) {
-			return Response.json(err.envelope, { status: 503 });
+			return Response.json(providerKeyMissing(err.envelope.provider, err.envelope.slots, t), { status: 503 });
 		}
 		if (err instanceof ExtractionStageUnavailableError) {
-			return Response.json({ error: err.message, code: "model_unavailable" }, { status: 503 });
+			// REGENERATE from the machine fields (provider) — the message
+			// baked at construction time is the EN default. The code field
+			// is pinned by tests/extraction-triggers-and-routes.test.ts.
+			return Response.json({ error: formatExtractionError(err, t), code: "model_unavailable" }, { status: 503 });
 		}
 		console.error(`[chat ${chatId}] manual extraction failed to start:`, err);
-		return Response.json({ error: formatExtractionError(err) }, { status: 503 });
+		return Response.json({ error: formatExtractionError(err, t) }, { status: 503 });
 	}
 }

@@ -29,6 +29,8 @@ import type { PluginUpdateSettings } from "../core/plugin-update-settings.ts";
 import { CatalogRollbackError, catalogTreeDigest, publishCatalogFiles, publishCatalogInstall, recoverCatalogPublications, removeCatalogFiles, retireCatalogRecovery, type CatalogRecovery } from "./community-plugin-files.ts";
 import { verifyCommunityPluginPackage } from "./community-plugin-package.ts";
 import { catalogUpdateId, createCommunityUpdateStore, verifyCommunityUpdate, type StagedCommunityUpdate } from "./community-plugin-updates.ts";
+import { serverLocale, serverTranslate, serverTranslateFor } from "./i18n";
+import { pluralForm } from "../core/i18n.ts";
 
 /** Expected host/transport failure. Exceptions thrown by plugin handlers stay ordinary 500 errors. */
 export class PluginHostError extends Error {
@@ -153,7 +155,7 @@ const operationId = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
 const nativeToolName = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
 const agentKinds: readonly PluginAgentKind[] = ["prober", "teacher", "practice", "free"];
 function targets(agents: PluginAgentKind[]): Set<PluginAgentKind> {
-	if (!Array.isArray(agents) || !agents.length || !agents.every(agent => agentKinds.includes(agent))) throw new Error("Plugin contributions require explicit nonempty prober/teacher/practice/free targets");
+	if (!Array.isArray(agents) || !agents.length || !agents.every(agent => agentKinds.includes(agent))) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.contributionsTargets"));
 	return new Set(agents);
 }
 /** Optional exact session-kind filter; absent applies in every session kind. */
@@ -166,33 +168,33 @@ const safeSegment = (p: string) => /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(p);
 
 function readStateSource(filename: string): Buffer | undefined {
 	if (!exists(filename)) return undefined;
-	if (!fs.lstatSync(filename).isFile() || fs.lstatSync(filename).isSymbolicLink()) throw new Error("Unsafe plugins-state.json");
+	if (!fs.lstatSync(filename).isFile() || fs.lstatSync(filename).isSymbolicLink()) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.unsafeState"));
 	return fs.readFileSync(/* turbopackIgnore: true */ filename);
 }
 function readState(filename: string): State { return parseState(readStateSource(filename)); }
 function parseState(source: Buffer | undefined): State {
 	if (source === undefined) return { version: 1, enabled: Object.create(null), communityEnabled: false, catalog: Object.create(null), automaticUpdates: Object.create(null) };
 	const value: unknown = JSON.parse(source.toString("utf8"));
-	if (!object(value) || value.version !== 1 || !object(value.enabled)) throw new Error("Invalid or unsupported plugins-state.json");
+	if (!object(value) || value.version !== 1 || !object(value.enabled)) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.invalidState"));
 	const enabled: Record<string, boolean> = Object.create(null);
 	for (const [id, flag] of Object.entries(value.enabled)) {
-		if (!PLUGIN_ID_PATTERN.test(id) || typeof flag !== "boolean") throw new Error("Invalid plugins-state.json enabled entry");
+		if (!PLUGIN_ID_PATTERN.test(id) || typeof flag !== "boolean") throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.invalidStateEnabledEntry"));
 		enabled[id] = flag;
 	}
-	if (value.communityEnabled !== undefined && typeof value.communityEnabled !== "boolean") throw new Error("Invalid community plugin mode");
+	if (value.communityEnabled !== undefined && typeof value.communityEnabled !== "boolean") throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.invalidCommunityMode"));
 	const catalog: State["catalog"] = Object.create(null);
 	if (value.catalog !== undefined) {
-		if (!object(value.catalog)) throw new Error("Invalid catalog plugin state");
+		if (!object(value.catalog)) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.invalidCatalogState"));
 		for (const [id, install] of Object.entries(value.catalog)) {
-			if (!PLUGIN_ID_PATTERN.test(id) || !object(install) || typeof install.repository !== "string" || !REPOSITORY_PATTERN.test(install.repository) || typeof install.revision !== "string" || !SHA256_PATTERN.test(install.revision) || typeof install.tree !== "string" || !SHA256_PATTERN.test(install.tree)) throw new Error("Invalid catalog plugin state entry");
+			if (!PLUGIN_ID_PATTERN.test(id) || !object(install) || typeof install.repository !== "string" || !REPOSITORY_PATTERN.test(install.repository) || typeof install.revision !== "string" || !SHA256_PATTERN.test(install.revision) || typeof install.tree !== "string" || !SHA256_PATTERN.test(install.tree)) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.invalidCatalogEntry"));
 			catalog[id] = { repository: install.repository, revision: install.revision, tree: install.tree };
 		}
 	}
 	const automaticUpdates: State["automaticUpdates"] = Object.create(null);
 	if (value.automaticUpdates !== undefined) {
-		if (!Array.isArray(value.automaticUpdates)) throw new Error("Invalid automatic plugin update preferences");
+		if (!Array.isArray(value.automaticUpdates)) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.invalidAutomaticUpdatePreferences"));
 		for (const item of value.automaticUpdates) {
-			if (!object(item) || typeof item.id !== "string" || !catalogUpdateId(item.id) || typeof item.repository !== "string" || !REPOSITORY_PATTERN.test(item.repository) || Object.hasOwn(automaticUpdates, item.id)) throw new Error("Invalid automatic plugin update preference");
+			if (!object(item) || typeof item.id !== "string" || !catalogUpdateId(item.id) || typeof item.repository !== "string" || !REPOSITORY_PATTERN.test(item.repository) || Object.hasOwn(automaticUpdates, item.id)) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.invalidAutomaticUpdatePreference"));
 			automaticUpdates[item.id] = item.repository;
 		}
 	}
@@ -218,27 +220,27 @@ function writeState(filename: string, state: State | Buffer): void {
 }
 function regularFile(root: string, relative: string): string {
 	const segments = relative.split("/");
-	if (!segments.every(safeSegment)) throw new Error("Invalid plugin file path");
+	if (!segments.every(safeSegment)) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.invalidFilePath"));
 	let current = root;
-	if (!fs.lstatSync(root).isDirectory() || fs.lstatSync(root).isSymbolicLink()) throw new Error("Unsafe plugin directory");
+	if (!fs.lstatSync(root).isDirectory() || fs.lstatSync(root).isSymbolicLink()) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.unsafeDirectory"));
 	const realRoot = fs.realpathSync(/* turbopackIgnore: true */ root);
 	for (let i = 0; i < segments.length; i++) {
 		current = path.join(current, segments[i]!);
 		const stat = fs.lstatSync(current);
-		if (stat.isSymbolicLink() || (i === segments.length - 1 ? !stat.isFile() : !stat.isDirectory())) throw new Error("Symlinks and non-files are not plugin assets");
+		if (stat.isSymbolicLink() || (i === segments.length - 1 ? !stat.isFile() : !stat.isDirectory())) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.symlinksAndNonFiles"));
 		const real = fs.realpathSync(/* turbopackIgnore: true */ current);
-		if (!real.startsWith(realRoot + path.sep)) throw new Error("Plugin file escapes its package");
+		if (!real.startsWith(realRoot + path.sep)) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.fileEscapesPackage"));
 	}
 	return current;
 }
 function pluginRoot(directory: string): void {
 	const stat = fs.lstatSync(directory);
-	if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("Unsafe plugin directory");
+	if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.unsafeDirectory"));
 }
 function snapshot(rootDirectory: string, id: string, appVersion: string, origin: "core" | "community"): Package {
 	pluginRoot(rootDirectory);
 	const directory = origin === "core" ? rootDirectory : path.join(/* turbopackIgnore: true */ rootDirectory, "dist");
-	if (!exists(directory)) throw new Error("Missing plugin build: expected dist/manifest.json. Build the plugin into dist/ or install a built package there.");
+	if (!exists(directory)) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.missingBuild"));
 	pluginRoot(directory);
 	const files = new Map<string, Buffer>();
 	const manifestBytes = fs.readFileSync(/* turbopackIgnore: true */ regularFile(directory, "manifest.json"));
@@ -248,15 +250,15 @@ function snapshot(rootDirectory: string, id: string, appVersion: string, origin:
 			if (!safeSegment(name) || (!relative && name === "data")) continue;
 			const file = relative ? `${relative}/${name}` : name;
 			const stat = fs.lstatSync(path.join(directory, file));
-			if (stat.isSymbolicLink()) throw new Error(`Symlinks are not allowed in plugin package files: ${file}`);
+			if (stat.isSymbolicLink()) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.symlinksNotAllowed", { file }));
 			if (stat.isDirectory()) {
 				if (file === "assets" || file.startsWith("assets/")) collect(file);
 			} else if (stat.isFile()) files.set(file, fs.readFileSync(/* turbopackIgnore: true */ regularFile(directory, file)));
-			else throw new Error(`Invalid plugin file: ${file}`);
+			else throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.invalidFile", { file }));
 		}
 	}
 	collect("");
-	for (const entry of [manifest.main, manifest.backend, manifest.styles]) if (entry && !files.has(entry)) throw new Error(`Missing plugin entry: ${entry}`);
+	for (const entry of [manifest.main, manifest.backend, manifest.styles]) if (entry && !files.has(entry)) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.missingEntry", { entry }));
 	const hash = createHash("sha256");
 	for (const [file, bytes] of files) { hash.update(`${file.length}:${file}:${bytes.length}:`); hash.update(bytes); }
 	return { rootDirectory, directory, files, info: { id, origin, manifest, enabled: false, status: "disabled", revision: hash.digest("hex") } };
@@ -313,12 +315,12 @@ export function createPluginHost(deps: PluginHostDependencies) {
 	let communityOffEpoch = 0;
 	let serial: Promise<unknown> = Promise.resolve();
 	let disposing: Promise<void> | undefined;
-	const assertOpen = () => { if (disposed) throw new PluginHostError(503, "Plugin host is disposed"); };
+	const assertOpen = () => { if (disposed) throw new PluginHostError(503, serverTranslate(serverLocale(), "pluginHostErrors.hostDisposed")); };
 	const change = () => { if (disposed) return; try { deps.onChange?.(communityEnabled); } catch { /* Observers do not own host lifecycle. */ } };
 	const enqueue = <T>(fn: () => Promise<T>): Promise<T> => {
 		const result = serial.then(fn); serial = result.catch(() => {}); return result;
 	};
-	const get = (id: string) => { const pkg = packages.get(id); if (!pkg) throw new PluginHostError(404, `Unknown plugin: ${id}`); return pkg; };
+	const get = (id: string) => { const pkg = packages.get(id); if (!pkg) throw new PluginHostError(404, serverTranslate(serverLocale(), "pluginHostErrors.unknownPlugin", { id })); return pkg; };
 	const live = (pkg: Package, activation: Activation) => !disposed && (pkg.info.origin === "core" || communityEnabled) && pkg.activation === activation && !activation.controller.signal.aborted;
 
 	function invalidateActivation(pkg: Package, activation: Activation) {
@@ -362,7 +364,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		pkg.retiring = retirement;
 		invalidateActivation(pkg, activation);
 		pkg.info.status = failure || pkg.blocked ? "error" : "disabled";
-		if (!pkg.blocked) pkg.info.error = failure ?? pkg.restart ?? "Previous activation is still stopping.";
+		if (!pkg.blocked) pkg.info.error = failure ?? pkg.restart ?? serverTranslate(serverLocale(), "pluginHostErrors.stillStopping");
 		delete pkg.contributionWarning;
 		void (async () => {
 			const failures = await runCleanups(activation);
@@ -377,7 +379,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			while (activation.lateCleanups.size) await Promise.all([...activation.lateCleanups]);
 			delete pkg.retiring;
 			pkg.info.status = failure || failures.length || pkg.blocked ? "error" : "disabled";
-			pkg.info.error = [failure, ...failures.map(value => `Cleanup: ${value}`), pkg.restart, pkg.blocked ? pkg.info.error : undefined].filter(Boolean).join("; ") || undefined;
+			pkg.info.error = [failure, ...failures.map(value => serverTranslate(serverLocale(), "pluginHostErrors.cleanupPrefix", { value })), pkg.restart, pkg.blocked ? pkg.info.error : undefined].filter(Boolean).join("; ") || undefined;
 			finish(); change();
 			// A fresh opt-in may have requested this package while its previous
 			// activation was stopping. Resume only that still-current choice.
@@ -401,9 +403,9 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		pkg.everActivated = true;
 		const activation: Activation = { controller: new AbortController(), cleanups: [], handlers: new Map(), instructions: new Set(), tools: new Set(), questions: new Map(), problems: new Map(), conclusions: new Map(), sessionKinds: new Map(), recordKinds: new Map(), ready: false, lateCleanups: new Set() };
 		pkg.activation = activation;
-		const requireLive = () => { if (!live(pkg, activation)) throw new Error("Plugin activation is no longer active"); };
+		const requireLive = () => { if (!live(pkg, activation)) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.activationNoLongerActive")); };
 		const cleanup = (fn: PluginCleanup) => {
-			if (typeof fn !== "function") throw new Error("Plugin cleanup must be a function");
+			if (typeof fn !== "function") throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.cleanupMustBeFunction"));
 			if (live(pkg, activation)) activation.cleanups.push(fn);
 			else {
 				try {
@@ -421,6 +423,12 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				const services = deps.createServices({ manifest, directory: pkg.directory, dataDirectory, signal: activation.controller.signal, cleanup });
 				cleanup(() => services.agents.dispose());
 				cleanup(() => services.workers.dispose());
+				// i18n-wave inc-14-base: backend activations capture the learner's
+				// language ONCE (switching requires an Electron restart), mirroring the
+				// frontend binding. t rides the memoized locale-bound closure; the
+				// generation-time serverTranslate(serverLocale(), …) calls above keep
+				// their established live-read behavior.
+				const backendLocale = serverLocale();
 				const ctx: PluginBackendContext = {
 					manifest, directory: pkg.directory, dataDirectory, signal: activation.controller.signal, cleanup, ...services,
 					storage: createPluginStorage({
@@ -430,12 +438,15 @@ export function createPluginHost(deps: PluginHostDependencies) {
 						requireActive: requireLive,
 						captureAuthority: () => captureRecordStorageAuthority(activation),
 					}),
+					locale: backendLocale,
+					t: serverTranslateFor(backendLocale),
+					pluralForm: count => pluralForm(backendLocale, count),
 					createBackgroundTool(context, definition) { requireLive(); return services.createBackgroundTool(context, definition); },
 					registerInstructions(contribution: PluginInstructions) {
 						requireLive();
 						const agents = targets(contribution?.agents);
 						const sessionKinds = sessionKindTargets(contribution.sessionKinds);
-						if (typeof contribution.text !== "string" || !contribution.text.trim()) throw new Error("Plugin instructions must contain nonempty text");
+						if (typeof contribution.text !== "string" || !contribution.text.trim()) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.instructionsNonemptyText"));
 						const registered = { agents, ...(sessionKinds ? { sessionKinds } : {}), text: contribution.text };
 						activation.instructions.add(registered);
 						return () => { activation.instructions.delete(registered); };
@@ -444,7 +455,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 						requireLive();
 						const agents = targets(contribution?.agents);
 						const sessionKinds = sessionKindTargets(contribution.sessionKinds);
-						if (typeof contribution.create !== "function") throw new Error("Plugin tools require a native tool factory");
+						if (typeof contribution.create !== "function") throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.toolsRequireNativeFactory"));
 						const registered = { agents, ...(sessionKinds ? { sessionKinds } : {}), create: contribution.create.bind(contribution) };
 						activation.tools.add(registered);
 						return () => { activation.tools.delete(registered); };
@@ -452,7 +463,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					registerQuestionType(definition) {
 						requireLive();
 						const registered = preparePluginQuestionType(definition);
-						if (activation.questions.has(registered.id)) throw new Error(`Duplicate plugin question type: ${registered.id}`);
+						if (activation.questions.has(registered.id)) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.duplicateQuestionType", { id: registered.id }));
 						const controller = new AbortController();
 						questionControllers.set(registered, controller);
 						activation.questions.set(registered.id, registered);
@@ -467,7 +478,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					registerProblemType(definition) {
 						requireLive();
 						const registered = preparePluginProblemType(definition);
-						if (activation.problems.has(registered.id)) throw new Error(`Duplicate plugin problem type: ${registered.id}`);
+						if (activation.problems.has(registered.id)) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.duplicateProblemType", { id: registered.id }));
 						const controller = new AbortController();
 						problemControllers.set(registered, controller);
 						activation.problems.set(registered.id, registered);
@@ -482,7 +493,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					registerConcludeType(definition) {
 						requireLive();
 						const registered = preparePluginConcludeType(definition);
-						if (activation.conclusions.has(registered.id)) throw new Error(`Duplicate plugin conclusion type: ${registered.id}`);
+						if (activation.conclusions.has(registered.id)) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.duplicateConclusionType", { id: registered.id }));
 						const controller = new AbortController();
 						concludeControllers.set(registered, controller);
 						activation.conclusions.set(registered.id, registered);
@@ -497,7 +508,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					registerSessionKind(definition) {
 						requireLive();
 						const registered = preparePluginSessionKind(manifest.id, definition, new Set(allSegmentPaths()));
-						if (activation.sessionKinds.has(registered.localId)) throw new Error(`Duplicate plugin session kind: ${registered.localId}`);
+						if (activation.sessionKinds.has(registered.localId)) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.duplicateSessionKind", { id: registered.localId }));
 						const controller = new AbortController();
 						sessionKindSignals.set(registered, { controller, signal: AbortSignal.any([activation.controller.signal, controller.signal]) });
 						activation.sessionKinds.set(registered.localId, registered);
@@ -512,7 +523,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					registerRecordKind(definition) {
 						requireLive();
 						const registered = preparePluginRecordKind(manifest.id, definition);
-						if (activation.recordKinds.has(registered.localId)) throw new Error(`Duplicate plugin record kind: ${registered.localId}`);
+						if (activation.recordKinds.has(registered.localId)) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.duplicateRecordKind", { id: registered.localId }));
 						const controller = new AbortController();
 						recordKindControllers.set(registered, controller);
 						activation.recordKinds.set(registered.localId, registered);
@@ -527,7 +538,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					records: Object.freeze({
 						async extractNow(chatId: string): Promise<PluginExtractNowResult> {
 							requireLive();
-							if (typeof chatId !== "string" || !/^[A-Za-z0-9_-]+$/.test(chatId)) throw new Error("Invalid chat id");
+							if (typeof chatId !== "string" || !/^[A-Za-z0-9_-]+$/.test(chatId)) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.invalidChatId"));
 							if (insidePluginStorageCallback()) return { status: "refused", reason: "re-entry" };
 							if (!deps.extractRecordNow) return { status: "refused", reason: "unavailable" };
 							return deps.extractRecordNow(manifest.id, chatId, activation.controller.signal);
@@ -535,8 +546,8 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					}),
 					handle(name, handler) {
 						requireLive();
-						if (!operationId.test(name) || typeof handler !== "function") throw new Error("Invalid plugin operation id or handler");
-						if (activation.handlers.has(name)) throw new Error(`Duplicate plugin operation: ${name}`);
+						if (!operationId.test(name) || typeof handler !== "function") throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.invalidOperationIdOrHandler"));
+						if (activation.handlers.has(name)) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.duplicateOperation", { name }));
 						// Unique token prevents a stale unregister from deleting a replacement.
 						const registered = (input: unknown) => handler(input);
 						activation.handlers.set(name, registered);
@@ -545,7 +556,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					events: {
 						on(listener) {
 							requireLive();
-							if (typeof listener !== "function") throw new Error("Invalid plugin event listener");
+							if (typeof listener !== "function") throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.invalidEventListener"));
 							let subscribed = true;
 							const unsubscribe = deps.subscribeEvents?.(event => {
 								if (!subscribed || !live(pkg, activation)) return;
@@ -556,7 +567,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 						},
 						emit(topic, data) {
 							if (!live(pkg, activation)) return;
-							if (!operationId.test(topic)) throw new Error("Invalid plugin notification topic");
+							if (!operationId.test(topic)) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.invalidNotificationTopic"));
 							try { deps.onNotification?.({ pluginId: manifest.id, topic, data }); } catch { /* Isolate observers. */ }
 						},
 					},
@@ -569,7 +580,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					const nativeRequire = createRequire(sidecar);
 					const loader = nativeRequire(sidecar) as { load(filename: string): PluginBackendModule };
 					pkg.backend = loader.load(entry);
-					if (!pkg.backend || typeof pkg.backend.activate !== "function") throw new Error("Plugin backend must export activate(context)");
+					if (!pkg.backend || typeof pkg.backend.activate !== "function") throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.backendMustExportActivate"));
 				}
 				const pending = Promise.resolve(pkg.backend.activate(ctx));
 				if (gate) {
@@ -612,7 +623,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			} else {
 				const failures = await deactivate(pkg);
 				pkg.info.status = "error";
-				pkg.info.error = [errorText(e), ...failures.map(f => `Cleanup: ${f}`)].join("; ");
+				pkg.info.error = [errorText(e), ...failures.map(f => serverTranslate(serverLocale(), "pluginHostErrors.cleanupPrefix", { value: f }))].join("; ");
 			}
 		}
 	}
@@ -637,14 +648,14 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			const stat = fs.lstatSync(path.join(/* turbopackIgnore: true */ directory, id));
 			return stat.isDirectory() || stat.isSymbolicLink();
 		});
-		conflicts = communityIds.filter(id => coreIds.has(id)).sort().map(id => ({ id, error: `Community package ${id} was skipped: this ID is reserved for a Core plugin. Its files were not changed.` }));
+		conflicts = communityIds.filter(id => coreIds.has(id)).sort().map(id => ({ id, error: serverTranslate(serverLocale(), "pluginHostErrors.conflictSkipped", { id }) }));
 		const ids = new Set([...communityIds.filter(id => !coreIds.has(id) && !retainedCatalogRoot(id, state)), ...coreIds, ...Object.keys(installationErrors).filter(id => !id.startsWith(COMMUNITY_STAGE_PREFIX))]);
 		for (const id of [...ids].sort()) {
 			const origin = coreIds.has(id) ? "core" : "community";
 			const root = path.join(/* turbopackIgnore: true */ origin === "core" ? core!.directory : directory, id);
 			let candidate: Package;
 			try {
-				if (failed(id)) throw new Error(`Plugin startup failed: ${installationErrors[id]}`);
+				if (failed(id)) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.startupFailed", { detail: installationErrors[id] }));
 				if (origin === "core") pluginRoot(core!.directory);
 				candidate = snapshot(root, id, deps.appVersion, origin);
 			} catch (e) {
@@ -660,7 +671,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					if (current.info.origin === "community") void stopCommunity(current);
 					else await deactivate(current);
 				} else if (candidate.info.revision !== current.info.revision || candidate.info.error !== undefined) {
-					current.restart = `Restart required: plugin package changed${candidate.info.error ? ` (${candidate.info.error})` : ""}`;
+					current.restart = candidate.info.error ? serverTranslate(serverLocale(), "pluginHostErrors.packageChangedDetail", { detail: candidate.info.error }) : serverTranslate(serverLocale(), "pluginHostErrors.packageChanged");
 					current.info.error = [current.restart, current.contributionWarning].filter(Boolean).join("; ");
 				}
 				continue;
@@ -669,14 +680,14 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			if (origin === "community" && candidate.info.revision && install?.revision === candidate.info.revision) candidate.info.repository = install.repository;
 			candidate.info.enabled = state.enabled[id] === true && (origin === "core" || communityEnabled);
 			if (origin === "community" && retiredCatalogIds.has(id)) {
-				requireCatalogRestart(candidate, "Restart required before enabling this reinstalled version");
+				requireCatalogRestart(candidate, serverTranslate(serverLocale(), "pluginHostErrors.restartRequiredReinstalled"));
 				candidate.info.enabled = false;
 			}
 			packages.set(id, candidate);
 			if (candidate.info.enabled && !candidate.blocked && (origin === "core" || resumeCommunity)) await activate(candidate);
 		}
 		for (const [id, pkg] of packages) if (!ids.has(id)) {
-			pkg.restart = "Restart required: plugin package removed";
+			pkg.restart = serverTranslate(serverLocale(), "pluginHostErrors.packageRemoved");
 			pkg.info.error = [pkg.restart, pkg.contributionWarning].filter(Boolean).join("; ");
 		}
 	}
@@ -710,7 +721,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			commit(id, live, tree) {
 				const installed = state.catalog[id]!;
 				const candidate = snapshot(path.dirname(live), id, deps.appVersion, "community");
-				if (catalogTreeDigest(live) !== tree) throw new Error("The live candidate changed before recovery committed");
+				if (catalogTreeDigest(live) !== tree) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.liveCandidateChangedBeforeCommit"));
 				const install = { repository: installed.repository, revision: candidate.info.revision, tree };
 				writeState(stateFile, { ...state, catalog: { ...state.catalog, [id]: install } });
 				state.catalog[id] = install;
@@ -753,7 +764,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			if (state.communityEnabled) { state.communityEnabled = false; writeState(stateFile, state); }
 			communityModeError = undefined;
 		} catch (error) {
-			communityModeError = `Community plugins are off in this process, but Restricted mode could not be saved: ${errorText(error)}. They may resume after restart; retry saving Restricted mode before restarting.`;
+			communityModeError = serverTranslate(serverLocale(), "pluginHostErrors.communityModeSaveFailed", { detail: errorText(error) });
 			change();
 			return Promise.reject(new PluginHostError(500, communityModeError));
 		}
@@ -792,11 +803,11 @@ export function createPluginHost(deps: PluginHostDependencies) {
 	const compatibleUpdate = (release: CommunityRelease) => release.apiVersion === PLUGIN_API_VERSION && compareCommunityVersions(deps.appVersion, release.minAppVersion) >= 0;
 	function updateGeneration(): AbortSignal {
 		assertOpen();
-		if (!communityEnabled || !readState(stateFile).communityEnabled) throw new PluginHostError(409, "Community plugins are off.");
+		if (!communityEnabled || !readState(stateFile).communityEnabled) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.communityOff"));
 		return communityGeneration.signal;
 	}
 	function catalogRecoveryIssue(id: string): string | undefined {
-		return catalogRecoveryErrors[id] ?? (catalogRecoveries.has(id) ? updateFailures.get(id) ?? "An interrupted catalog update still needs recovery." : undefined);
+		return catalogRecoveryErrors[id] ?? (catalogRecoveries.has(id) ? updateFailures.get(id) ?? serverTranslate(serverLocale(), "pluginHostErrors.interruptedRecoveryNeeded") : undefined);
 	}
 	function catalogUpdateSettings(id: string): PluginUpdateSettings {
 		const pkg = get(id), version = pkg.info.manifest?.version ?? null;
@@ -812,20 +823,20 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		try {
 			const failure = updates.readFailure(id);
 			if (failure && bindsInstalled(failure, install)) view.suppressedVersion = failure.version;
-		} catch { view.failure ??= "Could not read the previous plugin update result."; }
+		} catch { view.failure ??= serverTranslate(serverLocale(), "pluginHostErrors.previousResultUnreadable"); }
 		try {
 			const metadata = updates.read(id)?.metadata;
 			if (metadata && matchesInstalled(metadata, install, version)) {
 				const waiting = waitingUpdates.get(id);
 				view.pending = { version: metadata.version, sha256: metadata.sha256, waiting: waiting && updates.identity(id) === waiting.identity ? waiting.reason : undefined };
 			}
-		} catch { view.failure ??= "Could not read the pending plugin update."; }
+		} catch { view.failure ??= serverTranslate(serverLocale(), "pluginHostErrors.pendingUnreadable"); }
 		return view;
 	}
 	function rejectPendingUpdate(id: string, identity: string, reason: string) {
 		try { if (!updates.discard(id, identity)) return; }
-		catch { reason += "; the pending file could not be removed"; }
-		updateFailures.set(id, `Could not finish the plugin update: ${reason}.`);
+		catch { reason += serverTranslate(serverLocale(), "pluginHostErrors.pendingFileNotRemovedFragment"); }
+		updateFailures.set(id, serverTranslate(serverLocale(), "pluginHostErrors.finishUpdateFailed", { reason }));
 	}
 	function rejectTerminalPendingUpdate(binding: StagedCommunityUpdate, pkg: Package, identity: string, reason: string) {
 		const { id } = binding;
@@ -833,8 +844,8 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			if (updates.identity(id) !== identity) return;
 			const install = attestedUpdate(pkg, readState(stateFile));
 			if (install && bindsInstalled(binding, install)) recordTerminalFailure(binding);
-			else reason = "The installed catalog build changed";
-		} catch { reason += "; the previous update result could not be saved"; }
+			else reason = serverTranslate(serverLocale(), "pluginHostErrors.installedCatalogBuildChanged");
+		} catch { reason += serverTranslate(serverLocale(), "pluginHostErrors.previousResultNotSavedFragment"); }
 		rejectPendingUpdate(id, identity, reason);
 	}
 
@@ -864,24 +875,24 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					if (rolledBack || committed) {
 						const zip = updates.read(id, true)?.zip;
 						verified = !!zip && pendingMatchesTree(id, metadata, zip, rolledBack ? recovery.incoming : recovery.live);
-						if (!verified) throw new Error("The pending ZIP could not be matched to the recovered build; the pending file was not changed");
-						if (updates.identity(id) !== identity) throw new Error("The pending file changed during recovery");
+						if (!verified) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.pendingZipMismatch"));
+						if (updates.identity(id) !== identity) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.pendingFileChangedDuringRecovery"));
 						if (rolledBack) recordTerminalFailure(metadata);
-						if (!updates.discard(id, identity)) throw new Error("The pending file changed during recovery");
+						if (!updates.discard(id, identity)) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.pendingFileChangedDuringRecovery"));
 						if (rolledBack) {
 							remainingIdentity = undefined;
-							updateFailures.set(id, "The plugin update was interrupted. The previous build was restored. Use Update now to try again.");
+							updateFailures.set(id, serverTranslate(serverLocale(), "pluginHostErrors.updateInterruptedRestored"));
 						}
 					}
 				}
-				if (recovery.outcome === "rolled-back" && updates.identity(id) !== remainingIdentity) throw new Error("The pending file changed during recovery");
+				if (recovery.outcome === "rolled-back" && updates.identity(id) !== remainingIdentity) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.pendingFileChangedDuringRecovery"));
 				retireCatalogRecovery(recovery, install.tree, verified);
 				if (recovery.outcome === "committed") clearStaleReceipt(id, install);
 				catalogRecoveries.delete(id);
 			} catch (error) {
 				// If proof or cleanup failed, don't attempt a publication with
 				// unresolved evidence. Leave the storage intact for inspection.
-				updateFailures.set(id, `Could not settle the interrupted plugin update: ${errorText(error)}. Close all hosts before inspecting the retained staging folders and plugin build.`);
+				updateFailures.set(id, serverTranslate(serverLocale(), "pluginHostErrors.settleFailed", { detail: errorText(error) }));
 			}
 		}
 	}
@@ -906,7 +917,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					else eligible.set(id, identity);
 					continue;
 				}
-				rejectPendingUpdate(id, identity, "The installed catalog build changed");
+				rejectPendingUpdate(id, identity, serverTranslate(serverLocale(), "pluginHostErrors.installedCatalogBuildChanged"));
 			} catch (error) { rejectPendingUpdate(id, identity, errorText(error)); }
 		}
 		return eligible;
@@ -921,24 +932,24 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				if (updates.identity(id) !== identity) return false;
 				const restored = !committed && binding && pkg && attestedUpdate(pkg, readState(stateFile));
 				if (restored && binding && bindsInstalled(binding, restored)) recordTerminalFailure(binding);
-			} catch { cleanupError = "The previous update result could not be saved."; return false; }
+			} catch { cleanupError = serverTranslate(serverLocale(), "pluginHostErrors.previousResultUnsaved"); return false; }
 			try { return updates.discard(id, identity); }
-			catch { cleanupError = "The pending file could not be removed."; return false; }
+			catch { cleanupError = serverTranslate(serverLocale(), "pluginHostErrors.pendingFileNotRemoved"); return false; }
 		};
 		try {
 			if (updates.identity(id) !== identity) return;
 			const pending = updates.read(id, true);
-			if (!pending?.zip) throw new Error("Pending update is missing or incomplete");
+			if (!pending?.zip) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.pendingMissingOrIncomplete"));
 			const { metadata, zip } = pending;
 			const state = readState(stateFile);
 			if (!state.communityEnabled) return;
 			pkg = packages.get(id);
 			const install = pkg && attestedUpdate(pkg, state);
-			if (!pkg || !install || !matchesInstalled(metadata, install, pkg.info.manifest!.version) || pkg.everActivated) throw new Error("The installed catalog build changed");
+			if (!pkg || !install || !matchesInstalled(metadata, install, pkg.info.manifest!.version) || pkg.everActivated) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.installedCatalogBuildChanged"));
 			binding = metadata;
 			const listing = catalog.plugins.find(listing => listing.id === id && listing.repository === metadata.repository);
 			const release = listing?.releases.find(release => release.version === metadata.version && release.sha256 === metadata.sha256 && compatibleUpdate(release));
-			if (!release) throw new Error("The catalog no longer offers this exact compatible release");
+			if (!release) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.catalogNoLongerOffersRelease"));
 			const files = verifyCommunityUpdate(zip, id, release, deps.appVersion), root = pkg.rootDirectory;
 			if (updates.identity(id) !== identity) return;
 			let candidate: Package | undefined;
@@ -963,7 +974,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			} else if (!settled) {
 				if (binding && pkg) rejectTerminalPendingUpdate(binding, pkg, identity, reason);
 				else rejectPendingUpdate(id, identity, reason);
-			} else updateFailures.set(id, `Could not finish the plugin update: ${reason}.${cleanupError ? ` ${cleanupError}` : ""}`);
+			} else updateFailures.set(id, serverTranslate(serverLocale(), "pluginHostErrors.finishUpdateFailed", { reason }) + (cleanupError ? ` ${cleanupError}` : ""));
 		}
 	}
 	function optInSignal(id: string) {
@@ -1045,13 +1056,13 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					await enqueue(async () => {
 						if (!stillEligible() || updatesInFlight.get(id) !== signal) return;
 						recordTerminalFailure(binding);
-						updateFailures.set(id, `Cannot stage the automatic update: ${errorText(error)}.`);
+						updateFailures.set(id, serverTranslate(serverLocale(), "pluginHostErrors.cannotStageAutomatic", { detail: errorText(error) }));
 					});
 					continue;
 				}
 				await enqueue(async () => {
 					const admit = () => {
-						if (updatesInFlight.get(id) !== signal || !stillEligible()) throw new Error("The automatic update was cancelled");
+						if (updatesInFlight.get(id) !== signal || !stillEligible()) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.automaticUpdateCancelled"));
 					};
 					admit();
 					saveStagedUpdate(binding, zip, admit);
@@ -1060,7 +1071,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			} catch (error) {
 				// Network errors, cancellations and staging I/O are not terminal
 				// release outcomes. Never replace an existing receipt for them.
-				if (!signal.aborted && packages.get(id) === pkg && updatesInFlight.get(id) === signal) updateFailures.set(id, `Could not download or stage the automatic update: ${errorText(error)}.`);
+				if (!signal.aborted && packages.get(id) === pkg && updatesInFlight.get(id) === signal) updateFailures.set(id, serverTranslate(serverLocale(), "pluginHostErrors.downloadOrStageFailed", { detail: errorText(error) }));
 			} finally {
 				if (automaticDownloads.get(id) === signal) automaticDownloads.delete(id);
 				if (updatesInFlight.get(id) === signal) { updatesInFlight.delete(id); change(); }
@@ -1089,7 +1100,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			if (gate.aborted || disposed || !communityEnabled) return;
 			for (const [id, identity] of pending) {
 				if (catalog) applyPendingUpdate(id, identity, catalog);
-				else waitingUpdates.set(id, { identity, reason: "The catalog was unavailable at startup. The update will wait for another restart." });
+				else waitingUpdates.set(id, { identity, reason: serverTranslate(serverLocale(), "pluginHostErrors.catalogUnavailableAtStartup") });
 			}
 			bootUpdateHolds.clear();
 			bootUpdatesSettled = true;
@@ -1143,8 +1154,8 @@ export function createPluginHost(deps: PluginHostDependencies) {
 
 	function agentContributions(context: PluginToolContext, reservedToolNames: readonly string[], selectedKind?: PreparedPluginSessionKind, pending?: PluginSelectedProblemSnapshot): PluginAgentContributions {
 		assertOpen();
-		if (!initialized) throw new PluginHostError(503, "Plugin host is not initialized");
-		if (!context || typeof context.chatId !== "string" || !context.chatId.trim() || !agentKinds.includes(context.agent) || !isSessionKindId(context.sessionKindId)) throw new PluginHostError(400, "Invalid plugin tool context");
+		if (!initialized) throw new PluginHostError(503, serverTranslate(serverLocale(), "pluginHostErrors.hostNotInitialized"));
+		if (!context || typeof context.chatId !== "string" || !context.chatId.trim() || !agentKinds.includes(context.agent) || !isSessionKindId(context.sessionKindId)) throw new PluginHostError(400, serverTranslate(serverLocale(), "pluginHostErrors.invalidToolContext"));
 		const turn: PluginToolContext = Object.freeze({ chatId: context.chatId, agent: context.agent, sessionKindId: context.sessionKindId });
 		const names = new Set(reservedToolNames);
 		const result: PluginAgentContributions = { instructions: [], tools: [] };
@@ -1179,22 +1190,22 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					if (!Array.isArray(created)) {
 						// A contract-violating async factory must not leak an unhandled rejection.
 						if (created && typeof (created as { then?: unknown }).then === "function") void Promise.resolve(created).catch(() => {});
-						throw new Error("Plugin tool factory must synchronously return a native tool array");
+						throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.factoryMustReturnToolArray"));
 					}
 					for (const tool of created as AgentTool<any>[]) {
-						if (!tool || typeof tool.name !== "string" || !nativeToolName.test(tool.name)) throw new Error("Invalid native plugin tool name (letter/underscore first, letters/digits/_/-, max 64 characters)");
-						if (names.has(tool.name) || packageNames.has(tool.name)) throw new Error(`Plugin tool name collision: ${tool.name}`);
+						if (!tool || typeof tool.name !== "string" || !nativeToolName.test(tool.name)) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.invalidNativeToolName"));
+						if (names.has(tool.name) || packageNames.has(tool.name)) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.toolNameCollision", { name: tool.name }));
 						if (typeof tool.execute !== "function" || typeof tool.label !== "string" || typeof tool.description !== "string" ||
 							(tool.prepareArguments !== undefined && typeof tool.prepareArguments !== "function") ||
 							(tool.executionMode !== undefined && tool.executionMode !== "parallel" && tool.executionMode !== "sequential") ||
-							(tool.replay !== undefined && tool.replay !== "safe" && tool.replay !== "never")) throw new Error(`Invalid native plugin tool definition: ${tool.name}`);
+							(tool.replay !== undefined && tool.replay !== "safe" && tool.replay !== "never")) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.invalidNativeToolDefinition", { name: tool.name }));
 						try {
 							validatePluginSchema(tool.parameters);
 							if (tool.outputSchema !== undefined) validatePluginSchema(tool.outputSchema);
-						} catch (error) { throw new Error(`Invalid native plugin tool schema (${tool.name}): ${errorText(error)}`); }
+						} catch (error) { throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.invalidNativeToolSchema", { name: tool.name, detail: errorText(error) })); }
 						packageNames.add(tool.name);
 						const execute = tool.execute, prepare = tool.prepareArguments;
-						const requireActive = () => { if (!live(pkg, activation)) throw new PluginHostError(409, `Plugin ${pkg.info.id} is disabled or unavailable`); };
+						const requireActive = () => { if (!live(pkg, activation)) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.pluginDisabledOrUnavailableWithId", { id: pkg.info.id })); };
 						tools.push({
 							...tool,
 							...(prepare ? { prepareArguments: args => { requireActive(); return prepare.call(tool, args); } } : {}),
@@ -1216,7 +1227,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				if (variant) for (const definition of questions) {
 					const tool = definition[variant];
 					if (!tool) continue;
-					if (names.has(tool.toolName) || packageNames.has(tool.toolName)) throw new Error(`Plugin tool name collision: ${tool.toolName}`);
+					if (names.has(tool.toolName) || packageNames.has(tool.toolName)) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.toolNameCollision", { name: tool.toolName }));
 					validatePluginSchema(createPluginQuestionParameters(definition, variant));
 					packageNames.add(tool.toolName);
 					const isSelected = definition.availability === "selected";
@@ -1225,7 +1236,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 						signal: isSelected ? AbortSignal.any([sessionKindSignals.get(selectedKind!)!.signal, questionControllers.get(definition)!.signal]) : activation.controller.signal,
 						requireActive() {
 							if (!live(pkg, activation) || (isSelected && (activation.questions.get(definition.id) !== definition || activation.sessionKinds.get(selectedKind!.localId) !== selectedKind))) {
-								throw new PluginHostError(409, `Plugin ${pkg.info.id} is disabled or unavailable`);
+								throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.pluginDisabledOrUnavailableWithId", { id: pkg.info.id }));
 							}
 						},
 					}));
@@ -1236,14 +1247,14 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					const existing = concludeTypes.get(definition);
 					if (existing) return existing;
 					const name = definition.tool.toolName;
-					if (names.has(name) || packageNames.has(name)) throw new Error(`Plugin tool name collision: ${name}`);
+					if (names.has(name) || packageNames.has(name)) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.toolNameCollision", { name }));
 					validatePluginSchema(createPluginConcludeParameters(definition));
 					packageNames.add(name);
 					const contribution = Object.freeze({ pluginId: pkg.info.id, definition,
 						signal: AbortSignal.any([sessionKindSignals.get(selectedKind!)!.signal, concludeControllers.get(definition)!.signal]),
 						requireActive() {
 							if (!live(pkg, activation) || activation.conclusions.get(definition.id) !== definition || activation.sessionKinds.get(selectedKind!.localId) !== selectedKind) {
-								throw new PluginHostError(409, `Plugin ${pkg.info.id} is disabled or unavailable`);
+								throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.pluginDisabledOrUnavailableWithId", { id: pkg.info.id }));
 							}
 						} });
 					concludeTypes.set(definition, contribution);
@@ -1253,14 +1264,14 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					if (savedConclusion) addConclusion(savedConclusion);
 					for (const { definition, conclude } of pairs) {
 						const name = definition.tool.toolName;
-						if (names.has(name) || packageNames.has(name)) throw new Error(`Plugin tool name collision: ${name}`);
+						if (names.has(name) || packageNames.has(name)) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.toolNameCollision", { name }));
 						validatePluginSchema(createPluginProblemParameters(definition));
 						packageNames.add(name);
 						const close = conclude && addConclusion(conclude);
 						problemTypes.push(Object.freeze({ pluginId: pkg.info.id, definition, ...(close ? { conclude: close } : {}),
 							signal: AbortSignal.any([activation.controller.signal, problemControllers.get(definition)!.signal, ...(close ? [close.signal] : [])]),
 							requireActive() {
-								if (!live(pkg, activation) || activation.problems.get(definition.id) !== definition) throw new PluginHostError(409, `Plugin ${pkg.info.id} is disabled or unavailable`);
+								if (!live(pkg, activation) || activation.problems.get(definition.id) !== definition) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.pluginDisabledOrUnavailableWithId", { id: pkg.info.id }));
 								close?.requireActive();
 							} }));
 					}
@@ -1280,7 +1291,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				}
 			} catch (e) {
 				if (!live(pkg, activation)) continue;
-				const warning = `Agent contributions (${turn.agent}): ${errorText(e)}`;
+				const warning = serverTranslate(serverLocale(), "pluginHostErrors.agentContributionsWarning", { agent: turn.agent, detail: errorText(e) });
 				if (pkg.contributionWarning !== warning) {
 					pkg.contributionWarning = warning;
 					pkg.info.error = [pkg.restart, warning].filter(Boolean).join("; ");
@@ -1310,7 +1321,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		},
 		resolveQuestionType(pluginId: string, typeId: string, contractVersion: number): PluginQuestionResolution {
 			assertOpen();
-			if (!initialized) throw new PluginHostError(503, "Plugin host is not initialized");
+			if (!initialized) throw new PluginHostError(503, serverTranslate(serverLocale(), "pluginHostErrors.hostNotInitialized"));
 			const pkg = packages.get(pluginId), activation = pkg?.activation;
 			if (!pkg || !pkg.info.enabled || !activation?.ready || !live(pkg, activation)) return { status: "unavailable" };
 			const definition = activation.questions.get(typeId);
@@ -1319,12 +1330,12 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			if (definition.contractVersion !== contractVersion) return { status: "unavailable" };
 			return { status: "available", definition, signal: AbortSignal.any([activation.controller.signal, questionControllers.get(definition)!.signal]),
 				requireActive() {
-					if (!live(pkg, activation) || activation.questions.get(typeId) !== definition) throw new PluginHostError(409, `Plugin ${pkg.info.id} is disabled or unavailable`);
+					if (!live(pkg, activation) || activation.questions.get(typeId) !== definition) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.pluginDisabledOrUnavailableWithId", { id: pkg.info.id }));
 				} };
 		},
 		resolveProblemType(pluginId: string, typeId: string, contractVersion: number): PluginProblemResolution {
 			assertOpen();
-			if (!initialized) throw new PluginHostError(503, "Plugin host is not initialized");
+			if (!initialized) throw new PluginHostError(503, serverTranslate(serverLocale(), "pluginHostErrors.hostNotInitialized"));
 			const pkg = packages.get(pluginId), activation = pkg?.activation;
 			if (!pkg || !pkg.info.enabled || !activation?.ready || !live(pkg, activation)) return { status: "unavailable" };
 			const definition = activation.problems.get(typeId);
@@ -1333,13 +1344,13 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			if (definition.contractVersion !== contractVersion) return { status: "unavailable" };
 			return { status: "available", definition, signal: AbortSignal.any([activation.controller.signal, problemControllers.get(definition)!.signal]),
 				requireActive() {
-					if (!live(pkg, activation) || activation.problems.get(typeId) !== definition) throw new PluginHostError(409, `Plugin ${pkg.info.id} is disabled or unavailable`);
+					if (!live(pkg, activation) || activation.problems.get(typeId) !== definition) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.pluginDisabledOrUnavailableWithId", { id: pkg.info.id }));
 				} };
 		},
 		/** Exact live lookup of a plugin session kind by full id. */
 		resolveSessionKind(id: string): PluginSessionKindResolution {
 			assertOpen();
-			if (!initialized) throw new PluginHostError(503, "Plugin host is not initialized");
+			if (!initialized) throw new PluginHostError(503, serverTranslate(serverLocale(), "pluginHostErrors.hostNotInitialized"));
 			const [pluginId = "", localId = ""] = typeof id === "string" ? id.split(":") : [];
 			const pkg = packages.get(pluginId), activation = pkg?.activation;
 			const pluginName = pkg?.info.manifest?.name ?? pluginId;
@@ -1348,13 +1359,13 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			if (!definition || definition.id !== id) return { status: "unavailable", pluginId, pluginName };
 			return { status: "available", pluginId, pluginName, definition, signal: sessionKindSignals.get(definition)!.signal,
 				requireActive() {
-					if (!live(pkg, activation) || activation.sessionKinds.get(localId) !== definition) throw new PluginHostError(409, `Plugin ${pluginId} is disabled or unavailable`);
+					if (!live(pkg, activation) || activation.sessionKinds.get(localId) !== definition) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.pluginDisabledOrUnavailableWithId", { id: pluginId }));
 				} };
 		},
 		/** Exact live lookup of a plugin record kind by full id. */
 		resolveRecordKind(id: string): PluginRecordKindResolution {
 			assertOpen();
-			if (!initialized) throw new PluginHostError(503, "Plugin host is not initialized");
+			if (!initialized) throw new PluginHostError(503, serverTranslate(serverLocale(), "pluginHostErrors.hostNotInitialized"));
 			const [pluginId = "", localId = ""] = typeof id === "string" ? id.split(":") : [];
 			const pkg = packages.get(pluginId), activation = pkg?.activation;
 			if (!pkg || !pkg.info.enabled || !activation?.ready || !live(pkg, activation) || !activation.dataDirectory) return { status: "unavailable", pluginId };
@@ -1370,7 +1381,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				},
 				signal: activation.controller.signal, registrationSignal: recordKindControllers.get(definition)!.signal, storageOwner: activation,
 				requireActive() {
-					if (!live(pkg, activation) || activation.recordKinds.get(localId) !== definition) throw new PluginHostError(409, `Plugin ${pluginId} is disabled or unavailable`);
+					if (!live(pkg, activation) || activation.recordKinds.get(localId) !== definition) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.pluginDisabledOrUnavailableWithId", { id: pluginId }));
 				} };
 		},
 		conflicts(): { id: string; error: string }[] { assertOpen(); return conflicts.map(value => ({ ...value })); },
@@ -1406,7 +1417,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			return enqueue(async () => {
 				assertOpen(); await initializeInternal(); updateGeneration();
 				const state = readState(stateFile), pkg = get(id), install = attestedUpdate(pkg, state);
-				if (!install || catalogRecoveryIssue(id)) throw new PluginHostError(409, "Only unchanged catalog builds can use automatic updates.");
+				if (!install || catalogRecoveryIssue(id)) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.onlyUnchangedAutomatic"));
 				if (enabled && state.automaticUpdates[id] === install.repository) return;
 				if (!enabled && !Object.hasOwn(state.automaticUpdates, id)) return;
 				if (enabled) state.automaticUpdates[id] = install.repository;
@@ -1420,12 +1431,12 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			const admitted = await enqueue(async () => {
 				assertOpen(); await initializeInternal();
 				const signal = AbortSignal.any([updateGeneration(), requestSignal]);
-				if (signal.aborted) throw new PluginHostError(409, "The plugin update was cancelled.");
+				if (signal.aborted) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.updateCancelled"));
 				const recoveryFailure = catalogRecoveryIssue(id);
 				if (recoveryFailure) throw new PluginHostError(409, recoveryFailure);
 				const pkg = get(id), install = attestedUpdate(pkg, readState(stateFile));
-				if (!install) throw new PluginHostError(409, "Only unchanged catalog builds can be updated here.");
-				if (updatesInFlight.has(id)) throw new PluginHostError(409, "An update is already downloading for this plugin.");
+				if (!install) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.onlyUnchangedHere"));
+				if (updatesInFlight.has(id)) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.alreadyDownloading"));
 				updates.discardFailure(id); // Explicit retry resets suppression, independent of opt-in.
 				failedReceiptWrites.delete(id);
 				updatesInFlight.set(id, signal);
@@ -1435,15 +1446,15 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			});
 			const { pkg, install, version, signal } = admitted;
 			const requireInstalled = () => {
-				if (signal.aborted || !communityEnabled || disposed) throw new PluginHostError(409, "The plugin update was cancelled.");
+				if (signal.aborted || !communityEnabled || disposed) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.updateCancelled"));
 				const state = readState(stateFile), current = packages.get(id);
 				const live = state.communityEnabled && current === pkg && attestedUpdate(pkg, state);
-				if (!live || live.repository !== install.repository || live.revision !== install.revision || live.tree !== install.tree) throw new PluginHostError(409, "The installed plugin changed while checking for updates.");
+				if (!live || live.repository !== install.repository || live.revision !== install.revision || live.tree !== install.tree) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.installedPluginChangedWhileChecking"));
 			};
 			try {
 				const { listing, release, zip } = await load({ repository: install.repository, version }, signal);
-				if (signal.aborted) throw new PluginHostError(409, "The plugin update was cancelled.");
-				if (listing.id !== id || listing.repository !== install.repository || release.sha256 !== sha256 || !compatibleUpdate(release) || compareCommunityVersions(release.version, version) <= 0) throw new PluginHostError(409, "This exact update is no longer available.");
+				if (signal.aborted) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.updateCancelled"));
+				if (listing.id !== id || listing.repository !== install.repository || release.sha256 !== sha256 || !compatibleUpdate(release) || compareCommunityVersions(release.version, version) <= 0) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.exactUpdateNoLongerAvailable"));
 				try { verifyCommunityUpdate(zip, id, release, deps.appVersion); }
 				catch (error) {
 					await enqueue(async () => {
@@ -1455,15 +1466,15 @@ export function createPluginHost(deps: PluginHostDependencies) {
 							recordTerminalFailure(stageBinding(id, install, release));
 						}
 					});
-					throw new PluginHostError(409, `Cannot stage this update: ${errorText(error)}.`);
+					throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.cannotStageThis", { detail: errorText(error) }));
 				}
 				await enqueue(async () => {
 					requireInstalled();
 					saveStagedUpdate(stageBinding(id, install, release), zip, requireInstalled);
 				});
 			} catch (error) {
-				if (signal.aborted || disposed) throw new PluginHostError(409, "The plugin update was cancelled.");
-				const failure = isPluginHostError(error) ? error.message : "Could not save the pending plugin update. No build changed.";
+				if (signal.aborted || disposed) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.updateCancelled"));
+				const failure = isPluginHostError(error) ? error.message : serverTranslate(serverLocale(), "pluginHostErrors.pendingSaveFailedNoBuildChanged");
 				if (packages.get(id) === pkg) updateFailures.set(id, failure);
 				throw isPluginHostError(error) ? error : new PluginHostError(500, failure);
 			} finally {
@@ -1479,14 +1490,14 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		installFromCatalog(listing: CommunityListing, release: CommunityRelease, action: "Install" | "Update", files: ReadonlyMap<string, Buffer>, signal: AbortSignal): Promise<boolean> {
 			return enqueue(async () => {
 				assertOpen(); await initializeInternal();
-				if (signal.aborted || catalogAction(listing, release) !== action) throw new PluginHostError(409, "Plugin availability changed. Refresh Browse.");
+				if (signal.aborted || catalogAction(listing, release) !== action) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.availabilityChanged"));
 				const id = listing.id, root = path.join(directory, id), update = action === "Update";
 				const previous = readStateSource(stateFile), state = parseState(previous);
-				if (previous === undefined || !state.communityEnabled) throw new PluginHostError(409, "Community plugins are off.");
+				if (previous === undefined || !state.communityEnabled) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.communityOff"));
 				// Capture the retained directory itself, not just its pathname, at
 				// queued admission. No-live publication rechecks it after attesting.
 				const retained = update ? undefined : fs.lstatSync(root, { bigint: true, throwIfNoEntry: false });
-				if (retained && (!retained.isDirectory() || state.catalog[id]?.repository !== listing.repository || exists(path.join(/* turbopackIgnore: true */ root, "dist")))) throw new PluginHostError(409, "Plugin availability changed. Refresh Browse.");
+				if (retained && (!retained.isDirectory() || state.catalog[id]?.repository !== listing.repository || exists(path.join(/* turbopackIgnore: true */ root, "dist")))) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.availabilityChanged"));
 				if (update && state.enabled[id] !== false) { state.enabled[id] = false; writeState(stateFile, state); }
 				let candidate: Package | undefined;
 				const attest = (stagedRoot: string, tree: string) => {
@@ -1514,10 +1525,10 @@ export function createPluginHost(deps: PluginHostDependencies) {
 						pkg.blocked = true; pkg.info.status = "error"; pkg.info.error = error.message;
 						change();
 					}
-					throw new PluginHostError(500, `Could not publish the plugin build: ${errorText(error)}`);
+					throw new PluginHostError(500, serverTranslate(serverLocale(), "pluginHostErrors.publishFailed", { detail: errorText(error) }));
 				}
 				candidate!.info.repository = listing.repository;
-				if (update || retiredCatalogIds.has(listing.id)) requireCatalogRestart(candidate!, `Restart required before enabling this ${update ? "updated" : "reinstalled"} version`);
+				if (update || retiredCatalogIds.has(listing.id)) requireCatalogRestart(candidate!, (update ? serverTranslate(serverLocale(), "pluginHostErrors.restartRequiredUpdated") : serverTranslate(serverLocale(), "pluginHostErrors.restartRequiredReinstalled")));
 				packages.set(listing.id, candidate!);
 				clearStaleReceipt(listing.id, state.catalog[listing.id]!);
 				updateFailures.delete(listing.id);
@@ -1531,8 +1542,8 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				assertOpen(); await initializeInternal();
 				const state = readState(stateFile);
 				const pkg = packages.get(id);
-				if (signal.aborted || !pkg || pkg.info.revision !== revision || !catalogUninstallable(id, repository, state)) throw new PluginHostError(409, "This catalog build cannot be uninstalled in its current state. Refresh Browse.");
-				if (!canUninstall(pkg, state)) throw new PluginHostError(409, "Disable the plugin and let it finish stopping before uninstalling.");
+				if (signal.aborted || !pkg || pkg.info.revision !== revision || !catalogUninstallable(id, repository, state)) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.cannotUninstallState"));
+				if (!canUninstall(pkg, state)) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.disableBeforeUninstall"));
 				// Keep the disabled choice, provenance and data. Reset update
 				// preferences and artifacts when the build removal commits.
 				try {
@@ -1540,7 +1551,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 						if (catalogUpdateId(id)) { updates.discard(id); updates.discardFailure(id); }
 						if (Object.hasOwn(state.automaticUpdates, id)) { delete state.automaticUpdates[id]; writeState(stateFile, state); }
 					});
-				} catch (error) { throw new PluginHostError(500, `Could not uninstall the plugin build: ${errorText(error)}`); }
+				} catch (error) { throw new PluginHostError(500, serverTranslate(serverLocale(), "pluginHostErrors.uninstallFailed", { detail: errorText(error) })); }
 				cancelOptIn(id);
 				failedReceiptWrites.delete(id);
 				if (pkg.everActivated || pkg.restart) retiredCatalogIds.add(id);
@@ -1590,11 +1601,11 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			let retirement: Promise<void> | undefined;
 			return enqueue(async () => {
 				assertOpen(); await initializeInternal();
-				if (!PLUGIN_ID_PATTERN.test(id) || typeof enabled !== "boolean") throw new PluginHostError(400, "Invalid plugin enable request");
+				if (!PLUGIN_ID_PATTERN.test(id) || typeof enabled !== "boolean") throw new PluginHostError(400, serverTranslate(serverLocale(), "pluginHostErrors.invalidEnableRequest"));
 				const pkg = get(id), recoveryFailure = catalogRecoveryErrors[id];
 				if (enabled && recoveryFailure) throw new PluginHostError(409, recoveryFailure);
-				if (enabled && pkg.info.origin === "community" && (!communityEnabled || pkg.retiring)) throw new PluginHostError(409, pkg.retiring ? "A previous plugin activation is still stopping." : "Community plugins are off.");
-				if (enabled && pkg.info.restartRequired) throw new PluginHostError(409, pkg.restart ?? "Restart required before enabling this build");
+				if (enabled && pkg.info.origin === "community" && (!communityEnabled || pkg.retiring)) throw new PluginHostError(409, pkg.retiring ? serverTranslate(serverLocale(), "pluginHostErrors.stillStoppingWithPlugin") : serverTranslate(serverLocale(), "pluginHostErrors.communityOff"));
+				if (enabled && pkg.info.restartRequired) throw new PluginHostError(409, pkg.restart ?? serverTranslate(serverLocale(), "pluginHostErrors.restartRequiredBuild"));
 				const state = readState(stateFile); // Recheck before overwriting externally changed state.
 				state.enabled[id] = enabled; writeState(stateFile, state);
 				if (enabled && pkg.activation?.ready) return;
@@ -1605,7 +1616,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 						delete pkg.contributionWarning;
 						const failures = await deactivate(pkg);
 						pkg.info.status = failures.length || pkg.blocked ? "error" : "disabled";
-						pkg.info.error = failures.length ? `Cleanup: ${failures.join("; ")}` : pkg.restart ?? (pkg.blocked ? pkg.info.error : undefined);
+						pkg.info.error = failures.length ? serverTranslate(serverLocale(), "pluginHostErrors.cleanupPrefix", { value: failures.join("; ") }) : pkg.restart ?? (pkg.blocked ? pkg.info.error : undefined);
 					}
 				} else {
 					// Discover edits BEFORE first native evaluation or reactivation.
@@ -1622,23 +1633,23 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		async call(id: string, operation: string, input?: unknown): Promise<unknown> {
 			assertOpen();
 			const pkg = get(id), activation = pkg.activation;
-			if (!pkg.info.enabled || !activation?.ready || !live(pkg, activation)) throw new PluginHostError(409, "Plugin is disabled or unavailable");
-			if (!operationId.test(operation)) throw new PluginHostError(400, "Invalid plugin operation id");
+			if (!pkg.info.enabled || !activation?.ready || !live(pkg, activation)) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.pluginDisabledOrUnavailable"));
+			if (!operationId.test(operation)) throw new PluginHostError(400, serverTranslate(serverLocale(), "pluginHostErrors.invalidOperationId"));
 			const handler = activation.handlers.get(operation);
-			if (!handler) throw new PluginHostError(404, `Unknown plugin operation: ${operation}`);
+			if (!handler) throw new PluginHostError(404, serverTranslate(serverLocale(), "pluginHostErrors.unknownOperation", { operation }));
 			return handler(input);
 		},
 		async convertDocument(id: string, request: Request): ReturnType<PluginFrontendContext["documents"]["toMarkdown"]> {
 			assertOpen();
 			const pkg = get(id), activation = pkg.activation;
-			if (!pkg.info.enabled || !activation?.ready || !live(pkg, activation)) throw new PluginHostError(409, "Plugin is disabled or unavailable");
+			if (!pkg.info.enabled || !activation?.ready || !live(pkg, activation)) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.pluginDisabledOrUnavailable"));
 			const requireCurrent = () => {
 				assertOpen();
-				if (!pkg.info.enabled || !activation.ready || !live(pkg, activation)) throw new PluginHostError(409, "Plugin is disabled or unavailable");
-				if (request.signal.aborted) throw new PluginHostError(409, "Document conversion was cancelled");
+				if (!pkg.info.enabled || !activation.ready || !live(pkg, activation)) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.pluginDisabledOrUnavailable"));
+				if (request.signal.aborted) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.documentConversionCancelled"));
 			};
 			requireCurrent();
-			if (!deps.convertDocument) throw new PluginHostError(503, "Document conversion is unavailable");
+			if (!deps.convertDocument) throw new PluginHostError(503, serverTranslate(serverLocale(), "pluginHostErrors.documentConversionUnavailable"));
 			const signal = AbortSignal.any([activation.controller.signal, request.signal]);
 			try {
 				const result = await deps.convertDocument(request, signal);
@@ -1649,17 +1660,17 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		asset(id: string, segments: string[]): { bytes: Uint8Array; contentType: string } {
 			assertOpen();
 			const pkg = get(id), manifest = pkg.info.manifest;
-			if (!pkg.info.enabled || pkg.info.status !== "active" || !manifest || pkg.blocked || !pkg.activation?.ready || !live(pkg, pkg.activation)) throw new PluginHostError(409, "Plugin assets are disabled or unavailable");
-			if (!segments.length || !segments.every(safeSegment)) throw new PluginHostError(400, "Invalid plugin asset path");
+			if (!pkg.info.enabled || pkg.info.status !== "active" || !manifest || pkg.blocked || !pkg.activation?.ready || !live(pkg, pkg.activation)) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.assetsDisabledOrUnavailable"));
+			if (!segments.length || !segments.every(safeSegment)) throw new PluginHostError(400, serverTranslate(serverLocale(), "pluginHostErrors.invalidAssetPath"));
 			const file = segments.join("/");
-			if (!(segments.length === 1 && (file === manifest.main || file === manifest.styles)) && !(segments.length > 1 && segments[0] === "assets")) throw new PluginHostError(404, "Plugin asset is not allowlisted");
-			if (segments.some(s => s === "data") || file === manifest.backend) throw new PluginHostError(404, "Private plugin file");
+			if (!(segments.length === 1 && (file === manifest.main || file === manifest.styles)) && !(segments.length > 1 && segments[0] === "assets")) throw new PluginHostError(404, serverTranslate(serverLocale(), "pluginHostErrors.assetNotAllowlisted"));
+			if (segments.some(s => s === "data") || file === manifest.backend) throw new PluginHostError(404, serverTranslate(serverLocale(), "pluginHostErrors.privatePluginFile"));
 			try {
 				if (pkg.info.origin === "core") pluginRoot(core!.directory);
 				pluginRoot(pkg.rootDirectory); regularFile(pkg.directory, file);
-			} catch { throw new PluginHostError(404, "Unknown or unsafe plugin asset"); }
+			} catch { throw new PluginHostError(404, serverTranslate(serverLocale(), "pluginHostErrors.unknownOrUnsafeAsset")); }
 			const bytes = pkg.files.get(file);
-			if (!bytes) throw new PluginHostError(404, "Unknown plugin asset");
+			if (!bytes) throw new PluginHostError(404, serverTranslate(serverLocale(), "pluginHostErrors.unknownAsset"));
 			return { bytes: Uint8Array.from(bytes), contentType: mimeTypes[path.extname(file).toLowerCase()] ?? "application/octet-stream" };
 		},
 		dispose(): Promise<void> {

@@ -592,7 +592,7 @@ describe("md-blocks — key-idea callouts (GitHub alerts, owner round 2026-10-07
 		const html = render("> [!IMPORTANT]\n> First the truth.\n>\n> Then the payoff.");
 		assert.match(html, /First the truth\./);
 		assert.match(html, /Then the payoff\./);
-		assert.ok((html.match(/<p>/g) ?? []).length >= 2, "both paragraphs render inside the box");
+		assert.ok((html.match(/<p(?: dir="(?:ltr|rtl|auto)")?>/g) ?? []).length >= 2, "both paragraphs render inside the box");
 	});
 
 	it("plain blockquotes pass through untouched — no box for ordinary quotes", () => {

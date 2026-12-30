@@ -5,12 +5,14 @@ import { preparePluginProblemSubmissionImages } from "../core/plugin-submissions
 import { validatePluginProblemSubmission, readPluginProblemSubmission, matchesPluginProblemAvailability, type PluginSavedProblemSnapshot, type PluginProblemProcessingOutcome, type PluginProblemSubmission } from "../core/plugin-problems.ts";
 import type { PluginProblemResolution } from "./plugin-host.ts";
 import { shapeOfRecord, type ShapedRecord } from "../core/session-kinds.ts";
+import { DEFAULT_APP_LOCALE, type AppLocale } from "../core/i18n.ts";
+import { serverTranslate } from "./i18n.ts";
 
 export type ProblemTypeResolver = (pluginId: string, typeId: string, contractVersion: number) => PluginProblemResolution;
-export function requirePluginProblemTarget(record: ShapedRecord & { messages: readonly LhMessage[] }, input: Pick<PluginProblemSubmissionInput, "problemId" | "occurrence">): PluginSavedProblemSnapshot {
+export function requirePluginProblemTarget(record: ShapedRecord & { messages: readonly LhMessage[] }, input: Pick<PluginProblemSubmissionInput, "problemId" | "occurrence">, locale: AppLocale = DEFAULT_APP_LOCALE): PluginSavedProblemSnapshot {
   const active = activeProblemOf(record.messages), occurrence = activeProblemOccurrenceOf(record.messages);
   if (shapeOfRecord(record) !== "practice" || !active?.pluginProblem || active.pluginProblem.problemId !== input.problemId || !occurrence || !samePluginQuestionOccurrence(occurrence, input.occurrence))
-    throw new ChatInputError("This problem is no longer active. Sync the saved session before trying again.");
+    throw new ChatInputError(serverTranslate(locale, "serverErrors.problemNoLongerActive"));
   return active.pluginProblem;
 }
 export interface PreparedPluginProblemSubmission {
@@ -20,23 +22,23 @@ export interface PreparedPluginProblemSubmission {
   finish(record: { id: string; messages: LhMessage[] } & ShapedRecord, processing?: PluginProblemProcessingOutcome): LhMessage[];
 }
 /** VALIDATE → optional PROCESS → SAVE → CONTINUE. Processing never concludes a problem. */
-export function preparePluginProblemSubmission(record: { id: string; messages: LhMessage[] } & ShapedRecord, input: PluginProblemSubmissionInput, resolve: ProblemTypeResolver): PreparedPluginProblemSubmission {
-  const snapshot = requirePluginProblemTarget(record, input), chatId = record.id, captured = JSON.stringify(snapshot);
+export function preparePluginProblemSubmission(record: { id: string; messages: LhMessage[] } & ShapedRecord, input: PluginProblemSubmissionInput, resolve: ProblemTypeResolver, locale: AppLocale = DEFAULT_APP_LOCALE): PreparedPluginProblemSubmission {
+  const snapshot = requirePluginProblemTarget(record, input, locale), chatId = record.id, captured = JSON.stringify(snapshot);
   const target = { problemId: snapshot.problemId, occurrence: freezePluginQuestionValue(clonePluginQuestionJson(input.occurrence)) as unknown as PluginProblemSubmissionInput["occurrence"] };
   const resolution = resolve(snapshot.pluginId, snapshot.typeId, snapshot.contractVersion);
-  if (resolution.status !== "available" || !matchesPluginProblemAvailability(snapshot, resolution.definition) || (snapshot.requiresProcessing && !resolution.definition.processSubmission)) throw new ChatInputError("Problem unavailable");
+  if (resolution.status !== "available" || !matchesPluginProblemAvailability(snapshot, resolution.definition) || (snapshot.requiresProcessing && !resolution.definition.processSubmission)) throw new ChatInputError(serverTranslate(locale, "serverErrors.problemUnavailable"));
   const { signal: activationSignal, definition } = resolution;
   const requireAuthority = (signal?: AbortSignal) => {
-    try { resolution.requireActive(); } catch { throw new ChatInputError("Problem unavailable"); }
-    if (activationSignal.aborted || signal?.aborted) throw new ChatInputError("Problem unavailable");
+    try { resolution.requireActive(); } catch { throw new ChatInputError(serverTranslate(locale, "serverErrors.problemUnavailable")); }
+    if (activationSignal.aborted || signal?.aborted) throw new ChatInputError(serverTranslate(locale, "serverErrors.problemUnavailable"));
   };
   requireAuthority();
   const accepted = validatePluginProblemSubmission(snapshot, { chatId, submission: input.submission }, definition);
   if (!accepted.ok) throw new ChatInputError(accepted.problems.join("\n"));
-  if (input.thinking !== undefined && typeof input.thinking !== "string") throw new ChatInputError("Problem thinking must be text");
+  if (input.thinking !== undefined && typeof input.thinking !== "string") throw new ChatInputError(serverTranslate(locale, "serverErrors.problemThinkingMustBeText"));
   let images;
   try { images = input.images === undefined ? undefined : preparePluginProblemSubmissionImages(input.images); }
-  catch { throw new ChatInputError("Invalid problem submission images"); }
+  catch { throw new ChatInputError(serverTranslate(locale, "serverErrors.invalidProblemImages")); }
   const saved: Omit<PluginProblemSubmission, "submittedAt" | "processing"> = freezePluginQuestionValue({
     kind: "plugin-problem-submission", problemId: snapshot.problemId, pluginId: snapshot.pluginId,
     typeId: snapshot.typeId, contractVersion: snapshot.contractVersion, submission: accepted.value, thinking: input.thinking ?? "",
@@ -58,7 +60,7 @@ export function preparePluginProblemSubmission(record: { id: string; messages: L
         outcome = { result: freezePluginQuestionValue(clonePluginQuestionJson(result)) };
       } catch (error) {
         requireAuthority(combined);
-        let message = "An error occurred.";
+        let message = serverTranslate(locale, "serverErrors.anErrorOccurred");
         try { if (error instanceof Error && typeof error.message === "string") message = error.message; } catch { /* safe generic */ }
         outcome = { error: message };
       }
@@ -67,11 +69,11 @@ export function preparePluginProblemSubmission(record: { id: string; messages: L
     } } : {}),
     finish(current, processing) {
       requireAuthority(processingSignal);
-      const pending = requirePluginProblemTarget(current, target);
-      if (current.id !== chatId || JSON.stringify(pending) !== captured) throw new ChatInputError("This problem changed. Sync the saved session before trying again.");
-      if (snapshot.requiresProcessing && !processingSettled) throw new ChatInputError("Submission processing has not completed");
+      const pending = requirePluginProblemTarget(current, target, locale);
+      if (current.id !== chatId || JSON.stringify(pending) !== captured) throw new ChatInputError(serverTranslate(locale, "serverErrors.problemChanged"));
+      if (snapshot.requiresProcessing && !processingSettled) throw new ChatInputError(serverTranslate(locale, "serverErrors.processingNotCompleted"));
       const envelope = readPluginProblemSubmission({ ...saved, ...(snapshot.requiresProcessing ? { processing } : {}), submittedAt: new Date().toISOString() });
-      if (!envelope) throw new ChatInputError("Invalid problem submission outcome");
+      if (!envelope) throw new ChatInputError(serverTranslate(locale, "serverErrors.invalidProblemOutcome"));
       return [{ id: newMessageId(), role: "custom", customType: "plugin-problem-submission", display: true,
         content: JSON.stringify({ ...envelope, images: undefined }), details: envelope, timestamp: Date.now(),
         ...(snapshot.protocolVersion === 2 ? { lhPracticeAttempt: target.occurrence } : {}) }];

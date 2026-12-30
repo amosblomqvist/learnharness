@@ -1,0 +1,607 @@
+{
+	"demoCard": {
+		"displayFailed": "اكتمل العرض التوضيحي، لكن تعذر عرض النتيجة.",
+		"interactiveDemo": "عرض توضيحي تفاعلي",
+		"buildFailed": "تعذر بناء العرض التوضيحي.",
+		"invertBrightness": "عكس سطوع العرض التوضيحي",
+		"downloadAria": "تنزيل العرض التوضيحي كـ HTML",
+		"downloadTitle": "تنزيل كـ HTML",
+		"threwErrorHeading": "أحدث هذا العرض التوضيحي خطأً",
+		"sendToTeacher": "إرسال إلى المعلم"
+	},
+	"artifacts": {
+		"figureCompletedNotDisplayed": "اكتمل الشكل التوضيحي، لكن تعذر عرض النتيجة.",
+		"kindFigure": "شكل توضيحي",
+		"figureNotDrawn": "تعذر رسم الشكل التوضيحي.",
+		"invertFigureBrightness": "عكس سطوع الشكل",
+		"downloadFigureAsSvg": "تنزيل الشكل كـ SVG",
+		"downloadAsSvg": "تنزيل كـ SVG",
+		"openFigureFullscreen": "فتح الشكل بملء الشاشة",
+		"openFullscreen": "فتح بملء الشاشة",
+		"pdfReadingCompletedNotDisplayed": "اكتملت قراءة ملف PDF، لكن تعذر عرض النتيجة.",
+		"pdfBrief": "موجز PDF",
+		"researchCompletedNotDisplayed": "اكتمل البحث، لكن تعذر عرض النتيجة.",
+		"researchBrief": "موجز البحث",
+		"sourcesHeading": "المصادر",
+		"subAgentNotDisplayed": "أنهى الوكيل الفرعي عمله، لكن تعذر عرض النتيجة.",
+		"abortedByLearner": "ألغاها المتعلم",
+		"readingComplete": "اكتملت القراءة",
+		"researchKind": "بحث",
+		"completeWord": "اكتمل البحث",
+		"running": "قيد التشغيل…"
+	},
+	"dispatchCard": {
+		"kindResearch": "وكيل البحث",
+		"kindDemo": "وكيل العروض التوضيحية",
+		"kindVisual": "وكيل الأشكال التوضيحية",
+		"finished": "مكتمل",
+		"setupModels": "إعداد النماذج",
+		"addKey": "إضافة مفتاح"
+	},
+	"workerResults": {},
+	"toolActivity": {
+		"inputStreaming": "إدخال (بث مباشر)",
+		"read": "جارٍ قراءة ملف…",
+		"ls": "جارٍ سرد محتويات المجلد…",
+		"find": "جارٍ البحث عن ملفات…",
+		"grep": "جارٍ البحث في محتويات الملفات…",
+		"research": "جارٍ إرسال البحث…",
+		"demo": "جارٍ بناء عرض توضيحي…",
+		"visual": "جارٍ إنشاء رسم مرئي…",
+		"pdf": "جارٍ قراءة ملف PDF…",
+		"plan_init": "جارٍ رسم الخطة…",
+		"probe_done": "جارٍ إنهاء التقييم…",
+		"question": "جارٍ كتابة سؤال…"
+	},
+	"probeDone": {
+		"retried": "أعاد السابر المحاولة: {error}",
+		"malformed": "كان التقييم غير صالح — أعاد السابر المحاولة بنسخة مصححة.",
+		"writing": "جارٍ كتابة التقييم…"
+	},
+	"activityDock": {
+		"backgroundAgents": "أعمال الوكلاء الخفيين",
+		"totalCostHint": "إجمالي تكلفة التشغيل (تقديرية)",
+		"kindResearch": "باحث",
+		"kindDemo": "منشئ العروض التوضيحية",
+		"kindVisual": "صانع الأشكال التوضيحية",
+		"kindSubagent": "وكيل فرعي",
+		"abortFailed": "فشل الإلغاء — حاول مجدداً",
+		"endProcess": "إنهاء هذه العملية الخلفية",
+		"cost": "التكلفة",
+		"steps": "الخطوات",
+		"openSession": "فتح الجلسة ←",
+		"stopping": "جارٍ الإيقاف…"
+	},
+	"thinkingBlock": {
+		"yourLabel": "تفكيرك",
+		"streaming": "جارٍ التفكير...",
+		"agentLabel": "تفكير الوكيل"
+	},
+	"transcriptDocks": {
+		"practiceDockPlaceholder": "اعمل هنا، وفكر بصوت مسموع.",
+		"compactingSession": "جارٍ ضغط الجلسة…",
+		"enterSubmitsHint": "Enter للإرسال · Shift+Enter لسطر جديد",
+		"submitThinking": "إرسال التفكير",
+		"thinkingWhileReading": "التفكير أثناء القراءة",
+		"readingThoughtPlaceholder": "اكتب كل ما يخطر ببالك أثناء القراءة.",
+		"contextCompacted": "تم ضغط السياق",
+		"historyCompacted": "تم ضغط السجل",
+		"previousBranch": "الفرع السابق",
+		"nextBranch": "الفرع التالي",
+		"branchCounter": "{current} من {total}",
+		"malformedQuestion": "تعذّر عرض هذا السؤال",
+		"malformedRetryContinuation": " أعده أو أرسل رسالة للمتابعة .",
+		"retryQuestion": "أعد السؤال",
+		"checkYourUnderstanding": "تحقق من فهمك",
+		"openDockButton": "فتح",
+		"confidenceAria": "مستوى الثقة — احتمالية صحة إجابتك المختارة",
+		"confidenceTitle": "احتمالية صحة إجابتك — 50% تعادل رمي عملة. عدّل بالأسهم ←/→.",
+		"typeYourAnswerPlaceholder": "اكتب إجابتك…",
+		"whyThisAnswerPlaceholder": "لماذا هذه الإجابة؟ اكتب ما يخطر ببالك.",
+		"submitAnswer": "إرسال الإجابة"
+	},
+	"practiceCards": {
+		"problemDismissed": "تم تجاهل المسألة.",
+		"concluded": "مكتمل",
+		"outcomeSolved": "محلولة",
+		"outcomeSolvedWithHints": "محلولة مع تلميحات",
+		"outcomeMovedOn": "تم الانتقال للتالي",
+		"outcomeSurrendered": "تم الاستسلام",
+		"outcomeDismissed": "تم التجاهل",
+		"otherPlaceholder": "اكتب إجابتك الخاصة…",
+		"yourAnswerEyebrow": "إجابتك",
+		"didntKnowBadge": "لم أكن أعرف",
+		"correctBadge": "صحيح",
+		"incorrectBadge": "غير صحيح",
+		"answeredIdontKnow": "تمت الإجابة بـ \\\"لا أعرف\\\".",
+		"whyToggle": "السبب",
+		"hideWhy": "إخفاء السبب"
+	},
+	"pluginChromeMeta": {
+		"metadataTrigger": "بيانات وصفية",
+		"modeLabel": "التنسيق",
+		"targetsLabel": "الأهداف",
+		"outcomeLabel": "النتيجة",
+		"hintRungLabel": "مستوى التلميح",
+		"missClassLabel": "نوع الخطأ",
+		"retestLabel": "إعادة الاختبار",
+		"untaggedSentinel": "غير مصنف",
+		"noneSentinel": "لا يوجد",
+		"yesSentinel": "نعم",
+		"noSentinel": "لا"
+	},
+	"graphPlanOverlay": {
+		"chainCount": {
+			"one": "{n} سلسلة"
+		},
+		"planDiagram": "مخطط الخطة",
+		"theFullPlan": "الخطة كاملة",
+		"dragToPanScrollToZoom": "اسحب للتحريك · مرر للتكبير",
+		"zoomOut": "تصغير",
+		"fitPlanToScreen": "ملاءمة الخطة للشاشة",
+		"zoomIn": "تكبير",
+		"noPlanYet": "لا توجد خطة في هذه الجلسة بعد.",
+		"graphContext": "سياق شجرة المعرفة",
+		"propositionCount": {
+			"one": "{n} قضية"
+		},
+		"mediaDiagram": "مخطط",
+		"fitDiagramView": "ملاءمة المخطط للعرض",
+		"renderingDiagram": "جارٍ تصيير المخطط…"
+	},
+	"graphView": {
+		"searchPlaceholder": "بحث في العقد…",
+		"searchNodes": "بحث في العقد",
+		"knowledgeGraph": "شجرة المعرفة",
+		"noSessionsRecorded": "لم تسجل أي جلسات.",
+		"phaseWaiting": "بانتظار",
+		"phaseQueued": "في قائمة الانتظار",
+		"phaseExtracting": "جارٍ الاستخراج",
+		"phaseAuditing": "جارٍ التدقيق",
+		"phaseMerging": "جارٍ الدمج",
+		"noMatchingNodes": "لا توجد عقد مطابقة.",
+		"costsHint": "تكاليف الرسم البياني — انقر للتفاصيل",
+		"pipelineCosts": "تكاليف معالجة شجرة المعرفة",
+		"auditStage": "التدقيق",
+		"timeNow": "الآن",
+		"displaySettings": "إعدادات عرض شجرة المعرفة",
+		"nodeSize": "حجم العقدة",
+		"edgeWidth": "عرض الروابط",
+		"arrowheadSize": "حجم رأس السهم",
+		"labelSize": "حجم التسميات",
+		"labelsUntilZoom": "التسميات حتى مستوى التكبير",
+		"regions": "المناطق",
+		"backgroundColors": "ألوان الخلفية",
+		"dilation": "التمدد",
+		"blur": "التمويه",
+		"edgeAlpha": "شفافية الروابط",
+		"bitmapResolution": "دقة الصورة النقطية",
+		"clusterLabels": "تسميات المجموعات",
+		"clusterLabelSize": "حجم تسمية المجموعة",
+		"physics": "الفيزياء الحركية",
+		"nodeRepulsion": "تنافر العقد",
+		"edgeAttraction": "تجاذب الروابط",
+		"edgeLength": "طول الروابط",
+		"centralPull": "السحب المركزي",
+		"clusterPull": "سحب المجموعات",
+		"off": "إيقاف",
+		"friction": "الاحتكاك",
+		"depthAnchor": "مرسى العمق",
+		"depthModeOff": "إيقاف",
+		"depthModeVertical": "عمودي (لأعلى)",
+		"depthModeRadial": "شعاعي (للخارج)",
+		"depthStrength": "قوة العمق",
+		"depthSpacing": "تباعد العمق",
+		"baseRingRadius": "نصف قطر الحلقة الأساسية"
+	},
+	"chainTable": {
+		"closeChains": "إغلاق السلاسل",
+		"sortProps": "القضايا",
+		"sortCreated": "تاريخ الإنشاء",
+		"noMatchingChains": "لا توجد سلاسل مطابقة.",
+		"unlabeled": "مجهولة الأصل",
+		"notesTag": "ملاحظات",
+		"selectEverythingBornIn": "اختيار كل ما نشأ في {label}",
+		"expandCluster": "توسيع المجموعة {label}",
+		"selectChain": "اختيار السلسلة {name}",
+		"expandChain": "توسيع السلسلة {name}",
+		"selectNode": "اختيار العقدة {name}",
+		"done": "تم"
+	},
+	"citationsMarkdown": {
+		"copyDiagramSource": "نسخ مصدر المخطط",
+		"openFullScreenHyphenated": "فتح بملء الشاشة",
+		"expandDiagram": "توسيع المخطط",
+		"copyCode": "نسخ الكود",
+		"copyTable": "نسخ الجدول",
+		"copyEquationSource": "نسخ المعادلة",
+		"diagramFailedToRender": "فشل عرض المخطط",
+		"showDiagramSource": "إظهار مصدر المخطط"
+	},
+	"chat": {
+		"sessionTitle": "عنوان الجلسة",
+		"renameThisSession": "تسمية هذه الجلسة",
+		"openFullPlan": "فتح الخطة كاملة",
+		"planChip": "الخطة",
+		"you": "أنت",
+		"retrying": "جارٍ إعادة المحاولة…",
+		"compactingShimmer": "جارٍ ضغط السياق…",
+		"thinkingShimmer": "جارٍ التفكير…",
+		"nextPlaceholder": "اسأل أي شيء، أو اضغط Enter للانتقال للتالي."
+	},
+	"newSession": {
+		"descriptionTeach": "سيبدأ المعلم بسبر ما تعرفه مسبقاً.",
+		"titlePractice": "جلسة ممارسة جديدة",
+		"descriptionPractice": "اختر عُقداً من شجرة المعرفة، أو صف ما تريد ممارسته، أو اطرح مسألتك الخاصة."
+	},
+	"composer": {
+		"nextProblem": "المسألة التالية",
+		"defaultPlaceholder": "اسأل، أجب، أو وجّه الدرس…",
+		"send": "إرسال"
+	},
+	"sidebar": {
+		"meta": {
+			"compacting": "ضغط السياق"
+		},
+		"sessions": "الجلسات",
+		"openSidebar": "فتح الشريط الجانبي",
+		"closeSidebar": "إغلاق الشريط الجانبي",
+		"home": "الرئيسية",
+		"createTeachingSr": "بدء جلسة تدريس جديدة",
+		"createPracticeSr": "بدء جلسة ممارسة جديدة",
+		"searchPlaceholder": "بحث…",
+		"filterAll": "الكل",
+		"noMatch": "لا توجد جلسات مطابقة.",
+		"empty": "لا توجد جلسات بعد.",
+		"rename": "تسمية الجلسة",
+		"exportMarkdown": "تصدير كـ Markdown…",
+		"deleteEllipsis": "حذف…",
+		"practiceSession": "جلسة ممارسة",
+		"time": {
+			"justNow": "الآن"
+		}
+	},
+	"setupCta": {
+		"setupYourModels": "إعداد النماذج",
+		"addProviderKey": "إضافة مفتاح مزود"
+	},
+	"phaseDivider": {},
+	"spinnerLabels": {
+		"working": "جارٍ العمل"
+	},
+	"serverErrors": {
+		"anErrorOccurred": "حدث خطأ."
+	},
+	"sessionErrors": {
+		"turnAlreadyRunning": "هناك دور قيد التشغيل بالفعل — حاول مجدداً بعد لحظات.",
+		"sendFailed": "فشل الإرسال ({status}).",
+		"attachFailed": "فشل الاتصال بالدور الجاري.",
+		"streamBodyEmpty": "استجابة الدور فارغة."
+	},
+	"composerActions": {
+		"pickNodes": "اختيار عقد"
+	},
+	"settings": {
+		"keyboard": {
+			"actions": {
+				"open-model-picker": "تحديد النموذج",
+				"toggle-dictation": "تشغيل/إيقاف الإملاء",
+				"open-settings": "فتح الإعدادات",
+				"cycle-thinking": "تغيير التفكير",
+				"toggle-sidebar": "إظهار/إخفاء الشريط الجانبي للجلسات",
+				"toggle-user-thinking": "إظهار/إخفاء أفكارك",
+				"find": "بحث",
+				"cheat-sheet": "اختصارات لوحة المفاتيح",
+				"question-focus": "عند السؤال : تبديل التركيز بين التفكير ↔ الخيارات",
+				"question-next-row": "عند السؤال : الخيار التالي",
+				"question-prev-row": "عند السؤال : الخيار السابق",
+				"question-pick-row": "عند السؤال : تحديد الخيار",
+				"question-submit": "عند السؤال : إرسال"
+			},
+			"cheatSheetTitle": "اختصارات لوحة المفاتيح",
+			"escToClose": "Esc للإغلاق",
+			"scopes": {
+				"global": "عام",
+				"chat": "المحادثة"
+			},
+			"fixedHint": "ثابت — جزء من هذه الشاشة",
+			"pressKeys": "اضغط الأزرار…",
+			"rebind": "إعادة التعيين",
+			"reset": "استعادة",
+			"storedFooter": "محفوظة على هذا الجهاز (lh:keymap) — للتخصيصات فقط.",
+			"resetAll": "استعادة كل الافتراضيات"
+		},
+		"providers": {
+			"pasteKey": "الصق المفتاح هنا…",
+			"groups": {
+				"subscriptions": "الاشتراكات",
+				"modelApiKeys": "مفاتيح النماذج",
+				"dictation": "المُستملِي",
+				"search": "محركات البحث",
+				"externalCli": "واجهة سطرية خارجية"
+			},
+			"saveFailedStatus": "فشل الحفظ ({status})",
+			"loadingKeys": "جارٍ تحميل المفاتيح…",
+			"notSet": "لم يضبط",
+			"keyAria": "مفتاح {label}",
+			"keyLink": "المفتاح ↗",
+			"dictationCreatePrefix": "أنشئ ",
+			"deepgramApiKeyLink": "مفتاح Deepgram API",
+			"dictationCreateSuffix": " بدور عضو أو أعلى، ثم أضفه أعلاه .",
+			"customEndpoint": "مزود مخصص"
+		},
+		"agent": {
+			"catalogLoadError": "تعذر تحميل كتالوج النماذج. تحقق من الاتصال وحاول مجدداً.",
+			"slots": {
+				"strong": "المعلم",
+				"cheap": "الرخيص",
+				"vision": "الرائي",
+				"modelAria": "نموذج {slot}",
+				"thinkingAria": "مستوى تفكير {slot}",
+				"strongRoster": "النموذج الرئيسي للجلسة والتفكير العميق",
+				"cheapRoster": "النماذج المساعدة للبحث والتقيم و بناء التجارب",
+				"visionRoster": "النموذج الرسام وقارئ PDF"
+			},
+			"groupModels": "النماذج",
+			"groupTools": "الأدوات",
+			"groupPrompts": "تلقينات النظام",
+			"graphToolsLabel": "أدوات التشجير",
+			"graphToolsHintOn": "يتيح للمعلم مراجعة معارفك بين الجلسات",
+			"graphToolsHintOff": "شجرة المعرفة معطلة",
+			"graphToolsToggle": "أدوات التشجير",
+			"quizzingLabel": "آلية الاختبار",
+			"quizzingHint": "كيف يتحقق المعلمون من مستوى استيعابك",
+			"quizzingMechanicsAria": "آلية الاختبار والأسئلة",
+			"quizzingChoice": "اختيار من متعدد",
+			"quizzingFree": "استرجاع حر",
+			"toolToggleLabel": "أداة {id}",
+			"searchEngineLabel": "محرك البحث",
+			"keyMark": "✓ مفعل",
+			"noKeyMark": "· بدون مفتاح",
+			"compactionThresholdLabel": "عتبة ضغط السياق",
+			"compactionThresholdAria": "عتبة ضغط السياق",
+			"promptsLoading": "جارٍ تحميل تعليمات النظام…",
+			"sections": {
+				"teacher": "المعلم",
+				"prober": "المختبِر",
+				"shared": "مشتركة"
+			},
+			"cacheRetention": {
+				"heading": "مدة حفظ الذاكرة المؤقتة"
+			},
+			"showAdvanced": "الإعدادات المتقدمة",
+			"hideAdvanced": "إخفاء الإعدادات المتقدمة"
+		},
+		"dialog": {
+			"closeSettings": "إغلاق الإعدادات",
+			"settingsSections": "أقسام الإعدادات",
+			"loadingSettings": "جارٍ تحميل الإعدادات…",
+			"settingsCouldNotBeLoaded": "تعذر تحميل الإعدادات — أعد تحديث الصفحة للمحاولة مجدداً."
+		},
+		"nav": {
+			"providers": "المزودون والمفاتيح",
+			"agent": "الوكلاء",
+			"appearance": "المظهر",
+			"keyboard": "اختصارات المفاتيح",
+			"storedOnThisDevice": "محفوظة على هذا الجهاز",
+			"general": "عام"
+		},
+		"update": {
+			"autoUpdateToggle": "تحديث تلقائي",
+			"autoUpdateHint": "تحقق عند كل تشغيل وكل 24 ساعة، إيقاف الخيار لن يوقف التحديثات الحالية.",
+			"manualHint": "التحقق من توفر تحديثات، و تثبيتها عندما يغلق التطبيق ."
+		},
+		"language": {
+			"label": "اللغة"
+		},
+		"dictation": {
+			"dictationLanguageLabel": "لغة الإملاء الصوتي",
+			"baseUrlLabel": "عنوان الخادم الأساسي"
+		},
+		"subscriptions": {
+			"continueButton": "متابعة",
+			"copilotPolicyNotice": "قد يتيح تسجيل دخول Copilot الأصلي في Pi نماذج إضافية لم يتم ضبط سياستها بعد. النماذج المعطلة صراحة بموجب السياسة لن تُفعّل. تظل قيود المؤسسة سارية.",
+			"backgroundHint": "السماح للوكلاء المساعدين والمتابعات التلقائية في LearnHarness باستخدام هذا الاتصال.",
+			"privacyNotice": "يتم إرسال تعليماتك ونتائج أدواتك وسياق الجلسة ذي الصلة إلى {label} لتنفيذ العمل الذي تختاره. يتم تخزين الاعتمادات محلياً في ملف نصي صريح خاص بالمالك فقط. تنطبق شروط المزود وسياسات استخدام البيانات وحدود الخطة. لا يلجأ هذا الاتصال أبداً إلى مفتاح API كبديل.",
+			"privacyNoticeWeb": "يتم إرسال تعليماتك ونتائج أدواتك وسياق الجلسة ذي الصلة إلى {label} لتنفيذ العمل الذي تختاره. يتم تخزين الاعتمادات على الجهاز الذي يُشغل LearnHarness في ملف نصي صريح خاص بالمالك فقط. تنطبق شروط المزود وسياسات استخدام البيانات وحدود الخطة. لا يلجأ هذا الاتصال أبداً إلى مفتاح API كبديل.",
+			"disconnectBody": "هل تريد قطع اتصال {label} من LearnHarness؟ سيؤدي هذا إلى إيقاف العمل الذي يستخدم هذا الاتصال وإزالة اعتماداته المحفوظة من هذا الجهاز. لا يؤدي هذا إلى إلغاء اشتراكك أو سحب إذن الوصول لدى المزود. ستظل اختيارات النماذج المحفوظة غير متاحة حتى تعيد الاتصال أو تغيرها.",
+			"disconnectBodyWeb": "هل تريد قطع اتصال {label} من LearnHarness؟ سيؤدي هذا إلى إيقاف العمل الذي يستخدم هذا الاتصال وإزالة اعتماداته المحفوظة من الجهاز الذي يُشغل LearnHarness. لا يؤدي هذا إلى إلغاء اشتراكك أو سحب إذن الوصول لدى المزود. ستظل اختيارات النماذج المحفوظة غير متاحة حتى تعيد الاتصال أو تغيرها.",
+			"disconnectTitle": "قطع اتصال {label}؟",
+			"dialogAria": "اتصال {label}",
+			"allowBackgroundUse": "السماح بالاستخدام في الخلفية",
+			"desktopRequiredHint": "يتطلب تسجيل الدخول بالاشتراك اتصالاً خاصاً بخادم تطبيق سطح المكتب. تظل اتصالات مفاتيح API متاحة هنا.",
+			"openBrowser": "فتح المتصفح",
+			"selectOption": "تحديد…",
+			"controlError": "تعذر تغيير الاتصال. يرجى المحاولة مجدداً.",
+			"browserOpenFailed": "تعذر فتح المتصفح. يرجى المحاولة مجدداً."
+		},
+		"pluginBrowser": {
+			"source": "النص الأصلي"
+		},
+		"appearance": {
+			"colors": {
+				"background": "لون الخلفية"
+			},
+			"chooseInstalledFonts": "اختر من الخطوط المثبتة على جهازك",
+			"commonFamiliesCouldNotRead": "الخطوط الشائعة — تعذر قراءة الخطوط المثبتة",
+			"commonFamiliesNeedDesktop": "الخطوط الشائعة — استعراض خطوطك يتطلب تطبيق سطح المكتب",
+			"yourInstalledFonts": "الخطوط المثبتة لديك",
+			"readingFontSizeLabel": "حجم الخط",
+			"proseSizeAria": "حجم خط النصوص",
+			"sessionNamesSerifLabel": "أسماء الجلسات بخط Serif",
+			"sessionNamesSerifToggle": "خط Serif لأسماء الجلسات",
+			"headingWeightLabel": "سُمك العناوين",
+			"headingWeightAria": "سُمك العناوين"
+		},
+		"graph": {
+			"extractionHint": "معطل = يتوقف نمو الشجرة",
+			"extractionToggle": "الاستخراج مفعل",
+			"renderingLabel": "عرض الشجرة",
+			"renderingHint": "معطل = تعرض الصفحة الرئيسية السلاسل",
+			"renderingToggle": "عرض الشجرة مفعل",
+			"chunkBudgetLabel": "ميزانية الكتل المستخرجة",
+			"chunkBudgetAria": "ميزانية الكتل المستخرجة"
+		},
+		"chatgpt": {
+			"privacyNotice": "يقوم LearnHarness بتخزين بيانات حساب ChatGPT واعتماداته في ملف محلي غير مشفر على هذا الجهاز. عند استخدام هذا الاتصال، يتم إرسال سياق المحادثة ذي الصلة ومواد التعلم ونتائج الأدوات مباشرة إلى OpenAI. تنطبق حدود خطة ChatGPT الخاصة بك؛ وتتم إدارة وتفويض أي رصيد إضافي عبر ChatGPT وليس LearnHarness.",
+			"privacyNoticeWeb": "يقوم LearnHarness بتخزين بيانات حساب ChatGPT واعتماداته في ملف محلي غير مشفر على الجهاز الذي يُشغل LearnHarness. عند استخدام هذا الاتصال، يتم إرسال سياق المحادثة ذي الصلة ومواد التعلم ونتائج الأدوات مباشرة إلى OpenAI. تنطبق حدود خطة ChatGPT الخاصة بك؛ وتتم إدارة وتفويض أي رصيد إضافي عبر ChatGPT وليس LearnHarness. أكمل تسجيل الدخول إلى ChatGPT في متصفح على نفس ذلك الجهاز.",
+			"backgroundHint": "العمل بالخلفية يُحسب ضمن استهلاك خطة ChatGPT الخاصة بك.",
+			"backgroundLabel": "السماح بالاستخدام في الخلفية لكافة حسابات ChatGPT",
+			"revocationWarning": "تم قطع اتصال الحساب محلياً. تعذر تأكيد إلغاء الوصول عن بُعد.",
+			"disconnectTitle": "هل تريد قطع اتصال الحساب؟",
+			"disconnectBody": "سيؤدي هذا إلى إزالة الحساب المحفوظ واعتماداته من هذا الجهاز.",
+			"disconnectBodyWeb": "سيؤدي هذا إلى إزالة الحساب المحفوظ واعتماداته من الجهاز الذي يُشغل LearnHarness.",
+			"controlError": "تعذر تغيير اتصال ChatGPT. يرجى المحاولة مجدداً.",
+			"savedAccountAria": "حساب ChatGPT المحفوظ",
+			"manageAccountAria": "إدارة حساب ChatGPT",
+			"addAnotherAccount": "إضافة حساب أو مساحة عمل أخرى",
+			"disconnectAccount": "قطع اتصال الحساب",
+			"openaiPrivacy": "خصوصية OpenAI",
+			"manageUsage": "إدارة الاستهلاك",
+			"unavailableHint": "تسجيل الدخول إلى ChatGPT متاح فقط في تطبيق سطح المكتب. تظل اتصالات مفاتيح API متاحة هنا.",
+			"waitingPending": "بانتظار تسجيل الدخول عبر المتصفح…",
+			"addAccounts": "إضافة حسابات",
+			"continueWith": "المتابعة باستخدام ChatGPT"
+		}
+	},
+	"modelPicker": {
+		"noThinkingLevels": "لا توجد مستويات تفكير لـ {model}.",
+		"pickModelFirst": "اختر نموذجاً أولاً.",
+		"settingsRejected": "تم رفض الإعدادات ({status})",
+		"unreachable": "تعذر الاتصال بالخادم — حاول مجدداً."
+	},
+	"dictation": {
+		"dictate": "إملاء",
+		"startDictation": "بدء الإملاء الصوتي",
+		"dictationFailed": "فشل الإملاء: {error}",
+		"stopDictationEsc": "إيقاف الإملاء (Esc)",
+		"stopDictation": "إيقاف الإملاء",
+		"microphoneDenied": "تم رفض إذن الميكروفون"
+	},
+	"findAttachDictation": {
+		"dictationNeedsDeepgramKey": "يتطلب الإملاء مفتاح Deepgram",
+		"deepgramReconnectFailed": "فشلت إعادة الاتصال بـ Deepgram",
+		"deepgramConnectionLostWithCode": "فُقِد الاتصال بـ Deepgram ({code})",
+		"sessionFind": "بحث الجلسة",
+		"findInSession": "بحث في الجلسة",
+		"findInSessionPlaceholder": "بحث في الجلسة…",
+		"previousMatch": "المطابقة السابقة",
+		"nextMatch": "المطابقة التالية",
+		"closeFind": "إغلاق البحث"
+	},
+	"abortTurn": {
+		"turn": {
+			"title": "إلغاء هذا الدور؟",
+			"line": "ستبقى الإجابة الجزئية في السجل.",
+			"action": "إلغاء"
+		},
+		"question": {
+			"title": "تجاهل هذا السؤال؟",
+			"line": "تم التخطي — سيتابع المعلم بدونه."
+		},
+		"problem": {
+			"title": "استبعاد هذه المسألة؟",
+			"line": "تم استبعاد المسألة — لن يتم كشف الحل.",
+			"action": "استبعاد"
+		}
+	},
+	"chainsControl": {
+		"hint": "كل سلسلة استدلال",
+		"button": "السلاسل"
+	},
+	"extractionCoverage": {
+		"extracting": "جارٍ الاستخراج…",
+		"fullyExtracted": "مستخرج بالكامل",
+		"uncoveredTokens": "{tokens} رمز غير مغطى",
+		"running": "قيد التشغيل",
+		"extract": "استخراج",
+		"ringAria": "نسبة ما لم يُرسم بعد من هذه الجلسة",
+		"title": "تغطية الاستخراج",
+		"uncovered": "غير مغطى",
+		"covered": "مغطى",
+		"messages": "الرسائل",
+		"chunkThreshold": "حد الكتلة",
+		"lastExtraction": "آخر استخراج",
+		"status": "الحالة"
+	},
+	"deleteDialog": {
+		"tryAgain": "حاول مجدداً",
+		"deleteFailedNetwork": "فشل الحذف — خطأ في الشبكة. حاول مجدداً.",
+		"session": {
+			"label": "حذف الجلسة",
+			"heading": "حذف الجلسة؟",
+			"body": "سيؤدي هذا إلى إزالة الجلسة نهائياً — رسائلها والمهام الخلفية وسجلات الاستخراج. سيبقى كل ما أضافته إلى شجرة المعرفة ما لم تحدد الخيار أدناه. لا يمكن التراجع عن هذا الإجراء."
+		},
+		"traces": {
+			"session": {
+				"title": "إزالة آثارها من شجرة المعرفة أيضاً",
+				"body": "ستُزال مواضيع هذه الجلسة وروابطها وأحداثها من شجرة المعرفة أيضاً. المواضيع التي تغطيها جلسات أخرى أو ملاحظات مستوردة ستبقى؛ والمواضيع التي أنشأتها هذه الجلسة حصراً ستُحذف تماماً."
+			}
+		},
+		"folder": {
+			"heading": "حذف المجلد؟"
+		}
+	},
+	"deleteNode": {
+		"label": "حذف العقدة",
+		"heading": {
+			"single": "حذف العقدة؟"
+		},
+		"permanence": {
+			"single": "سيؤدي هذا إلى حذف العقدة نهائياً — لا يمكن التراجع عن هذا الإجراء."
+		}
+	},
+	"deleteSource": {
+		"heading": "حذف المصادر والمجلدات؟"
+	},
+	"sourceFolderTree": {
+		"folderName": "اسم المجلد"
+	},
+	"meta": {
+		"description": "وكيل تدريس ذو ذاكرة — جلسات، اختبارات، ورسم بياني لما تعرفه."
+	},
+	"home": {
+		"placeholder": {
+			"teach": "ماذا تريد أن تتعلم؟",
+			"practice": "ماذا تريد أن تمارس؟"
+		},
+		"startSession": "بدء الجلسة"
+	},
+	"setupDialog": {
+		"closeAria": "إغلاق الإعداد",
+		"saveFailedTryAgain": "فشل الحفظ. تحقق من الاتصال وحاول مجدداً.",
+		"pickersIntro": "اختر النموذج لكل مستوى. المستويات الثلاثة مطلوبة قبل بدء المحادثات.",
+		"rosterStrong": "السابر، المعلم",
+		"rosterCheap": "الباحث، منشئ العروض، المستخرج، المدقق",
+		"rosterVision": "صانع الوسائط المرئية + قارئ PDF",
+		"needed": "مطلوب",
+		"pickModel": "اختر نموذجاً…",
+		"noVisionModels": "لا توجد نماذج تدعم الرؤية. أضف مفتاح مزود يتيح الوصول لنموذج رؤية.",
+		"saveModels": "حفظ النماذج"
+	},
+	"updateBanner": {
+		"ready": "LearnHarness {version} جاهز",
+		"dismiss": "تجاهُل إشعارات التحديث"
+	},
+	"statsBar": {
+		"sessionStats": "إحصائيات الجلسة",
+		"contextLastCall": "السياق (آخر استدعاء)",
+		"usage": "الاستخدام",
+		"totalCost": "التكلفة الإجمالية",
+		"cacheHitRate": "معدل نجاح التخزين المؤقت",
+		"manageChatgptUsage": "إدارة استخدام ChatGPT",
+		"unpricedTurns": "أدوار غير مسعرة",
+		"turns": "الأدوار"
+	},
+	"modelMenu": {
+		"searchModels": "البحث في النماذج…",
+		"noModelsMatch": "لا توجد نماذج مطابقة.",
+		"subscriptionConnection": "اتصال الاشتراك",
+		"usdPerMillion": "دولار أمريكي لكل مليون رمز دخول/خروج",
+		"subscriptionRow": "{label} (اشتراك)",
+		"noThinkingLevels": "بدون مستويات تفكير.",
+		"searchProviders": "البحث في المزودين…",
+		"noProvidersMatch": "لا يوجد مزودون مطابقون.",
+		"cliBilling": "فوترة الواجهة السطرية"
+	}
+}

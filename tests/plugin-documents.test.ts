@@ -1,12 +1,25 @@
 import assert from "node:assert/strict";
-import { it } from "node:test";
-import {
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { after, it } from "node:test";
+import type { convertPdf, PdfConversion } from "../src/agent/subagents/pdf-ops.ts";
+import type { PdfPage } from "../src/agent/subagents/pdf-markdown.ts";
+
+// i18n-wave isolation: serverLocale() reads general.locale from the settings
+// record under the LH_DATA_DIR seam, and config.ts resolves DATA_ROOT once at
+// module load. Point storage at a fresh scratch dir BEFORE the first app
+// import so EN pins resolve against an empty record (core-plugins.test.ts idiom).
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-plugin-documents-data-"));
+process.env.LH_DATA_DIR = DATA;
+process.env.LH_AUTH_FILE = path.join(DATA, "auth.json");
+after(() => fs.rmSync(DATA, { recursive: true, force: true }));
+const {
 	createPluginDocumentConverter, MAX_DOCUMENT_BODY_BYTES, MAX_DOCUMENT_FILE_BYTES,
 	MAX_DOCUMENT_MARKDOWN_BYTES, MAX_DOCUMENT_PDF_PAGES,
-} from "../src/server/plugin-documents.ts";
-import { PluginHostError } from "../src/server/plugin-host.ts";
-import type { convertPdf, PdfConversion } from "../src/agent/subagents/pdf-ops.ts";
-import { joinPages, type PdfPage } from "../src/agent/subagents/pdf-markdown.ts";
+} = await import("../src/server/plugin-documents.ts");
+const { PluginHostError } = await import("../src/server/plugin-host.ts");
+const { joinPages } = await import("../src/agent/subagents/pdf-markdown.ts");
 
 const signal = () => new AbortController().signal;
 const converted = (pages: PdfPage[] = [{ kind: "text", number: 1, markdown: "PDF text" }]): PdfConversion => ({ kind: "converted", pages });

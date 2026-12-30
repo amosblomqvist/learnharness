@@ -2,21 +2,32 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test, type TestContext } from "node:test";
+import { test, after, type TestContext } from "node:test";
 import { normalizeContext, type AssistantMessage, type AssistantMessageEvent, type SimpleStreamOptions, type TranscriptContext } from "@earendil-works/pi-ai";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { Agent } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
-import { createPluginInference, type PluginInferenceDeps } from "../src/server/plugin-inference.ts";
-import { createPluginAgentService } from "../src/agent/plugin-agents.ts";
-import { createPluginAgentRecordStore } from "../src/store/plugin-agent-records.ts";
-import { runSubagent } from "../src/agent/subagents/pi-run.ts";
 import type { ModelCatalogResponse } from "../src/core/contracts/models.ts";
 import type { PluginModelSpec } from "../src/core/plugin-agents.ts";
 import type { PluginInferenceOptions, PluginInferenceRequest } from "../src/core/plugins.ts";
-import { usageWasAdmitted, type SubscriptionDispatchLifecycle } from "../src/agent/subscription-request-cycle.ts";
-import { CLAUDE_CODE_PROVIDER } from "../src/agent/claude-code/constants.ts";
-import { ANTIGRAVITY_PROVIDER } from "../src/agent/antigravity/constants.ts";
+import type { PluginInferenceDeps } from "../src/server/plugin-inference.ts";
+import type { SubscriptionDispatchLifecycle } from "../src/agent/subscription-request-cycle.ts";
+
+// ── the seam, BEFORE any config-loading import (the artifact-ui discipline):
+// increment 4 made plugin-inference read the UI locale from the settings
+// record — without an isolated LH_DATA_DIR the machine's record leaks into
+// the EN pins (a learner who switched to RU would flip them).
+const scratch = mkdtempSync(join(tmpdir(), "lh-plugin-inference-env-"));
+process.env.LH_DATA_DIR = scratch;
+after(() => rmSync(scratch, { recursive: true, force: true }));
+
+const { createPluginInference } = await import("../src/server/plugin-inference.ts");
+const { createPluginAgentService } = await import("../src/agent/plugin-agents.ts");
+const { createPluginAgentRecordStore } = await import("../src/store/plugin-agent-records.ts");
+const { runSubagent } = await import("../src/agent/subagents/pi-run.ts");
+const { usageWasAdmitted } = await import("../src/agent/subscription-request-cycle.ts");
+const { CLAUDE_CODE_PROVIDER } = await import("../src/agent/claude-code/constants.ts");
+const { ANTIGRAVITY_PROVIDER } = await import("../src/agent/antigravity/constants.ts");
 
 const spec = { provider: "fixture", id: "explicit-model", thinkingLevel: "medium" } as const;
 const usage = () => ({ input: 3, output: 4, cacheRead: 1, cacheWrite: 0, totalTokens: 8, cost: { input: 0.1, output: 0.2, cacheRead: 0.01, cacheWrite: 0, total: 0.31 } });

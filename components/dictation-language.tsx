@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { BATCH_DICTATION_LANGUAGES, DICTATION_LANGUAGES, batchDictationLanguageHint, type DictationLanguage } from "@/src/core";
 import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
+import { useT } from "@/components/i18n";
 import { Hint } from "@/components/ui/hint";
 import { SettingsMenuTrigger, SettingsRow } from "@/components/settings/controls";
 import { SearchMenuList } from "@/components/settings/search-menu-list";
@@ -11,14 +12,14 @@ import { useDictationActive } from "@/components/dictation-state";
 import { useDictationLanguage } from "@/components/dictation-preference";
 
 type LanguagePreference = ReturnType<typeof useDictationLanguage>;
-const LANGUAGE_LABEL = "Dictation language";
 
 export function DictationLanguageSetting() {
+	const t = useT();
 	const preference = useDictationLanguage();
 	const active = useDictationActive();
 	const engine = preference.section?.engine;
 	const batch = engine === "openai" || engine === "groq" || engine === "custom";
-	return <SettingsRow label={LANGUAGE_LABEL} testid="row-dictation-language" dimmed={active}>
+	return <SettingsRow label={t("settings.dictation.dictationLanguageLabel")} testid="row-dictation-language" dimmed={active}>
 		<DictationLanguagePicker preference={preference} disabled={active} batch={batch} />
 	</SettingsRow>;
 }
@@ -28,6 +29,7 @@ function DictationLanguagePicker({ preference, disabled, batch }: {
 	disabled: boolean;
 	batch: boolean;
 }) {
+	const t = useT();
 	const { language, saving, error, load, save } = preference;
 	const [open, setOpen] = useState(false);
 	const triggerRef = useRef<HTMLButtonElement>(null);
@@ -36,8 +38,8 @@ function DictationLanguagePicker({ preference, disabled, batch }: {
 	// Display what this engine receives, not an unsupported locale alias.
 	// The original saved preference survives unless the learner picks a value.
 	const selected = batch && language !== undefined ? batchDictationLanguageHint(language) ?? "multi" : language;
-	const label = options.find((item) => item.code === selected)?.label ?? "—";
-	const controlLabel = `${LANGUAGE_LABEL}: ${label}`;
+	const label = options.find((item) => item.code === selected)?.label ?? t("settings.dictation.emDashFallback");
+	const controlLabel = `${t("settings.dictation.dictationLanguageLabel")}: ${label}`;
 
 	useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
 	useEffect(() => {
@@ -102,9 +104,9 @@ function DictationLanguagePicker({ preference, disabled, batch }: {
 					searchTestid="dictation-language-search"
 					listTestid="dictation-language-list"
 					optionTestid={(item) => `dictation-language-${item.code}`}
-					ariaLabel="Search dictation languages"
-					placeholder="Search languages…"
-					empty="No languages match."
+					ariaLabel={t("settings.dictation.searchDictationLanguagesAria")}
+					placeholder={t("settings.dictation.searchLanguagesPlaceholder")}
+					empty={t("settings.dictation.noLanguagesMatch")}
 					renderItem={(item) => <span className="text-card-foreground">{item.label}</span>}
 				/>
 			</div>

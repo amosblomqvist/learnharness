@@ -77,6 +77,17 @@ export const CATALOG_REFRESH_MESSAGES: Record<ModelCatalogRefreshOutcome | "pend
 	failed: "Could not refresh. Your current catalog is still available.",
 };
 
+/** The refresh-state → catalog-key mirror of CATALOG_REFRESH_MESSAGES (the
+ *  EN values stay byte-identical; renderers translate the keys so RU follows).
+ *  Shared by the Agent settings row and the model menu's no-match state. */
+export const REFRESH_MESSAGE_KEYS: Record<keyof typeof CATALOG_REFRESH_MESSAGES, string> = {
+	pending: "settings.agent.refreshPending",
+	updated: "settings.agent.refreshUpdated",
+	unchanged: "settings.agent.refreshUnchanged",
+	"no-providers": "settings.agent.refreshNoProviders",
+	failed: "settings.agent.refreshFailed",
+};
+
 /** Explicit user action (Agent settings row or the model menu's no-match
  *  state), separate from ordinary reads/rereads. */
 export async function refreshRemoteModelCatalog() {

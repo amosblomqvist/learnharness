@@ -1,5 +1,8 @@
-/** A tucked text-only control, matching the native quiz's Why button. */
-export function mountDisclosure(container: HTMLElement, kind: "test-output" | "model-solution", label: string, signal: AbortSignal, render: (body: HTMLElement) => void | (() => void)): () => void {
+/** A tucked text-only control, matching the native quiz's Why button.
+ *  `hideLabel` overrides the opened-state button text; when omitted the English
+ *  mechanical composition "Hide " + label.toLowerCase() is preserved byte-for-byte
+ *  (fixture safety). Production callers always pass the catalog-resolved value. */
+export function mountDisclosure(container: HTMLElement, kind: "test-output" | "model-solution", label: string, signal: AbortSignal, render: (body: HTMLElement) => void | (() => void), hideLabel?: string): () => void {
   const document = container.ownerDocument;
   const root = document.createElement("div");
   root.className = `lh-coding-disclosure lh-coding-${kind}`;
@@ -33,7 +36,7 @@ export function mountDisclosure(container: HTMLElement, kind: "test-output" | "m
     if (disposed || signal.aborted) return;
     if (open) { close(); return; }
     open = true;
-    button.textContent = `Hide ${label.toLowerCase()}`;
+    button.textContent = hideLabel ?? `Hide ${label.toLowerCase()}`;
     button.setAttribute("aria-expanded", "true");
     root.append(body);
     try {

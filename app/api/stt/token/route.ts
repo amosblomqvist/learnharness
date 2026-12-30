@@ -14,17 +14,17 @@
  * keys return FORBIDDEN here.
  */
 import { isIP } from "node:net";
-import { keyValue } from "@/src/server";
+import { keyValue, serverLocale, serverTranslateFor } from "@/src/server";
 
 /** Map an upstream Deepgram /auth/grant non-OK response to an actionable client message. */
-function formatTokenGrantError(status: number, detail: string): string {
+function formatTokenGrantError(translate: ReturnType<typeof serverTranslateFor>, status: number, detail: string): string {
 	if (status === 403) {
-		return "Deepgram rejected token minting (403 Forbidden): check that your API key has the Member role (or higher) in the Deepgram console, as required to mint temporary dictation tokens.";
+		return translate("dictationTokenErrors.deepgramMintForbidden");
 	}
 	if (status === 401) {
-		return "Deepgram rejected authentication (401): check your Deepgram API key in Settings → Providers → Dictation and replace it if invalid or revoked.";
+		return translate("dictationTokenErrors.deepgramAuthRejected");
 	}
-	return `Deepgram token grant failed (${status}): ${detail.slice(0, 200)}`;
+	return translate("dictationTokenErrors.tokenGrantFailed", { status, detail: detail.slice(0, 200) });
 }
 
 const NETWORK_CODES = new Set([
@@ -52,6 +52,7 @@ function formatConnectFailures(cause: unknown): string[] {
 }
 
 export async function GET() {
+	const t = serverTranslateFor(serverLocale());
 	const key = keyValue("DEEPGRAM_API_KEY");
 	if (!key) {
 		return Response.json(
@@ -69,18 +70,18 @@ export async function GET() {
 		if (!res.ok) {
 			const detail = await res.text();
 			return Response.json(
-				{ message: formatTokenGrantError(res.status, detail) },
+				{ message: formatTokenGrantError(t, res.status, detail) },
 				{ status: 502 },
 			);
 		}
 		const data = (await res.json()) as { access_token?: string };
 		if (!data.access_token) {
-			return Response.json({ message: "Deepgram grant returned no token" }, { status: 502 });
+			return Response.json({ message: t("dictationTokenErrors.grantNoToken") }, { status: 502 });
 		}
 		return Response.json({ token: data.access_token });
 	} catch (error) {
 		const detail = error instanceof Error ? formatConnectFailures(error.cause).join(", ") : "";
-		const message = detail ? `Deepgram unreachable (${detail})` : "Deepgram unreachable";
+		const message = detail ? t("dictationTokenErrors.unreachableWithDetail", { detail }) : t("dictationTokenErrors.unreachableBare");
 		console.error(`[stt] ${message}`);
 		return Response.json({ message }, { status: 502 });
 	}

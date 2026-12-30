@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Loader2Icon, MicIcon, SquareIcon } from "lucide-react";
 import { useOptionalInteractionLayers } from "@/components/interaction-layers";
+import { useT } from "@/components/i18n";
 import { Hint } from "@/components/ui/hint";
 import { DICTATION_SAMPLE_RATE } from "@/src/core";
 import { useDictationLanguage } from "@/components/dictation-preference";
@@ -20,6 +21,28 @@ const METER_FLOOR_DB = -50;
 const METER_CEILING_DB = -10;
 export const METER_TICK_MS = 60;
 export const METER_CELLS = 48;
+export const DEEPGRAM_KEY_ID = "DEEPGRAM_API_KEY";
+/** EN mirror of every catalog key this file renders (i18n wave, dictation
+ *  increment) — byte-identical to the matching messages/en.json leaf. The
+ *  hook writes these strings at throw/write time, so the mirror pins the
+ *  EN forms the tests assert (DICTATION_ACTIVE_ELSEWHERE is one of them). */
+export const DICTATION_EN: Record<string, string> = {
+	"dictation.dictate": "Dictate",
+	"dictation.startDictation": "Start dictation",
+	"dictation.dictationFailed": "Dictation failed: {error}",
+	"dictation.stopDictationEsc": "Stop dictation (Esc)",
+	"dictation.stopDictation": "Stop dictation",
+	"dictation.stop": "Stop",
+	"dictation.activeElsewhere": "Dictation is active elsewhere",
+	"dictation.transcriptDeliveryCanceled": "Dictation transcript delivery canceled",
+	"dictation.failed": "Dictation failed",
+	"dictation.chooseEngine": "Choose a dictation engine.",
+	"dictation.microphoneDenied": "Microphone permission denied",
+	"dictation.unavailable": "Dictation unavailable",
+};
+/** EN mirror of `dictation.activeElsewhere` — identity-pinned by the
+ *  plugin-dictation tests (the hook writes the translated string; with no
+ *  provider that is the EN catalog value, byte-equal to this constant). */
 export const DICTATION_ACTIVE_ELSEWHERE = "Dictation is active elsewhere";
 
 let recordingOwner: symbol | null = null;
@@ -134,6 +157,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 	destination?: "primary" | "explicit";
 	disabled?: boolean;
 }): Dictation {
+	const t = useT();
 	const primary = destination === "primary";
 	const owner = useRef(Symbol("dictation")).current;
 	const { confirmRecordingConfig, selectedEngine } = useDictationLanguage();
@@ -194,7 +218,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 		workletRef.current?.disconnect(); workletRef.current = null;
 		let appended: unknown;
 		let deliveryFailure = appendPendingRef.current;
-		if (deliveryFailure) failure = { error: new DOMException("Dictation transcript delivery canceled", "AbortError") };
+		if (deliveryFailure) failure = { error: new DOMException(t("dictation.transcriptDeliveryCanceled"), "AbortError") };
 		appendPendingRef.current = false;
 		if (text && !deliveryFailure) {
 			try { appended = (destinationRef.current?.append ?? appendRef.current)(text); }
@@ -206,7 +230,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 			appendFailureRef.current = deliveryFailure && failed ? failed : null;
 			if (failed) {
 				if (failed.error instanceof DictationSetupError) setSetupRequest({ focusRevision: startFocus.current });
-				setError(failed.error instanceof Error ? failed.error.message : "Dictation failed");
+				setError(failed.error instanceof Error ? failed.error.message : t("dictation.failed"));
 			}
 			if (recordingOwner === owner) {
 				recordingOwner = null; recordingTarget = null; setDictationActive(false);
@@ -222,7 +246,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 			setPhase("stopping");
 			void Promise.resolve(appended).then(() => complete(failure), (error: unknown) => { deliveryFailure = true; complete({ error }); });
 		} else complete(failure);
-	}, [owner, setPhase, stopMic]);
+	}, [owner, setPhase, stopMic, t]);
 
 	const stop = useCallback(() => {
 		if (phaseRef.current !== "recording" && phaseRef.current !== "connecting") return;
@@ -276,7 +300,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 		try {
 			const config = await confirmRecordingConfig();
 			if (gen !== genRef.current) return;
-			if (!config) throw new DictationSetupError("Choose a dictation engine.");
+			if (!config) throw new DictationSetupError(t("dictation.chooseEngine"));
 			const session = await startDictationSession(config, {
 				ready: () => { if (gen === genRef.current && phaseRef.current === "connecting") setPhase("recording"); },
 				limit: () => { if (gen === genRef.current) stop(); },
@@ -315,10 +339,10 @@ export function useDictation({ append, destination = "primary", disabled = false
 				return;
 			}
 			const message = error instanceof DOMException && (error.name === "NotAllowedError" || error.name === "SecurityError")
-				? "Microphone permission denied" : error instanceof Error ? error.message : "Dictation unavailable";
+				? t("dictation.microphoneDenied") : error instanceof Error ? error.message : t("dictation.unavailable");
 			cleanup("", { error: new Error(message) });
 		}
-	}, [confirmRecordingConfig, cleanup, clearError, layers, owner, primary, setPhase, stop]);
+	}, [confirmRecordingConfig, cleanup, clearError, layers, owner, primary, setPhase, stop, t]);
 
 	const cancel = useCallback(() => { if (phaseRef.current !== "idle") cleanup(); }, [cleanup]);
 	const finishCurrent = useCallback((): Promise<void> => new Promise((resolve, reject) => {
@@ -359,6 +383,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 
 /** The meter is the only live recording feedback. */
 export function DictationBar({ dictation, disabled = false }: { dictation: Dictation; disabled?: boolean }) {
+	const t = useT();
 	const { phase, levelRef, toggle, active, blocked, controlRef } = dictation;
 	const [levels, setLevels] = useState<number[]>(() => new Array(METER_CELLS).fill(0));
 	const [cellCount, setCellCount] = useState(METER_CELLS);
@@ -381,9 +406,9 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 	// Keep the invoking button mounted while connecting. A modal FocusScope
 	// would otherwise replace lost focus, revoking the setup start's ticket.
 	return <div className={active ? "flex w-full min-w-0 items-center gap-2" : "contents"} data-testid={active ? "dictation-bar" : undefined}>
-		<Hint label={active ? "Stop dictation (Esc)" : "Dictate"} action={active ? undefined : "toggle-dictation"} side="top">
+		<Hint label={active ? t("dictation.stopDictationEsc") : t("dictation.dictate")} action={active ? undefined : "toggle-dictation"} side="top">
 			<button ref={active ? controlRef : undefined} type="button" onClick={toggle}
-				disabled={active ? phase === "stopping" : disabled || blocked} aria-label={active ? "Stop dictation" : "Dictate"} data-testid="dictation-toggle"
+				disabled={active ? phase === "stopping" : disabled || blocked} aria-label={active ? t("dictation.stopDictation") : t("dictation.dictate")} data-testid="dictation-toggle"
 				className={active
 					? "lh-dictation-stop flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-destructive/10 px-2 text-xs font-medium text-destructive transition-colors hover:bg-destructive/20"
 					: "lh-dictation-idle flex h-7 w-full items-center justify-center gap-1.5 rounded-md border border-border/50 bg-card/50 text-xs text-muted-foreground/70 shadow-lg backdrop-blur transition-colors hover:border-border hover:text-muted-foreground"}>
@@ -392,10 +417,10 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 						<MicIcon aria-hidden className="lh-dictation-stop-mic size-3.5" />
 						<SquareIcon aria-hidden className="lh-dictation-stop-square hidden size-3.5" fill="currentColor" />
 					</>}
-					<span className="lh-dictation-stop-label">Stop</span>
+					<span className="lh-dictation-stop-label">{t("dictation.stop")}</span>
 				</> : <>
 					<MicIcon aria-hidden className="size-3.5 shrink-0" />
-					<span className="lh-dictate-label max-w-full truncate">Dictate</span>
+					<span className="lh-dictate-label max-w-full truncate">{t("dictation.dictate")}</span>
 				</>}
 			</button>
 		</Hint>

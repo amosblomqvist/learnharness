@@ -5,6 +5,7 @@
  */
 
 export * from "./chat-handler.ts";
+export { serverLocale, serverTranslate, serverTranslateFor, chatInputErrorText } from "./i18n.ts";
 export * from "./events-stream.ts";
 export * from "./chats.ts";
 export { projectChatClientMessages, projectNativePoseMessages } from "./antigravity-pose.ts";

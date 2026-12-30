@@ -7,11 +7,14 @@ import type { ModelRole } from "../../../config.ts";
 import {
 	FACTORY_SETTINGS,
 	ModelsNotConfiguredError,
+	modelsNotConfigured,
 	ProviderKeyMissingError,
+	providerKeyMissing,
 	ROLE_SLOT,
 	type ModelSlotName,
 	type ProviderKeyMissing,
 } from "../../core/settings.ts";
+import { translateEn, type Translate } from "../../core/i18n.ts";
 import type { DispatchTransportPolicy, PiEngine } from "../models.ts";
 import { isSubscriptionProvider } from "../subscription-connections.ts";
 import { chatGPTStreamError } from "../chatgpt-stream.ts";
@@ -722,6 +725,57 @@ export function isChatExtractionRunning(chatId: string): boolean {
 	return false;
 }
 
+/** THE EN MIRROR of extractionErrors.* — the coverage-route chrome, the
+ *  formatExtractionError wrapper family, and the partial-batch template.
+ *  messages/en.json must stay byte-identical to these forms (the
+ *  {chatId: string} braces are LITERAL text, and translateIn's \{(\w+)\}
+ *  regex cannot match them; {failed}/{total}/{reason} ARE interpolation
+ *  placeholders). Drift-guard pinned (tests/extraction-errors-i18n.test.ts). */
+export const EXTRACTION_ERRORS_EN: Record<string, string> = {
+	bodyMustBeChatId: "Body must be {chatId: string}",
+	practiceNoExtract: "Practice sessions do not extract into the knowledge graph.",
+	alreadyRunning: "An extraction run is already in flight for this session",
+	backgroundRequired: "Extraction requires background use. Enable it for the selected connection in Providers.",
+	extractorNoFindings: "The extractor did not submit findings. Try running extraction again.",
+	auditorNoReview: "The auditor did not submit a review. Try running extraction again.",
+	rateLimited: "Extraction was rate-limited by the provider. Try again later.",
+	authFailed: "Extraction authentication failed. Check your provider credentials in Settings.",
+	networkTimeout: "Extraction failed due to a network or provider timeout. Try again.",
+	contextLimit: "Extraction exceeded the model's context limit. Try lowering the extraction chunk size.",
+	modelUnavailable: "The selected extraction model is unavailable. Check your model settings.",
+	fallback: "Extraction failed. Check the server logs for details.",
+	partial: "Partial extraction: {failed} of {total} batches failed. {reason}",
+};
+
+/** THE EN MIRROR of the top-level graphImport catalog block — the import
+ *  front door's fixed forms: the route chrome + per-file refusals, the PDF
+ *  scanner notice/omission (the LEADING SPACE is part of the value — it is
+ *  concatenated onto the notice, and the route test pins the combined EN
+ *  string), and the NotesImportError fixed messages. The omission's plural
+ *  categories are mirrored in full (one/few/many/other) so the CLDR
+ *  selection stays honest. messages/en.json must stay byte-identical to
+ *  these forms — drift-guard pinned (tests/graph-import-i18n.test.ts). */
+export const GRAPH_IMPORT_EN: Record<string, string> = {
+	"graphImport.unsupportedType": "This file type isn't supported. Use text, Markdown, or PDF.",
+	"graphImport.notPlainText": "This file isn't plain text.",
+	"graphImport.pdfUnreadable": "Could not open this PDF.",
+	"graphImport.pdfTooLong": "Too long. Max 1,000 pages.",
+	"graphImport.ocrUnsupported": "OCR not supported yet.",
+	"graphImport.pdfNotice": "Scanned pages may have errors.",
+	"graphImport.pdfOmission.one": " Skipped {count} image-only page; OCR is not supported.",
+	"graphImport.pdfOmission.few": " Skipped {count} image-only pages; OCR is not supported.",
+	"graphImport.pdfOmission.many": " Skipped {count} image-only pages; OCR is not supported.",
+	"graphImport.pdfOmission.other": " Skipped {count} image-only pages; OCR is not supported.",
+	"graphImport.requestTooLarge": "Import request is too large. Select fewer files.",
+	"graphImport.uploadUnreadable": "Could not read the upload. It may be incomplete; please select the files again.",
+	"graphImport.noFiles": "no files",
+	"graphImport.invalidPaths": "Invalid import paths",
+	"graphImport.unsafePath": "Import contains an unsafe or mismatched relative path",
+	"graphImport.didNotComplete": "Notes import did not complete",
+	"graphImport.busyImport": "This file is already being imported. Try again when it finishes.",
+	"graphImport.cancelledBeforeAdmission": "Notes import cancelled before admission.",
+};
+
 /** A configured extraction stage could not resolve an executable engine
  *  (e.g., catalog/provider unavailable). Always carries a sanitized message. */
 export class ExtractionStageUnavailableError extends Error {
@@ -735,46 +789,52 @@ export class ExtractionStageUnavailableError extends Error {
 	}
 }
 
-function unavailableStageMessage(provider: string | undefined): string {
-	if (provider === "chatgpt") return chatGPTStreamError("model catalog");
-	if (isSubscriptionProvider(provider)) return nativeSubscriptionError(provider!, "model catalog");
-	return "The selected extraction model is unavailable. Check your model settings.";
+/** Render the stage-unavailable refusal for a provider under `translate`
+ *  (default EN — the pure-cascade/test path). The provider/transport text
+ *  stays EN for MATCHING; only the OUTPUT is localized. */
+function unavailableStageMessage(provider: string | undefined, translate: Translate = translateEn): string {
+	if (provider === "chatgpt") return chatGPTStreamError("model catalog", translate);
+	if (isSubscriptionProvider(provider)) return nativeSubscriptionError(provider!, "model catalog", translate);
+	return translate("extractionErrors.modelUnavailable");
 }
 
-const EXTRACTION_ERROR_FALLBACK = "Extraction failed. Check the server logs for details.";
-
 /** Classify failures into fixed user-facing messages. Provider error text is
- *  diagnostic input only, never part of the returned status. */
-export function formatExtractionError(err: unknown): string {
-	if (err instanceof ModelsNotConfiguredError) return err.envelope.error;
-	if (err instanceof ProviderKeyMissingError) return err.envelope.error;
-	if (err instanceof ExtractionStageUnavailableError) return err.message;
+ *  diagnostic input only, never part of the returned status. The BYOK
+ *  envelopes (increment 4) are REGENERATED through the catalog from their
+ *  machine fields (missing / provider / slots) under `translate`, so a
+ *  server caller can inject the learner's locale; the default keeps EN. */
+export function formatExtractionError(err: unknown, translate: Translate = translateEn): string {
+	if (err instanceof ModelsNotConfiguredError) return modelsNotConfigured(err.envelope.missing, translate).error;
+	if (err instanceof ProviderKeyMissingError) return providerKeyMissing(err.envelope.provider, err.envelope.slots, translate).error;
+	// REGENERATE from the machine fields (provider) under `translate` — the
+	// message baked at construction time is the EN default and must not leak.
+	if (err instanceof ExtractionStageUnavailableError) return unavailableStageMessage(err.provider, translate);
 	const raw = err instanceof Error ? err.message : typeof err === "string" ? err : "";
 	if (/background use (?:is off|disabled)/i.test(raw)) {
-		return "Extraction requires background use. Enable it for the selected connection in Providers.";
+		return translate("extractionErrors.backgroundRequired");
 	}
 	if (/never submitted findings/i.test(raw)) {
-		return "The extractor did not submit findings. Try running extraction again.";
+		return translate("extractionErrors.extractorNoFindings");
 	}
 	if (/never submitted a review/i.test(raw)) {
-		return "The auditor did not submit a review. Try running extraction again.";
+		return translate("extractionErrors.auditorNoReview");
 	}
 	if (/(?:429|rate.?limit|quota|usage limit)/i.test(raw)) {
-		return "Extraction was rate-limited by the provider. Try again later.";
+		return translate("extractionErrors.rateLimited");
 	}
 	if (/(?:401|403|unauthorized|forbidden|authentication|invalid.?api.?key|expired|permission is missing|authorization could not be refreshed)/i.test(raw)) {
-		return "Extraction authentication failed. Check your provider credentials in Settings.";
+		return translate("extractionErrors.authFailed");
 	}
 	if (/(?:timeout|timed out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND|network|fetch failed)/i.test(raw)) {
-		return "Extraction failed due to a network or provider timeout. Try again.";
+		return translate("extractionErrors.networkTimeout");
 	}
 	if (/(?:context.?length|maximum context|too many tokens)/i.test(raw)) {
-		return "Extraction exceeded the model's context limit. Try lowering the extraction chunk size.";
+		return translate("extractionErrors.contextLimit");
 	}
 	if (/(?:model.*not found|unknown model|catalog|unavailable)/i.test(raw)) {
-		return "The selected extraction model is unavailable. Check your model settings.";
+		return translate("extractionErrors.modelUnavailable");
 	}
-	return EXTRACTION_ERROR_FALLBACK;
+	return translate("extractionErrors.fallback");
 }
 
 /** THE RUN REGISTRIES live on globalThis, not module level — the
@@ -915,6 +975,11 @@ export interface ExtractionPipelineDeps extends GraphWriteDeps, ExtractionModels
 	prepareStages?: () => Promise<void> | undefined;
 	/** Host source exclusion, checked at claim, at dispatch, and before merge. */
 	canRunChatExtraction?: (chatId: string) => boolean;
+	/** Locale seam for the pipeline's error write-sites: a FRESH Translate
+	 *  read at write time (the settings locale can change between turns).
+	 *  The composition root wires serverTranslateFor(serverLocale()); the
+	 *  absent default keeps the pure EN rendering for test fixtures. */
+	errorTranslate?: () => Translate;
 }
 
 export type StartChatExtractionResult =
@@ -983,6 +1048,10 @@ export function callUsage(usage: Usage): CallUsage {
 export function createExtractionPipeline(deps: ExtractionPipelineDeps): ExtractionPipeline {
 	const { chatStore, graphStore, coverage } = deps;
 	interface StageDispatch { assertDispatch(): void; sessionSignal?: AbortSignal; transportPolicy: DispatchTransportPolicy }
+	/** FRESH error-rendering seam for the write-sites below: the wired
+	 *  server locale when the composition root provided one, the pure EN
+	 *  default otherwise (test fixtures and the no-locale paths). */
+	const errorT = (): Translate => deps.errorTranslate?.() ?? translateEn;
 	// Stage-engine resolution: a direct test value wins; otherwise the
 	// engineFor chain (role override → slot → nothing, resolved FRESH per
 	// stage call server-side) — the job runner's exact treatment. undefined
@@ -1417,10 +1486,13 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			);
 			const current = nonAbortFailures.length > 0 ? chatStore.getChat(chatId) : null;
 			if (current && canUseRecord?.(current) !== false) {
-				const reasonText = formatExtractionError(nonAbortFailures[0]!.reason);
+				// ONE locale read for both renders — the reason and the
+				// partial template must agree on the locale.
+				const t = errorT();
+				const reasonText = formatExtractionError(nonAbortFailures[0]!.reason, t);
 				const summary =
 					settled.some((r) => r.status === "fulfilled")
-						? `Partial extraction: ${nonAbortFailures.length} of ${batches.length} batches failed. ${reasonText}`
+						? t("extractionErrors.partial", { failed: nonAbortFailures.length, total: batches.length, reason: reasonText })
 						: reasonText;
 				setExtractionError(chatId, summary);
 			}
@@ -1431,7 +1503,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			return stats;
 		} catch (err) {
 			if (!(err instanceof Error && err.name === "AbortError") && chatStore.getChat(chatId)) {
-				setExtractionError(chatId, formatExtractionError(err));
+				setExtractionError(chatId, formatExtractionError(err, errorT()));
 			}
 			console.error(`[extraction ${chatId}] pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);
 			throw err;
@@ -1507,7 +1579,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			if (stop.aborted || deps.canRunChatExtraction?.(chatId) === false) return { status: "cancelled" };
 			if (!(err instanceof ModelsNotConfiguredError) && !(err instanceof ProviderKeyMissingError)) {
 				if (chatStore.getChat(chatId)) {
-					setExtractionError(chatId, formatExtractionError(err));
+					setExtractionError(chatId, formatExtractionError(err, errorT()));
 				}
 				console.error(`[extraction ${chatId}] pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);
 			}
@@ -1698,7 +1770,9 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				const aborted = rejected.some((r) => r.reason instanceof Error && r.reason.name === "AbortError");
 				const outcome = aborted ? "aborted" : settled.some((r) => r.status === "fulfilled") ? "partial" : "failed";
 				const details = rejected.map((r) => r.reason instanceof Error ? r.reason.message : String(r.reason)).join("; ");
-				throw new NotesImportError(outcome, mergedStats, details || "Notes import did not complete");
+				// Fixed form localizes under the injected locale; the details
+				// join itself is a raw EN diagnostic passthrough by design.
+				throw new NotesImportError(outcome, mergedStats, details || errorT()("graphImport.didNotComplete"));
 			}
 			console.info(
 				`[extraction ${id}] merged: ${stats.nodes} nodes, ${stats.chains ?? 0} chains ` +
@@ -1718,7 +1792,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	async function importNotes(input: NotesImportInput, onAdmitted?: () => void): Promise<EmissionStats> {
 		const id = `src_${crypto.createHash("sha256").update(input.filePath).digest("hex").slice(0, 12)}`;
 		// Acquire BEFORE placement and source upsert: overlapping contents must not alter metadata.
-		if (inFlight.has(id)) throw new NotesImportError("busy", { nodes: 0, chains: 0 }, "This file is already being imported. Try again when it finishes.");
+		if (inFlight.has(id)) throw new NotesImportError("busy", { nodes: 0, chains: 0 }, errorT()("graphImport.busyImport"));
 		inFlight.add(id);
 		try {
 			// Catalog preparation is part of the SAME source exclusion, before
@@ -1735,11 +1809,11 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				}
 			} catch (err) {
 				if (!preparing?.controller.signal.aborted) {
-					throw new NotesImportError("failed", { nodes: 0, chains: 0 }, formatExtractionError(err), { cause: err });
+					throw new NotesImportError("failed", { nodes: 0, chains: 0 }, formatExtractionError(err, errorT()), { cause: err });
 				}
 			}
 			if (preparing?.controller.signal.aborted) {
-				throw new NotesImportError("aborted", { nodes: 0, chains: 0 }, "Notes import cancelled before admission.");
+				throw new NotesImportError("aborted", { nodes: 0, chains: 0 }, errorT()("graphImport.cancelledBeforeAdmission"));
 			}
 			// Both readiness refusals and busy refusals precede persistent writes.
 			refuseIfStagesUnready();

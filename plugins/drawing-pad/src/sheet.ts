@@ -1,4 +1,5 @@
-import type { PluginButtonProps, PluginFrontendContext, PluginSessionViewInput, PluginWidgetHandle } from "learnharness-plugin-api";
+import type { PluginButtonProps, PluginFrontendContext, PluginSessionViewInput, PluginWidgetHandle, Translate } from "learnharness-plugin-api";
+import { enDefault } from "./i18n-defaults.ts";
 import { captureBackground } from "./capture.ts";
 import { frame } from "./abort.ts";
 import { PEN, ERASER, HAND, UNDO, MINUS, PLUS } from "./icons.ts";
@@ -22,17 +23,20 @@ export interface MountedSheet {
 }
 export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, sheets: Sheets, state: SessionSheet,
   input: PluginSessionViewInput, signal: AbortSignal): MountedSheet {
+  // i18n seam: scope host-provided translations under this plugin's namespace prefix.
+  const hostT = typeof ctx?.t === 'function' ? ctx.t : undefined;
+  const tr = hostT ? (key: string, values?: Record<string, unknown>) => hostT('pluginDrawingPad.' + key, values) : enDefault;
   const root = document.createElement("div"); root.className = "drawing-pad-root";
   const toolbar = document.createElement("div"); toolbar.className = "drawing-pad-tools";
   toolbar.setAttribute("role", "group");
   const viewport = document.createElement("div"); viewport.className = "drawing-pad-viewport";
   viewport.tabIndex = -1; viewport.dataset.pluginInitialFocus = "";
-  viewport.setAttribute("role", "group"); viewport.setAttribute("aria-label", "Drawing sheet");
+  viewport.setAttribute("role", "group"); viewport.setAttribute("aria-label", tr("sheet.sheetAria"));
   const paper = document.createElement("div"); paper.className = "drawing-pad-paper";
-  const background = document.createElement("img"); background.alt = "Frozen question reference";
+  const background = document.createElement("img"); background.alt = tr("sheet.frozenReferenceAlt");
   background.className = "drawing-pad-background"; background.draggable = false;
   const canvas = document.createElement("canvas"); canvas.className = "drawing-pad-ink";
-  canvas.setAttribute("aria-label", "Draw with a mouse or pen; pan with Hand or a right mouse drag");
+  canvas.setAttribute("aria-label", tr("sheet.canvasAria"));
   const status = document.createElement("div"); status.className = "drawing-pad-status"; status.setAttribute("role", "status");
   const zoomControls = document.createElement("div"); zoomControls.className = "drawing-pad-zoom";
   zoomControls.setAttribute("role", "group"); zoomControls.setAttribute("aria-label", "Zoom");
@@ -61,7 +65,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   let ink: CanvasRenderingContext2D | undefined;
   const inkContext = () => {
     ink ??= canvas.getContext("2d", { willReadFrequently: true }) ?? undefined;
-    if (!ink) throw new Error("Could not create the drawing canvas.");
+    if (!ink) throw new Error(tr("capture.createCanvas"));
     return ink;
   };
   let view: { width: number; height: number; pixelRatio: number; origin: { x: number; y: number }; zoom: number } | undefined;
@@ -74,15 +78,17 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   let livePainted: Stroke | undefined;
   let inkFrame: number | undefined;
   const targets = new Map<PluginWidgetHandle<PluginButtonProps>, HTMLElement>();
-  const toolButton = (label: string, onClick: () => void, icon?: string, parent: HTMLElement = toolbar, title = label) => {
-    const target = document.createElement("span"); target.dataset.tool = label; parent.append(target);
-    const handle = ctx.ui.mountButton(target, { label, title, onClick, variant: "outline", size: icon ? "icon-sm" : "sm",
+  // The data-tool attribute is a CSS hook (styles.css targets [data-tool="Undo"] and
+  // [data-tool="Clear"]); hooks stay locale-independent literals while labels translate.
+  const toolButton = (hook: string, label: string, onClick: () => void, icon?: string, parent: HTMLElement = toolbar, title?: string) => {
+    const target = document.createElement("span"); target.dataset.tool = hook; parent.append(target);
+    const handle = ctx.ui.mountButton(target, { label, title: title ?? label, onClick, variant: "outline", size: icon ? "icon-sm" : "sm",
       ...(icon ? { icon, iconOnly: true } : {}) }, { signal });
     targets.set(handle, target); buttons.push(handle); return handle;
   };
-  const pen = toolButton("Pen", () => sheets.setTool(state, "pen"), PEN);
-  const eraser = toolButton("Eraser", () => sheets.setTool(state, "eraser"), ERASER);
-  const hand = toolButton("Hand", () => sheets.setTool(state, "hand"), HAND);
+  const pen = toolButton("Pen", tr("tools.pen"), () => sheets.setTool(state, "pen"), PEN);
+  const eraser = toolButton("Eraser", tr("tools.eraser"), () => sheets.setTool(state, "eraser"), ERASER);
+  const hand = toolButton("Hand", tr("tools.hand"), () => sheets.setTool(state, "hand"), HAND);
   const commitHistory = (strokes: Stroke[]) => sheets.update(state, strokes);
   const editable = () => !disposed && !signal.aborted && !!state.draft && pointerId === undefined;
   const canUseEditingShortcuts = () => {
@@ -111,14 +117,19 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     const rect = canvas.getBoundingClientRect();
     held = 0; zoomTo(target(), fromOrigin(rect.left + rect.width / 2, rect.top + rect.height / 2));
   };
-  const undo = toolButton("Undo", undoHistory, UNDO);
-  const clear = toolButton("Clear", () => { if (canClear()) sheets.clear(state); });
+  // Undo disables itself once the history is empty and Clear right after a
+  // Clear, which drops their focus; move it to the sheet then so its shortcuts still work.
+  const refocus = (action: () => void, disabled: () => boolean) => () => { action(); if (disabled()) viewport.focus({ preventScroll: true }); };
+  const undo = toolButton("Undo", tr("tools.undo"), refocus(undoHistory, () => !canUndo()), UNDO);
+  const clear = toolButton("Clear", tr("tools.clear"), refocus(() => { if (canClear()) sheets.clear(state); }, () => !canClear()));
   const zoomLimit = (step: number) => !state.draft || (step < 0 ? state.zoom >= ZOOM_STEPS.at(-1)! : state.zoom <= ZOOM_STEPS[0]);
   const zoomOut = zoomFromMiddle(() => zoomStep(state.zoom, 1)), zoomIn = zoomFromMiddle(() => zoomStep(state.zoom, -1));
   const resetZoom = zoomFromMiddle(() => 1);
-  const outButton = toolButton("Zoom out", zoomOut, MINUS, zoomControls);
-  const levelButton = toolButton("100%", resetZoom, undefined, zoomControls, "Reset zoom to 100%");
-  const inButton = toolButton("Zoom in", zoomIn, PLUS, zoomControls);
+  // The level button's label is a live percentage painted by renderZoom; only
+  // its hook and its tooltip title are fixed strings.
+  const outButton = toolButton("Zoom out", tr("tools.zoomOut"), zoomOut, MINUS, zoomControls);
+  const levelButton = toolButton("100%", "100%", resetZoom, undefined, zoomControls, tr("tools.resetZoom"));
+  const inButton = toolButton("Zoom in", tr("tools.zoomIn"), zoomIn, PLUS, zoomControls);
   const sent = new Map<PluginWidgetHandle<PluginButtonProps>, Partial<PluginButtonProps>>();
   const setButton = (handle: PluginWidgetHandle<PluginButtonProps>,
     props: Partial<Pick<PluginButtonProps, "variant" | "disabled" | "label" | "title">>) => {
@@ -140,7 +151,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   const renderChrome = () => {
     if (disposed) return;
     const draft = state.draft;
-    toolbar.setAttribute("aria-label", `Drawing tools. ${{ pen: "Pen", eraser: "Eraser", hand: "Hand" }[state.tool]} selected.`);
+    toolbar.setAttribute("aria-label", tr("sheet.toolsAria", { tool: state.tool === "pen" ? tr("tools.pen") : state.tool === "eraser" ? tr("tools.eraser") : tr("tools.hand") }));
     setButton(pen, { variant: state.tool === "pen" ? "secondary" : "outline", disabled: !draft });
     setButton(eraser, { variant: state.tool === "eraser" ? "secondary" : "outline", disabled: !draft });
     setButton(hand, { variant: state.tool === "hand" ? "secondary" : "outline", disabled: !draft });
@@ -151,7 +162,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     const error = (!draft || questionMissing()) && failed?.key === renderKey() ? failed.message : undefined;
     status.hidden = draft ? !questionMissing() : !opening;
     status.setAttribute("role", error ? "alert" : "status");
-    status.textContent = error ?? (!draft ? "Preparing drawing sheet…" : questionMissing() ? "Preparing the question…" : "");
+    status.textContent = error ?? (!draft ? tr("sheet.preparing") : questionMissing() ? tr("sheet.preparingQuestion") : "");
     paper.hidden = !draft;
   };
   const layout = (): boolean => {
@@ -372,7 +383,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
         if (!visible()) return;
         const draft = state.draft;
         if (!draft) {
-          const content = referenceFor(input);
+          const content = referenceFor(input, tr);
           sheets.create(state, { background: "", backgroundColor: getComputedStyle(root).backgroundColor, width: 0, height: 0,
             pixelRatio: Math.min(window.devicePixelRatio || 1, 2), reference: content, question: content && questionOccurrence(input),
             palette: appPalette().key });
@@ -386,14 +397,14 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
         root.append(reference);
         referenceMount = mountReference(reference, ctx, draft.reference, captureSignal);
         const picture = await captureBackground(reference, referenceMount.slots, viewport.clientWidth, viewport.clientHeight,
-          draft.backgroundColor, captureSignal);
+          draft.backgroundColor, captureSignal, undefined, tr);
         if (!visible() || captureSignal.aborted || draft.palette !== appPalette().key) return;
         // Never swap a shown question under ink drawn meanwhile.
         if (state.draft?.background && (active || state.draft.strokes.length)) return;
         sheets.setQuestion(state, draft.id, draft.palette, { ...picture, wrap });
       } catch (error) {
         if (!captureSignal.aborted && visible()) {
-          failed = { key: key ?? renderKey(), message: `Could not prepare the question. ${error instanceof Error ? error.message : ""} Turn Show question off and on to try again.` };
+          failed = { key: key ?? renderKey(), message: tr("sheet.prepareFailed", { error: error instanceof Error ? error.message : "" }) };
           renderChrome();
         }
       } finally {

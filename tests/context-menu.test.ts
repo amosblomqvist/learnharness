@@ -84,6 +84,7 @@ it("the real app window (main.cjs createWindow) pops the menu for a misspelled w
 	}
 	const app = Object.assign(new EventEmitter(), {
 		isPackaged: true, name: "LearnHarness", setName() {},
+		commandLine: { appendSwitch() {} },
 		getPath: () => "/fixture/user-data", setPath() {},
 		requestSingleInstanceLock: () => false, quit() {}, whenReady: async () => {},
 	});

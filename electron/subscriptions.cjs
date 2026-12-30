@@ -8,7 +8,11 @@ const { PROVIDERS, fileStore, validateCredential, safeHttps, failure } = require
 const LABELS = { "github-copilot": "GitHub Copilot", xai: "Grok" };
 const APIS = new Set(["openai-responses", "openai-completions", "anthropic-messages"]);
 const clone = (value) => value === undefined ? undefined : JSON.parse(JSON.stringify(value));
-const MESSAGES = {
+// THE EN MIRROR of the catalog block settings.subscriptions.errors.* and the
+// two login-progress strings (settings.subscriptions.progressBrowser/
+// progressWaiting). messages/en.json must stay byte-identical to these maps
+// — drift-guard pinned.
+const MESSAGES_EN = {
 	storage: "The saved connection could not be read or written safely. Reopen the app or reconnect after resolving the credential-file problem.",
 	login: "Sign-in did not complete. Try connecting again.",
 	refresh: "The connection could not be refreshed. Retry or reconnect in Providers.",
@@ -18,7 +22,42 @@ const MESSAGES = {
 	stale: "The connection or model catalog changed. Select an available model and retry.",
 	interaction: "This sign-in action is no longer available.",
 };
-function publicError(error) { return MESSAGES[error?.code] ?? MESSAGES.unavailable; }
+const PROGRESS_EN = {
+	browser: "Complete sign-in in your browser.",
+	waiting: "Waiting for the provider…",
+};
+// The historical EN-only projection; unchanged behaviour for every caller
+// that injects no translate (subscription-ipc control/lease paths, tests).
+function publicError(error) { return MESSAGES_EN[error?.code] ?? MESSAGES_EN.unavailable; }
+/** Map an error code to its catalog key. THE single code→key definition the
+ *  electron main (bundled catalog) uses, mirroring chatgpt.cjs's chatGPTErrorKey.
+ *  The two login-progress kinds ("progressBrowser"/"progressWaiting") map to
+ *  their own keys in the same settings.subscriptions block. */
+const subscriptionErrorKey = (code) =>
+	code === "progressBrowser" || code === "progressWaiting" ? `settings.subscriptions.${code}`
+	: `settings.subscriptions.errors.${code}`;
+/** The EN mirror lookup for a code: error codes in MESSAGES_EN, the two
+ *  progress kinds in PROGRESS_EN (whose keys are "browser"/"waiting"). */
+const mirrorFor = (code) => MESSAGES_EN[code] ?? (code === "progressBrowser" ? PROGRESS_EN.browser : code === "progressWaiting" ? PROGRESS_EN.waiting : undefined);
+/** Build the code→text translator the injecting host shares. `lookup` returns
+ *  the learner catalog's value for a key, or undefined when the key is absent:
+ *  unknown codes then fall back to the learner's "unavailable" entry, and an
+ *  unusable catalog to the EN mirror — loud, never a raw key. */
+const makeSubscriptionTranslate = (lookup) => (code) => {
+	const text = lookup(subscriptionErrorKey(code));
+	if (typeof text === "string") return text;
+	const fallback = lookup("settings.subscriptions.errors.unavailable");
+	return typeof fallback === "string" ? fallback : mirrorFor(code) ?? MESSAGES_EN.unavailable;
+};
+// Resolve a learner-facing text code through the optional injected translate
+// (code→text); with no translate the EN mirror stays verbatim. The mirror
+// lookup covers both maps (progress codes included), so an unknown code
+// falls back to the EN "unavailable" entry — loud, never a raw key.
+function translateText(translate, code) {
+	if (!translate) return mirrorFor(code) ?? MESSAGES_EN.unavailable;
+	const text = translate(code);
+	return typeof text === "string" ? text : mirrorFor(code) ?? MESSAGES_EN.unavailable;
+}
 /** Resolve the SAME SDK installation as the standalone server, through public exports. */
 async function loadSubscriptionSDK(baseDirectory) {
 	const resolve = createRequire(path.join(baseDirectory, "package.json"));
@@ -45,10 +84,17 @@ function validEndpoint(providerId, auth, credential) {
 	const domain = credential?.enterpriseUrl;
 	return !url.search && !url.hash && url.pathname === "/" && (!url.port || url.port === "443") && (url.hostname.endsWith(".githubcopilot.com") || (domain && (url.hostname === domain || url.hostname.endsWith(`.${domain}`))));
 }
-/** Main owns durable credentials and refresh. Everything returned by status/snapshot is explicitly projected. */
+/** Main owns durable credentials and refresh. Everything returned by status/snapshot is explicitly projected.
+ * @param {{ directory: string, sdk?: unknown, loadSDK: () => Promise<any>, openExternal: (url: string) => unknown, onChange?: (snapshot: any) => void, stores?: Record<string, any>, translate?: ((code: string) => string) | null }} options */
 function createSubscriptions(options) {
 	let sdk;
 	let closed = false, paused = false;
+	// Learner-facing error text, resolved AT WRITE TIME (i18n wave): the
+	// injected translate (electron main reads the bundled catalog in the
+	// learner's locale) localizes by code; with no translate the EN mirror
+	// stays verbatim — tests, the web default and the dev shell keep their
+	// pins. Unknown codes fall back to the EN mirror, never a raw key.
+	const errorText = (code) => translateText(options.translate, code);
 	const entries = new Map(PROVIDERS.map((providerId) => [providerId, {
 		providerId, state: { version: 1, allowBackgroundUse: true }, disk: options.stores?.[providerId] ?? fileStore(path.join(options.directory, `${providerId}-credentials.json`), providerId),
 		epoch: 0, authorityRevision: 0, revision: 0, tail: Promise.resolve(), fatal: false, blocked: false, ready: false, error: undefined, authFailed: false, attempt: null, catalog: [], endpoint: null,
@@ -86,7 +132,7 @@ function createSubscriptions(options) {
 		}
 		if (entry.endpoint !== endpoint) { entry.endpoint = endpoint; entry.authorityRevision++; }
 	}
-	function storageFailed(entry) { entry.fatal = true; entry.blocked = true; entry.epoch++; entry.error = MESSAGES.storage; changed(entry); }
+	function storageFailed(entry) { entry.fatal = true; entry.blocked = true; entry.epoch++; entry.error = errorText("storage"); changed(entry); }
 	async function save(entry, state) {
 		try { await entry.disk.write(state); } catch { storageFailed(entry); throw failure("storage"); }
 		entry.state = clone(state);
@@ -95,7 +141,7 @@ function createSubscriptions(options) {
 	}
 	const ready = (async () => {
 		try { sdk = options.sdk ?? await options.loadSDK(); }
-		catch { for (const entry of entries.values()) { entry.error = MESSAGES.unavailable; entry.fatal = true; changed(entry); } return; }
+		catch { for (const entry of entries.values()) { entry.error = errorText("unavailable"); entry.fatal = true; changed(entry); } return; }
 		await Promise.all([...entries.values()].map(async (entry) => {
 			try {
 				entry.state = clone(await entry.disk.read());
@@ -124,7 +170,7 @@ function createSubscriptions(options) {
 				};
 				entry.models = sdk.createModels({ credentials: store }); entry.models.setProvider(entry.provider);
 				await updateEndpoint(entry); entry.ready = true; catalog(entry); changed(entry);
-			} catch { entry.fatal = true; entry.error = MESSAGES.storage; changed(entry); }
+			} catch { entry.fatal = true; entry.error = errorText("storage"); changed(entry); }
 		}));
 	})();
 	function current(entry, scope) {
@@ -157,7 +203,7 @@ function createSubscriptions(options) {
 					if (event.type === "auth_url") addBrowser(event.url);
 					if (event.type === "device_code") { addBrowser(event.verificationUri); attempt.public.userCode = event.userCode; }
 					// Native provider diagnostics are never forwarded. Public prompt wording comes from SDK-owned prompts.
-					attempt.public.progress = event.type === "device_code" || event.type === "auth_url" ? "Complete sign-in in your browser." : "Waiting for the provider…";
+					attempt.public.progress = translateText(options.translate, event.type === "device_code" || event.type === "auth_url" ? "progressBrowser" : "progressWaiting");
 					changed(entry);
 				},
 				prompt: (prompt) => new Promise((resolve, reject) => {
@@ -180,11 +226,11 @@ function createSubscriptions(options) {
 				entry.blocked = false; entry.authFailed = false; entry.error = undefined;
 			});
 		} catch (error) {
-			if (active() && !entry.fatal) entry.error = error?.code === "cancel" ? undefined : MESSAGES.login;
+			if (active() && !entry.fatal) entry.error = error?.code === "cancel" ? undefined : errorText("login");
 			if (!abort.signal.aborted) throw failure(entry.fatal ? "storage" : "login");
 		} finally { attempt.prompt?.reject(); if (entry.attempt === attempt) { entry.attempt = null; changed(entry); } }
 	}
-	function cancel(providerId) { const entry = entryFor(providerId); if (entry.attempt && !entry.attempt.committing) { entry.attempt.abort.abort(); entry.attempt = null; if (entry.authFailed && !entry.error) entry.error = MESSAGES.refresh; changed(entry); } }
+	function cancel(providerId) { const entry = entryFor(providerId); if (entry.attempt && !entry.attempt.committing) { entry.attempt.abort.abort(); entry.attempt = null; if (entry.authFailed && !entry.error) entry.error = errorText("refresh"); changed(entry); } }
 	async function resolveAuth(entry, modelId) {
 		if (entry.fatal || closed || paused || !entry.state.credential) throw failure("unavailable");
 		const connectionId = entry.state.connectionId, epoch = entry.epoch;
@@ -201,7 +247,7 @@ function createSubscriptions(options) {
 				...(typeof resolved.auth.baseUrl === "string" ? { baseUrl: resolved.auth.baseUrl } : {}),
 			};
 		} catch (error) {
-			if (!entry.fatal && unchanged()) { entry.authFailed = true; entry.error = MESSAGES.refresh; entry.epoch++; changed(entry); }
+			if (!entry.fatal && unchanged()) { entry.authFailed = true; entry.error = errorText("refresh"); entry.epoch++; changed(entry); }
 			throw failure(entry.fatal ? "storage" : error?.code === "stale" ? "stale" : "refresh");
 		}
 	}
@@ -248,4 +294,4 @@ function createSubscriptions(options) {
 		close() { closed = true; for (const entry of entries.values()) { cancel(entry.providerId); entry.epoch++; changed(entry); } },
 	};
 }
-module.exports = { createSubscriptions, loadSubscriptionSDK, publicError, validEndpoint, LABELS };
+module.exports = { createSubscriptions, loadSubscriptionSDK, publicError, validEndpoint, LABELS, MESSAGES_EN, PROGRESS_EN, subscriptionErrorKey, makeSubscriptionTranslate };

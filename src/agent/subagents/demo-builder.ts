@@ -44,6 +44,9 @@ export interface DemoBuilderOptions {
 	onUsage?: (usage: Usage) => void;
 	/** Debug: raw provider-event recording key (LH_PROVIDER_EVENTS=1). */
 	chatId?: string;
+	/** Q4 write-time bake (inc-18): localized fallback title when input.title is empty;
+	 *  injected from server boundary via runner deps. Absent → EN-only safety-net. */
+	defaultTitle?: string;
 }
 
 const INSTRUCTIONS = `You are a demo builder — a specialist sub-agent inside a learning application. You
@@ -188,7 +191,7 @@ function failureSummary(result: DemoRunResult | null): string {
 
 export async function runDemoBuilder(input: DemoBuilderInput, opts: DemoBuilderOptions = {}): Promise<DemoResult> {
 	const headless = opts.headless ?? getHeadless();
-	const title = input.title.trim() || "Interactive demo";
+	const title = input.title.trim() || opts.defaultTitle || "Interactive demo";
 	const brief = input.brief.trim() || "(no brief)";
 	const notes = (text: string) => (text.trim() ? text.trim() : undefined);
 
