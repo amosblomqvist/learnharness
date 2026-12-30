@@ -1,4 +1,4 @@
-# electron-builder config — LearnHarness desktop (macOS arm64; Windows/Linux x64).
+# electron-builder config — LearnHarness desktop (macOS arm64; Windows x64; Linux x64 + arm64).
 #
 # Shape (fact-checked 2026-09-17):
 #   - the app's real server (.next/standalone, curated by
@@ -87,6 +87,15 @@ extraResources:
   # Attribution/license for the bounded local Pi cutoff-selector port.
   - from: docs/compaction-accounting.md
     to: licenses/pi-compaction.md
+  # Native dictation runtime license and downloadable model attribution.
+  - from: docs/parakeet-model.md
+    to: licenses/parakeet-model.md
+  - from: docs/licenses/sherpa-onnx.txt
+    to: licenses/sherpa-onnx.txt
+  - from: docs/licenses/onnxruntime.txt
+    to: licenses/onnxruntime.txt
+  - from: docs/licenses/onnxruntime-third-party.txt
+    to: licenses/onnxruntime-third-party.txt
   # Copy from the PARENT dir (.next), not .next/standalone itself:
   # electron-builder hard-excludes a copy's root node_modules and the
   # default no-filter pattern is a literal path match (empirically both
@@ -167,13 +176,13 @@ nsis:
   perMachine: false
 linux:
   icon: build/icon.png
+  # No arch on these targets: a config arch overrides the --x64/--arm64 CLI
+  # flag (app-builder-lib targetFactory), so each runner would also
+  # cross-build the other arch with its own host's native modules. The flag,
+  # or the host's arch when none is given, picks the one arch to build.
   target:
     - target: AppImage
-      arch:
-        - x64
     - target: deb
-      arch:
-        - x64
   artifactName: "${productName}-${version}-${arch}.${ext}"
   category: Education
   # Match Electron's app_id/WM_CLASS to the installed desktop launcher.
@@ -190,5 +199,5 @@ publish:
   - provider: github
     owner: amosblomqvist
     repo: learnharness
-    # All three CI jobs contribute assets; only the owner publishes it.
+    # All four CI jobs contribute assets; only the owner publishes it.
     releaseType: draft

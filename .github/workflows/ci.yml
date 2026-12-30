@@ -28,8 +28,10 @@ jobs:
           node-version: "26"
           cache: npm
       - run: npm ci
+      - run: npm run plugins:setup
       - run: npm run typecheck
       - run: npm test
+      - run: python3 -B -m unittest discover -s tests/skills -v
       - run: npm run lint
 
   standalone:
@@ -45,6 +47,8 @@ jobs:
             platform: windows-x64
           - os: ubuntu-24.04
             platform: linux-x64
+          - os: ubuntu-24.04-arm
+            platform: linux-arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     defaults:
@@ -57,6 +61,7 @@ jobs:
           node-version: "26"
           cache: npm
       - run: npm ci
+      - run: npm run plugins:setup
       - name: Native renderer tests on this OS
         run: npx electron --import tsx --test tests/pdf-native-render.test.ts tests/pdf-ops.test.ts tests/svg-native-render.test.ts tests/browser-service.test.ts
         env:
@@ -65,5 +70,9 @@ jobs:
       - run: npm run build
       # Check the fresh trace before any static copying/curation.
       - run: node scripts/smoke-provider-runtime.mjs
+      # Plan map labels fit their boxes in real Chrome (#671). The Ubuntu ARM
+      # runner does not ship Chrome; it still runs the native and boot checks.
+      - if: matrix.platform != 'linux-arm64'
+        run: node scripts/smoke-plan-labels.mjs
       - run: node scripts/build-server.mjs
       - run: node scripts/smoke-server.mjs --electron

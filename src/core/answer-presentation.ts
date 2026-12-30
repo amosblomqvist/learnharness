@@ -1,11 +1,40 @@
 /** Read-only provenance for historical question cards. Never persist this
  * projection: answer identities, ordering, grading, and learner text remain
  * the recorded facts; only model-authored display text comes from the call. */
-import { normalizeOptions, type QuestionAnswerData } from "./question-core.ts";
+import { displayedOptionLetter, normalizeOptions, optionLetterAt, type QuestionAnswerData } from "./question-core.ts";
 import { parseAskInput, parseExplainInput, parseQuizInput } from "./tool-parts.ts";
 import { repairMathForDisplay } from "./math-delims.ts";
 
-export function answerForPresentation(answer: QuestionAnswerData, input: unknown): QuestionAnswerData {
+/** Read-only lettering for the transcript and the side-chat lesson view.
+ *  Older rows already have their display indices; the call only verifies
+ *  eligibility. Never shuffle again or synthesize a model-result mapping. */
+export function answeredOptionLetters(answer: Pick<QuestionAnswerData, "kind" | "options" | "optionOrder" | "dismissed">, input: unknown): ReadonlyMap<number, string> {
+	const letters = new Map<number, string>();
+	const options = answer.options;
+	if (answer.dismissed || !options?.length) return letters;
+	if (answer.optionOrder) {
+		for (const { index } of options) {
+			const letter = displayedOptionLetter(answer.optionOrder, index);
+			if (letter) letters.set(index, letter);
+		}
+		return letters;
+	}
+	if (!optionLetterAt(options.length) || options.some(({ index }, i) => index !== i + 1)) return letters;
+	const source = answer.kind === "quiz" ? parseQuizInput(input) : answer.kind === "ask" ? parseAskInput(input) : undefined;
+	if (!source || source.multiSelect || source.options?.length !== options.length) return letters;
+	for (const { index } of options) letters.set(index, optionLetterAt(index)!);
+	return letters;
+}
+
+/** The export can encounter older, partial answer records, including
+ * string choices. Only recorded option identities participate in recovery. */
+type PresentableAnswer = Pick<QuestionAnswerData, "kind"> & Partial<Omit<QuestionAnswerData, "kind" | "answers">> & {
+	answers?: ReadonlyArray<string | { index?: unknown; value?: unknown } | null>;
+};
+
+export function answerForPresentation(answer: QuestionAnswerData, input: unknown): QuestionAnswerData;
+export function answerForPresentation(answer: PresentableAnswer, input: unknown): PresentableAnswer;
+export function answerForPresentation(answer: PresentableAnswer, input: unknown): PresentableAnswer {
 	if (answer.dismissed) return answer;
 	const quiz = answer.kind === "quiz" ? parseQuizInput(input) : undefined;
 	const explain = answer.kind === "explain" ? parseExplainInput(input) : undefined;
@@ -36,7 +65,8 @@ export function answerForPresentation(answer: QuestionAnswerData, input: unknown
 	// Selected-answer values are stable identities when the record retained
 	// them. Do not normalize those values, recompute a shuffle, or regrade.
 	bindUnique(saved.map((option) => {
-		const values = answer.answers.filter((a) => a.index === option.index).map((a) => a.value);
+		const values = (Array.isArray(answer.answers) ? answer.answers : []).flatMap(a =>
+			typeof a === "object" && a !== null && a.index === option.index ? [a.value] : []);
 		return original.flatMap((o, oi) => values.includes(o.value) ? [oi] : []);
 	}));
 	const recoveredLabels = original.map((o) => repairMathForDisplay(o.label));

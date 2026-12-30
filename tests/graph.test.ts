@@ -23,14 +23,16 @@ import type { AuditVerdicts, GraphChain, GraphNode, SessionFindings } from "../s
 import type { QuestionAnswerData } from "../src/core/question-core.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import { projectView as projectNative } from "../src/core/view.ts";
-import { deriveView, getGraph, graphSnapshot, mergeFindings, type GraphDeps } from "../src/core/graph.ts";
+import { deriveView, getGraph, graphSnapshot, mergeFindings, type GraphWriteDeps } from "../src/core/graph.ts";
 import { coverageSlots } from "../src/core/coverage.ts";
 import { graphStore } from "../src/store/graph.ts";
+import { graphCoverage } from "../src/store/coverage.ts";
 import { chatStore } from "../src/store/chats.ts";
-import { LEDGER_FILES, PATHS, SOURCES_FILE } from "../config.ts";
+import { GRAPH_FORMAT_FILE, LEDGER_FILES, PATHS, SOURCES_FILE } from "../config.ts";
+import { CURRENT_GRAPH_FORMAT_VERSION } from "../src/core/contracts/graph.ts";
 
 /** The wired fs adapters, exactly what src/server/stores.ts passes in production. */
-const graphDeps = { chatStore, graphStore } as const satisfies GraphDeps;
+const graphDeps = { chatStore, graphStore, coverage: graphCoverage } as const satisfies GraphWriteDeps;
 
 /** The session merge source for a chat — what the pipeline passes: the
  *  fold stamp only (the merger reads no transcript; quiz-event rebuilding
@@ -476,6 +478,104 @@ describe("the merger (mergeFindings)", () => {
 		assert.equal(snap.sessions["src_snapfixture"], undefined, "a notes source is never a chat session");
 	});
 
+	it("reads the sources map once per snapshot, however many notes sources the graph names", () => {
+		const ids = ["src_snaponce_a", "src_snaponce_b", "src_snaponce_c"];
+		for (const [i, id] of ids.entries()) {
+			graphStore.upsertSource({ id, filePath: `/vault/once ${i}.md`, importedAt: "2026-09-13T00:00:00.000Z" });
+			mergeFindings(
+				id,
+				{
+					propositions: [{ id: "p1", name: `Once ${i}`, statement: `Snapshot-once fixture proposition ${i}.`, aliases: [] }],
+					chains: [],
+				},
+				{ links: [] },
+				graphDeps,
+				{ foldedAt: "2026-09-13T00:00:00.000Z" },
+			);
+		}
+		let reads = 0;
+		const countingGraphStore = {
+			...graphStore,
+			readSources: () => {
+				reads++;
+				return graphStore.readSources();
+			},
+		};
+		const deps = { chatStore, graphStore: countingGraphStore };
+		const snap = graphSnapshot(deps);
+		for (const [i, id] of ids.entries()) {
+			assert.equal(snap.fileSources[id], `/vault/once ${i}.md`);
+			const node = snap.nodes.find((node) => node.name === `Once ${i}`)!;
+			assert.deepEqual(snap.nodeSessions[node.id], [id], "resolved files retain their provenance links");
+		}
+		assert.equal(reads, 1, "sources.json is read once, not once per notes source");
+
+		graphStore.upsertSource({ id: ids[0]!, filePath: "/vault/updated path.md", importedAt: "2026-09-14T00:00:00.000Z" });
+		const next = graphSnapshot(deps);
+		assert.equal(reads, 2, "the next snapshot reads again, rather than reusing a persistent cache");
+		assert.equal(next.fileSources[ids[0]!], "/vault/updated path.md", "the next snapshot sees current source metadata");
+		assert.equal(snap.fileSources[ids[0]!], "/vault/once 0.md", "the previous snapshot remains unchanged");
+	});
+
+	it("preserves chat precedence and omits unknown sources when resolving mixed provenance", () => {
+		const ids = [chat1.id, "src_mixed_notes", "src_mixed_unknown"];
+		const nodes: GraphNode[] = ids.map((chatId, i) => ({
+			id: `n_mixed_${i}`, name: `Mixed ${i}`, statement: `Mixed provenance ${i}`, aliases: [],
+			createdAt: "2026-09-13T00:00:00.000Z", provenance: [{ chatId, messageId: "m1" }],
+		}));
+		let reads = 0;
+		const snap = graphSnapshot({ chatStore, graphStore: {
+			...graphStore,
+			readNodes: () => nodes,
+			readChains: () => [],
+			readPositions: () => ({}),
+			readSources: () => {
+				reads++;
+				return [
+					{ id: chat1.id, filePath: "/vault/not-a-chat-title.md", importedAt: "fixture" },
+					{ id: "src_mixed_notes", filePath: "/vault/mixed notes.md", importedAt: "fixture" },
+				];
+			},
+		} });
+		assert.equal(reads, 1);
+		assert.deepEqual(snap.sessions, { [chat1.id]: "Graph fixture" });
+		assert.deepEqual(snap.fileSources, { src_mixed_notes: "/vault/mixed notes.md" });
+		assert.deepEqual(snap.nodeSessions, { n_mixed_0: [chat1.id], n_mixed_1: ["src_mixed_notes"] });
+	});
+
+	it("keeps empty and chat-only snapshots valid without imported sources", () => {
+		for (const chatOnly of [false, true]) {
+			const nodes: GraphNode[] = chatOnly ? [{
+				id: "n_chat_only", name: "Chat only", statement: "Chat-only fixture", aliases: [],
+				createdAt: "fixture", provenance: [{ chatId: chat1.id, messageId: "m1" }],
+			}] : [];
+			const snap = graphSnapshot({ chatStore, graphStore: {
+				...graphStore, readNodes: () => nodes, readChains: () => [], readPositions: () => ({}), readSources: () => [],
+			} });
+			assert.deepEqual(snap.fileSources, {});
+			assert.deepEqual(snap.sessions, chatOnly ? { [chat1.id]: "Graph fixture" } : {});
+			assert.deepEqual(snap.nodeSessions, chatOnly ? { n_chat_only: [chat1.id] } : {});
+			assert.deepEqual(snap.nodes, nodes);
+		}
+	});
+
+	it("refuses a newer graph format before resolving source paths and leaves stored bytes untouched", () => {
+		const original = fs.existsSync(GRAPH_FORMAT_FILE) ? fs.readFileSync(GRAPH_FORMAT_FILE) : null;
+		const newer = Buffer.from(JSON.stringify({ version: CURRENT_GRAPH_FORMAT_VERSION + 1 }));
+		fs.writeFileSync(GRAPH_FORMAT_FILE, newer);
+		let sourceReads = 0;
+		try {
+			assert.throws(() => graphSnapshot({ chatStore, graphStore: {
+				...graphStore, readSources: () => { sourceReads++; return graphStore.readSources(); },
+			} }), /older than its data/);
+			assert.equal(sourceReads, 0, "the existing node-read guard still refuses before the new lookup map is built");
+			assert.deepEqual(fs.readFileSync(GRAPH_FORMAT_FILE), newer, "snapshot reads never rewrite the format stamp");
+		} finally {
+			if (original === null) fs.rmSync(GRAPH_FORMAT_FILE);
+			else fs.writeFileSync(GRAPH_FORMAT_FILE, original);
+		}
+	});
+
 	it("derives BIRTH-SESSION clusters in graphSnapshot, labeled with the session's name", () => {
 		// Wave 7 (owner-locked 2026-09-23): embeddings are dead — a cluster is
 		// the session that BIRTHED its propositions, derived on read from
@@ -510,7 +610,7 @@ describe("the merger (mergeFindings)", () => {
 		const mine = snap.clusters.find((c) => c.members.length === 3 && tri.every((s) => c.members.includes(snap.nodes.find((n) => n.statement === s)!.id)));
 		assert.ok(mine, "the trio is one cluster");
 		assert.equal(mine!.id, "src_clusterfixture");
-		assert.equal(mine!.label, "/vault/cluster notes.md", "a notes file is a birth-session — the label is its path");
+		assert.equal(mine!.label, "cluster notes", "a notes file label is its exact filename minus extension");
 
 		// Chains-primary split (owner, 2026-09-30): `nodes` is the canvas
 		// image, `propositions` the stored truth alone (the chain table's
@@ -722,18 +822,18 @@ describe("session deletion (deleteChatTraces + deleteChatSession, wave 6)", () =
 		// prunes both ledgers.
 		for (const chat of [dA, dB]) {
 			for (let i = 0; i < 2; i++) {
-				graphStore.appendCoverage({ chatId: chat.id, fp: `${chat.id}-${i}`, tokens: 10, foldedAt: "2026-09-23T00:02:00.000Z" });
+				graphCoverage.append({ chatId: chat.id, fp: `${chat.id}-${i}`, tokens: 10, foldedAt: "2026-09-23T00:02:00.000Z" });
 			}
 		}
 		graphStore.writePositions({ ...graphStore.readPositions(), [xId]: { x: 1, y: 1 }, [yId]: { x: 2, y: 2 }, [zId]: { x: 3, y: 3 } });
 		return { dA, dB, xId, yId, zId };
 	}
 
-	it("delete-nodes: the shared node survives with the other session's content; the orphan dies; the creator's aliases are stripped (owner ruling 2026-09-23)", () => {
+	it("purge: the shared node survives with the other session's content; the orphan dies; the creator's aliases are stripped (owner ruling 2026-09-23)", () => {
 		const { dA, dB, xId, yId, zId } = buildTwoSessionScenario();
 		const zLineBefore = JSON.stringify(graphStore.readNodes().find((n) => n.id === zId));
 
-		const stats = deleteChatTraces(graphStore, dA.id, "delete-nodes");
+		const stats = deleteChatTraces(graphDeps, dA.id, "purge");
 		assert.deepEqual(stats, {
 			nodesRemoved: 1,
 			chainsRemoved: 1,
@@ -777,17 +877,80 @@ describe("session deletion (deleteChatTraces + deleteChatSession, wave 6)", () =
 		graphStore.appendNode({ id: "n_del_append_probe", name: "Probe", statement: "Probe statement", aliases: [], createdAt: "2026-09-23T00:04:00.000Z", provenance: [{ chatId: "chat_foreign_probe", messageId: "" }] });
 		assert.equal(graphStore.readNodes().length, nodesBefore + 1);
 		// Idempotent: a second run finds nothing.
-		assert.deepEqual(deleteChatTraces(graphStore, dA.id, "delete-nodes"), { ...stats, nodesRemoved: 0, chainsRemoved: 0, coverageRemoved: 0, checkpointsRemoved: 0 } satisfies ChatDeletionStats);
+		assert.deepEqual(deleteChatTraces(graphDeps, dA.id, "purge"), { ...stats, nodesRemoved: 0, chainsRemoved: 0, coverageRemoved: 0, checkpointsRemoved: 0 } satisfies ChatDeletionStats);
 	});
 
-	it("preserve-graph: only the extraction bookkeeping dies — the graph ledgers are byte-identical", () => {
+	it("purge: preserves positions for chains that survive via another session's link line or shared provenance", () => {
+		const { dA, dB, xId, zId } = buildTwoSessionScenario();
+		const wId = "n_surviving_third_node";
+		graphStore.appendNode({
+			id: wId,
+			name: "Surviving third",
+			statement: "Surviving third statement",
+			aliases: [],
+			createdAt: "2026-09-23T00:01:30.000Z",
+			provenance: [{ chatId: dB.id, messageId: "" }],
+		});
+		const sharedChainId = "arg_shared_link_lines";
+		const mixedChainId = "arg_mixed_provenance";
+		const deadChainId = "arg_a_only_dead";
+		graphStore.appendChain({
+			id: sharedChainId,
+			premises: [xId, zId],
+			conclusion: wId,
+			createdAt: "2026-09-23T00:02:00.000Z",
+			provenance: [{ chatId: dA.id, messageId: "" }],
+		});
+		graphStore.appendChain({
+			id: sharedChainId,
+			premises: [xId, zId],
+			conclusion: wId,
+			createdAt: "2026-09-23T00:02:05.000Z",
+			provenance: [{ chatId: dB.id, messageId: "" }],
+		});
+		graphStore.appendChain({
+			id: mixedChainId,
+			premises: [xId, wId],
+			conclusion: zId,
+			createdAt: "2026-09-23T00:02:10.000Z",
+			provenance: [{ chatId: dA.id, messageId: "" }, { chatId: dB.id, messageId: "" }],
+		});
+		graphStore.appendChain({
+			id: deadChainId,
+			premises: [zId, wId],
+			conclusion: xId,
+			createdAt: "2026-09-23T00:02:15.000Z",
+			provenance: [{ chatId: dA.id, messageId: "" }],
+		});
+		graphStore.writePositions({
+			...graphStore.readPositions(),
+			[wId]: { x: 4, y: 4 },
+			[sharedChainId]: { x: 10, y: 20 },
+			[mixedChainId]: { x: 30, y: 40 },
+			[deadChainId]: { x: 50, y: 60 },
+		});
+
+		deleteChatTraces(graphDeps, dA.id, "purge");
+
+		const liveIds = new Set(getGraph(graphStore).chains.map((c) => c.id));
+		assert.equal(liveIds.has(sharedChainId), true);
+		assert.equal(liveIds.has(mixedChainId), true);
+		assert.equal(liveIds.has(deadChainId), false);
+
+		const positions = graphStore.readPositions();
+		assert.deepEqual(positions[sharedChainId], { x: 10, y: 20 }, "surviving shared-id chain keeps its position");
+		assert.deepEqual(positions[mixedChainId], { x: 30, y: 40 }, "surviving mixed-provenance chain keeps its position");
+		assert.equal(positions[deadChainId], undefined, "dead chain position is pruned");
+	});
+
+	it("preserve: only the extraction bookkeeping dies — the graph ledgers are byte-identical", () => {
 		const { dA, dB, xId, yId, zId } = buildTwoSessionScenario();
 		const before = {
 			nodes: graphStore.readNodes(),
 			chains: graphStore.readChains(),
 			positions: graphStore.readPositions(),
 		};
-		const stats = deleteChatTraces(graphStore, dA.id, "preserve-graph");
+		const stats = deleteChatTraces(graphDeps, dA.id, "preserve");
 		assert.deepEqual(stats, {
 			nodesRemoved: 0,
 			chainsRemoved: 0,
@@ -797,25 +960,25 @@ describe("session deletion (deleteChatTraces + deleteChatSession, wave 6)", () =
 		assert.deepEqual(graphStore.readNodes(), before.nodes);
 		assert.deepEqual(graphStore.readChains(), before.chains);
 		assert.deepEqual(graphStore.readPositions(), before.positions);
-		assert.equal(graphStore.readCoverage().some((row) => row.chatId === dA.id), false);
-		assert.equal(graphStore.readCoverage().some((row) => row.chatId === dB.id), true);
+		assert.equal(graphCoverage.read().some((row) => row.chatId === dA.id), false);
+		assert.equal(graphCoverage.read().some((row) => row.chatId === dB.id), true);
 		void xId; void yId; void zId;
 	});
 
 	it("deleteChatSession: the orchestration's gates and the sync block", async () => {
 		// 404 — unknown chat.
-		assert.deepEqual(await deleteChatSession("chat_missing_delete", "delete-nodes"), { ok: false, status: 404, code: "not_found", error: "No such session" });
+		assert.deepEqual(await deleteChatSession("chat_missing_delete", "purge"), { ok: false, status: 404, code: "not_found", error: "No such session" });
 
 		const { dA } = buildTwoSessionScenario();
 		// 409 — a turn in flight.
 		beginTurn(dA.id);
-		const turnedAway = await deleteChatSession(dA.id, "delete-nodes");
+		const turnedAway = await deleteChatSession(dA.id, "purge");
 		assert.deepEqual(turnedAway, { ok: false, status: 409, code: "turn_in_flight", error: "A turn is running in this session — try again when it finishes", jobIds: [] });
 		endTurn(dA.id);
 		// 409 — running background jobs; a refused delete keeps its notice.
 		rememberTurnFailure(dA.id, "The reply could not be saved.");
 		const job = jobStore.createJob({ kind: "research", chatId: dA.id, toolCallId: "del-call-1" });
-		const jobsBlocked = await deleteChatSession(dA.id, "delete-nodes");
+		const jobsBlocked = await deleteChatSession(dA.id, "purge");
 		assert.ok(!jobsBlocked.ok && jobsBlocked.status === 409, "refused with 409");
 		if (jobsBlocked.code === "jobs_running") assert.deepEqual(jobsBlocked.jobIds, [job.id]);
 		assert.match(await settledTurnResponse(dA.id).text(), /The reply could not be saved\./);
@@ -824,10 +987,10 @@ describe("session deletion (deleteChatTraces + deleteChatSession, wave 6)", () =
 		// Success — a terminal job rides along; the chat record dies last.
 		const doneJob = jobStore.createJob({ kind: "research", chatId: dA.id, toolCallId: "del-call-2" });
 		jobStore.updateJob(doneJob.id, { status: "done", activity: "delivered" });
-		const outcome = await deleteChatSession(dA.id, "delete-nodes");
+		const outcome = await deleteChatSession(dA.id, "purge");
 		assert.equal(outcome.ok, true);
 		if (outcome.ok) {
-			assert.equal(outcome.mode, "delete-nodes");
+			assert.equal(outcome.mode, "purge");
 			assert.equal(outcome.stats.nodesRemoved, 1);
 			assert.equal(outcome.jobsRemoved, 1);
 			assert.ok(outcome.graphRevision > 0, "the version stamp moved");
@@ -836,7 +999,7 @@ describe("session deletion (deleteChatTraces + deleteChatSession, wave 6)", () =
 		assert.doesNotMatch(await settledTurnResponse(dA.id).text(), /"type":"error"/, "deletion clears its transient notice");
 		assert.equal(jobStore.getJob(doneJob.id), null, "the chat's job records are gone");
 		// And a second call is an honest 404.
-		assert.deepEqual(await deleteChatSession(dA.id, "delete-nodes"), { ok: false, status: 404, code: "not_found", error: "No such session" });
+		assert.deepEqual(await deleteChatSession(dA.id, "purge"), { ok: false, status: 404, code: "not_found", error: "No such session" });
 	});
 });
 
@@ -990,7 +1153,7 @@ describe("single-node deletion (deleteNodeTraces + deleteGraphNode, node interlu
 });
 
 describe("session coverage read (extraction-UX redesign, 2026-09-24)", () => {
-	it("one session's block: derived uncovered, the newest fold, honest nulls", () => {
+	it("one session's block: derived uncovered, the newest fold, honest nulls", async () => {
 		// Empty coverage: everything uncovered, no fold yet, not running.
 		// Teacher prose only (owner, 2026-09-28): coverage slots are the
 		// teacher's text blocks, so the fixture is all-teacher.
@@ -999,7 +1162,7 @@ describe("session coverage read (extraction-UX redesign, 2026-09-24)", () => {
 			teacher("cov_t2", "and about per-session blocks"),
 			teacher("cov_t3", "a third distinct message"),
 		].flat());
-		const empty = sessionCoverage(chat.id)!;
+		const empty = (await sessionCoverage(chat.id))!;
 		assert.ok(empty);
 		assert.equal(empty.totalMessages, 3);
 		assert.equal(empty.coveredCount, 0);
@@ -1012,12 +1175,12 @@ describe("session coverage read (extraction-UX redesign, 2026-09-24)", () => {
 		// Fold the first two messages: the read derives the split + the
 		// newest fold timestamp from the ledger rows.
 		const slots = coverageSlots(chatStore.getChat(chat.id)!.messages);
-		graphStore.appendCoverage({ chatId: chat.id, fp: slots[0]!.fp, tokens: slots[0]!.tokens, foldedAt: "2026-09-24T10:00:00.000Z" });
-		graphStore.appendCoverage({ chatId: chat.id, fp: slots[1]!.fp, tokens: slots[1]!.tokens, foldedAt: "2026-09-24T11:30:00.000Z" });
+		graphCoverage.append({ chatId: chat.id, fp: slots[0]!.fp, tokens: slots[0]!.tokens, foldedAt: "2026-09-24T10:00:00.000Z" });
+		graphCoverage.append({ chatId: chat.id, fp: slots[1]!.fp, tokens: slots[1]!.tokens, foldedAt: "2026-09-24T11:30:00.000Z" });
 		// Another session's row must not leak into this read.
-		graphStore.appendCoverage({ chatId: "chat_other", fp: slots[2]!.fp, tokens: slots[2]!.tokens, foldedAt: "2026-09-24T23:00:00.000Z" });
+		graphCoverage.append({ chatId: "chat_other", fp: slots[2]!.fp, tokens: slots[2]!.tokens, foldedAt: "2026-09-24T23:00:00.000Z" });
 
-		const cov = sessionCoverage(chat.id)!;
+		const cov = (await sessionCoverage(chat.id))!;
 		assert.equal(cov.totalMessages, 3);
 		assert.equal(cov.coveredCount, 2);
 		assert.equal(cov.uncoveredCount, 1);
@@ -1026,7 +1189,7 @@ describe("session coverage read (extraction-UX redesign, 2026-09-24)", () => {
 		assert.equal(cov.lastFoldedAt, "2026-09-24T11:30:00.000Z", "the NEWEST fold, and scoped to this session's rows");
 	});
 
-	it("running: true only for THIS session's chat-kind run (the registry pin)", () => {
+	it("running: true only for THIS session's chat-kind run (the registry pin)", async () => {
 		const chat = fixtureChat("coverage running", [user("cov_r1", "running pin")].flat());
 		const g = globalThis as { __lhExtractionRuns?: unknown };
 		const realRuns = g.__lhExtractionRuns;
@@ -1040,7 +1203,7 @@ describe("session coverage read (extraction-UX redesign, 2026-09-24)", () => {
 				inFlight: new Set(),
 				lastStartedAt: 0,
 			};
-			assert.equal(sessionCoverage(chat.id)!.running, false, "no chat-kind run for this id");
+			assert.equal((await sessionCoverage(chat.id))!.running, false, "no chat-kind run for this id");
 			g.__lhExtractionRuns = {
 				running: new Map([
 					[chat.id, { chatId: chat.id, kind: "chat", phase: "extracting", startedAt: 3, usage: {}, controller: new AbortController() }],
@@ -1048,14 +1211,14 @@ describe("session coverage read (extraction-UX redesign, 2026-09-24)", () => {
 				inFlight: new Set(),
 				lastStartedAt: 0,
 			};
-			assert.equal(sessionCoverage(chat.id)!.running, true);
+			assert.equal((await sessionCoverage(chat.id))!.running, true);
 		} finally {
 			g.__lhExtractionRuns = realRuns;
 		}
 	});
 
-	it("unknown chat → null (the caller owns the 404)", () => {
-		assert.equal(sessionCoverage("chat_never_was"), null);
+	it("unknown chat → null (the caller owns the 404)", async () => {
+		assert.equal(await sessionCoverage("chat_never_was"), null);
 	});
 });
 

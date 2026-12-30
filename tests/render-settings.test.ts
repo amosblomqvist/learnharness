@@ -205,8 +205,9 @@ describe("sanitizeRenderSettings", () => {
 		assert.notEqual(first, second);
 		assert.notEqual(first.regions, second.regions);
 		assert.notEqual(first.physics, second.physics);
-		first.regions.blur = 999;
-		assert.equal(DEFAULT_REGION_TUNING.blur, 40, "editing a reset copy never mutates the factory");
+		first.regions.enabled = !first.regions.enabled;
+		first.physics.linkDistance += 1;
+		assert.deepEqual(defaultRenderSettings(), second, "editing a reset copy never mutates the factory");
 	});
 
 	test("nested sections sanitize: garbage snaps inside them without touching the rest", () => {

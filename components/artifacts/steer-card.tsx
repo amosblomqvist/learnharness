@@ -1,12 +1,24 @@
 "use client";
 
-import { CheckIcon, CircleX } from "lucide-react";
+import { CircleX } from "lucide-react";
 import type { PdfResult, ResearchResult, SubagentArtifactData } from "@/src/core";
-import type { LhViewMessage } from "@/src/core";
+import type { LhViewMessage, PluginBackgroundResult, PluginSurfaceTarget, SubagentResultMeta } from "@/src/core";
 import { isSubagentFailure } from "@/src/core";
 import { DemoOutputCard } from "@/components/artifacts/demo-card";
 import { PdfBriefCard, ResearchBriefCard } from "@/components/artifacts/job-card";
 import { VisualOutputCard } from "@/components/artifacts/visual-card";
+import { PluginWorkerCard } from "@/components/artifacts/plugin-worker-card";
+import { WorkerResultDetails } from "@/components/artifacts/worker-result-presentation";
+import { TranscriptNote } from "@/components/transcript-entry";
+
+/** Space full failure briefs like the other returned artifact cards, not
+ * like the short completion line that a successful brief starts with. */
+export function describeSubagentSteer(message: LhViewMessage) {
+	const data = message.parts.find(part => part.type === "data-subagent-artifact")?.data as SubagentArtifactData | undefined;
+	const failedBrief = (data?.kind === "research" || data?.kind === "pdf") && isSubagentFailure(data.kind, data.result);
+	const fullCard = failedBrief || data?.kind === "demo" || data?.kind === "visual";
+	return { data, failedBrief, kind: fullCard ? "block" : "work" } as const;
+}
 
 /**
  * The sub-agent result delivery card (contracts.ts "THE ASYNC PROTOCOL" §4).
@@ -21,20 +33,35 @@ import { VisualOutputCard } from "@/components/artifacts/visual-card";
  *     too long to inline by default and the teacher's wake turn weaves it
  *     into the lesson anyway. Failures keep the failure card (the brief
  *     explains what went wrong).
- *   demo / visual — the artifact itself (sandboxed iframe / sanitized SVG).
- *     The sub-agent's verification notes are model-facing glue and do NOT
- *     render; only a failure note does.
+ *   demo / visual — an opener for the sandboxed demo or the figure itself.
+ *     Verification notes are model-facing glue; only failure notes render.
+ *   plugin — the separate later task outcome, with an optional registered
+ *     tool renderer and a persisted readable fallback (the call keeps its ack).
  */
-export function SubagentSteerCard({ message }: { message: LhViewMessage }) {
-	const artifactPart = message.parts.find((p) => p.type === "data-subagent-artifact");
-	const data = artifactPart?.data as SubagentArtifactData | undefined;
+export function SubagentSteerCard({ message, presentation = describeSubagentSteer(message), pageTarget, demoSourcePending, restoreDemo, onDemoOpen }: {
+	message: LhViewMessage;
+	presentation?: ReturnType<typeof describeSubagentSteer>;
+	pageTarget?: PluginSurfaceTarget;
+	demoSourcePending?: boolean;
+	restoreDemo?: boolean;
+	onDemoOpen?(id: string, running: boolean): void;
+}) {
+	const { data, failedBrief } = presentation;
 	// The abort steer (2026-09 dock semantics): its message-type part is
 	// data-subagent-aborted (the custom-message scheme — the part, not
 	// metadata, is the marker) — a quiet chip, mirroring the complete-badge.
 	if (!data) {
 		const aborted = message.parts.find((p) => p.type === "data-subagent-aborted") as
-			| { data?: { kind?: string } }
+			| { data?: { kind?: string; failure?: string } }
 			| undefined;
+		// Recovery/delivery failures share this marker family, but are not
+		// learner aborts and do not invent an outcome for an unreadable task.
+		if (typeof aborted?.data?.failure === "string") return (
+			<div data-testid="job-delivery-failure" role="alert" className="space-y-1 rounded-xl border bg-card p-4 text-sm">
+				<p className="font-medium">Background job recovery/delivery failed</p>
+				<p className="whitespace-pre-wrap break-words text-muted-foreground">{aborted.data.failure}</p>
+			</div>
+		);
 		if (aborted?.data) return <AbortedBadge kind={aborted.data.kind ?? "job"} />;
 		return (
 				<div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
@@ -43,20 +70,25 @@ export function SubagentSteerCard({ message }: { message: LhViewMessage }) {
 		);
 	}
 	switch (data.kind) {
+		case "plugin": {
+			const meta = (message.metadata as { subagentResult?: SubagentResultMeta } | undefined)?.subagentResult;
+			return <PluginWorkerCard result={data.result as PluginBackgroundResult} toolCallId={meta?.toolCallId ?? ""} />;
+		}
 		case "research":
-			return isSubagentFailure("research", data.result as ResearchResult) ? (
+			return failedBrief ? (
 				<ResearchBriefCard output={data.result} />
 			) : (
 				<ResearchCompleteBadge result={data.result as ResearchResult} />
 			);
 		case "pdf":
-			return isSubagentFailure("pdf", data.result as PdfResult) ? (
+			return failedBrief ? (
 				<PdfBriefCard output={data.result} />
 			) : (
 				<PdfCompleteBadge result={data.result as PdfResult} />
 			);
 		case "demo":
-			return <DemoOutputCard output={data.result} messageId={message.id} initialInverted={data.ui?.inverted ?? false} />;
+			return <DemoOutputCard output={data.result} messageId={message.id} initialInverted={data.ui?.inverted ?? false} pageTarget={pageTarget}
+				sourcePending={demoSourcePending} restore={restoreDemo} onOpenChange={onDemoOpen} />;
 		case "visual":
 			return <VisualOutputCard output={data.result} messageId={message.id} initialInverted={data.ui?.inverted ?? false} />;
 	}
@@ -67,11 +99,11 @@ export function SubagentSteerCard({ message }: { message: LhViewMessage }) {
  * this just marks what happened. */
 function AbortedBadge({ kind }: { kind: string }) {
 	return (
-		<div data-testid="job-aborted-badge" className="flex items-center gap-2 text-xs text-muted-foreground">
-			<CircleX className="size-3.5" />
+		<TranscriptNote testId="job-aborted-badge">
+			<CircleX aria-hidden="true" className="size-3.5 shrink-0" />
 			<span className="font-medium uppercase tracking-wide">{kind}</span>
 			<span>aborted by the learner</span>
-		</div>
+		</TranscriptNote>
 	);
 }
 
@@ -84,9 +116,7 @@ function PdfCompleteBadge({ result }: { result: PdfResult }) {
 	// the ?? is runtime tolerance for pre-split persisted steers.
 	const readPages = result.pagesRead ?? result.pagesConsulted;
 	return (
-		<details data-testid="pdf-complete-badge" className="group w-full text-xs text-muted-foreground">
-			<summary className="flex cursor-pointer select-none list-none items-center gap-2 [&::-webkit-details-marker]:hidden">
-				<CheckIcon className="size-3.5" />
+		<WorkerResultDetails testId="pdf-complete-badge" heading={<>
 				<span className="font-medium uppercase tracking-wide">PDF</span>
 				<span>reading complete</span>
 				{readPages.length > 0 && (
@@ -94,13 +124,9 @@ function PdfCompleteBadge({ result }: { result: PdfResult }) {
 						· read {readPages.length} page{readPages.length === 1 ? "" : "s"}
 					</span>
 				)}
-				<span className="ml-1 text-xs text-muted-foreground/70 group-open:hidden">view brief</span>
-				<span className="ml-1 hidden text-xs text-muted-foreground/70 group-open:inline">hide brief</span>
-			</summary>
-			<div className="mt-2">
-				<PdfBriefCard output={result} />
-			</div>
-		</details>
+			</>}>
+			<PdfBriefCard output={result} />
+		</WorkerResultDetails>
 	);
 }
 
@@ -111,18 +137,12 @@ function PdfCompleteBadge({ result }: { result: PdfResult }) {
  * the artifact part in the record is the single source of truth. */
 function ResearchCompleteBadge({ result }: { result: ResearchResult }) {
 	return (
-		<details data-testid="research-complete-badge" className="group w-full text-xs text-muted-foreground">
-			<summary className="flex cursor-pointer select-none list-none items-center gap-2 [&::-webkit-details-marker]:hidden">
-				<CheckIcon className="size-3.5" />
+		<WorkerResultDetails testId="research-complete-badge" heading={<>
 				<span className="font-medium uppercase tracking-wide">Research</span>
 				<span>complete</span>
 				{result.sources.length > 0 && <span>· {result.sources.length} sources</span>}
-				<span className="ml-1 text-xs text-muted-foreground/70 group-open:hidden">view brief</span>
-				<span className="ml-1 hidden text-xs text-muted-foreground/70 group-open:inline">hide brief</span>
-			</summary>
-			<div className="mt-2">
-				<ResearchBriefCard output={result} />
-			</div>
-		</details>
+			</>}>
+			<ResearchBriefCard output={result} />
+		</WorkerResultDetails>
 	);
 }

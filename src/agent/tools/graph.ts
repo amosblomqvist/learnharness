@@ -1,8 +1,10 @@
 import { Type } from "typebox";
+import { randomUUID } from "node:crypto";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute } from "../tool-execute.ts";
 import { getGraph, graphSessionIndex, graphSessionPropositions } from "../../core/graph.ts";
 import type { ChatStore, GraphStore } from "../../core/ports.ts";
+import { createPropositionCandidateSearch, propositionCandidateBatch, type CandidateBatch, type CandidateProposition, type CandidateRequest } from "../../core/proposition-candidates.ts";
 
 /**
  * THE PROBER'S GRAPH TOOLS (wave 7, owner-locked 2026-09-23): context
@@ -45,9 +47,9 @@ export function proberGraphTools(ctx: GraphToolContext): Record<string, AgentToo
 			name: "list_sessions",
 			label: "list_sessions",
 			description:
-				"List the sessions of the learner's persistent knowledge graph — every chat or imported-notes file that ever contributed a proposition, most recent first. The map is organized into birth-session clusters (propositions grouped by the session they were first learned in), and session names are those clusters' labels. " +
+				"List the sessions of the learner's persistent knowledge graph — every chat or imported-notes file that ever contributed a proposition, most recent first. Birth-session clusters group propositions by where each first entered the graph, and session names are those clusters' labels. " +
 				"Each line: the session's name, kind (chat/file), how many propositions were born in it, its dates, and its id — use that id with list_propositions. " +
-				"Reading this first shows what he has already covered and when, before you probe anything.",
+				"This index gives a compact overview of coverage, not learner understanding.",
 			parameters: listSessionsInput,
 			execute: serverExecute("list_sessions", listSessionsInput, async (): Promise<string> => {
 				const sessions = graphSessionIndex(deps);
@@ -63,8 +65,8 @@ export function proberGraphTools(ctx: GraphToolContext): Record<string, AgentToo
 			name: "list_propositions",
 			label: "list_propositions",
 			description:
-				"List the propositions BORN in one knowledge-graph session — what was covered there. " +
-				"Names only — no statement text, no session contents (owner ruling 2026-09-23: the map's ORGANIZATION is your business, its prose is not).",
+				"List the propositions first recorded in the knowledge graph from that source. " +
+				"Names only — no statement text, full transcript or record of learner mastery.",
 			parameters: listPropositionsInput,
 			execute: serverExecute("list_propositions", listPropositionsInput, async ({ session }): Promise<string> => {
 				const propositions = graphSessionPropositions(deps, session);
@@ -87,64 +89,89 @@ export function proberGraphTools(ctx: GraphToolContext): Record<string, AgentToo
  * auditor looks up identity candidates itself). Auditor-specific
  * versions, deliberately different from the prober's:
  *
- *   find              glob over node names + statements + aliases — the
- *                     identity workhorse; returns id + name + statement
- *                     (statement text is ESSENTIAL for identity work,
- *                     unlike the prober's names-only rule).
+ *   find_candidates   batched, ranked lexical lookup using the proposed
+ *                     findings themselves; five candidates per finding,
+ *                     explicit pagination, full statements and matched
+ *                     aliases, deduplicated within the returned batch.
  *   list_sessions     the birth-session index, no timestamps.
- *   list_propositions full proposition text (same reasoning as find).
+ *   list_propositions full proposition text (optional exploration fallback).
  *
  * No timestamps anywhere: identity work needs content, not chronology.
  * Read-only, pure core seams, same ports the snapshot reads.
  */
 
-/** Glob match — `*` spans anything, case-insensitive. `*needle*` is the
- *  expected shape; a bare term gets implicit surrounding stars. */
-function globMatch(pattern: string, text: string): boolean {
-	const raw = pattern.includes("*") ? pattern : `*${pattern}*`;
-	const re = new RegExp(
-		`^${raw.replace(/[.*+?^${}()|[\]\\]/g, (ch) => (ch === "*" ? "[\\s\\S]*" : `\\${ch}`))}$`,
-		"i",
-	);
-	return re.test(text);
+export interface AuditorCandidateBatch {
+	matches: Array<{ propositionId: string; candidateIds: string[]; nextCursor: string | null }>;
+	candidates: CandidateBatch["candidates"];
 }
 
-export function auditorGraphTools(ctx: GraphToolContext): Record<string, AgentTool<any>> {
+interface CandidateLookup {
+	id: string;
+	hints?: readonly string[];
+	cursor?: string;
+}
+
+/** Prepare the first page in code, and keep all continuations bound to this
+ * audit's immutable queries. A new search cannot accidentally inherit an old
+ * offset. Tokens are opaque, per-audit and stable when a request is repeated;
+ * none of this suppresses previously returned records. */
+export function prepareAuditorReview(ctx: GraphToolContext, propositions: readonly CandidateProposition[] = [], assertCurrent?: () => void): {
+	initialCandidates: AuditorCandidateBatch;
+	tools: Record<string, AgentTool<any>>;
+} {
 	const deps = { chatStore: ctx.chatStore, graphStore: ctx.graphStore };
 	const findInput = Type.Object({
-		query: Type.String({
-			minLength: 1,
-			description: "Glob pattern over node names, statements, and aliases — e.g. *will to power*. A bare term gets implicit surrounding *.",
-		}),
-	});
-	return {
-		find: {
-			name: "find",
-			label: "find",
-			description:
-				"Search the knowledge graph for existing propositions — glob over names, statements, and aliases. " +
-				"Returns each match's id, name, full statement, and the session(s) it was born in (a list_propositions id). " +
-				"This is how you decide whether a new proposition IS an existing one: search its key words, its synonyms, its phrasings.",
-			parameters: findInput,
-			execute: serverExecute("find", findInput, async ({ query }): Promise<string> => {
-				const nodes = getGraph(deps.graphStore).nodes;
-				const hits = nodes.filter(
-					(n) => globMatch(query, n.name) || globMatch(query, n.statement) || n.aliases.some((a) => globMatch(query, a)),
-				);
-				if (hits.length === 0) return `No existing proposition matches "${query}".`;
-				// BORN-IN POINTER (owner, 2026-09-29): a hit names its birth
-				// session(s) — find results now compose with list_propositions
-				// (read the whole session the hit came from) instead of being
-				// dead ends. Legacy no-provenance nodes name none.
-				const lines = hits.map((n) => {
-					const born = [...new Set(n.provenance.map((pt) => pt.chatId))];
-					return (
-						`- ${n.id} :: ${n.name}\n  statement: ${n.statement}` +
-						(born.length > 0 ? `\n  born in: ${born.join(", ")}` : "")
-					);
-				});
-				return `${hits.length} match(es):\n${lines.join("\n")}`;
+		propositions: Type.Array(Type.Object({
+			id: Type.String({ minLength: 1, description: "An id from the proposed findings. Its name, statement and aliases are searched automatically." }),
+			hints: Type.Optional(Type.Array(Type.String({ minLength: 1 }), {
+				description: "Optional alternative words or phrases to add to the search. Plain text, not glob patterns.",
+			})),
+			cursor: Type.Optional(Type.String({ minLength: 1, description: "Continue a previous query with its nextCursor. Do not supply hints with a cursor; its query is already fixed. Omit cursor to start a new search at its first page." })),
+		}, { additionalProperties: false }), { minItems: 1, description: "Look up only findings needing a specific additional search. Include each id once." }),
+	}, { additionalProperties: false });
+	let search: ReturnType<typeof createPropositionCandidateSearch> | undefined;
+	const continuations = new Map<string, CandidateRequest>();
+	const tokens = new Map<string, string>();
+	function lookup(requests: readonly CandidateLookup[]): AuditorCandidateBatch {
+		assertCurrent?.();
+		const queries = requests.map((request): CandidateRequest => {
+			if (request.cursor === undefined) return { id: request.id, hints: request.hints ? [...request.hints] : undefined };
+			if (request.hints !== undefined) throw new Error("A continuation already fixes its query. Omit hints, or omit cursor to start a new search.");
+			const query = continuations.get(request.cursor);
+			if (!query || query.id !== request.id) throw new Error("Unknown cursor for this finding and audit. Start a fresh lookup without cursor.");
+			return query;
+		});
+		search ??= createPropositionCandidateSearch(getGraph(deps.graphStore).nodes);
+		const batch = propositionCandidateBatch(search, propositions, queries);
+		return {
+			matches: batch.matches.map((match, index) => {
+				let nextCursor: string | null = null;
+				if (match.nextOffset !== null) {
+					const query = { ...queries[index]!, offset: match.nextOffset };
+					const key = JSON.stringify([query.id, query.hints ?? [], query.offset]);
+					nextCursor = tokens.get(key) ?? randomUUID();
+					tokens.set(key, nextCursor);
+					continuations.set(nextCursor, query);
+				}
+				return { propositionId: match.propositionId, candidateIds: match.candidateIds, nextCursor };
 			}),
+			candidates: batch.candidates,
+		};
+	}
+	const initialCandidates = lookup([...new Set(propositions.map((proposition) => proposition.id))].map((id) => ({ id })));
+	const tools: Record<string, AgentTool<any>> = {
+		find_candidates: {
+			name: "find_candidates",
+			label: "find_candidates",
+			description:
+				"Find existing proposition candidates for a batch of proposed ids, using their full text and optional hints. " +
+				"Ranks word overlap across names, statements and aliases, not exact phrases or glob patterns. " +
+				"The first page is already in your input. A new search returns five ranked candidates; nextCursor continues that exact query. " +
+				"Each candidate's full statement and relevant matched aliases appear once in candidates; matches lists its ids per finding. " +
+				"An unmatched finding can remain new; a continuation is an option, not a requirement to keep searching. " +
+				"There is no cross-call suppression: repeating a request returns its full page again.",
+			parameters: findInput,
+			execute: serverExecute("find_candidates", findInput, async (input) => lookup(input.propositions)),
 		},
 		list_sessions: {
 			name: "list_sessions",
@@ -154,6 +181,7 @@ export function auditorGraphTools(ctx: GraphToolContext): Record<string, AgentTo
 				"Each line: name, kind, proposition count, id. Use the id with list_propositions to see what a session covered.",
 			parameters: Type.Object({}),
 			execute: serverExecute("list_sessions", Type.Object({}), async (): Promise<string> => {
+				assertCurrent?.();
 				const sessions = graphSessionIndex(deps);
 				if (sessions.length === 0) return "The knowledge graph is empty — no session has contributed propositions yet.";
 				const lines = sessions.map((s, i) => `${i + 1}. ${s.name} (${s.kind}, ${s.propositions} proposition${s.propositions === 1 ? "" : "s"}) — id: ${s.id}`);
@@ -168,6 +196,7 @@ export function auditorGraphTools(ctx: GraphToolContext): Record<string, AgentTo
 				"(deciding whether a new proposition is really one of these).",
 			parameters: listPropositionsInput,
 			execute: serverExecute("list_propositions", listPropositionsInput, async ({ session }): Promise<string> => {
+				assertCurrent?.();
 				const propositions = graphSessionPropositions(deps, session);
 				if (propositions.length === 0) return `No propositions born in session "${session}". Call list_sessions for the current ids.`;
 				const nodes = new Map(getGraph(deps.graphStore).nodes.map((n) => [n.id, n]));
@@ -179,4 +208,5 @@ export function auditorGraphTools(ctx: GraphToolContext): Record<string, AgentTo
 			}),
 		},
 	};
+	return { initialCandidates, tools };
 }

@@ -38,16 +38,31 @@ export interface PendingToolCall {
 	input: unknown;
 }
 
+/** Client-only identity: projection may group several native assistants.
+ * Never persisted or sent as part of an answer event. */
+export interface PendingQuestion extends PendingToolCall {
+	messageId: string;
+	contentIndex: number;
+	/** Unique call ids stay stable across live → persisted message stamps.
+	 * Reused ids include their native occurrence instead. */
+	key: string;
+}
+
 /** Tools that render in the question dock and gate the composer. The
- *  probe-phase names (probe/recall, owner 2026-10-09) join their teach
- *  twins — old records keep the teach names; new probe-phase calls carry
- *  the phase names. */
+ * probe-phase names join their teach twins; old records keep teach names. */
 export const QUESTION_TOOLS = [
 	"quiz",
 	"probe",
 	"ask_user_question",
 	"explain",
 	"recall",
+] as const;
+
+/** Tool pairs swapped one-for-one by the quizzing mechanic (`agent.tools.explain`):
+ *  teacher (`quiz` ↔ `explain`) and prober (`probe` ↔ `recall`). */
+export const QUIZ_MECHANIC_PAIRS = [
+	["quiz", "explain"],
+	["probe", "recall"],
 ] as const;
 
 /** The tool→kind map (the dock's own fold, named once — the dismissal
@@ -78,12 +93,12 @@ export const JOB_TOOLS = ["research", "demo", "visual"] as const;
  *  2026-09). */
 export const TOGGLEABLE_TOOLS = ["research", "demo", "visual", "pdf"] as const;
 
-/** The keys the settings WRITE side accepts in agent.tools: the plain
- *  toggleables PLUS the quizzing-mechanics switch (`explain: true` arms
- *  free-recall quizzing and drops the MC quiz — see quizMechanics in
- *  agent/tools.ts; owner 2026-09-27). `quiz` itself stays unwritable:
- *  mechanics-managed, never individually toggleable. */
-export const WRITABLE_TOOL_KEYS = [...TOGGLEABLE_TOOLS, "explain"] as const;
+export const QUERY_SESSIONS_TOOL = "query_sessions";
+
+/** Writable agent.tools keys: the job toggles, the main-session memory
+ * switch, and the quizzing-mechanics switch (`explain: true` arms free
+ * recall). `quiz` itself stays mechanics-managed, not individually writable. */
+export const WRITABLE_TOOL_KEYS = [...TOGGLEABLE_TOOLS, "explain", QUERY_SESSIONS_TOOL] as const;
 
 /** The resolved settings → factory seam shape (Platform wires chat-handler
  *  to pass this through from the settings record; storage and defaults are
@@ -105,14 +120,20 @@ export function filterEnabledTools<T>(tools: Record<string, T>, enabled?: Enable
 	return out;
 }
 
-function findPending(messages: UIMessage[], names: readonly string[]): PendingToolCall | null {
+function findPending(messages: UIMessage[], names: readonly string[], authority?: string | PendingQuestion): PendingToolCall | null {
 	for (let m = messages.length - 1; m >= 0; m--) {
 		const msg = messages[m]!;
 		for (let p = 0; p < msg.parts.length; p++) {
 			const part = msg.parts[p]!;
-			if (isToolUIPart(part) && part.state === "input-available") {
+			if (isToolUIPart(part) && !part.pluginQuestion && part.state === "input-available") {
 				const tool = part.type.slice("tool-".length);
-				if (names.includes(tool)) {
+				if (!names.includes(tool)) continue;
+				if (typeof authority === "object") {
+					if (part.toolCallId !== authority.toolCallId || tool !== authority.tool ||
+						part.sourceMessageId !== authority.messageId || part.sourceContentIndex !== authority.contentIndex) continue;
+					return authority;
+				}
+				if (authority === undefined || part.toolCallId === authority) {
 					return { toolCallId: part.toolCallId as string, tool, input: part.input };
 				}
 			}
@@ -121,8 +142,16 @@ function findPending(messages: UIMessage[], names: readonly string[]): PendingTo
 	return null;
 }
 
-export function findPendingToolCall(messages: UIMessage[]): PendingToolCall | null {
-	return findPending(messages, QUESTION_TOOLS);
+/** Grouped view messages lose native assistant boundaries. Native callers
+ * supply the exact occurrence, not just an id: its OWN part must have cleared
+ * validation. Never fall back to an older available question.
+ * null means no native pending question; undefined keeps view-only callers.
+ * The string overload is retained for view-only/id-filter consumers. */
+export function findPendingToolCall(messages: UIMessage[], authority: PendingQuestion | null): PendingQuestion | null;
+export function findPendingToolCall(messages: UIMessage[], authority?: string | null): PendingToolCall | null;
+export function findPendingToolCall(messages: UIMessage[], authority?: string | PendingQuestion | null): PendingToolCall | null {
+	if (authority === null) return null;
+	return findPending(messages, QUESTION_TOOLS, authority);
 }
 
 // ─── Turn activity label (2026-09-19, the “Writing a question…” fix) ──────

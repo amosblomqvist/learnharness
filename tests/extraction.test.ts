@@ -16,7 +16,7 @@
  * tests/graph.test.ts directly against mergeFindings — here it is the
  * integration: what one full pipeline run does to the ledgers.
  *
- * Ledger: in-memory (the GraphStore port) — this suite never touches
+ * Ledgers: in-memory (the GraphStore + CoverageLedger ports) — this suite never touches
  * data/graph. Chats: real ChatRecords in the real chat store (created and
  * deleted by this suite).
  */
@@ -41,10 +41,15 @@ import type {
 	SessionCheckpoint,
 	SessionFindings,
 } from "../src/core/contracts.ts";
-import type { GraphStore } from "../src/core/ports.ts";
+import type { CoverageLedger, GraphStore } from "../src/core/ports.ts";
 import {
 	abortExtraction,
+	clearExtractionError,
 	createExtractionPipeline,
+	extractionError,
+	ExtractionStageUnavailableError,
+	formatExtractionError,
+	isChatExtractionRunning,
 	NotesImportError,
 	extractionStatuses,
 	transcriptView,
@@ -56,7 +61,7 @@ import {
 	EXTRACTOR_INSTRUCTIONS,
 	NOTES_EXTRACTOR_INSTRUCTIONS,
 } from "../src/agent/subagents/extraction.ts";
-import { getGraph, simplifyChains } from "../src/core/graph.ts";
+import { getGraph, mergeFindings, simplifyChains, type GraphLedgers } from "../src/core/graph.ts";
 import { ModelsNotConfiguredError, ProviderKeyMissingError, providerKeyMissing, type ModelSlotName } from "../src/core/settings.ts";
 import { coverageOf, coverageSlots, messageViewLines } from "../src/core/coverage.ts";
 import { chatStore } from "../src/store/chats.ts";
@@ -67,7 +72,7 @@ import { PATHS } from "../config.ts";
 
 const createdChats: string[] = [];
 
-/** A scripted pi engine (faux provider, docs/pi-engine-swap.md §7): the
+/** A scripted pi engine (faux provider, docs/archive/pi-engine-swap.md §7): the
  *  response queue replaces the old doGenerate turn counter. Usage is
  *  ESTIMATED by faux from the prompt/response text (deterministic, > 0) —
  *  the tests assert structure and positivity, not flat mock numbers. */
@@ -77,31 +82,36 @@ function fauxEngine(steps: FauxResponseStep[]): PiEngine {
 	return { model: faux.getModel(), streamFn: faux.streamSimple };
 }
 
-/** An in-memory GraphStore (core/ports.ts) — this suite never touches data/graph. */
-function memoryLedgers() {
+/** In-memory ledgers (core/ports.ts GraphStore + the host-owned CoverageLedger,
+ *  stage A 2026-11-16) — this suite never touches data/graph. */
+function memoryLedgers(): GraphLedgers {
 	const nodes: GraphNode[] = [];
 	const chains: GraphChain[] = [];
 	const checkpoints: SessionCheckpoint[] = [];
 	const coverage: CoverageEntry[] = [];
 	const sources = new Map<string, NotesSource>();
 	const positions = new Map<string, { x: number; y: number }>();
-		return {
+	// Extraction coverage (vision-extraction-coverage.md) — append-only;
+	// the chat pipeline checkpoints one entry per covered message.
+	const coverageLedger: CoverageLedger = {
+		append: (e) => void coverage.push({ ...e }),
+		read: () => coverage.map((e) => ({ ...e })),
+		rewrite: (next) => void coverage.splice(0, coverage.length, ...next.map((e) => ({ ...e }))),
+	};
+	const graphStore = {
 		appendNode: (n: GraphNode) => void nodes.push(n),
 		readNodes: () => nodes.map((n) => ({ ...n })),
 		appendChain: (c: GraphChain) => void chains.push(c),
 		readChains: () => chains.map((c) => ({ ...c, premises: [...c.premises], provenance: [...c.provenance] })),
 		appendCheckpoint: (c: SessionCheckpoint) => void checkpoints.push(c),
 		readCheckpoints: () => checkpoints.map((c) => ({ ...c })),
-		// Extraction coverage (vision-extraction-coverage.md) — append-only;
-		// the chat pipeline checkpoints one entry per covered message.
-		appendCoverage: (e) => void coverage.push({ ...e }),
-		readCoverage: () => coverage.map((e) => ({ ...e })),
 		upsertSource: (s: NotesSource) => {
 			// Mirrors the real store: an upsert KEEPS the existing usage log.
 			const prev = sources.get(s.id);
 			sources.set(s.id, { ...s, extractions: [...(prev?.extractions ?? [])] });
 		},
 		readSources: () => [...sources.values()].map((s) => ({ ...s, extractions: [...(s.extractions ?? [])] })),
+		deleteSources: (ids: ReadonlySet<string>) => [...ids].reduce((count, id) => count + Number(sources.delete(id)), 0),
 		appendSourceUsage: (id: string, entry: ExtractionRunUsage) => {
 			const source = sources.get(id);
 			if (!source) return;
@@ -121,10 +131,10 @@ function memoryLedgers() {
 		rewriteLedgers: (next) => {
 			if (next.nodes) nodes.splice(0, nodes.length, ...next.nodes.map((n) => ({ ...n, provenance: [...n.provenance], aliases: [...n.aliases] })));
 			if (next.chains) chains.splice(0, chains.length, ...next.chains.map((c) => ({ ...c, premises: [...c.premises], provenance: [...c.provenance] })));
-			if (next.coverage) coverage.splice(0, coverage.length, ...next.coverage.map((c) => ({ ...c })));
 			if (next.checkpoints) checkpoints.splice(0, checkpoints.length, ...next.checkpoints.map((c) => ({ ...c })));
 		},
 	} satisfies GraphStore;
+	return { graphStore, coverage: coverageLedger };
 }
 
 // Native fixture builders (Wave B): the record holds pi-native history —
@@ -398,7 +408,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		const verdict: AuditVerdicts = { links: [] };
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor: submitModel("submit_findings", FINDINGS),
 			auditor: submitModel("submit_review", verdict),
 		});
@@ -436,7 +446,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 			chains: FINDINGS.chains,
 		});
 
-		const pipeline = createExtractionPipeline({ chatStore, graphStore: ledgers, extractor, auditor: submitModel("submit_review", verdict) });
+		const pipeline = createExtractionPipeline({ chatStore, ...ledgers, extractor, auditor: submitModel("submit_review", verdict) });
 		const stats = await pipeline.runExtraction(chatId);
 		assert.deepEqual(stats, { nodes: 2, chains: 1 });
 	});
@@ -450,7 +460,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		});
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor,
 			auditor: submitModel("submit_review", { links: [] }),
 		});
@@ -464,7 +474,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		// The auditor passes p1 through and LINKS it to a pre-existing node
 		// (identity verdict); p2 stays a verdict-free create.
 		const existingId = "n_existing";
-		ledgers.appendNode({
+		ledgers.graphStore.appendNode({
 			id: existingId,
 			name: "Derivative",
 			statement: "Derivatives measure rates of change",
@@ -478,7 +488,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor: submitModel("submit_findings", FINDINGS),
 			auditor: submitModel("submit_review", verdict),
 		});
@@ -492,8 +502,8 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 
 		// Link-append: the phrasing joined the existing node's aliases and
 		// the provenance unioned; p2's create line is its own node.
-		assert.equal(ledgers.readNodes().length, 3); // pre-seeded + link line + p2's create
-		const linkedLines = ledgers.readNodes().filter((n) => n.id === existingId);
+		assert.equal(ledgers.graphStore.readNodes().length, 3); // pre-seeded + link line + p2's create
+		const linkedLines = ledgers.graphStore.readNodes().filter((n) => n.id === existingId);
 		assert.ok(
 			linkedLines.some((line) => line.provenance.some((pt) => pt.chatId === chatId)),
 			"the link-append unions provenance",
@@ -504,14 +514,14 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 			linkedLines.some((line) => line.provenance.some((pt) => pt.chatId === chatId && pt.messageId === "a2")),
 			"the link-append line carries p1's passage id",
 		);
-		const created = ledgers.readNodes().find((n) => n.name === "Chain rule")!;
+		const created = ledgers.graphStore.readNodes().find((n) => n.name === "Chain rule")!;
 		assert.deepEqual(created.provenance, [{ chatId, messageId: "a1" }], "the created node anchors to p2's passage");
 
 		// COVERAGE checkpointed per message (not a whole-chat checkpoint):
 		// one entry per transcript message, fingerprinted content each —
 		// the same turns are never extracted twice.
 		const record = chatStore.getChat(chatId)!;
-		const covered = ledgers.readCoverage();
+		const covered = ledgers.coverage.read();
 		// Wave D: the coverage unit is the VISIBLE native message — bonded
 		// riders with no view lines (a textless call message) are context,
 		// never checkpointed.
@@ -520,7 +530,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		).length;
 		assert.equal(covered.length, visible);
 		assert.ok(covered.every((c) => c.chatId === chatId && c.fp.length === 64 && c.tokens > 0));
-		assert.equal(ledgers.readCheckpoints().length, 0, "the chat path writes coverage, not the legacy checkpoint");
+		assert.equal(ledgers.graphStore.readCheckpoints().length, 0, "the chat path writes coverage, not the legacy checkpoint");
 
 		assert.equal(
 			coverageOf(record.messages, covered, chatId).uncoveredCount,
@@ -533,7 +543,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		const { chatId } = fixtureChat();
 		const ledgers = memoryLedgers();
 		// No direct engines AND no engineFor — the chain came up empty.
-		const pipeline = createExtractionPipeline({ chatStore, graphStore: ledgers });
+		const pipeline = createExtractionPipeline({ chatStore, ...ledgers });
 		await assert.rejects(pipeline.runExtraction(chatId), (err: unknown) => {
 			assert.ok(err instanceof ModelsNotConfiguredError);
 			assert.deepEqual(err.envelope.missing, ["cheap"]); // extractor + auditor, both cheap-tier
@@ -541,7 +551,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 			return true;
 		});
 		// nothing ran: no phase residue, no usage, no coverage writes
-		assert.equal(ledgers.readCoverage().length, 0);
+		assert.equal(ledgers.coverage.read().length, 0);
 	});
 
 	it("key-presence refusal: a stage engine whose provider key is gone throws before any batch (provider-key interlude, 2026-09-25)", async () => {
@@ -552,7 +562,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		const seen: Array<[string, ModelSlotName]> = [];
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor,
 			auditor,
 			providerKeyMissing: (provider, tier) => {
@@ -570,7 +580,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		// FIRST offender surfaces (extractor before auditor) — and nothing
 		// ran: the refusal lands before any batch, no coverage writes.
 		assert.deepEqual(seen, [[extractor.model.provider, "cheap"]]);
-		assert.equal(ledgers.readCoverage().length, 0);
+		assert.equal(ledgers.coverage.read().length, 0);
 	});
 
 	it("key-presence pass-through: null from the check lets a stage through — the NEXT keyless stage surfaces (first-offender discipline)", async () => {
@@ -579,7 +589,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		let calls = 0;
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor: fauxEngine([]),
 			auditor: fauxEngine([]),
 			providerKeyMissing: (provider, tier) => (calls++ < 1 ? null : providerKeyMissing(provider, [tier])),
@@ -589,7 +599,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 			return true;
 		});
 		assert.equal(calls, 2, "both stages were checked, in order");
-		assert.equal(ledgers.readCoverage().length, 0);
+		assert.equal(ledgers.coverage.read().length, 0);
 	});
 
 	it("the LLM cluster-namer is DEAD (wave 7): a merge mints no naming runs — labels are session names now", async () => {
@@ -599,7 +609,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		const verdict: AuditVerdicts = { links: [] };
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor: submitModel("submit_findings", FINDINGS),
 			auditor: submitModel("submit_review", verdict),
 		});
@@ -619,7 +629,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		const consulted: string[] = [];
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			// NO direct values — the stages resolve ENTIRELY through engineFor
 			// (the role override → slot → factory-pin chain, read fresh per
 			// stage call in production; here, the scripted chain).
@@ -644,7 +654,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		const verdict: AuditVerdicts = { links: [] };
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor: submitModel("submit_findings", FINDINGS),
 			auditor: submitModel("submit_review", verdict),
 			// If the direct values did NOT win, this throw would surface.
@@ -662,25 +672,25 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor: submitModel("submit_findings", FINDINGS),
 			auditor: silentModel(), // never submits the review
 		});
 		// The old run-level throw is gone: one failed job is absorbed at
 		// the fan-out — the run resolves with what actually merged (zeros).
 		assert.deepEqual(await pipeline.runExtraction(chatId), { nodes: 0, chains: 0 });
-		assert.equal(ledgers.readNodes().length, 0);
-		assert.equal(ledgers.readCheckpoints().length, 0, "no checkpoint — the next trigger re-runs");
-		assert.equal(ledgers.readCoverage().length, 0);
+		assert.equal(ledgers.graphStore.readNodes().length, 0);
+		assert.equal(ledgers.graphStore.readCheckpoints().length, 0, "no checkpoint — the next trigger re-runs");
+		assert.equal(ledgers.coverage.read().length, 0);
 
 		const failingExtractor = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor: silentModel(),
 			auditor: submitModel("submit_review", { links: [] }),
 		});
 		assert.deepEqual(await failingExtractor.runExtraction(chatId), { nodes: 0, chains: 0 });
-		assert.equal(ledgers.readCheckpoints().length, 0);
+		assert.equal(ledgers.graphStore.readCheckpoints().length, 0);
 
 		// THE isolation pin: a two-batch chat whose SECOND extractor call
 		// never submits — batch 1 still merges, batch 2 stays uncovered
@@ -697,7 +707,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		};
 		const mixed = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			// 4096 budget: the fixture is sized to split in two (the factory
 			// default again — halved back from the digest-era 8192, owner
 			// 2026-10-13).
@@ -709,9 +719,9 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		});
 		assert.deepEqual(await mixed.runExtraction(chunkyId), { nodes: 2, chains: 1 }, "batch 1's merge survives batch 2's failure");
 		assert.equal(invocations, 2);
-		assert.equal(ledgers.readCoverage().length, 3, "batch 1 checkpointed its three messages");
+		assert.equal(ledgers.coverage.read().length, 3, "batch 1 checkpointed its three messages");
 		assert.equal(
-			coverageOf(record.messages, ledgers.readCoverage(), chunkyId).uncoveredCount,
+			coverageOf(record.messages, ledgers.coverage.read(), chunkyId).uncoveredCount,
 			2,
 			"batch 2's messages stay uncovered for the next run",
 		);
@@ -721,7 +731,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		const { chatId } = fixtureChat();
 		const ledgers = memoryLedgers();
 		const existingId = "n_existing";
-		ledgers.appendNode({
+		ledgers.graphStore.appendNode({
 			id: existingId,
 			name: "Derivative",
 			statement: "Derivatives measure rates of change",
@@ -736,7 +746,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		};
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			// Each stage's first generate is the observation point: the
 			// registry must already carry this chat at the right phase.
 			extractor: submitModel("submit_findings", FINDINGS, () => seen.push(phaseOf())),
@@ -764,7 +774,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		let aAuditing = false;
 		const pipelineA = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor: submitModel("submit_findings", findingsA),
 			auditor: gatedSubmitModel("submit_review", { links: [] }, gate, () => {
 				aAuditing = true;
@@ -778,21 +788,21 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		let bSawAlphasMerge = false;
 		const pipelineB = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor: submitModel("submit_findings", findingsB),
 			// THE pin: when B's auditor is finally invoked, A's merge must
 			// already be in the ledgers — B explores the post-merge graph,
 			// which is the entire point of the gate.
 			auditor: submitModel("submit_review", { links: [] }, () => {
 				bAuditorCalled = true;
-				bSawAlphasMerge = ledgers.readNodes().some((n) => n.name === "Alpha claim");
+				bSawAlphasMerge = ledgers.graphStore.readNodes().some((n) => n.name === "Alpha claim");
 			}),
 		});
 		const runB = pipelineB.runExtraction(b.chatId);
 
 		await until(() => extractionStatuses().some((r) => r.chatId === b.chatId && r.phase === "waiting"));
 		assert.ok(!bAuditorCalled, "B's auditor has not been invoked — it queues behind A");
-		assert.equal(ledgers.readNodes().filter((n) => n.name === "Beta claim").length, 0, "nothing of B merged yet");
+		assert.equal(ledgers.graphStore.readNodes().filter((n) => n.name === "Beta claim").length, 0, "nothing of B merged yet");
 		assert.equal(extractionStatuses().find((r) => r.chatId === a.chatId)?.phase, "auditing", "A still audits while B waits");
 
 		gateOpen();
@@ -818,7 +828,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		const gate = new Promise<void>((resolve) => (gateOpen = resolve));
 		const pipelineA = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor: submitModel("submit_findings", single("pa", "Alpha claim", "Alpha statement")),
 			auditor: gatedSubmitModel("submit_review", { links: [] }, gate),
 		});
@@ -828,7 +838,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		let bAuditorCalled = false;
 		const pipelineB = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor: submitModel("submit_findings", single("pb", "Beta claim", "Beta statement")),
 			auditor: submitModel("submit_review", { links: [] }, () => {
 				bAuditorCalled = true;
@@ -842,7 +852,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		assert.deepEqual(await runB, { nodes: 0, chains: 0 }, "aborted before auditing — zero emissions");
 		assert.ok(!bAuditorCalled, "B's auditor was never invoked");
 		assert.ok(!extractionStatuses().some((r) => r.chatId === b.chatId), "B left the registry");
-		assert.equal(ledgers.readCoverage().some((row) => row.chatId === b.chatId), false, "B checkpointed nothing");
+		assert.equal(ledgers.coverage.read().some((row) => row.chatId === b.chatId), false, "B checkpointed nothing");
 
 		// The chain link B abandoned still resolved: A finishes, and a
 		// THIRD run audits normally — no deadlock residue.
@@ -850,7 +860,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		assert.deepEqual(await runA, { nodes: 1, chains: 0 });
 		const pipelineC = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor: submitModel("submit_findings", single("pc", "Gamma claim", "Gamma statement")),
 			auditor: submitModel("submit_review", { links: [] }),
 		});
@@ -861,7 +871,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		const { chatId } = fixtureChat();
 		const ledgers = memoryLedgers();
 		const existingId = "n_existing";
-		ledgers.appendNode({
+		ledgers.graphStore.appendNode({
 			id: existingId,
 			name: "Derivative",
 			statement: "Derivatives measure rates of change",
@@ -869,7 +879,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 			createdAt: "2026-08-01T00:00:00.000Z",
 			provenance: [],
 		});
-		const usageSeen: (number | undefined)[] = [];
+		const usageSeen: ({ inputTokens?: number; cacheWriteTokens?: number } | undefined)[] = [];
 		const verdict: AuditVerdicts = {
 			links: [{ id: FINDINGS.propositions[0]!.id, linkTo: existingId }],
 		};
@@ -884,21 +894,22 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		});
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			// During the auditor's generate, the registry must already carry
-			// the extractor's fully accumulated live usage (2 steps × 10/5).
+			// the extractor's fully accumulated live usage.
 			extractor: recordUsage("extractor", submitModel("submit_findings", FINDINGS)),
 			auditor: recordUsage("auditor", submitModel("submit_review", verdict, () =>
-				usageSeen.push(extractionStatuses().find((r) => r.chatId === chatId)?.usage.extractor?.steps.at(-1)?.inputTokens),
+				usageSeen.push(extractionStatuses().find((r) => r.chatId === chatId)?.usage.extractor?.steps.at(-1)),
 			)),
 		});
 		await pipeline.runExtraction(chatId);
 
-		// Live: mid-audit the extractor's usage was fully accumulated (faux
-		// estimates tokens from the prompt/response text — deterministic,
-		// positive, with native first-conversation cache writes in 1.4).
+		// Pi's faux provider can attribute all prompt tokens to cache writes.
+		// Exercise real accounting without requiring a specific faux split.
 		assert.equal(usageSeen.length, 1);
-		assert.ok(typeof usageSeen[0] === "number" && usageSeen[0]! > 0, "the extractor's step billed input tokens");
+		assert.ok(usageSeen[0], "extractor usage is already available mid-audit");
+		assert.equal(usageSeen[0].inputTokens, nativeUsage.extractor[0]!.input);
+		assert.equal(usageSeen[0].cacheWriteTokens, nativeUsage.extractor[0]!.cacheWrite);
 
 		// Persisted: the run appended ONE usage entry to the chat's
 		// extractions log — per-stage model + steps, with merge stats.
@@ -910,7 +921,9 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		assert.equal(run.stages.extractor.model, "faux:faux-1");
 		assert.equal(run.stages.extractor.steps.length, 1); // the submit call — the run STOPS after a clean submit
 		const step = run.stages.extractor.steps[0]!;
-		assert.ok(step.inputTokens! > 0 && step.outputTokens! > 0, "estimated usage captured");
+		assert.equal(step.inputTokens, nativeUsage.extractor[0]!.input);
+		assert.equal(step.outputTokens, nativeUsage.extractor[0]!.output);
+		assert.ok(step.outputTokens! > 0, "estimated output captured");
 		assert.equal(step.cacheReadTokens, 0);
 		assert.equal(nativeUsage.extractor.length, 1);
 		assert.ok(nativeUsage.extractor[0]!.cacheWrite > 0, "fresh native conversation writes its cached prefix");
@@ -932,7 +945,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor: hangingModel(), // hangs until aborted — no step finishes
 			auditor: submitModel("submit_review", { links: [] }),
 		});
@@ -946,8 +959,8 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		// A deliberate stop, not a failure: zero emissions, no throw.
 		assert.deepEqual(stats, { nodes: 0, chains: 0 });
 		assert.equal(extractionStatuses().length, 0, "the registry clears");
-		assert.equal(ledgers.readNodes().length, 0, "nothing merged");
-		assert.equal(ledgers.readCheckpoints().length, 0, "nothing checkpointed — the next trigger re-runs");
+		assert.equal(ledgers.graphStore.readNodes().length, 0, "nothing merged");
+		assert.equal(ledgers.graphStore.readCheckpoints().length, 0, "nothing checkpointed — the next trigger re-runs");
 
 		// Partial usage still persisted (money was spent): stats absent,
 		// no completed steps in either stage.
@@ -982,7 +995,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor: gatedExtractor,
 			auditor: silentModel(),
 		});
@@ -1018,7 +1031,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		]);
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor: gatedExtractor,
 			auditor: silentModel(),
 		});
@@ -1027,7 +1040,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		// module instances split; globalThis does not).
 		const observer = createExtractionPipeline({
 			chatStore,
-			graphStore: memoryLedgers(),
+			...memoryLedgers(),
 			extractor: silentModel(),
 			auditor: silentModel(),
 		});
@@ -1053,7 +1066,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		const ledgers = memoryLedgers();
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor: silentModel(),
 			auditor: silentModel(),
 		});
@@ -1084,8 +1097,8 @@ describe("message anchors (session propositions carry their passage's id)", () =
 		const ledgers = memoryLedgers();
 		// The degraded shape: propositions without anchors, chains present —
 		// only the REQUIRED field is missing, and the schema refuses it on
-		// every turn until the budget is gone (the required-field doctrine,
-		// 2026-09-28, now covering the anchor too).
+		// every scripted attempt. The finite fixture then ends with a provider
+		// error; no invalid submission is ever accepted.
 		const bare = () =>
 			fauxEngine(
 				Array.from({ length: 4 }, () =>
@@ -1097,12 +1110,12 @@ describe("message anchors (session propositions carry their passage's id)", () =
 			);
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			engineFor: (role) => (role === "extractor" ? bare() : submitModel("submit_review", { links: [] })),
 		});
 		assert.deepEqual(await pipeline.runExtraction(chatId), { nodes: 0, chains: 0 });
-		assert.equal(ledgers.readNodes().length, 0, "nothing merged");
-		assert.equal(ledgers.readCoverage().length, 0, "nothing checkpointed — the batch stays re-runnable");
+		assert.equal(ledgers.graphStore.readNodes().length, 0, "nothing merged");
+		assert.equal(ledgers.coverage.read().length, 0, "nothing checkpointed — the batch stays re-runnable");
 	});
 
 	it("an EMPTY or UNKNOWN anchor rides the error-back channel: refused, the model re-anchors clean, then merges", async () => {
@@ -1119,12 +1132,12 @@ describe("message anchors (session propositions carry their passage's id)", () =
 		]);
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor,
 			auditor: submitModel("submit_review", { links: [] }),
 		});
 		assert.deepEqual(await pipeline.runExtraction(chatId), { nodes: 1, chains: 0 }, "the retry anchored and merged");
-		const node = ledgers.readNodes()[0]!;
+		const node = ledgers.graphStore.readNodes()[0]!;
 		assert.deepEqual(node.provenance, [{ chatId, messageId: "a2" }], "the node anchors to its passage");
 	});
 
@@ -1141,24 +1154,24 @@ describe("message anchors (session propositions carry their passage's id)", () =
 		]);
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			getChunkTokens: () => 4096,
 			extractor,
 			// One review per batch job (the retry lives in the extractor's
-			// own turn budget, not the auditor's).
+			// own run, not the auditor's).
 			auditor: fauxEngine([passThroughAuditStep(), passThroughAuditStep()]),
 		});
 		assert.deepEqual(await pipeline.runExtraction(chatId), { nodes: 2, chains: 0 });
-		const anchors = ledgers.readNodes().map((n) => n.provenance[0]!.messageId).sort();
+		const anchors = ledgers.graphStore.readNodes().map((n) => n.provenance[0]!.messageId).sort();
 		assert.deepEqual(anchors, ["a2", "a4"], "each job's node anchors INSIDE its own batch — never a5");
-		assert.equal(ledgers.readCoverage().length, 5, "both batches checkpointed");
+		assert.equal(ledgers.coverage.read().length, 5, "both batches checkpointed");
 	});
 
 	it("a LINK-APPEND carries its proposition's anchor into the existing node's provenance", async () => {
 		const { chatId } = fixtureChat();
 		const ledgers = memoryLedgers();
 		const existingId = "n_anchor_existing";
-		ledgers.appendNode({
+		ledgers.graphStore.appendNode({
 			id: existingId,
 			name: "Derivative",
 			statement: "Derivatives measure rates of change",
@@ -1168,19 +1181,19 @@ describe("message anchors (session propositions carry their passage's id)", () =
 		});
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor: submitModel("submit_findings", anchored("a2")),
 			auditor: submitModel("submit_review", { links: [{ id: "p1", linkTo: existingId }] }),
 		});
 		await pipeline.runExtraction(chatId);
 		// The link-append line — the re-encounter — carries the passage id.
-		const appended = ledgers
+		const appended = ledgers.graphStore
 			.readNodes()
 			.filter((n) => n.id === existingId)
 			.find((line) => line.provenance.some((pt) => pt.chatId === chatId))!;
 		assert.deepEqual(appended.provenance, [{ chatId, messageId: "a2" }]);
 		// And the derived graph unions it under the same point identity.
-		const merged = getGraph(ledgers).nodes.find((n) => n.id === existingId)!;
+		const merged = getGraph(ledgers.graphStore).nodes.find((n) => n.id === existingId)!;
 		assert.ok(merged.provenance.some((pt) => pt.chatId === chatId && pt.messageId === "a2"));
 	});
 
@@ -1188,7 +1201,7 @@ describe("message anchors (session propositions carry their passage's id)", () =
 		const ledgers = memoryLedgers();
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			// NOTES_FINDINGS carries no messageId (the notes schema never
 			// asks for one) — the submit validates exactly as before.
 			extractor: submitModel("submit_findings", NOTES_FINDINGS),
@@ -1196,8 +1209,8 @@ describe("message anchors (session propositions carry their passage's id)", () =
 		});
 		assert.deepEqual(await pipeline.importNotes({ filePath: "/vault/anchor-free.md", text: NOTES_TEXT }), { nodes: 1, chains: 0 });
 		assert.deepEqual(
-			ledgers.readNodes()[0]!.provenance,
-			[{ chatId: ledgers.readSources()[0]!.id, messageId: "" }],
+			ledgers.graphStore.readNodes()[0]!.provenance,
+			[{ chatId: ledgers.graphStore.readSources()[0]!.id, messageId: "" }],
 			"notes provenance stays chat-level — the file is the anchor",
 		);
 
@@ -1209,13 +1222,13 @@ describe("message anchors (session propositions carry their passage's id)", () =
 		};
 		const second = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor: submitModel("submit_findings", stray),
 			auditor: submitModel("submit_review", { links: [] }),
 		});
 		assert.deepEqual(await second.importNotes({ filePath: "/vault/stray-anchor.md", text: NOTES_TEXT }), { nodes: 1, chains: 0 });
-		const secondSource = ledgers.readSources()[1]!;
-		const strayNode = ledgers.readNodes().find((n) => n.provenance.some((pt) => pt.chatId === secondSource.id))!;
+		const secondSource = ledgers.graphStore.readSources()[1]!;
+		const strayNode = ledgers.graphStore.readNodes().find((n) => n.provenance.some((pt) => pt.chatId === secondSource.id))!;
 		assert.deepEqual(strayNode.provenance, [{ chatId: secondSource.id, messageId: "" }], "the stray anchor was stripped before the merger");
 	});
 
@@ -1224,7 +1237,7 @@ describe("message anchors (session propositions carry their passage's id)", () =
 		const ledgers = memoryLedgers();
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			getChunkTokens: () => 4096,
 			extractor: fauxEngine([findingsStep(), findingsStep()]),
 			auditor: fauxEngine([passThroughAuditStep(), passThroughAuditStep()]),
@@ -1233,10 +1246,10 @@ describe("message anchors (session propositions carry their passage's id)", () =
 		// The labeled view reuses messageViewLines; the fingerprint seam is
 		// the same lines it always was — same hashes, same coverage.
 		assert.deepEqual(
-			ledgers.readCoverage().map((c) => c.fp).sort(),
+			ledgers.coverage.read().map((c) => c.fp).sort(),
 			coverageSlots(record.messages).map((slot) => slot.fp).sort(),
 		);
-		assert.equal(coverageOf(record.messages, ledgers.readCoverage(), chatId).uncoveredCount, 0);
+		assert.equal(coverageOf(record.messages, ledgers.coverage.read(), chatId).uncoveredCount, 0);
 	});
 });
 
@@ -1301,7 +1314,7 @@ describe("the extractor redesign (owner, 2026-09-30): chains are the deliverable
 		});
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor,
 			auditor: submitModel("submit_review", { links: [] }),
 		});
@@ -1309,9 +1322,9 @@ describe("the extractor redesign (owner, 2026-09-30): chains are the deliverable
 		// The stored chain's premises are exactly the two premises; the
 		// conclusion is C's resolved node (ids are random — assert
 		// set-wise, never by ledger order).
-		const byName = new Map(ledgers.readNodes().map((n) => [n.name, n.id]));
+		const byName = new Map(ledgers.graphStore.readNodes().map((n) => [n.name, n.id]));
 		const conclusion = byName.get("C")!;
-		const chains = ledgers.readChains();
+		const chains = ledgers.graphStore.readChains();
 		assert.ok(chains.every((c) => c.conclusion === conclusion), "chains point INTO the conclusion");
 		assert.deepEqual(
 			chains.flatMap((c) => c.premises).sort(),
@@ -1336,15 +1349,15 @@ describe("the extractor redesign (owner, 2026-09-30): chains are the deliverable
 		});
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor,
 			auditor: submitModel("submit_review", { links: [] }),
 		});
 		// Independent arguments for the same conclusion are separate chains;
 		// the bare p4 rides the propositions list alone.
 		assert.deepEqual(await pipeline.runExtraction(chatId), { nodes: 4, chains: 2 });
-		const lonely = ledgers.readNodes().find((n) => n.name === "Lonely")!;
-		assert.ok(ledgers.readChains().every((c) => !c.premises.includes(lonely.id) && c.conclusion !== lonely.id));
+		const lonely = ledgers.graphStore.readNodes().find((n) => n.name === "Lonely")!;
+		assert.ok(ledgers.graphStore.readChains().every((c) => !c.premises.includes(lonely.id) && c.conclusion !== lonely.id));
 	});
 
 	it("identical chains dedupe SILENTLY at the expansion — restating an argument is a no-op, not an error", async () => {
@@ -1356,7 +1369,7 @@ describe("the extractor redesign (owner, 2026-09-30): chains are the deliverable
 		});
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor,
 			auditor: submitModel("submit_review", { links: [] }),
 		});
@@ -1385,7 +1398,7 @@ describe("the extractor redesign (owner, 2026-09-30): chains are the deliverable
 			);
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			engineFor: (role) => (role === "extractor" ? oldShape() : submitModel("submit_review", { links: [] })),
 		});
 		assert.deepEqual(await pipeline.runExtraction(chatId), { nodes: 0, chains: 0 });
@@ -1400,7 +1413,7 @@ describe("the extractor redesign (owner, 2026-09-30): chains are the deliverable
 		};
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor: retryEngine(bad, FINDINGS),
 			auditor: submitModel("submit_review", { links: [] }),
 		});
@@ -1418,7 +1431,7 @@ describe("the extractor redesign (owner, 2026-09-30): chains are the deliverable
 		};
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor: retryEngine(bad, FINDINGS),
 			auditor: submitModel("submit_review", { links: [] }),
 		});
@@ -1434,33 +1447,35 @@ describe("the extractor redesign (owner, 2026-09-30): chains are the deliverable
 		};
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor: retryEngine(bad, FINDINGS),
 			auditor: submitModel("submit_review", { links: [] }),
 		});
 		assert.deepEqual(await pipeline.runExtraction(chatId), { nodes: 2, chains: 1 });
 	});
 
-	it("the system prompt is goal-first: ONE shared core, both preambles assembled onto it", () => {
-		// The core carries the goal + submission mechanics.
-		assert.match(EXTRACTION_CORE, /JOINTLY entail a conclusion/);
-		assert.match(EXTRACTION_CORE, /for the same conclusion are separate chains/);
-		assert.match(EXTRACTION_CORE, /Entailment is the only link that earns a\s+chain/);
-		assert.match(EXTRACTION_CORE, /what a reference on it would teach/);
-		assert.match(EXTRACTION_CORE, /stand\s+alone for a reader who never saw this source/);
-		assert.match(EXTRACTION_CORE, /may not lean on the source's own\s+scaffolding/);
-		assert.match(EXTRACTION_CORE, /SUBMIT with one submit_findings call/);
-		assert.match(EXTRACTION_CORE, /"chains": \[\] when the source makes no\s+arguments/);
-		// The digest doctrine (2026-09-30 evening) + the core-ideas language.
-		assert.match(EXTRACTION_CORE, /THE GOAL: uncover the source's CORE IDEAS/);
-		assert.match(EXTRACTION_CORE, /everything derives from the foundations/);
-		assert.match(EXTRACTION_CORE, /build\s+on it\./);
+	it("separate source framing is assembled around shared graph and output contracts", () => {
+		const sharedRules = Object.values(EXTRACTION_CORE).join("\n\n");
+		assert.match(sharedRules, /JOINTLY entail a conclusion/);
+		assert.match(sharedRules, /for the same conclusion are separate chains/);
+		assert.match(sharedRules, /Entailment is the only link that earns a\s+chain/);
+		assert.match(sharedRules, /stand\s+alone for a reader who never saw this source/);
+		assert.match(sharedRules, /may not lean on the source's own\s+scaffolding/);
+		assert.match(sharedRules, /SUBMIT with one submit_findings call/);
+		assert.match(sharedRules, /"chains": \[\] when the source makes no\s+arguments/);
+		assert.match(sharedRules, /build\s+on it\./);
+		assert.doesNotMatch(sharedRules, /THE GOAL:|source teaches by arguing|Extract the load-bearing ideas/);
 
-		// Assembly: each front door = its preamble + the shared core.
+		// Both front doors still receive every shared contract, but own their
+		// goal/selection wording independently of those contracts.
 		assert.ok(EXTRACTOR_INSTRUCTIONS.startsWith(SESSION_PREAMBLE));
-		assert.ok(EXTRACTOR_INSTRUCTIONS.includes(EXTRACTION_CORE));
 		assert.ok(NOTES_EXTRACTOR_INSTRUCTIONS.startsWith(NOTES_PREAMBLE));
-		assert.ok(NOTES_EXTRACTOR_INSTRUCTIONS.includes(EXTRACTION_CORE), "the notes extractor shares the core by construction");
+		for (const prompt of [EXTRACTOR_INSTRUCTIONS, NOTES_EXTRACTOR_INSTRUCTIONS]) {
+			for (const section of Object.values(EXTRACTION_CORE)) assert.ok(prompt.includes(section));
+		}
+		assert.match(EXTRACTOR_INSTRUCTIONS, /THE GOAL: uncover the source's CORE IDEAS/);
+		assert.match(EXTRACTOR_INSTRUCTIONS, /everything derives from the foundations/);
+		assert.match(EXTRACTOR_INSTRUCTIONS, /what a reference on it would teach/);
 
 		// THE ANCHOR RULE (owner, 2026-10-13) is SESSION-ONLY: the exact
 		// sentence rides the session instructions; the notes
@@ -1487,15 +1502,96 @@ describe("the extractor redesign (owner, 2026-09-30): chains are the deliverable
 			assert.doesNotMatch(prompt, /follows\/supports/);
 		}
 	});
+
+	it("preserves the complete teaching-session prompt byte-for-byte", () => {
+		// Original UTF-8 snapshot, including every newline, preamble and the
+		// session-only anchor rule. Notes-only changes must not alter it.
+		assert.equal(
+			createHash("sha256").update(EXTRACTOR_INSTRUCTIONS, "utf8").digest("hex"),
+			"a8bddd7d47130ed5e39ffe7d8d0ed6efdd6b30407d52cd9838e7be2e465089a6",
+		);
+	});
+
+	it("the notes framing records knowledge without requiring a foundational reconstruction", () => {
+		const notes = NOTES_EXTRACTOR_INSTRUCTIONS.replace(/\s+/g, " ");
+		assert.ok(notes.includes("THE GOAL: bring the knowledge in these notes into the learner’s knowledge graph. Notes may contain definitions, formulas, facts, arguments, or outlines without forming a complete lesson. Report the substantive ideas and the reasoning the notes support. A useful representation of this material is the deliverable, not a reconstruction of the subject from its foundations."));
+		assert.ok(notes.includes("Keep the meaningful definitions, formulas, claims, and explanations, including ideas that have no derivation. Use chains for reasoning the notes give, including direct inferences from their stated relationships. A sketch need not spell out every intermediate step, but a topic outline or component dependency alone is not a derivation. Where the notes just state an idea, record it as a proposition rather than constructing an argument for it. Select enough detail to preserve the knowledge, without expanding the note into a full treatment of the subject."));
+		assert.doesNotMatch(notes, /source teaches by arguing|everything derives from the foundations|An idea earns its place only|what a reference on it would teach/);
+		assert.match(notes, /Each chain is premises that JOINTLY entail a conclusion/);
+		assert.match(notes, /"chains": \[\] when the source makes no arguments/);
+	});
+
+	it("the session runner still receives the unchanged teaching-session instructions", async () => {
+		const { chatId } = fixtureChat();
+		let calls = 0;
+		const pipeline = createExtractionPipeline({
+			chatStore,
+			...memoryLedgers(),
+			extractor: fauxEngine([(context) => {
+				calls++;
+				const system = context.messages.find((message) => message.role === "system");
+				assert.ok(system && system.role === "system");
+				const instructions = typeof system.content === "string" ? system.content : system.content.map((part) => part.text).join("\n");
+				assert.equal(instructions, EXTRACTOR_INSTRUCTIONS);
+				return fauxAssistantMessage([fauxToolCall("submit_findings", FINDINGS, { id: "session-findings" })], { stopReason: "toolUse" });
+			}]),
+			auditor: submitModel("submit_review", { links: [] }),
+		});
+		assert.deepEqual(await pipeline.runExtraction(chatId), { nodes: 2, chains: 1 });
+		assert.equal(calls, 1);
+	});
 });
 
 describe("the notes front door (importNotes — format-agnostic)", () => {
+	// These faux responses verify prompt routing and the unchanged wire/merge
+	// contracts, not whether a real model follows the new instructions.
+	for (const example of [
+		{
+			label: "standalone definitions",
+			text: "Vim starts in Normal mode, where keys are commands.",
+			findings: NOTES_FINDINGS,
+			expected: { nodes: 1, chains: 0 },
+		},
+		{
+			label: "a supported derivation sketch",
+			text: "Inner-product spaces ⊂ normed spaces ⊂ metric spaces.",
+			findings: {
+				propositions: [
+					{ id: "p1", name: "Inner-product spaces are normed", statement: "Every inner-product space is a normed space.", aliases: [] },
+					{ id: "p2", name: "Normed spaces are metric", statement: "Every normed space is a metric space.", aliases: [] },
+					{ id: "p3", name: "Inner-product spaces are metric", statement: "Every inner-product space is a metric space.", aliases: [] },
+				],
+				chains: [{ premises: ["p1", "p2"], conclusion: "p3" }],
+			},
+			expected: { nodes: 3, chains: 1 },
+		},
+	]) {
+		it(`the notes runner receives the notes-specific instructions and accepts ${example.label}`, async () => {
+			let calls = 0;
+			const pipeline = createExtractionPipeline({
+				chatStore,
+				...memoryLedgers(),
+				extractor: fauxEngine([(context) => {
+					calls++;
+					const system = context.messages.find((message) => message.role === "system");
+					assert.ok(system && system.role === "system");
+					const instructions = typeof system.content === "string" ? system.content : system.content.map((part) => part.text).join("\n");
+					assert.equal(instructions, NOTES_EXTRACTOR_INSTRUCTIONS);
+					return fauxAssistantMessage([fauxToolCall("submit_findings", example.findings, { id: "notes-findings" })], { stopReason: "toolUse" });
+				}]),
+				auditor: submitModel("submit_review", { links: [] }),
+			});
+			assert.deepEqual(await pipeline.importNotes({ filePath: `synthetic-${example.label}.txt`, text: example.text }), example.expected);
+			assert.equal(calls, 1);
+		});
+	}
+
 	it("imports raw notes end to end: source record, file-scoped provenance", async () => {
 		const ledgers = memoryLedgers();
 		const seen: { kind?: string; label?: string }[] = [];
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor: submitModel("submit_findings", NOTES_FINDINGS),
 			// During the auditor's call the registry must show the notes run.
 			auditor: submitModel("submit_review", NOTES_VERDICT, () => {
@@ -1511,7 +1607,7 @@ describe("the notes front door (importNotes — format-agnostic)", () => {
 		assert.equal(extractionStatuses().length, 0, "the registry clears when the run ends");
 
 		// The source record: deterministic src id, the file path, the usage log.
-		const source = ledgers.readSources()[0]!;
+		const source = ledgers.graphStore.readSources()[0]!;
 		assert.match(source.id, /^src_/);
 		assert.equal(source.filePath, "/vault/learn vim.md");
 		assert.ok(Date.parse(source.importedAt));
@@ -1522,11 +1618,11 @@ describe("the notes front door (importNotes — format-agnostic)", () => {
 		// File-scoped provenance (submit-schema slim, 2026-09-28): the
 		// node carries ONE chat-level point — the source key itself, no
 		// message anchors.
-		const node = ledgers.readNodes()[0]!;
+		const node = ledgers.graphStore.readNodes()[0]!;
 		assert.equal(node.statement, "Vim starts in Normal mode, where keys are commands.");
 		assert.deepEqual(node.provenance, [{ chatId: source.id, messageId: "" }]);
 		// The checkpoint stamps the import.
-		assert.equal(ledgers.readCheckpoints()[0]!.chatId, source.id);
+		assert.equal(ledgers.graphStore.readCheckpoints()[0]!.chatId, source.id);
 	});
 
 	it("chunks a large file: one extract→audit→merge per chunk, part headers in each view (owner, 2026-09-28)", async () => {
@@ -1553,7 +1649,7 @@ describe("the notes front door (importNotes — format-agnostic)", () => {
 		const text = Array.from({ length: 8 }, (_, i) => `note line ${i}: ${"x".repeat(30)}`).join("\n");
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			engineFor: (role) =>
 				role === "extractor"
 					? extractorStep()
@@ -1570,7 +1666,7 @@ describe("the notes front door (importNotes — format-agnostic)", () => {
 		// cross-chunk identity is the auditor's linkTo verdict, and these
 		// fixtures submit none.
 		assert.deepEqual(stats, { nodes: calls, chains: 0 });
-		assert.equal(ledgers.readNodes().length, calls);
+		assert.equal(ledgers.graphStore.readNodes().length, calls);
 	});
 
 	it("required top-level fields (owner, 2026-09-28; chains since 2026-09-30): a findings submit MISSING chains fails validation — no silent structure-less merge", async () => {
@@ -1579,8 +1675,8 @@ describe("the notes front door (importNotes — format-agnostic)", () => {
 		// The degraded-retry shape from the OpenRouter log: propositions
 		// only, edges omitted. Required schema → validation fails on every
 		// turn → the run rejects instead of merging a pile of structureless
-		// nodes. Four queued attempts exhaust the extractor's turn budget.
-		// Four queued attempts — one per turn of the extractor's budget.
+		// nodes. After four rejected attempts the finite fixture produces a
+		// provider error; the production extractor has no default turn cap.
 		const noEdges = () =>
 			fauxEngine(
 				Array.from({ length: 4 }, () => (context) => {
@@ -1593,14 +1689,14 @@ describe("the notes front door (importNotes — format-agnostic)", () => {
 			);
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			engineFor: (role) => (role === "extractor" ? noEdges() : submitModel("submit_review", { links: [] })),
 		});
 		// Isolated job failure (per-chunk jobs, owner 2026-09-28): the run
 		// resolves zeros — no throw — and still nothing merged.
 		assert.deepEqual(await pipeline.runExtraction(chatId), { nodes: 0, chains: 0 });
-		assert.equal(ledgers.readNodes().length, 0);
-		assert.equal(ledgers.readCoverage().length, 0, "nothing checkpointed — the messages stay re-runnable");
+		assert.equal(ledgers.graphStore.readNodes().length, 0);
+		assert.equal(ledgers.coverage.read().length, 0, "nothing checkpointed — the messages stay re-runnable");
 	});
 
 	it("every explicit import runs the whole file, even identical text and legacy fingerprints", async () => {
@@ -1608,7 +1704,7 @@ describe("the notes front door (importNotes — format-agnostic)", () => {
 		const mk = () =>
 			createExtractionPipeline({
 				chatStore,
-				graphStore: ledgers,
+				...ledgers,
 					extractor: submitModel("submit_findings", NOTES_FINDINGS),
 				auditor: submitModel("submit_review", NOTES_VERDICT),
 			});
@@ -1616,27 +1712,27 @@ describe("the notes front door (importNotes — format-agnostic)", () => {
 		assert.deepEqual(first, { nodes: 1, chains: 0 });
 
 		// A legacy stamp must never suppress an explicit import.
-		ledgers.upsertSource({ ...ledgers.readSources()[0]!, contentFp: createHash("sha256").update(NOTES_TEXT).digest("hex").slice(0, 16) });
+		ledgers.graphStore.upsertSource({ ...ledgers.graphStore.readSources()[0]!, contentFp: createHash("sha256").update(NOTES_TEXT).digest("hex").slice(0, 16) });
 		const second = await mk().importNotes({ filePath: "/vault/learn vim.md", text: NOTES_TEXT });
 		assert.deepEqual(second, { nodes: 1, chains: 0 }, "identical content re-extracts");
-		assert.equal(ledgers.readSources()[0]!.contentFp, undefined, "new imports write no fingerprint");
+		assert.equal(ledgers.graphStore.readSources()[0]!.contentFp, undefined, "new imports write no fingerprint");
 
-		assert.equal(ledgers.readSources().length, 1, "one source identity — the path hashes to the same id");
-		assert.equal(ledgers.readSources()[0]!.extractions?.length, 2, "both runs bill usage");
-		assert.equal(ledgers.readNodes().length, 2, "the auditor, not a content skip, owns identity");
+		assert.equal(ledgers.graphStore.readSources().length, 1, "one source identity — the path hashes to the same id");
+		assert.equal(ledgers.graphStore.readSources()[0]!.extractions?.length, 2, "both runs bill usage");
+		assert.equal(ledgers.graphStore.readNodes().length, 2, "the auditor, not a content skip, owns identity");
 
 		// Changed text also re-runs the whole file.
 		const third = await mk().importNotes({ filePath: "/vault/learn vim.md", text: `${NOTES_TEXT}\nA new closing line.` });
 		assert.deepEqual(third, { nodes: 1, chains: 0 }, "changed content re-extracts");
-		assert.equal(ledgers.readSources()[0]!.extractions?.length, 3, "the re-run bills its usage");
-		assert.equal(ledgers.readNodes().length, 3);
+		assert.equal(ledgers.graphStore.readSources()[0]!.extractions?.length, 3, "the re-run bills its usage");
+		assert.equal(ledgers.graphStore.readNodes().length, 3);
 	});
 
 	it("aborts like a chat run: true cancellation, nothing merged, partial usage in the source record", async () => {
 		const ledgers = memoryLedgers();
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor: hangingModel(),
 			auditor: submitModel("submit_review", NOTES_VERDICT),
 		});
@@ -1645,10 +1741,10 @@ describe("the notes front door (importNotes — format-agnostic)", () => {
 		const srcId = extractionStatuses().find((r) => r.chatId.startsWith("src_"))!.chatId;
 		assert.equal(abortExtraction(srcId), true);
 		await assert.rejects(runPromise, (error) => error instanceof NotesImportError && error.outcome === "aborted" && error.partialStats.nodes === 0);
-		assert.equal(ledgers.readNodes().length, 0, "nothing merged");
-		assert.equal(ledgers.readCheckpoints().length, 0, "nothing checkpointed");
-		assert.equal(ledgers.readSources()[0]!.extractions?.length, 1, "partial usage still persisted");
-		assert.equal(ledgers.readSources()[0]!.extractions![0]!.stats, undefined, "never merged → no stats");
+		assert.equal(ledgers.graphStore.readNodes().length, 0, "nothing merged");
+		assert.equal(ledgers.graphStore.readCheckpoints().length, 0, "nothing checkpointed");
+		assert.equal(ledgers.graphStore.readSources()[0]!.extractions?.length, 1, "partial usage still persisted");
+		assert.equal(ledgers.graphStore.readSources()[0]!.extractions![0]!.stats, undefined, "never merged → no stats");
 	});
 });
 
@@ -1727,7 +1823,7 @@ describe("the chunked pipeline (extraction coverage)", () => {
 
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			// 4096 budget: the fixture is sized to split in two (the factory
 			// default again — halved back from the digest-era 8192, owner
 			// 2026-10-13).
@@ -1764,9 +1860,9 @@ describe("the chunked pipeline (extraction coverage)", () => {
 		assert.deepEqual(stats, { nodes: 4, chains: 2 });
 
 		// Per-batch coverage: every message checkpointed, nothing legacy.
-		const coverage = ledgers.readCoverage();
+		const coverage = ledgers.coverage.read();
 		assert.equal(coverage.length, record.messages.length);
-		assert.equal(ledgers.readCheckpoints().length, 0);
+		assert.equal(ledgers.graphStore.readCheckpoints().length, 0);
 		assert.equal(coverageOf(record.messages, coverage, chatId).uncoveredCount, 0);
 
 		// A second run is a NO-OP: nothing uncovered → no model calls, no
@@ -1787,7 +1883,7 @@ describe("the chunked pipeline (extraction coverage)", () => {
 
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			// 4096 budget: the fixture is sized to split in two (the factory
 			// default again — halved back from the digest-era 8192, owner
 			// 2026-10-13).
@@ -1814,7 +1910,7 @@ describe("the chunked pipeline (extraction coverage)", () => {
 		// show in coverage, then abort.
 		await new Promise<void>((resolve) => {
 			const check = setInterval(() => {
-				if (ledgers.readCoverage().length > 0) {
+				if (ledgers.coverage.read().length > 0) {
 					clearInterval(check);
 					resolve();
 				}
@@ -1825,8 +1921,8 @@ describe("the chunked pipeline (extraction coverage)", () => {
 
 		// Batch 1's emissions are kept and its messages stay covered.
 		assert.deepEqual(stats, { nodes: 2, chains: 1 });
-		assert.equal(ledgers.readCoverage().length, 3, "batch 1 checkpointed its three messages");
-		const cov = coverageOf(record.messages, ledgers.readCoverage(), chatId);
+		assert.equal(ledgers.coverage.read().length, 3, "batch 1 checkpointed its three messages");
+		const cov = coverageOf(record.messages, ledgers.coverage.read(), chatId);
 		assert.equal(cov.uncoveredCount, 2, "the in-flight batch's messages stay uncovered");
 
 		// The re-run — the manual extract button — picks up ONLY the
@@ -1834,7 +1930,7 @@ describe("the chunked pipeline (extraction coverage)", () => {
 		const reRunViews: string[] = [];
 		const finisher = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor: fauxEngine([findingsStep((v) => reRunViews.push(v))]),
 			auditor: fauxEngine([passThroughAuditStep()]),
 		});
@@ -1842,7 +1938,7 @@ describe("the chunked pipeline (extraction coverage)", () => {
 		assert.equal(reRunViews.length, 1);
 		assert.ok(reRunViews[0]!.includes("topic 4:") && reRunViews[0]!.includes("topic 5:"));
 		assert.ok(!reRunViews[0]!.includes("topic 1:"), "the covered remainder never re-enters the prompt");
-		assert.equal(ledgers.readCoverage().length, 5, "the re-run closed the gap");
+		assert.equal(ledgers.coverage.read().length, 5, "the re-run closed the gap");
 	});
 
 	it("a re-opened message re-extracts alone; a data-part attach never re-opens it", async () => {
@@ -1858,7 +1954,7 @@ describe("the chunked pipeline (extraction coverage)", () => {
 		const ledgers = memoryLedgers();
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor: fauxEngine([findingsStep()]),
 			auditor: fauxEngine([passThroughAuditStep()]),
 		});
@@ -1866,7 +1962,7 @@ describe("the chunked pipeline (extraction coverage)", () => {
 		// Wave D: the record IS native history — coverage reads it directly.
 		const record = () => chatStore.getChat(chatId)!.messages;
 		const messages = () => record();
-		assert.equal(coverageOf(messages(), ledgers.readCoverage(), chatId).uncoveredCount, 0);
+		assert.equal(coverageOf(messages(), ledgers.coverage.read(), chatId).uncoveredCount, 0);
 
 		// Data parts are invisible to the extraction view — a plan-block
 		// marker append (whose data part splices into the projected view)
@@ -1875,7 +1971,7 @@ describe("the chunked pipeline (extraction coverage)", () => {
 			...record(),
 			newPlanBlockMessage("call_s2", { kind: "full", at: "2026-09-26T00:00:00.000Z", current: null, nodes: [], edges: [] }),
 		]);
-		const afterAttach = coverageOf(messages(), ledgers.readCoverage(), chatId);
+		const afterAttach = coverageOf(messages(), ledgers.coverage.read(), chatId);
 		assert.equal(afterAttach.uncoveredCount, 0, "data parts don't change the fingerprint");
 
 		// A teacher-prose edit changes the message's view → exactly that
@@ -1887,13 +1983,13 @@ describe("the chunked pipeline (extraction coverage)", () => {
 				: m,
 		);
 		chatStore.saveMessages(chatId, mutated);
-		const afterMerge = coverageOf(messages(), ledgers.readCoverage(), chatId);
+		const afterMerge = coverageOf(messages(), ledgers.coverage.read(), chatId);
 		assert.equal(afterMerge.uncoveredCount, 1, "only the mutated message re-opens");
 
 		const reRunViews: string[] = [];
 		const reOpener = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor: fauxEngine([findingsStep((v) => reRunViews.push(v))]),
 			auditor: fauxEngine([passThroughAuditStep()]),
 		});
@@ -1901,7 +1997,7 @@ describe("the chunked pipeline (extraction coverage)", () => {
 		assert.equal(reRunViews.length, 1, "one batch: the single re-opened message");
 		assert.ok(reRunViews[0]!.includes("the answer merged in late") && !reRunViews[0]!.includes("short topic two"));
 		assert.ok(reRunViews[0]!.includes("short topic one"), "the re-opened message renders its full prose");
-		assert.equal(coverageOf(messages(), ledgers.readCoverage(), chatId).uncoveredCount, 0, "re-covered");
+		assert.equal(coverageOf(messages(), ledgers.coverage.read(), chatId).uncoveredCount, 0, "re-covered");
 	});
 });
 
@@ -1912,8 +2008,8 @@ describe("the chunked pipeline (extraction coverage)", () => {
 describe("per-chunk parallel jobs (owner, 2026-09-28)", () => {
 	const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-	/** 8 single-line chunks: one line per chunk under a tiny budget — a
-	 *  fan-out wide enough to see both the 3-slot semaphore and the queue. */
+	/** 8 single-line chunks: one line per chunk under a tiny budget — enough
+	 *  to pin source-local ordering independently of request admission. */
 	const wideText = () =>
 		Array.from({ length: 8 }, (_, i) => `note ${i}: ${"x".repeat(90)}`).join("\n");
 
@@ -1935,7 +2031,7 @@ describe("per-chunk parallel jobs (owner, 2026-09-28)", () => {
 			});
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			engineFor: (role) =>
 				role === "extractor" ? fauxEngine([abortingStep]) : submitModel("submit_review", { links: [] }),
 			getChunkTokens: () => 20,
@@ -1954,9 +2050,9 @@ describe("per-chunk parallel jobs (owner, 2026-09-28)", () => {
 		assert.equal(abortExtraction(srcId), true);
 		await assert.rejects(runPromise, (error) => error instanceof NotesImportError && error.outcome === "aborted");
 		assert.equal(extractionStatuses().filter((r) => r.chatId === srcId).length, 0, "all rows leave the registry");
-		assert.equal(ledgers.readNodes().length, 0, "nothing merged");
+		assert.equal(ledgers.graphStore.readNodes().length, 0, "nothing merged");
 		// Per-job usage: the ONE minted job persisted its (failed) spend.
-		const source = ledgers.readSources().find((src) => src.id === srcId)!;
+		const source = ledgers.graphStore.readSources().find((src) => src.id === srcId)!;
 		assert.equal(source.extractions?.length, 1, "only the aborted job bills — later chunks never ran");
 		assert.ok(source.extractions!.every((entry) => entry.stats === undefined), "no job merged — no stats");
 	});
@@ -1993,7 +2089,7 @@ describe("per-chunk parallel jobs (owner, 2026-09-28)", () => {
 		};
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			engineFor: (role) =>
 				role === "extractor" ? fauxEngine([slowExtract]) : fauxEngine([slowAudit]),
 			getChunkTokens: () => 20,
@@ -2003,15 +2099,15 @@ describe("per-chunk parallel jobs (owner, 2026-09-28)", () => {
 		// SERIALIZED PER SOURCE (owner, 2026-09-30 evening): one source's
 		// chunks run strictly in order — each extractor continues the
 		// digest of every earlier merge, so the peak within one source is
-		// ONE concurrent extract. (Cross-source runs still parallelize;
-		// the 3-permit semaphore still caps those.)
+		// ONE concurrent extract. Cross-source runs still parallelize;
+		// their model requests share the configured worker admission pool.
 		assert.equal(extractPeak, 1, "one source, one extract at a time — strict order");
 		assert.equal(auditPeak, 1, "audits serialize behind the gate — never two at once");
 		// Identical findings in every chunk, one merge PER chunk (jobs are
 		// independent — owner, 2026-09-29): 8 chunks × 2 propositions,
 		// 8 × 1 chain. The auditor's links, not the merger, dedupe identity.
 		assert.deepEqual(stats, { nodes: 16, chains: 8 });
-		assert.equal(ledgers.readNodes().length, 16);
+		assert.equal(ledgers.graphStore.readNodes().length, 16);
 	});
 });
 
@@ -2024,7 +2120,7 @@ describe("the session-deletion guard (chat deleted mid-run)", () => {
 		// window: findings already spent, the merge next.
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor: submitModel("submit_findings", FINDINGS),
 			auditor: submitModel("submit_review", { links: [] }, () => chatStore.deleteChat(chatId)),
 		});
@@ -2038,10 +2134,10 @@ describe("the session-deletion guard (chat deleted mid-run)", () => {
 
 		// Nothing merged, nothing checkpointed — the deleted chat leaves no
 		// trace for a later snapshot to resurrect.
-		assert.equal(ledgers.readNodes().length, 0);
-		assert.equal(ledgers.readChains().length, 0);
-		assert.equal(ledgers.readCoverage().length, 0);
-		assert.equal(ledgers.readCheckpoints().length, 0);
+		assert.equal(ledgers.graphStore.readNodes().length, 0);
+		assert.equal(ledgers.graphStore.readChains().length, 0);
+		assert.equal(ledgers.coverage.read().length, 0);
+		assert.equal(ledgers.graphStore.readCheckpoints().length, 0);
 
 		// The run is off the registry (the finally always cleans up).
 		assert.equal(extractionStatuses().some((run) => run.chatId === chatId), false);
@@ -2053,17 +2149,16 @@ describe("the session-deletion guard (chat deleted mid-run)", () => {
 // ─── digest-aware serialized extraction + chain simplification (owner, 2026-09-30 evening) ────
 
 describe("digest-aware serialized extraction (the extractor is the assembler)", () => {
-	it("the system prompt is goal-first: core ideas, foundations direction, build-on-the-digest doctrine", () => {
-		assert.match(EXTRACTION_CORE, /THE GOAL: uncover the source's CORE IDEAS and show how everything derives from the foundations/);
-		assert.match(EXTRACTION_CORE, /JOINTLY entail a conclusion/);
-		assert.match(EXTRACTION_CORE, /[Ee]ntailment is the\s+only link that earns a\s+chain/);
-		assert.match(EXTRACTION_CORE, /examples,\s+notation glosses, and restatements that no argument needs are not core ideas/);
-		assert.match(EXTRACTION_CORE, /build\s+on it\. Reference an existing idea by its id/);
-		assert.match(EXTRACTION_CORE, /OR existing ids from THE GRAPH SO FAR, verbatim/);
-		// Each front door = its preamble + the shared core; the preambles
-		// name the continuing-source posture.
-		assert.ok(EXTRACTOR_INSTRUCTIONS.includes(EXTRACTION_CORE));
-		assert.ok(NOTES_EXTRACTOR_INSTRUCTIONS.includes(EXTRACTION_CORE));
+	it("both source prompts retain their goal and the shared build-on-the-digest doctrine", () => {
+		assert.match(EXTRACTION_CORE.entailment, /JOINTLY entail a conclusion/);
+		assert.match(EXTRACTION_CORE.entailment, /[Ee]ntailment is the\s+only link that earns a\s+chain/);
+		assert.match(EXTRACTION_CORE.continuation, /build\s+on it\. Reference an existing idea by its id/);
+		assert.match(EXTRACTION_CORE.submission, /OR existing ids from THE GRAPH SO FAR, verbatim/);
+		assert.match(EXTRACTOR_INSTRUCTIONS, /THE GOAL: uncover the source's CORE IDEAS and show how everything derives from the foundations/);
+		assert.match(EXTRACTOR_INSTRUCTIONS, /examples,\s+notation glosses, and restatements that no argument needs are not core ideas/);
+		for (const prompt of [EXTRACTOR_INSTRUCTIONS, NOTES_EXTRACTOR_INSTRUCTIONS]) {
+			for (const section of Object.values(EXTRACTION_CORE)) assert.ok(prompt.includes(section));
+		}
 		assert.match(SESSION_PREAMBLE, /building on everything already extracted from this source/);
 		assert.match(NOTES_PREAMBLE, /building on everything already extracted from this source/);
 	});
@@ -2098,6 +2193,102 @@ describe("digest-aware serialized extraction (the extractor is the assembler)", 
 		assert.doesNotMatch(digest, /DERIVATIONS ALREADY RECORDED/, "no same-source chains → no chain block");
 	});
 
+	it("the production extractor and auditor both pass their former default turn caps", async () => {
+		const ledgers = memoryLedgers(); let extractionCalls = 0, auditCalls = 0;
+		const findings = { propositions: [{ id: "p1", name: "Evaporation", statement: "Liquid changes into vapor.", aliases: [] }], chains: [] };
+		const extractor = fauxEngine([
+			...Array.from({ length: 6 }, (_, index) => () => {
+				extractionCalls++;
+				return fauxAssistantMessage([fauxToolCall("submit_findings", { propositions: [{ id: "p1", name: "Incomplete" }], chains: [] }, { id: `reject_${index}` })], { stopReason: "toolUse" });
+			}),
+			() => { extractionCalls++; return fauxAssistantMessage([fauxToolCall("submit_findings", findings, { id: "accepted" })], { stopReason: "toolUse" }); },
+		]);
+		const auditor = fauxEngine([
+			...Array.from({ length: 17 }, (_, index) => () => {
+				auditCalls++;
+				return fauxAssistantMessage([fauxToolCall("find_candidates", { propositions: [{ id: "p1" }] }, { id: `lookup_${index}` })], { stopReason: "toolUse" });
+			}),
+			() => { auditCalls++; return fauxAssistantMessage([fauxToolCall("submit_review", { links: [] }, { id: "review" })], { stopReason: "toolUse" }); },
+		]);
+		const pipeline = createExtractionPipeline({ chatStore, ...ledgers, extractor, auditor });
+		const stats = await pipeline.importNotes({ filePath: "synthetic-uncapped.txt", text: "Liquid changes into vapor." });
+		assert.equal(extractionCalls, 7); assert.equal(auditCalls, 18);
+		assert.equal(stats.nodes, 1);
+		assert.equal(getGraph(ledgers.graphStore).nodes[0]!.statement, "Liquid changes into vapor.");
+	});
+
+	it("the real auditor receives the proposed ids, batched candidate tool and practical-equivalence prompt", async () => {
+		const ledgers = memoryLedgers();
+		ledgers.graphStore.appendNode({
+			id: "n_seed", name: "Evaporation", statement: "Liquid changes into vapor.", aliases: [],
+			createdAt: "2026-01-01T00:00:00Z", provenance: [{ chatId: "old_source", messageId: "" }],
+		});
+		const auditor = fauxEngine([
+			(context) => {
+				const system = context.messages.find((message) => message.role === "system");
+				assert.ok(system && system.role === "system");
+				assert.ok(system.toolsAdded?.some((tool) => tool.name === "find_candidates"));
+				assert.ok(!system.toolsAdded?.some((tool) => tool.name === "find"));
+				const instructions = typeof system.content === "string" ? system.content : system.content.map((part) => part.text).join("\n");
+				assert.match(instructions, /REVIEW THE PROVIDED RECORDS/);
+				assert.match(instructions, /CALLING the submit_review TOOL/);
+				assert.match(instructions, /JSON\s+printed as text, does not submit a review/);
+				assert.match(instructions, /statement AND its matched aliases are accepted knowledge/);
+				assert.doesNotMatch(instructions, /WHOLE proposition|majority of its clauses/);
+				const view = capturedView(context);
+				const initial = JSON.parse(view.slice(view.indexOf("{")));
+				assert.deepEqual(initial.matches[0].candidateIds, ["n_seed"], "the model starts with candidates, not an instruction to fetch them");
+				assert.equal(initial.candidates[0].statement, "Liquid changes into vapor.");
+				assert.doesNotMatch(view, /Explore it with your tools|current knowledge graph has/);
+				return fauxAssistantMessage([fauxToolCall("find_candidates", { propositions: [{ id: "p1" }] }, { id: "lookup" })], { stopReason: "toolUse" });
+			},
+			(context) => {
+				const result = context.messages.find((message) => message.role === "toolResult");
+				assert.ok(result && result.role === "toolResult");
+				const text = result.content.find((part) => part.type === "text");
+				assert.ok(text && text.type === "text");
+				const candidates = JSON.parse(text.text);
+				assert.deepEqual(candidates.matches[0].candidateIds, ["n_seed"]);
+				assert.equal(candidates.candidates[0].statement, "Liquid changes into vapor.");
+				return fauxAssistantMessage([fauxToolCall("submit_review", { links: [{ id: "p1", linkTo: "n_seed" }] }, { id: "review" })], { stopReason: "toolUse" });
+			},
+		]);
+		const pipeline = createExtractionPipeline({
+			chatStore, ...ledgers, auditor,
+			extractor: submitModel("submit_findings", { propositions: [{ id: "p1", name: "Vaporization", statement: "Liquid changes into vapor.", aliases: [] }], chains: [] }),
+		});
+		const stats = await pipeline.importNotes({ filePath: "synthetic-candidates.txt", text: "Liquid changes into vapor." });
+		assert.equal(stats.nodes, 0, "the candidate identity is used by the existing merger");
+		assert.equal(getGraph(ledgers.graphStore).nodes.length, 1);
+		assert.ok(getGraph(ledgers.graphStore).nodes[0]!.provenance.some((point) => point.chatId === ledgers.graphStore.readSources()[0]!.id));
+	});
+
+	it("a supplied accepted alias can be matched and submitted in one auditor response, with no lookup", async () => {
+		const ledgers = memoryLedgers();
+		ledgers.graphStore.appendNode({
+			id: "n_seed", name: "Legacy label", statement: "The original canonical statement.",
+			aliases: ["An amber canoe travels upstream."], createdAt: "2026-01-01T00:00:00Z",
+			provenance: [{ chatId: "old_source", messageId: "" }],
+		});
+		let calls = 0;
+		const pipeline = createExtractionPipeline({
+			chatStore, ...ledgers,
+			extractor: submitModel("submit_findings", { propositions: [{ id: "p1", name: "Upstream travel", statement: "An amber canoe travels upstream.", aliases: [] }], chains: [] }),
+			auditor: fauxEngine([(context) => {
+				calls++;
+				const view = capturedView(context);
+				const initial = JSON.parse(view.slice(view.indexOf("{")));
+				assert.deepEqual(initial.candidates[0].matchedAliases, ["An amber canoe travels upstream."]);
+				assert.doesNotMatch(view, /PRIVATE SOURCE PASSAGE/);
+				return fauxAssistantMessage([fauxToolCall("submit_review", { links: [{ id: "p1", linkTo: "n_seed" }] }, { id: "review" })], { stopReason: "toolUse" });
+			}]),
+		});
+		const stats = await pipeline.importNotes({ filePath: "synthetic-alias.txt", text: "PRIVATE SOURCE PASSAGE" });
+		assert.equal(calls, 1);
+		assert.equal(stats.nodes, 0);
+		assert.equal(getGraph(ledgers.graphStore).nodes.length, 1);
+	});
+
 	it("a seeded digest rides the extractor's view: mixed-namespace chains reference existing ids VERBATIM", async () => {
 		const { chatId } = fixtureChat();
 		const ledgers = memoryLedgers();
@@ -2109,7 +2300,7 @@ describe("digest-aware serialized extraction (the extractor is the assembler)", 
 			createdAt: "2026-09-30T00:00:00.000Z",
 			provenance: [{ chatId, messageId: "m0" }],
 		});
-		ledgers.appendNode(seed("n_a", "Self-ownership"));
+		ledgers.graphStore.appendNode(seed("n_a", "Self-ownership"));
 		const FINDINGS_B: SessionFindings = {
 			propositions: [{ id: "p1", name: "Appropriation axiom", statement: "c", aliases: [], messageId: "a1" }],
 			chains: [{ premises: ["n_a", "p1"], conclusion: "p1", }].slice(0, 0), // chains live in the engine below
@@ -2129,7 +2320,7 @@ describe("digest-aware serialized extraction (the extractor is the assembler)", 
 		]);
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor,
 			auditor: submitModel("submit_review", { links: [] }),
 		});
@@ -2142,9 +2333,9 @@ describe("digest-aware serialized extraction (the extractor is the assembler)", 
 		// Mixed namespace resolved: n_a passes through verbatim; p1/p1b
 		// resolve through the job-local map.
 		assert.deepEqual(stats, { nodes: 2, chains: 1 });
-		const stored = ledgers.readChains();
+		const stored = ledgers.graphStore.readChains();
 		assert.equal(stored.length, 1);
-		const byName = new Map(ledgers.readNodes().map((n) => [n.name, n.id]));
+		const byName = new Map(ledgers.graphStore.readNodes().map((n) => [n.name, n.id]));
 		assert.deepEqual(stored[0]!.premises, ["n_a", byName.get("Appropriation axiom")]);
 		assert.equal(stored[0]!.conclusion, byName.get("Property rights"));
 	});
@@ -2181,7 +2372,7 @@ describe("digest-aware serialized extraction (the extractor is the assembler)", 
 		]);
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor: badThenGood,
 			auditor: submitModel("submit_review", { links: [] }),
 		});
@@ -2223,7 +2414,7 @@ describe("digest-aware serialized extraction (the extractor is the assembler)", 
 		const auditor = fauxEngine([auditStep(), auditStep()]);
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor,
 			auditor,
 			getChunkTokens: () => 4096, // two batches over the chunky fixture (the factory default, 4096 — halved back 2026-10-13)
@@ -2250,6 +2441,56 @@ describe("chain simplification (the merger's maintenance pass, owner 2026-09-30 
 			chain("arg_2", ["n_x", "n_c"], "n_y", "2026-09-30T02:00:00.000Z"),
 		]);
 		assert.deepEqual(kept.map((c) => c.id).sort(), ["arg_1", "arg_2"]);
+	});
+
+	it("preserves an independent route when an ancestor needs a missing co-premise", () => {
+		const kept = simplifyChains([
+			chain("arg_abx", ["n_a", "n_b"], "n_x", "2026-09-30T01:00:00.000Z"),
+			chain("arg_xy", ["n_x"], "n_y", "2026-09-30T02:00:00.000Z"),
+			chain("arg_ay", ["n_a"], "n_y", "2026-09-30T03:00:00.000Z"),
+		]);
+		assert.deepEqual(kept.map((c) => c.id).sort(), ["arg_abx", "arg_ay", "arg_xy"]);
+	});
+
+	it("a rescued argument cannot displace another row the original ranking would keep", () => {
+		const lines = [
+			chain("arg_abx", ["n_a", "n_b"], "n_x", "2026-09-30T01:00:00.000Z"),
+			chain("arg_xy", ["n_x"], "n_y", "2026-09-30T02:00:00.000Z"),
+			chain("arg_ay", ["n_a"], "n_y", "2026-09-30T03:00:00.000Z"),
+			chain("arg_ady", ["n_a", "n_d"], "n_y", "2026-09-30T04:00:00.000Z"),
+		];
+		assert.deepEqual(simplifyChains(lines), lines);
+	});
+
+	it("does not remove both entries into a cycle, or the remaining entry on the next pass", () => {
+		const yx = chain("arg_yx", ["n_y"], "n_x", "2026-09-30T01:00:00.000Z");
+		const xy = chain("arg_xy", ["n_x"], "n_y", "2026-09-30T01:00:00.000Z");
+		const ax = chain("arg_ax", ["n_a"], "n_x", "2026-09-30T02:00:00.000Z");
+		const ay = chain("arg_ay", ["n_a"], "n_y", "2026-09-30T02:00:00.000Z");
+		const kept = simplifyChains([yx, xy, ax, ay]);
+		assert.deepEqual(kept, [yx, xy, ay]);
+		assert.deepEqual(simplifyChains(kept), kept);
+	});
+
+	it("does not derive an alternative's premise using the conclusion under consideration", () => {
+		const lines = [
+			chain("arg_ayx", ["n_a", "n_y"], "n_x", "2026-09-30T01:00:00.000Z"),
+			chain("arg_xy", ["n_x"], "n_y", "2026-09-30T02:00:00.000Z"),
+			chain("arg_ay", ["n_a"], "n_y", "2026-09-30T03:00:00.000Z"),
+		];
+		assert.deepEqual(simplifyChains(lines), lines);
+	});
+
+	it("finds an alternate producer when its co-premise is derived but the first producer is blocked", () => {
+		const support = [
+			chain("arg_abx", ["n_a", "n_b"], "n_x", "2026-09-30T01:00:00.000Z"),
+			chain("arg_acx", ["n_a", "n_c"], "n_x", "2026-09-30T02:00:00.000Z"),
+			chain("arg_wc", ["n_w"], "n_c", "2026-09-30T01:00:00.000Z"),
+			chain("arg_aw", ["n_a"], "n_w", "2026-09-30T01:00:00.000Z"),
+			chain("arg_xy", ["n_x"], "n_y", "2026-09-30T01:00:00.000Z"),
+		];
+		const ay = chain("arg_ay", ["n_a"], "n_y", "2026-09-30T03:00:00.000Z");
+		assert.deepEqual(simplifyChains([...support, ay]), support);
 	});
 
 	it("prefer-fewest-premises: a strict premise-superset of a kept chain drops", () => {
@@ -2293,6 +2534,30 @@ describe("chain simplification (the merger's maintenance pass, owner 2026-09-30 
 		assert.deepEqual(kept.map((c) => c.id), ["arg_1", "arg_1"], "the superset key's every line went, the kept key's every line stayed");
 	});
 
+	it("successive merges retain every assertion of an independent chain and still checkpoint", () => {
+		const { graphStore, coverage } = memoryLedgers();
+		const source = "chat_later";
+		const foldedAt = "2026-09-30T04:00:00.000Z";
+		for (const id of ["n_a", "n_b", "n_x", "n_y"]) {
+			graphStore.appendNode({ id, name: id, statement: id, aliases: [], createdAt: foldedAt, provenance: [] });
+		}
+		graphStore.appendChain(chain("arg_abx", ["n_a", "n_b"], "n_x", "2026-09-30T01:00:00.000Z"));
+		graphStore.appendChain(chain("arg_xy", ["n_x"], "n_y", "2026-09-30T02:00:00.000Z"));
+		const original = chain("arg_ay", ["n_a"], "n_y", "2026-09-30T03:00:00.000Z");
+		graphStore.appendChain(original);
+		const deps = { chatStore, coverage, graphStore: { ...graphStore, rewriteLedgers: () => assert.fail("unexpected chain-ledger rewrite") } };
+		const findings: SessionFindings = { propositions: [], chains: [{ premises: ["n_a"], conclusion: "n_y" }] };
+		const first = { chatId: source, fp: "first", tokens: 10, foldedAt };
+		const second = { chatId: source, fp: "second", tokens: 10, foldedAt };
+		assert.deepEqual(mergeFindings(source, findings, { links: [] }, deps, { foldedAt, coverage: [first] }), { nodes: 0, chains: 1 });
+		assert.deepEqual(mergeFindings(source, findings, { links: [] }, deps, { foldedAt, coverage: [second] }), { nodes: 0, chains: 0 });
+		const assertions = graphStore.readChains().filter((c) => c.id === original.id);
+		assert.equal(assertions.length, 2);
+		assert.deepEqual(assertions[0], original);
+		assert.deepEqual(assertions[1]?.provenance, [{ chatId: source, messageId: "" }]);
+		assert.deepEqual(coverage.read(), [first, second]);
+	});
+
 	it("the merge applies it live: a redundant arrival is skipped silently, stats count appends and drops", async () => {
 		const { chatId } = fixtureChat();
 		const ledgers = memoryLedgers();
@@ -2312,9 +2577,9 @@ describe("chain simplification (the merger's maintenance pass, owner 2026-09-30 
 			["n_x", "X"],
 			["n_y", "Y"],
 		] as const)
-			ledgers.appendNode(seedNode(id, name));
-		ledgers.appendChain(chain("arg_1", ["n_a", "n_b"], "n_x", "2026-09-30T01:00:00.000Z"));
-		ledgers.appendChain(chain("arg_2", ["n_x", "n_c"], "n_y", "2026-09-30T02:00:00.000Z"));
+			ledgers.graphStore.appendNode(seedNode(id, name));
+		ledgers.graphStore.appendChain(chain("arg_1", ["n_a", "n_b"], "n_x", "2026-09-30T01:00:00.000Z"));
+		ledgers.graphStore.appendChain(chain("arg_2", ["n_x", "n_c"], "n_y", "2026-09-30T02:00:00.000Z"));
 
 		// The chat re-asserts the full derivation [A,B,C]⇒Y (all-existing
 		// ids, digest references) — redundant given what stands.
@@ -2324,14 +2589,14 @@ describe("chain simplification (the merger's maintenance pass, owner 2026-09-30 
 		};
 		const pipeline = createExtractionPipeline({
 			chatStore,
-			graphStore: ledgers,
+			...ledgers,
 			extractor: submitModel("submit_findings", redundant),
 			auditor: submitModel("submit_review", { links: [] }),
 		});
 		const stats = await pipeline.runExtraction(chatId);
 		assert.equal(stats.chains, 1, "the append happened (stats count activity)");
 		assert.equal(stats.droppedChains, 1, "the simplification pass then removed it (maintenance)");
-		const stored = ledgers.readChains();
+		const stored = ledgers.graphStore.readChains();
 		assert.equal(stored.length, 2, "the ledger is back to the two lean chains");
 	});
 });
@@ -2339,8 +2604,8 @@ describe("chain simplification (the merger's maintenance pass, owner 2026-09-30 
 
 describe("notes import completion and retry reliability", () => {
 	const input = { filePath: "reliability.md", text: NOTES_TEXT };
-	const make = (graphStore: GraphStore, extractor = submitModel("submit_findings", NOTES_FINDINGS)) =>
-		createExtractionPipeline({ chatStore, graphStore, extractor, auditor: submitModel("submit_review", NOTES_VERDICT) });
+	const make = (ledgers: GraphLedgers, extractor = submitModel("submit_findings", NOTES_FINDINGS)) =>
+		createExtractionPipeline({ chatStore, ...ledgers, extractor, auditor: submitModel("submit_review", NOTES_VERDICT) });
 	const incomplete = (outcome: NotesImportError["outcome"], nodes: number) => (error: unknown) => {
 		assert.ok(error instanceof NotesImportError);
 		assert.equal(error.outcome, outcome);
@@ -2352,22 +2617,41 @@ describe("notes import completion and retry reliability", () => {
 		const ledgers = memoryLedgers();
 		await assert.rejects(make(ledgers, silentModel()).importNotes(input), incomplete("failed", 0));
 		assert.deepEqual(await make(ledgers).importNotes(input), { nodes: 1, chains: 0 });
-		assert.equal(ledgers.readSources()[0]!.extractions?.length, 2);
+		assert.equal(ledgers.graphStore.readSources()[0]!.extractions?.length, 2);
 	});
 
 	it("zero new nodes and an empty file are successful, but the readiness gate still applies", async () => {
 		const ledgers = memoryLedgers();
 		assert.deepEqual(await make(ledgers, submitModel("submit_findings", { propositions: [], chains: [] })).importNotes(input), { nodes: 0, chains: 0 });
 		assert.deepEqual(await make(ledgers).importNotes({ ...input, text: " \n" }), { nodes: 0, chains: 0 });
-		await assert.rejects(createExtractionPipeline({ chatStore, graphStore: ledgers }).importNotes({ ...input, text: "" }), ModelsNotConfiguredError);
-		await assert.rejects(createExtractionPipeline({ chatStore, graphStore: ledgers, extractor: submitModel("submit_findings", NOTES_FINDINGS), auditor: submitModel("submit_review", NOTES_VERDICT), providerKeyMissing: () => providerKeyMissing("openai", ["cheap"]) }).importNotes(input), ProviderKeyMissingError);
+		await assert.rejects(createExtractionPipeline({ chatStore, ...ledgers }).importNotes({ ...input, text: "" }), ModelsNotConfiguredError);
+		await assert.rejects(createExtractionPipeline({ chatStore, ...ledgers, extractor: submitModel("submit_findings", NOTES_FINDINGS), auditor: submitModel("submit_review", NOTES_VERDICT), providerKeyMissing: () => providerKeyMissing("openai", ["cheap"]) }).importNotes(input), ProviderKeyMissingError);
+	});
+
+	it("readiness refusals do not persist a phantom source record", async () => {
+		const unconfigured = memoryLedgers();
+		await assert.rejects(createExtractionPipeline({ chatStore, ...unconfigured }).importNotes(input), ModelsNotConfiguredError);
+		assert.deepEqual(unconfigured.graphStore.readSources(), []);
+
+		const keyless = memoryLedgers();
+		await assert.rejects(
+			createExtractionPipeline({
+				chatStore,
+				...keyless,
+				extractor: submitModel("submit_findings", NOTES_FINDINGS),
+				auditor: submitModel("submit_review", NOTES_VERDICT),
+				providerKeyMissing: () => providerKeyMissing("openai", ["cheap"]),
+			}).importNotes(input),
+			ProviderKeyMissingError,
+		);
+		assert.deepEqual(keyless.graphStore.readSources(), []);
 	});
 
 	it("isolates an ordinary failed chunk, reports partial, and keeps earlier/later merges and usage", async () => {
 		const ledgers = memoryLedgers();
 		let calls = 0;
 		const pipeline = createExtractionPipeline({
-			chatStore, graphStore: ledgers, getChunkTokens: () => 1,
+			chatStore, ...ledgers, getChunkTokens: () => 1,
 			engineFor: (role) => role === "auditor" ? submitModel("submit_review", NOTES_VERDICT) : fauxEngine([() => {
 				calls++;
 				if (calls === 2) throw new Error("synthetic failed chunk");
@@ -2376,24 +2660,24 @@ describe("notes import completion and retry reliability", () => {
 		});
 		await assert.rejects(pipeline.importNotes({ ...input, text: "first chunk\nsecond chunk\nthird chunk" }), incomplete("partial", 2));
 		assert.equal(calls, 3);
-		assert.equal(ledgers.readNodes().length, 2);
-		assert.equal(ledgers.readSources()[0]!.extractions?.length, 3);
+		assert.equal(ledgers.graphStore.readNodes().length, 2);
+		assert.equal(ledgers.graphStore.readSources()[0]!.extractions?.length, 3);
 	});
 
 	it("an abort after an earlier merge stops later chunks without losing graph or billed usage", async () => {
 		const ledgers = memoryLedgers();
 		let calls = 0;
 		const pipeline = createExtractionPipeline({
-			chatStore, graphStore: ledgers, getChunkTokens: () => 1,
+			chatStore, ...ledgers, getChunkTokens: () => 1,
 			engineFor: (role) => role === "auditor" ? submitModel("submit_review", NOTES_VERDICT) : submitModel("submit_findings", NOTES_FINDINGS, () => {
 				calls++;
-				if (calls === 2) abortExtraction(ledgers.readSources()[0]!.id);
+				if (calls === 2) abortExtraction(ledgers.graphStore.readSources()[0]!.id);
 			}),
 		});
 		await assert.rejects(pipeline.importNotes({ ...input, text: "first chunk\nsecond chunk\nthird chunk" }), incomplete("aborted", 1));
 		assert.equal(calls, 2);
-		assert.equal(ledgers.readNodes().length, 1);
-		assert.equal(ledgers.readSources()[0]!.extractions?.length, 2);
+		assert.equal(ledgers.graphStore.readNodes().length, 1);
+		assert.equal(ledgers.graphStore.readSources()[0]!.extractions?.length, 2);
 	});
 
 	for (const abortAt of [1, 2]) it(`abort in chunk ${abortAt} survives a usage-persistence error and stops later chunks`, async () => {
@@ -2401,17 +2685,17 @@ describe("notes import completion and retry reliability", () => {
 		let calls = 0;
 		let cancelled = false;
 		let usageFailures = 0;
-		const graphStore: GraphStore = { ...ledgers, appendSourceUsage: (id, entry) => {
+		const graphStore: GraphStore = { ...ledgers.graphStore, appendSourceUsage: (id, entry) => {
 			if (cancelled) { usageFailures++; throw new Error("synthetic usage persistence failure during abort"); }
-			ledgers.appendSourceUsage(id, entry);
+			ledgers.graphStore.appendSourceUsage(id, entry);
 		} };
 		const pipeline = createExtractionPipeline({
-			chatStore, graphStore, getChunkTokens: () => 1,
+			chatStore, graphStore, coverage: ledgers.coverage, getChunkTokens: () => 1,
 			engineFor: (role) => role === "auditor" ? submitModel("submit_review", NOTES_VERDICT) : submitModel("submit_findings", NOTES_FINDINGS, () => {
 				calls++;
 				if (calls === abortAt) {
 					cancelled = true;
-					assert.equal(abortExtraction(ledgers.readSources()[0]!.id), true);
+					assert.equal(abortExtraction(ledgers.graphStore.readSources()[0]!.id), true);
 				}
 			}),
 		});
@@ -2423,22 +2707,22 @@ describe("notes import completion and retry reliability", () => {
 		});
 		assert.equal(calls, abortAt, "no later extractor runs with a fresh controller after cancellation");
 		assert.equal(usageFailures, 1, "the aborted chunk attempted to persist usage and surfaced its failure");
-		assert.equal(ledgers.readNodes().length, abortAt - 1, "earlier graph merges retained");
-		assert.equal(ledgers.readSources()[0]!.extractions?.length, abortAt - 1, "earlier usage retained");
+		assert.equal(ledgers.graphStore.readNodes().length, abortAt - 1, "earlier graph merges retained");
+		assert.equal(ledgers.graphStore.readSources()[0]!.extractions?.length, abortAt - 1, "earlier usage retained");
 		assert.equal(extractionStatuses().length, 0, "cancelled job row removed");
 		assert.deepEqual(await make(ledgers).importNotes(wholeFile), { nodes: 1, chains: 0 }, "source exclusion released for an explicit unchanged whole-file retry");
-		assert.equal(ledgers.readSources()[0]!.extractions?.length, abortAt);
+		assert.equal(ledgers.graphStore.readSources()[0]!.extractions?.length, abortAt);
 	});
 
 	it("a usage-persistence error without an aborted signal remains an isolated failure and later chunks run", async () => {
 		const ledgers = memoryLedgers();
 		let calls = 0;
-		const graphStore: GraphStore = { ...ledgers, appendSourceUsage: (id, entry) => {
+		const graphStore: GraphStore = { ...ledgers.graphStore, appendSourceUsage: (id, entry) => {
 			if (calls === 1) throw new Error("synthetic isolated usage failure");
-			ledgers.appendSourceUsage(id, entry);
+			ledgers.graphStore.appendSourceUsage(id, entry);
 		} };
 		const pipeline = createExtractionPipeline({
-			chatStore, graphStore, getChunkTokens: () => 1,
+			chatStore, graphStore, coverage: ledgers.coverage, getChunkTokens: () => 1,
 			engineFor: (role) => role === "auditor" ? submitModel("submit_review", NOTES_VERDICT) : submitModel("submit_findings", NOTES_FINDINGS, () => { calls++; }),
 		});
 		await assert.rejects(pipeline.importNotes({ ...input, text: "first chunk\nsecond chunk\nthird chunk" }), (error) => {
@@ -2447,8 +2731,8 @@ describe("notes import completion and retry reliability", () => {
 			return true;
 		});
 		assert.equal(calls, 3, "ordinary cleanup failure does not imply cancellation");
-		assert.equal(ledgers.readNodes().length, 3);
-		assert.equal(ledgers.readSources()[0]!.extractions?.length, 2);
+		assert.equal(ledgers.graphStore.readNodes().length, 3);
+		assert.equal(ledgers.graphStore.readSources()[0]!.extractions?.length, 2);
 	});
 
 	it("overlapping identical or different contents are busy BEFORE source metadata changes, across pipeline instances", async () => {
@@ -2456,60 +2740,60 @@ describe("notes import completion and retry reliability", () => {
 		let release!: () => void;
 		const gate = new Promise<void>((resolve) => { release = resolve; });
 		let upserts = 0;
-		const tracked = { ...ledgers, upsertSource: (source: NotesSource) => { upserts++; ledgers.upsertSource(source); } };
+		const tracked: GraphLedgers = { ...ledgers, graphStore: { ...ledgers.graphStore, upsertSource: (source: NotesSource) => { upserts++; ledgers.graphStore.upsertSource(source); } } };
 		const first = make(tracked, gatedSubmitModel("submit_findings", NOTES_FINDINGS, gate)).importNotes(input);
-		const sourceBefore = structuredClone(ledgers.readSources());
+		const sourceBefore = structuredClone(ledgers.graphStore.readSources());
 		try {
 			await assert.rejects(make(tracked).importNotes(input), incomplete("busy", 0));
 			await assert.rejects(make(tracked).importNotes({ ...input, text: "changed" }), incomplete("busy", 0));
 			assert.equal(upserts, 1, "busy calls cannot even attempt source metadata writes");
-			assert.deepEqual(ledgers.readSources(), sourceBefore);
+			assert.deepEqual(ledgers.graphStore.readSources(), sourceBefore);
 		} finally { release(); }
 		await first;
 		assert.deepEqual(await make(ledgers).importNotes(input), { nodes: 1, chains: 0 }, "lock released after lifecycle");
-		assert.equal(ledgers.readSources()[0]!.extractions?.length, 2);
+		assert.equal(ledgers.graphStore.readSources()[0]!.extractions?.length, 2);
 	});
 
 	it("a fulfilled zero-node chunk plus a failed chunk is partial, not failed or completed", async () => {
 		const ledgers = memoryLedgers();
 		let calls = 0;
 		const pipeline = createExtractionPipeline({
-			chatStore, graphStore: ledgers, getChunkTokens: () => 1,
+			chatStore, ...ledgers, getChunkTokens: () => 1,
 			engineFor: (role) => role === "auditor" ? submitModel("submit_review", NOTES_VERDICT) : fauxEngine([() => {
 				if (++calls === 2) throw new Error("synthetic failed chunk");
 				return fauxAssistantMessage([fauxToolCall("submit_findings", { propositions: [], chains: [] })], { stopReason: "toolUse" });
 			}]),
 		});
 		await assert.rejects(pipeline.importNotes({ ...input, text: "first chunk\nsecond chunk" }), incomplete("partial", 0));
-		assert.equal(ledgers.readSources()[0]!.extractions?.length, 2);
+		assert.equal(ledgers.graphStore.readSources()[0]!.extractions?.length, 2);
 	});
 
 	it("a merger failure after a node append is incomplete without rolling back that write", async () => {
 		const ledgers = memoryLedgers();
-		const broken = { ...ledgers, appendCheckpoint: () => { throw new Error("synthetic checkpoint failure after node append"); } };
+		const broken: GraphLedgers = { ...ledgers, graphStore: { ...ledgers.graphStore, appendCheckpoint: () => { throw new Error("synthetic checkpoint failure after node append"); } } };
 		await assert.rejects(make(broken).importNotes(input), incomplete("failed", 0));
-		assert.equal(ledgers.readNodes().length, 1, "already appended graph write retained even though merge never returned stats");
-		assert.equal(ledgers.readSources()[0]!.extractions?.length, 1);
+		assert.equal(ledgers.graphStore.readNodes().length, 1, "already appended graph write retained even though merge never returned stats");
+		assert.equal(ledgers.graphStore.readSources()[0]!.extractions?.length, 1);
 	});
 
 	for (const seam of ["layout", "usage"] as const) it(`a post-merge ${seam} failure is not false success and reports committed stats`, async () => {
 		const ledgers = memoryLedgers();
-		const originalUsage = ledgers.appendSourceUsage;
+		const originalUsage = ledgers.graphStore.appendSourceUsage;
 		let failed = false;
-		const broken: GraphStore = { ...ledgers,
+		const broken: GraphLedgers = { ...ledgers, graphStore: { ...ledgers.graphStore,
 			...(seam === "layout" ? { writePositions: () => { throw new Error("synthetic layout failure"); } } : {
 				appendSourceUsage: (id, entry) => { if (!failed) { failed = true; throw new Error("synthetic usage failure"); } originalUsage(id, entry); },
 			}),
-		};
+		} };
 		await assert.rejects(make(broken).importNotes(input), incomplete("failed", 1));
-		assert.equal(ledgers.readNodes().length, 1);
-		assert.equal(ledgers.readSources()[0]!.extractions?.length, 1);
+		assert.equal(ledgers.graphStore.readNodes().length, 1);
+		assert.equal(ledgers.graphStore.readSources()[0]!.extractions?.length, 1);
 		await make(ledgers).importNotes(input);
 	});
 
 	it("source-upsert failure is typed and releases exclusion for retry", async () => {
 		const ledgers = memoryLedgers();
-		await assert.rejects(make({ ...ledgers, upsertSource: () => { throw new Error("synthetic metadata failure"); } }).importNotes(input), incomplete("failed", 0));
+		await assert.rejects(make({ ...ledgers, graphStore: { ...ledgers.graphStore, upsertSource: () => { throw new Error("synthetic metadata failure"); } } }).importNotes(input), incomplete("failed", 0));
 		await make(ledgers).importNotes(input);
 	});
 
@@ -2517,8 +2801,252 @@ describe("notes import completion and retry reliability", () => {
 		const ledgers = memoryLedgers();
 		await make(ledgers).importNotes({ ...input, filePath });
 		await make(ledgers).importNotes({ ...input, filePath });
-		assert.equal(ledgers.readSources().length, 1);
-		assert.equal(ledgers.readSources()[0]!.extractions?.length, 2);
-		assert.equal(ledgers.readNodes().length, 2);
+		assert.equal(ledgers.graphStore.readSources().length, 1);
+		assert.equal(ledgers.graphStore.readSources()[0]!.extractions?.length, 2);
+		assert.equal(ledgers.graphStore.readNodes().length, 2);
+	});
+});
+
+// ─── #934: readiness order, error lifecycle, startExtraction ──
+
+describe("prepareStages, stageProvider readiness order, and sanitized errors (#934)", () => {
+	it("claims and advertises the run during catalog preparation; concurrent deletion prevents work", async () => {
+		const { chatId } = fixtureChat();
+		const ledgers = memoryLedgers();
+		const order: string[] = [];
+		let releasePrepare!: () => void;
+		const prepareGate = new Promise<void>((r) => { releasePrepare = r; });
+
+		const pipeline = createExtractionPipeline({
+			chatStore,
+			...ledgers,
+			prepareStages: async () => {
+				order.push("prepare");
+				await prepareGate;
+			},
+			stageProvider: (role) => {
+				order.push(`provider:${role}`);
+				return "openai";
+			},
+			engineFor: () => {
+				order.push("engineFor");
+				return submitModel("submit_findings", { propositions: [], chains: [] });
+			},
+		});
+
+		const pending = pipeline.startExtraction(chatId);
+		assert.equal(isChatExtractionRunning(chatId), true, "in-flight during prepareStages");
+		assert.equal(extractionStatuses().find((run) => run.chatId === chatId)?.phase, "queued");
+		assert.deepEqual(await pipeline.startExtraction(chatId), { status: "already_running" }, "single-flight blocks during prepareStages");
+		// Delete chat while prepareStages is awaiting
+		chatStore.deleteChat(chatId);
+		releasePrepare();
+		const res = await pending;
+		assert.deepEqual(res, { status: "not_found" });
+		assert.deepEqual(order, ["prepare"], "readiness gates never ran for a deleted chat");
+		assert.equal(isChatExtractionRunning(chatId), false, "inFlight released after not_found");
+		assert.equal(extractionError(chatId), null, "not_found must not write lastError");
+	});
+
+	it("abort during catalog preparation prevents any stage admission or usage, then releases the claim", async () => {
+		const { chatId } = fixtureChat();
+		const ledgers = memoryLedgers();
+		let release!: () => void;
+		const preparation = new Promise<void>((resolve) => { release = resolve; });
+		const pipeline = createExtractionPipeline({
+			chatStore, ...ledgers, prepareStages: () => preparation,
+			engineFor: () => { throw new Error("cancelled run must not resolve engines"); },
+		});
+		const pending = pipeline.startExtraction(chatId);
+		try {
+			assert.equal(abortExtraction(chatId), true);
+		} finally {
+			release();
+		}
+		assert.deepEqual(await pending, { status: "cancelled" });
+		assert.equal(isChatExtractionRunning(chatId), false);
+		assert.equal(extractionStatuses().some((run) => run.chatId === chatId), false);
+		assert.equal(extractionError(chatId), null);
+		assert.equal(ledgers.coverage.read().length, 0);
+		assert.equal(chatStore.getChat(chatId)?.extractions?.length ?? 0, 0);
+	});
+
+	it("checks config -> providerKeyMissing -> engineFor strictly, and sanitizes ExtractionStageUnavailableError secrets", async () => {
+		const { chatId } = fixtureChat();
+		const ledgers = memoryLedgers();
+
+		// 1. Missing key surfaces ProviderKeyMissingError BEFORE engineFor is even called
+		let engineForCalled = false;
+		const keyless = createExtractionPipeline({
+			chatStore,
+			...ledgers,
+			stageProvider: () => "openai",
+			providerKeyMissing: (provider, tier) => providerKeyMissing(provider, [tier]),
+			engineFor: () => {
+				engineForCalled = true;
+				throw new Error("should not be reached");
+			},
+		});
+		await assert.rejects(keyless.startExtraction(chatId), (err: unknown) => {
+			assert.ok(err instanceof ProviderKeyMissingError);
+			assert.equal(err.envelope.provider, "openai");
+			return true;
+		});
+		assert.equal(engineForCalled, false, "providerKeyMissing runs BEFORE engine/catalog resolution");
+		assert.equal(extractionError(chatId), null, "key refusal stays quiet (no lastError)");
+
+		// 2. Engine resolution throwing raw secret -> sanitized ExtractionStageUnavailableError + lastError
+		const broken = createExtractionPipeline({
+			chatStore,
+			...ledgers,
+			stageProvider: () => "openai",
+			providerKeyMissing: () => null,
+			engineFor: () => {
+				throw new Error("Catalog lookup failed with sk-live-SUPERSECRET999 and Bearer tok_secret_xyz");
+			},
+		});
+		await assert.rejects(broken.startExtraction(chatId), (err: unknown) => {
+			assert.ok(err instanceof ExtractionStageUnavailableError);
+			assert.ok(!err.message.includes("sk-live-SUPERSECRET999"), "no API key leak");
+			assert.ok(!err.message.includes("Bearer tok_secret_xyz"), "no bearer leak");
+			return true;
+		});
+		const savedErr = extractionError(chatId);
+		assert.ok(savedErr && !savedErr.includes("sk-live") && !savedErr.includes("Bearer"), "lastError is sanitized");
+		clearExtractionError(chatId);
+
+		// 3. Direct override still takes precedence over stageProvider
+		const withOverride = createExtractionPipeline({
+			chatStore,
+			...ledgers,
+			extractor: submitModel("submit_findings", { propositions: [], chains: [] }),
+			auditor: submitModel("submit_review", { links: [] }),
+			stageProvider: () => undefined,
+		});
+		const started = await withOverride.startExtraction(chatId);
+		assert.equal(started.status, "started");
+		if (started.status === "started") await started.done;
+	});
+});
+
+describe("formatExtractionError, lastError lifecycle, and 200-entry LRU (#934)", () => {
+	it("classifies errors without returning raw error messages, secrets, or stack traces", () => {
+		const secretErr = new Error("Upstream exploded: Authorization: Bearer eyJhbGciOi.secret key=sk-proj-abc123456789\n  at foo (bar.ts:1:1)");
+		const formatted = formatExtractionError(secretErr);
+		assert.ok(!formatted.includes("Bearer"));
+		assert.ok(!formatted.includes("sk-proj"));
+		assert.ok(!formatted.includes("bar.ts"));
+		assert.equal(formatted, "Extraction failed. Check the server logs for details.");
+
+		const curated = "ChatGPT plan usage limit reached. Manage usage at https://chatgpt.com/settings/usage. No API-key fallback was used.";
+		assert.equal(formatExtractionError(new Error(curated)), "Extraction was rate-limited by the provider. Try again later.");
+
+		const poisonedCurated = "Leaked sk-proj-abc123456789 No API-key fallback was used.";
+		assert.equal(formatExtractionError(new Error(poisonedCurated)), "Extraction failed. Check the server logs for details.");
+
+		const tooLongCurated = `${"x".repeat(230)} No API-key fallback was used.`;
+		assert.equal(formatExtractionError(new Error(tooLongCurated)), "Extraction failed. Check the server logs for details.");
+
+		assert.equal(
+			formatExtractionError(new ModelsNotConfiguredError(["cheap"])),
+			"No model configured — set up your models first",
+		);
+		assert.equal(
+			formatExtractionError(new ProviderKeyMissingError("openai", ["cheap"])),
+			providerKeyMissing("openai", ["cheap"]).error,
+		);
+	});
+
+	it("records full failure, partial multi-batch failure, clears on success/nothing_uncovered, leaves null on AbortError, and enforces 200 LRU cap", async () => {
+		// Partial multi-batch failure
+		const { chatId } = chunkyChat();
+		const ledgers = memoryLedgers();
+		let calls = 0;
+		const partialPipe = createExtractionPipeline({
+			chatStore,
+			...ledgers,
+			getChunkTokens: () => 4096,
+			engineFor: (role) => {
+				if (role === "auditor") return submitModel("submit_review", { links: [] });
+				return fauxEngine([
+					() => {
+						calls++;
+						if (calls === 1) {
+							return fauxAssistantMessage(
+								[fauxToolCall("submit_findings", { propositions: [{ id: "p1", name: "B1", statement: "B1.", aliases: [], messageId: "a1" }], chains: [] })],
+								{ stopReason: "toolUse" },
+							);
+						}
+						throw new Error("429 rate limit exceeded Bearer secret_tok");
+					},
+				]);
+			},
+		});
+		const stats = await partialPipe.runExtraction(chatId);
+		assert.equal(stats.nodes, 1);
+		const partialErr = extractionError(chatId);
+		assert.ok(partialErr, "partial batch failure sets lastError");
+		assert.match(partialErr, /^Partial extraction: 1 of 2 batches failed\./);
+		assert.ok(!partialErr.includes("secret_tok"), "no secret in partial error");
+
+		// Clean recovery run for remaining batch clears lastError
+		const recoverPipe = createExtractionPipeline({
+			chatStore,
+			...ledgers,
+			getChunkTokens: () => 4096,
+			extractor: submitModel("submit_findings", { propositions: [{ id: "p2", name: "B2", statement: "B2.", aliases: [], messageId: "a4" }], chains: [] }),
+			auditor: submitModel("submit_review", { links: [] }),
+		});
+		await recoverPipe.runExtraction(chatId);
+		assert.equal(extractionError(chatId), null, "successful run clears lastError");
+
+		// Multi-batch startExtraction registers chatId#1 immediately and AbortError leaves lastError null
+		const { chatId: abortChatId } = chunkyChat();
+		const abortLedgers = memoryLedgers();
+		let releaseGate!: () => void;
+		const gate = new Promise<void>((r) => { releaseGate = r; });
+		const abortPipe = createExtractionPipeline({
+			chatStore,
+			...abortLedgers,
+			getChunkTokens: () => 4096,
+			extractor: gatedSubmitModel("submit_findings", { propositions: [], chains: [] }, gate),
+			auditor: submitModel("submit_review", { links: [] }),
+		});
+		const started = await abortPipe.startExtraction(abortChatId);
+		assert.equal(started.status, "started");
+		assert.equal(isChatExtractionRunning(abortChatId), true);
+		const g = globalThis as { __lhExtractionRuns?: { running: Map<string, { chatId: string }> } };
+		assert.ok(g.__lhExtractionRuns?.running.has(`${abortChatId}#1`), "multi-batch registers chatId#1 job key");
+		assert.equal(abortExtraction(abortChatId), true, "abort reaches registered controller");
+		releaseGate();
+		if (started.status === "started") await started.done;
+		assert.equal(isChatExtractionRunning(abortChatId), false);
+		assert.equal(extractionError(abortChatId), null, "AbortError never sets lastError");
+
+		// 200-entry LRU eviction check via failing runs on synthetic chats
+		const lruLedgers = memoryLedgers();
+		const failPipe = createExtractionPipeline({
+			chatStore,
+			...lruLedgers,
+			stageProvider: () => "openai",
+			providerKeyMissing: () => null,
+			engineFor: () => { throw new Error("catalog error"); },
+		});
+		const firstChat = fixtureChat().chatId;
+		await assert.rejects(failPipe.startExtraction(firstChat), ExtractionStageUnavailableError);
+		assert.ok(extractionError(firstChat) !== null);
+		// Fill 200 more entries in the error map to push firstChat past cap=200
+		const errMap = (globalThis as { __lhExtractionErrors?: Map<string, string> }).__lhExtractionErrors!;
+		for (let i = 0; i < 200; i++) {
+			errMap.set(`lru_dummy_${i}`, "err");
+		}
+		// Trigger one real setExtractionError to enforce cap eviction
+		const lastChat = fixtureChat().chatId;
+		await assert.rejects(failPipe.startExtraction(lastChat), ExtractionStageUnavailableError);
+		assert.equal(extractionError(firstChat), null, "oldest entry evicted past 200 LRU cap");
+		assert.ok(extractionError(lastChat) !== null, "newest entry retained");
+		assert.ok(errMap.size <= 200, `error map capped at 200 (got ${errMap.size})`);
+		for (let i = 0; i < 200; i++) clearExtractionError(`lru_dummy_${i}`);
+		clearExtractionError(lastChat);
 	});
 });

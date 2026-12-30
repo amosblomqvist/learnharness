@@ -92,14 +92,14 @@ export interface ResearcherRunOptions {
  * the loop scripted.
  */
 export async function runResearcherAgent(prompt: string, opts: ResearcherRunOptions = {}): Promise<string> {
-	const tools = Object.values(createWebTools(opts.search ?? (() => null)));
-	if (opts.pdfDir) tools.push(...Object.values(createPdfReadTools(opts.pdfDir)));
+	const assertCurrent = opts.engine?.assertDispatch;
+	const tools = Object.values(createWebTools(opts.search ?? (() => null), assertCurrent));
+	if (opts.pdfDir) tools.push(...Object.values(createPdfReadTools(opts.pdfDir, assertCurrent)));
 	const { text } = await runSubagent(tools, {
 		role: "researcher",
 		prompt,
 		engine: opts.engine,
 		systemPrompt: INSTRUCTIONS,
-		maxTurns: 12,
 		abortSignal: opts.abortSignal,
 		onUsage: opts.onUsage,
 		onToolStart: opts.onToolStart,

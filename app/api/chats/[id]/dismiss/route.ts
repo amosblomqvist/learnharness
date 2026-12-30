@@ -16,16 +16,23 @@
  * dismissal). A RUNNING turn no longer refuses (owner, 2026-10-04 — the
  * GLM practice-loop incident): the dismissal is PARKED server-side and
  * the turn's settle path applies it against the persisted record, so
- * ESC-discard now doubles as the turn abort's bookkeeper (the client
- * fires both).
+ * ESC-discard now doubles as the turn abort's bookkeeper. Builtin
+ * dismissals retain the client-abort contract; plugin dismissals validate
+ * the current saved occurrence, then park and abort the owner here.
  */
-import { ChatInputError, dismissAppends, emit, parseDismissInput } from "@/src/core";
-import { getChat, isTurnRunning, parkDismissal, stores } from "@/src/server";
+import { assertPluginQuestionInputAllowed, ChatInputError, dismissAppends, emit, parseDismissInput } from "@/src/core";
+import { abortTurn, chatDeletionReserved, deletionPendingResponse, getChat, isTurnRunning, parkDismissal, stores, preparePluginQuestionDismissal, reconcilePluginQuestionCompatibility, resolveChatSessionKind, sessionKindStillCurrent, sessionKindUnavailableResponse } from "@/src/server";
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
 	const { id } = await ctx.params;
-	const chat = getChat(id);
-	if (!chat) return Response.json({ error: "Unknown chat" }, { status: 404 });
+	const initial = getChat(id);
+	if (!initial) return Response.json({ error: "Unknown chat" }, { status: 404 });
+	if (chatDeletionReserved(id)) return deletionPendingResponse();
+	const session = await resolveChatSessionKind(initial);
+	if (chatDeletionReserved(id)) return deletionPendingResponse();
+	if (session.status === "unavailable") return sessionKindUnavailableResponse(session);
+	const bindingCurrent = (current: typeof initial | null) => !chatDeletionReserved(id) && sessionKindStillCurrent(session, initial, current);
+	await reconcilePluginQuestionCompatibility(stores.chatStore, id, bindingCurrent);
 
 	let input;
 	try {
@@ -38,28 +45,46 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 		throw err;
 	}
 
-	// A running turn owns the chat's record (its messages persist at
-	// settle) — the dismissal cannot validate against stale truth, so it
-	// is PARKED (owner, 2026-10-04): onFinish applies it to the settled
-	// record if the dismissed question/problem really is pending there.
-	// The dismissing client has also aborted the turn — this 202 is the
-	// "noted, will land" contract.
-	if (isTurnRunning(id)) {
-		parkDismissal(id, input);
-		return Response.json({ ok: true, parked: true }, { status: 202 });
-	}
+	// Body parsing yields: validate against current truth for every target,
+	// never overwrite entries appended while this body was arriving. Plugin
+	// targets additionally require exact saved-occurrence authority below.
+	const chat = getChat(id);
+	if (!chat) return Response.json({ error: "Unknown chat" }, { status: 404 });
+	if (chatDeletionReserved(id)) return deletionPendingResponse();
+	if (session.status === "plugin" && !bindingCurrent(chat)) return sessionKindUnavailableResponse(session);
 
 	let appends;
 	try {
-		appends = dismissAppends(chat, input);
+		assertPluginQuestionInputAllowed(chat.messages, input);
+		if (input.type === "dismiss-plugin-question") appends = preparePluginQuestionDismissal(chat, input);
+		else if (input.type === "dismiss-problem" && input.selected) appends = dismissAppends(chat, input);
+	} catch (err) {
+		if (err instanceof ChatInputError) return Response.json({ error: err.message }, { status: 400 });
+		throw err;
+	}
+
+	// A running turn owns persistence. Native targets can still materialize
+	// at settle, so retain their park-only behavior. Plugin targets were
+	// validated above: no await separates that check, the park, and abort.
+	// Preparation keeps ownership until its actual callback cleanup; the
+	// existing settle/finally path applies the parked cancellation.
+	if (isTurnRunning(id)) {
+		parkDismissal(id, input, session.status === "plugin" ? bindingCurrent : undefined);
+		if (input.type === "dismiss-plugin-question" || (input.type === "dismiss-problem" && input.selected)) abortTurn(id);
+		return Response.json({ ok: true, parked: true }, { status: 202 });
+	}
+
+	try {
+		appends ??= dismissAppends(chat, input);
 	} catch (err) {
 		if (err instanceof ChatInputError) return Response.json({ error: err.message }, { status: 400 });
 		throw err;
 	}
 
 	// Write-ahead, turn-less: the record is the only state that moves.
-	const merged = [...chat.messages, ...appends];
-	stores.chatStore.saveMessages(id, merged);
+	// No teacher request runs here. Side exchanges remain pending for the
+	// next budget-checked call, never pre-published into compaction history.
+	stores.chatStore.saveMessages(id, [...chat.messages, ...appends]);
 	emit("record-changed", { chatId: id });
 	return Response.json({ ok: true });
 }

@@ -6,6 +6,11 @@ import { afterEach, describe, it } from "node:test";
 import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { SetupDialog } from "../components/setup-dialog.tsx";
+import { HostDialog } from "../components/host-dialog.tsx";
+import { ProviderSections } from "../components/settings/keys-section.tsx";
+import { useModelCatalog } from "../components/model-catalog.ts";
+import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
+import { installModalDom } from "./modal-dom.ts";
 import type { ModelCatalogEntry } from "../src/core/contracts/models.ts";
 
 // As in render-update-banner: mount real React handlers against an isolated
@@ -23,7 +28,7 @@ Object.assign(globalThis, {
 	requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 0),
 	cancelAnimationFrame: (id: number) => clearTimeout(id),
 });
-Object.assign(dom.window, { innerWidth: 1280, innerHeight: 800 });
+installModalDom(dom);
 dom.window.HTMLElement.prototype.scrollIntoView = () => {};
 
 const originalFetch = globalThis.fetch;
@@ -51,6 +56,8 @@ async function mount({ keyed = false, catalogFails = false } = {}) {
 		assert.equal(init?.method ?? "GET", "GET", "interaction tests must not write data");
 		const path = new URL(String(input), "http://localhost").pathname;
 		if (path === "/api/keys") return Response.json({ providers: [provider], keys: [] });
+		if (path === "/api/settings") return Response.json({ settings: null });
+		if (path === "/api/custom-provider") return Response.json({});
 		assert.equal(path, "/api/models");
 		if (catalogFails) throw new Error("fixture catalog failure");
 		return Response.json({
@@ -62,11 +69,23 @@ async function mount({ keyed = false, catalogFails = false } = {}) {
 	host = document.createElement("div");
 	document.body.appendChild(host);
 	root = createRoot(host);
+	let openSettings: () => void = () => { throw new Error("Harness has not mounted"); };
 	function Harness() {
+		const { catalog } = useModelCatalog();
 		const [open, setOpen] = React.useState(true);
-		return <SetupDialog open={open} onClose={() => { closed++; setOpen(false); }} onDone={() => { completed++; }} />;
+		// If this case starts connected, wait for its own fixture rather
+		// than opening on the previous case's cached disconnected catalog.
+		const [settings, setSettings] = React.useState(false);
+		openSettings = () => setSettings(true);
+		return <>
+			<SetupDialog open={open && (!keyed || catalog?.providers[0]?.keyPresent === true)} onClose={() => { closed++; setOpen(false); }} onDone={() => { completed++; }} />
+			<HostDialog open={settings} onClose={() => { setSettings(false); return "closed"; }} aria-label="Settings" frame={<div data-testid="settings-frame" />}>
+				<h2>Settings</h2><ProviderSections />
+			</HostDialog>
+		</>;
 	}
-	await act(async () => { root!.render(<Harness />); });
+	await act(async () => { root!.render(<InteractionLayersProvider><Harness /></InteractionLayersProvider>); });
+	return openSettings;
 }
 
 function element(selector: string): HTMLElement {
@@ -105,33 +124,49 @@ afterEach(async () => {
 });
 
 describe("setup polish interactions", () => {
-	it("provider dropdown closes on a click elsewhere inside the dialog without closing setup", async () => {
+	it("the shared Add provider menu closes on an inside click without closing setup", async () => {
 		await mount();
-		await click(element('[data-testid="setup-key-provider"]'));
-		assert.ok(document.querySelector('[data-testid="setup-key-provider-menu"]'));
+		const groups = [...element('[data-testid="setup-stage-keys"]').querySelectorAll('[data-testid^="group-"] > p')];
+		assert.deepEqual(groups.map(group => group.textContent), ["Subscriptions", "External CLI", "Model API keys"]);
+		await click(element('[data-testid="add-provider"]'));
+		assert.ok(document.querySelector('[data-testid="add-provider-menu"]'));
 		await click(element('[data-testid="setup-dialog"] h2'));
-		assert.equal(document.querySelector('[data-testid="setup-key-provider-menu"]'), null);
+		assert.equal(document.querySelector('[data-testid="add-provider-menu"]'), null);
 		assert.ok(document.querySelector('[data-testid="setup-dialog"]'));
 		assert.equal(closed, 0);
 	});
 
-	it("provider trigger still toggles and picking an option still opens the key field", async () => {
+	it("Settings dismisses its Add menu even when a covered setup still has one open", async () => {
+		const openSettings = await mount();
+		await click(element('[data-testid="setup-dialog"] [data-testid="add-provider"]'));
+		await act(async () => openSettings());
+		const settings = '[role="dialog"][aria-label="Settings"]';
+		const menu = '[data-testid="add-provider-menu"]';
+		await click(element(`${settings} [data-testid="add-provider"]`));
+		assert.equal(document.querySelectorAll(menu).length, 2);
+		await click(element(`${settings} h2`));
+		assert.equal(document.querySelector(`${settings} ${menu}`), null);
+		assert.equal(document.querySelectorAll(menu).length, 1, "the covered setup menu was not the outside click's owner");
+	});
+
+	it("provider trigger still toggles and picking an option opens the key field", async () => {
 		await mount();
-		await click(element('[data-testid="setup-key-provider"]'));
-		await click(element('[data-testid="setup-key-provider"]'));
-		assert.equal(document.querySelector('[data-testid="setup-key-provider-menu"]'), null);
-		await click(element('[data-testid="setup-key-provider"]'));
+		await click(element('[data-testid="add-provider"]'));
+		await click(element('[data-testid="add-provider"]'));
+		assert.equal(document.querySelector('[data-testid="add-provider-menu"]'), null);
+		await click(element('[data-testid="add-provider"]'));
 		await click(element('[data-testid="provider-option-openrouter"]'));
-		assert.equal(document.querySelector('[data-testid="setup-key-provider-menu"]'), null);
-		assert.ok(document.querySelector('[data-testid="setup-key-input"]'));
+		assert.equal(document.querySelector('[data-testid="add-provider-menu"]'), null);
+		assert.equal(element('[data-testid="key-openrouter_api_key-input"]').getAttribute("placeholder"), "Paste key…");
+		assert.equal(document.querySelector('[data-testid="key-openrouter_api_key-save"]'), null);
 		assert.equal(closed, 0);
 	});
 
 	it("Escape closes the provider dropdown first, then setup on the next press", async () => {
 		await mount();
-		await click(element('[data-testid="setup-key-provider"]'));
+		await click(element('[data-testid="add-provider"]'));
 		await escape();
-		assert.equal(document.querySelector('[data-testid="setup-key-provider-menu"]'), null);
+		assert.equal(document.querySelector('[data-testid="add-provider-menu"]'), null);
 		assert.ok(document.querySelector('[data-testid="setup-dialog"]'));
 		assert.equal(closed, 0);
 		await escape();
@@ -141,11 +176,11 @@ describe("setup polish interactions", () => {
 
 	it("a genuine backdrop click closes setup and its open dropdown", async () => {
 		await mount();
-		await click(element('[data-testid="setup-key-provider"]'));
+		await click(element('[data-testid="add-provider"]'));
 		await click(element('[data-testid="setup-backdrop"]'));
 		assert.equal(closed, 1);
 		assert.equal(document.querySelector('[data-testid="setup-dialog"]'), null);
-		assert.equal(document.querySelector('[data-testid="setup-key-provider-menu"]'), null);
+		assert.equal(document.querySelector('[data-testid="add-provider-menu"]'), null);
 	});
 
 	it("inside press followed by backdrop release and ancestor click does not dismiss setup", async () => {
@@ -172,10 +207,15 @@ describe("setup polish interactions", () => {
 		assert.equal(closed, 0);
 	});
 
-	it("the empty vision list gives the approved next action without an em dash", async () => {
+	it("the vision slot filters out built-in text-only models (image-capable or custom only)", async () => {
 		await mount({ keyed: true });
 		await click(element('[data-testid="setup-trigger-vision"]'));
-		assert.ok(element('[data-testid="setup-menu-vision"]').textContent?.includes("No image-capable models. Add a provider key with access to a vision model."));
+		// The text-only openrouter fixture is neither image-capable nor a custom-
+		// endpoint model, so the vision slot filters it out (built-ins must report
+		// image input; only custom models stay selectable when capability is unknown).
+		const menu = element('[data-testid="setup-menu-vision"]');
+		assert.ok(!menu.textContent?.includes("fixture-text"));
+		assert.ok(menu.textContent?.includes("No models match."));
 	});
 
 	it("catalog failure uses the approved two-sentence error", async () => {

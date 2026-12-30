@@ -16,3 +16,4 @@ from an unrelated working directory, checking that no cache or data files appear
 No real installed-user profile, provider keys, app server, LLM, or network is used.
 The test command is intentionally separate from the app's Node test suite; the skill
 has no app-runtime, release, or website integration.
+CI runs this suite on every pull request with the runner's python3.

@@ -1,8 +1,12 @@
+import * as fs from "node:fs/promises";
 import { Type, type Static } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute } from "../tool-execute.ts";
 import type { JobRecord } from "../../core/contracts.ts";
 import type { JobStore } from "../../core/ports.ts";
+import { checkLearnerImage } from "./learner-image.ts";
+import { checkPdfPage } from "./pdf-figure.ts";
+import { resolveSourcePath } from "./fs-shared.ts";
 
 /**
  * Async sub-agent job tools (vision §2.5; W2/W6 kinds + the pi-model
@@ -53,8 +57,29 @@ export const visualInputSchema = Type.Object({
 	brief: Type.String({
 		description:
 			"Precise brief for ONE static figure: exactly what it must show — coordinates, labels, proportions, orientation. " +
-			"The maker sees NOTHING else of the lesson; a wrong or vague brief produces a wrong figure.",
+			"The maker sees NOTHING else of the lesson; a wrong or vague brief produces a wrong figure. " +
+			"With an image: which features to mark and what each label says.",
 	}),
+	image: Type.Optional(
+		Type.String({
+			description:
+				"Path to one of the learner's image files (jpg, png, gif, webp, bmp) to annotate — the maker draws on top of it " +
+				"instead of drawing from scratch.",
+		}),
+	),
+	pdf: Type.Optional(
+		Type.Object(
+			{
+				path: Type.String({ minLength: 1, description: "Path to the learner's PDF (relative or absolute), exactly as they gave it." }),
+				page: Type.Integer({ minimum: 1, description: "The 1-based page that holds the figure." }),
+			},
+			{
+				description:
+					"A figure on one page of the learner's PDF (lecture slides, a textbook chapter) to annotate — the maker crops it from " +
+					"that page and draws on the crop. Never together with image.",
+			},
+		),
+	),
 });
 
 export const pdfInputSchema = Type.Object({
@@ -111,6 +136,10 @@ const VISUAL_DESCRIPTION =
 	"Dispatch a background sub-agent that hand-authors ONE precise SVG figure, renders it, LOOKS at the render, and iterates " +
 	"until correct. Use it for exact spatial pictures auto-layout diagrams can't do: coordinate geometry, number lines, vectors, " +
 	"function plots, physical layouts. For flows/relations/taxonomies write mermaid inline instead. " +
+	"Pass `image` (a learner image file) to have the maker annotate that picture — arrows, outlines, labels — instead. " +
+	"Pass `pdf` ({ path, page }) to annotate a figure on one page of a learner's PDF: the maker crops it from that page itself; " +
+	"name the exact page and describe the figure in the brief so the maker can find it. " +
+	"Local image and PDF paths follow File access settings; use ls to discover allowed folders. " +
 	"The call is ASYNC and fire-and-forget — it resolves immediately and your turn continues; the verified figure arrives later " +
 	"as a new message.";
 const PDF_DESCRIPTION =
@@ -118,7 +147,17 @@ const PDF_DESCRIPTION =
 	"reading for equations and diagrams) and returns a brief with page citations. Use it when the learner gives you a PDF path " +
 	"and you need its CONTENT for the lesson. The call is ASYNC and fire-and-forget — it resolves immediately and your turn " +
 	"continues; the brief arrives later as a new message. For quick looks at plain text or image files, use the read tool " +
-	"directly instead of dispatching.";
+	"directly instead of dispatching. Local PDF paths follow File access settings; use ls to discover allowed folders.";
+
+/** Admission check for the pdf tool: the resolved path must be a file. */
+async function checkPdfPath(absolute: string): Promise<void> {
+	try {
+		if (!(await fs.stat(absolute)).isFile()) throw new Error("it is not a regular file");
+	} catch (error) {
+		const reason = (error as NodeJS.ErrnoException).code === "ENOENT" ? "no such file" : error instanceof Error ? error.message : String(error);
+		throw new Error(`Cannot open PDF ${absolute}: ${reason}`);
+	}
+}
 
 /**
  * Per-request job tool registry: each tool closes over the composition root's
@@ -151,16 +190,35 @@ export function jobTools(ctx: JobToolContext): Record<string, AgentTool<any>> {
 			label: "visual",
 			description: VISUAL_DESCRIPTION,
 			parameters: visualInputSchema,
-			execute: serverExecute("visual", visualInputSchema, (input, { toolCallId }) =>
-				dispatch(ctx, "visual", toolCallId, VISUAL_ACK, input),
-			),
+			// An unusable image path, PDF or page fails the CALL (no job is
+			// created), so the teacher corrects it in the same turn. A blank
+			// image path means no image: models fill optional fields with "".
+			execute: serverExecute("visual", visualInputSchema, async ({ image, ...rest }, { toolCallId, signal }) => {
+				const input: VisualInput = image?.trim() ? { ...rest, image } : rest;
+				if (!ctx.jobStore.findJobByToolCallId(ctx.chatId, toolCallId)) {
+					if (input.image !== undefined && input.pdf !== undefined) throw new Error("Pass either image or pdf, not both.");
+					if (input.image !== undefined) await checkLearnerImage(input.image);
+					if (input.pdf !== undefined) await checkPdfPage(input.pdf.path, input.pdf.page, signal);
+				}
+				signal?.throwIfAborted();
+				return dispatch(ctx, "visual", toolCallId, VISUAL_ACK, input);
+			}),
 		},
 		pdf: {
 			name: "pdf",
 			label: "pdf",
 			description: PDF_DESCRIPTION,
 			parameters: pdfInputSchema,
-			execute: serverExecute("pdf", pdfInputSchema, (input, { toolCallId }) => dispatch(ctx, "pdf", toolCallId, PDF_ACK, input)),
+			execute: serverExecute("pdf", pdfInputSchema, async (input, { toolCallId, signal }) => {
+				// Admission uses the current boundary; the queued reader checks
+				// again at job start. Preserve raw args/history and replay IDs.
+				// A missing file or a folder fails the CALL, like visual's PDF
+				// check, so the teacher corrects the path in the same turn. The
+				// path is trimmed as the job runner trims it.
+				if (!ctx.jobStore.findJobByToolCallId(ctx.chatId, toolCallId)) await checkPdfPath(resolveSourcePath(input.path.trim()));
+				signal?.throwIfAborted();
+				return dispatch(ctx, "pdf", toolCallId, PDF_ACK, input);
+			}),
 		},
 	};
 }

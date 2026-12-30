@@ -278,8 +278,8 @@ export const DEFAULT_RENDER_SETTINGS: GraphRenderSettings = {
 export function defaultRenderSettings(): GraphRenderSettings {
 	return {
 		...DEFAULT_RENDER_SETTINGS,
-		regions: { ...DEFAULT_REGION_TUNING },
-		physics: { ...DEFAULT_PHYSICS_TUNING },
+		regions: { ...DEFAULT_RENDER_SETTINGS.regions },
+		physics: { ...DEFAULT_RENDER_SETTINGS.physics },
 	};
 }
 

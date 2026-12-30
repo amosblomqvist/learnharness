@@ -3,18 +3,30 @@ import {
 	createModels,
 	getSupportedThinkingLevels,
 	type Api,
+	type CacheRetention,
 	type Model,
 	type Models,
+	type MutableModels,
+	type Provider,
+	type SimpleStreamOptions,
 	type StreamFunction,
 } from "@earendil-works/pi-ai";
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
+import { lazyApi, lazyStream } from "@earendil-works/pi-ai/api/lazy";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { type ModelRole } from "../../config.ts";
 import { DEFAULT_THINKING_ORDER } from "../core/settings.ts";
 import packageMetadata from "../../package.json" with { type: "json" };
+import { capturePreparedBackgroundPayload } from "./background-capture.ts";
 import { chatGPTModel } from "./chatgpt-bridge.ts";
 import { chatGPTStream } from "./chatgpt-stream.ts";
 import type { ChatGPTDispatchLifecycle } from "./chatgpt-request-cycle.ts";
+import { CLAUDE_CODE_API } from "./claude-code/constants.ts";
+import { createClaudeCodeProvider } from "./claude-code/provider.ts";
+import { streamClaudeCode, type ClaudeStreamOptions } from "./claude-code/stream.ts";
+import { antigravityModel } from "./antigravity/catalog.ts";
+import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
+import { rejectAntigravityStream } from "./antigravity/provider.ts";
 import { nativeSubscriptionId, nativeSubscriptionModel } from "./subscription-bridge.ts";
 import { nativeSubscriptionStream } from "./subscription-stream.ts";
 
@@ -27,7 +39,7 @@ export const APP_IDENTITY = Object.freeze({
 
 /**
  * The one engine factory every agent's model comes from (the pi-ai swap,
- * docs/pi-engine-swap.md). BYOK ALL THE WAY DOWN (owner, 2026-09-22):
+ * docs/archive/pi-engine-swap.md). BYOK ALL THE WAY DOWN (owner, 2026-09-22):
  * there are no factory pins — every engine resolves from a RESOLVED SPEC
  * (the settings chain's output) and the one builder here wires it to
  * pi-ai's federated catalogs.
@@ -41,14 +53,63 @@ export const APP_IDENTITY = Object.freeze({
 export interface PiEngine {
 	model: Model<Api>;
 	streamFn: StreamFunction;
-	/** The resolved (config-or-settings, CLAMPED) thinking level —
-	 *  observability + tests; the streamFn pins it anyway. */
+	/** Internal run authority, checked after Pi/worker admission waits. */
+	assertDispatch?: () => void;
+	/** Native ACP uses the same captured source lifetime as the Pi transport. */
+	acpAuthoritySignal?: AbortSignal;
+	/** The initially resolved (config-or-settings, CLAMPED) thinking level.
+	 *  Custom streams re-resolve the original preference per operation. */
 	level?: ThinkingLevel;
 }
 
+/** Saved bindings need the guardable Codex SSE path; native Graph retains
+ * the SDK's transport choice while using the supported dispatch fences. */
+export type DispatchTransportPolicy = "saved-binding" | "native";
+
 export type { ThinkingLevel };
 
+// Route handlers can have separate module instances in Next.js. All of
+// their collections see the same validated overlay without changing auth.
+const CATALOG_KEY = Symbol.for("lh.model-catalog-overlay");
+const catalogGlobal = globalThis as typeof globalThis & { [CATALOG_KEY]?: ReadonlyMap<string, readonly Model<Api>[]> };
+
+export function setModelCatalogOverlay(models: ReadonlyMap<string, readonly Model<Api>[]>): void {
+	catalogGlobal[CATALOG_KEY] = models;
+}
+
+function withCatalogOverlay(provider: Provider): Provider {
+	return {
+		...provider,
+		getModels: () => {
+			const extra = catalogGlobal[CATALOG_KEY]?.get(provider.id);
+			return extra?.length ? [...provider.getModels(), ...extra] : provider.getModels();
+		},
+		getAllModels: () => {
+			const base = provider.getAllModels?.() ?? provider.getModels();
+			const extra = catalogGlobal[CATALOG_KEY]?.get(provider.id);
+			return extra?.length ? [...base, ...extra] : base;
+		},
+	};
+}
+
 let collection: ReturnType<typeof createModels> | undefined;
+interface ProviderSource {
+	sync(models: MutableModels): void;
+	isCustom(id: string): boolean;
+}
+let providerSource: ProviderSource | undefined;
+
+/** Configuration IO is injected by the server; the agent never imports stores. */
+export function configureProviderSource(source: ProviderSource): void {
+	// Server module re-evaluation can replace the source while this collection
+	// survives. Retire only the previous source's routes, not built-ins.
+	if (collection && providerSource) {
+		for (const provider of collection.getProviders()) {
+			if (providerSource.isCustom(provider.id)) collection.deleteProvider(provider.id);
+		}
+	}
+	providerSource = source;
+}
 
 /** The process-wide pi-ai Models collection — EVERY builtin provider's
  *  catalog (model slots wave, 2026-09-20): engines and the picker resolve
@@ -61,8 +122,17 @@ let collection: ReturnType<typeof createModels> | undefined;
 export function piModels() {
 	if (!collection) {
 		collection = createModels({ identity: APP_IDENTITY });
-		for (const provider of builtinProviders()) collection.setProvider(provider);
+		for (const provider of builtinProviders()) {
+			// Keep the native Bedrock implementation reachable by standalone tracing.
+			// Pi's default Node-only loader hides this import from bundlers. Only
+			// replace its lazy forwarding; preserve the native factory's auth/catalog.
+			collection.setProvider(withCatalogOverlay(provider.id === "amazon-bedrock"
+				? { ...provider, ...lazyApi(() => import("@earendil-works/pi-ai/api/bedrock-converse-stream")) }
+				: provider));
+		}
+		collection.setProvider(createClaudeCodeProvider(streamClaudeCode));
 	}
+	providerSource?.sync(collection);
 	return collection;
 }
 
@@ -85,7 +155,7 @@ export interface ResolvedModelSpec {
 /** The first entry of the baked default order the model supports (owner,
  *  2026-09-22). A non-reasoning model reports exactly ["off"], so the
  *  order walk lands there naturally. */
-function defaultThinkingLevel(model: Model<Api>): ThinkingLevel {
+export function defaultThinkingLevel(model: Model<Api>): ThinkingLevel {
 	const supported = getSupportedThinkingLevels(model);
 	for (const level of DEFAULT_THINKING_ORDER) {
 		if (supported.includes(level)) return level;
@@ -93,34 +163,168 @@ function defaultThinkingLevel(model: Model<Api>): ThinkingLevel {
 	return supported[0] ?? "off";
 }
 
+const GEMINI_SKIP_THOUGHT_SIGNATURE = "skip_thought_signature_validator";
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * Gemini 3+ requires a signature on the first function call of each model
+ * step. Pi strips foreign signatures in `google-shared.js`; use Google's
+ * documented migration sentinel, leaving parallel siblings and native
+ * signatures untouched (including signatures on text or thinking parts).
+ * https://ai.google.dev/gemini-api/docs/generate-content/thought-signatures
+ */
+export function ensureGeminiFunctionCallSignatures(payload: unknown): unknown {
+	if (!isPlainRecord(payload) || !Array.isArray(payload.contents)) return payload;
+	let contentsChanged = false;
+	const nextContents = payload.contents.map((entry) => {
+		if (!isPlainRecord(entry) || entry.role !== "model" || !Array.isArray(entry.parts)) return entry;
+		const firstCall = entry.parts.findIndex((part) => isPlainRecord(part) && part.functionCall != null);
+		if (firstCall === -1) return entry;
+		const part = entry.parts[firstCall];
+		if (typeof part.thoughtSignature === "string" && part.thoughtSignature.length > 0) return entry;
+		const nextParts = entry.parts.slice();
+		nextParts[firstCall] = { ...part, thoughtSignature: GEMINI_SKIP_THOUGHT_SIGNATURE };
+		contentsChanged = true;
+		return { ...entry, parts: nextParts };
+	});
+	return contentsChanged ? { ...payload, contents: nextContents } : payload;
+}
+
+function withGoogleSignatureGuard(
+	model: Model<Api>,
+	requestOptions: SimpleStreamOptions,
+): SimpleStreamOptions {
+	if (model.api !== "google-generative-ai" && model.api !== "google-vertex") {
+		return requestOptions;
+	}
+	// Gemini 2.5 and earlier do not require signatures. Moving aliases may
+	// resolve to Gemini 3 or later; do not apply this repair to Gemma or other
+	// models that merely share a Google transport.
+	const id = model.id.toLowerCase();
+	const major = id.match(/^gemini-(\d+)/)?.[1];
+	if (!(major && Number(major) >= 3) && !/^gemini-(?:flash|flash-lite|pro)-latest$/.test(id)) {
+		return requestOptions;
+	}
+	const callerOnPayload = requestOptions.onPayload;
+	return {
+		...requestOptions,
+		onPayload: async (payload, targetModel) => {
+			const replaced = await callerOnPayload?.(payload, targetModel);
+			const prepared = replaced !== undefined ? replaced : payload;
+			const repaired = ensureGeminiFunctionCallSignatures(prepared);
+			// Background capture's caller hook sees the payload before repair.
+			// Replace that diagnostic snapshot with the final prepared body.
+			if (repaired !== prepared) capturePreparedBackgroundPayload(repaired, targetModel);
+			return repaired;
+		},
+	};
+}
+
 /** The production engine for a RESOLVED spec (model slots wave,
  *  2026-09-20): provider-aware catalog lookup + thinking clamp. The API
  *  key is resolved by pi-ai itself from the environment per request (the
  *  keys seam reflects file-saved keys into env), so the engine never
  *  hardcodes OpenRouter's. */
-export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (() => boolean) = true, lifecycle?: ChatGPTDispatchLifecycle): PiEngine {
+export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (() => boolean) = true, lifecycle?: ChatGPTDispatchLifecycle, cacheRetention?: () => CacheRetention | undefined, assertDispatch?: () => void, sessionSignal?: AbortSignal, transportPolicy: DispatchTransportPolicy = "saved-binding"): PiEngine {
+	// Subscription adapters can await again after Pi requests a stream. Use
+	// their transport's existing admission hook too, not just the worker gate.
+	const admission = assertDispatch ? {
+		captured: (scope) => lifecycle?.captured(scope),
+		beforeDispatch: (scope) => { assertDispatch(); lifecycle?.beforeDispatch(scope); },
+		noDispatch: (kind) => lifecycle?.noDispatch(kind),
+	} satisfies ChatGPTDispatchLifecycle : lifecycle;
 	const models: Models = piModels();
 	const nativeId = nativeSubscriptionId(spec.provider);
-	const model = spec.provider === "chatgpt" ? chatGPTModel(spec.id) : nativeId ? nativeSubscriptionModel(spec.provider, spec.id) : models.getModel(spec.provider, spec.id);
+	const registeredModel = spec.provider === ANTIGRAVITY_PROVIDER ? antigravityModel(spec.id)
+		: spec.provider === "chatgpt" ? chatGPTModel(spec.id) : nativeId ? nativeSubscriptionModel(spec.provider, spec.id) : models.getModel(spec.provider, spec.id);
+	const custom = providerSource?.isCustom(spec.provider) ?? false;
+	// Custom endpoint owners authorize image attempts independently of sparse
+	// discovery metadata. Never promote the registered/catalog capabilities.
+	const permitImages = (value: Model<Api>): Model<Api> => ({ ...value, input: ["text", "image"] });
+	const model = custom && registeredModel ? permitImages(registeredModel) : registeredModel;
 	if (!model) {
 		throw new Error(`${spec.provider} catalog has no model ${spec.id}`);
 	}
 	// UNSET level → the baked default order (first entry the model
 	// supports); SET level → pi's native nearest-clamp (model swaps keep
 	// the user's intent and adapt honestly).
-	const level = spec.thinkingLevel
-		? clampThinkingLevel(model, spec.thinkingLevel)
+	const thinkingPreference = spec.thinkingLevel;
+	const level = thinkingPreference
+		? clampThinkingLevel(model, thinkingPreference)
 		: defaultThinkingLevel(model);
+	// ACP is an independent managed agent, not a Pi API transport. Keep model
+	// metadata for the app's configuration and refuse accidental raw calls.
+	if (model.provider === ANTIGRAVITY_PROVIDER) return { model, level, streamFn: rejectAntigravityStream, assertDispatch, acpAuthoritySignal: sessionSignal };
+	// A lesson's agent loop can stay alive through many tool calls. Remember
+	// only that this is a custom route, never its configuration for that run.
 	return {
 		model,
 		level,
-		// bound streamSimple: the agent loop forwards state.thinkingLevel as
-		// `reasoning` (undefined = off on pi-ai's scale); the clamp above keeps
-		// the pin honest even when config or settings drift off the map.
+		assertDispatch,
+		// The agent loop forwards state.thinkingLevel as `reasoning` (undefined
+		// = off on pi-ai's scale). Built-ins keep the factory clamp; custom
+		// requests re-resolve thinking against their current metadata below.
 		streamFn: (requestModel, context, options) => {
+			// Read the slot preference for every operation, not just engine creation.
+			// Unset adds NOTHING: native defaults/env and explicit caller options survive.
+			const retention = cacheRetention?.();
+			const requestOptions: ClaudeStreamOptions = {
+				...options,
+				...(retention !== undefined ? { cacheRetention: retention } : {}),
+				reasoning: level === "off" ? undefined : level,
+			};
+			if (assertDispatch && spec.provider !== "chatgpt" && !nativeId) {
+				if (requestModel.api === CLAUDE_CODE_API) requestOptions.assertDispatch = assertDispatch;
+				else if (requestModel.api === "bedrock-converse-stream") {
+					// Bedrock uses Smithy, not fetch. Its HTTP handlers check the
+					// linked signal after AWS signing and before each send/retry.
+					if (sessionSignal) requestOptions.signal = options?.signal ? AbortSignal.any([options.signal, sessionSignal]) : sessionSignal;
+					requestOptions.onPayload = async (payload, model) => {
+						const output = await options?.onPayload?.(payload, model);
+						assertDispatch();
+						return output;
+					};
+				} else {
+					// Raw Pi Codex has a WebSocket send after async acquisition
+					// that can't be guarded. Saved bindings use existing SSE instead;
+					// native extraction keeps the unmodified transport selection.
+					if (requestModel.api === "openai-codex-responses" && transportPolicy === "saved-binding") requestOptions.transport = "sse";
+					// Models resolves auth and the SDK builds requests asynchronously.
+					// The HTTP adapters call this again for each actual retry attempt.
+					requestOptions.fetch = (input, init) => {
+						assertDispatch();
+						return (options?.fetch ?? globalThis.fetch)(input, init);
+					};
+				}
+			}
+			if (custom) {
+				// Revalidate before EVERY upstream model operation, including later
+				// tool-loop steps. Resolve thinking from the ORIGINAL preference (or
+				// existing default order), not a previous metadata snapshot's clamp.
+				// Pi retains the setup of an operation already in flight.
+				const current = piModels();
+				const currentModel = current.getModel(spec.provider, spec.id);
+				if (!currentModel) return lazyStream(requestModel, async () => { throw new Error("The selected custom model is unavailable."); });
+				const currentLevel = thinkingPreference
+					? clampThinkingLevel(currentModel, thinkingPreference)
+					: defaultThinkingLevel(currentModel);
+				const customModel = permitImages(currentModel);
+				return current.streamSimple(
+					customModel,
+					context,
+					{ ...requestOptions, reasoning: currentLevel === "off" ? undefined : currentLevel },
+				);
+			}
 			const purpose = typeof background === "function" ? background : () => background;
-			const stream = spec.provider === "chatgpt" ? chatGPTStream(purpose, lifecycle) : nativeId ? nativeSubscriptionStream(models.getProvider(nativeId)!, purpose, lifecycle) : models.streamSimple.bind(models);
-			return stream(requestModel, context, { ...options, reasoning: level === "off" ? undefined : level });
+			const stream = spec.provider === "chatgpt" ? chatGPTStream(purpose, admission) : nativeId ? nativeSubscriptionStream(models.getProvider(nativeId)!, purpose, admission) : models.streamSimple.bind(models);
+			// Direct Anthropic auth is resolved per request. Keep full replay: Pi's
+			// message-thread fingerprint does not include that rotating credential.
+			const wireModel = requestModel.provider === "anthropic" && requestModel.api === "anthropic-messages"
+				? { ...requestModel, compat: { ...requestModel.compat, supportsMessageThreads: false } }
+				: requestModel;
+			return stream(wireModel, context, withGoogleSignatureGuard(wireModel, requestOptions));
 		},
 	};
 }

@@ -92,6 +92,7 @@ Examples below assume that directory is the working directory. On Windows,
 `py -3 -B` can replace `python3 -B` when using the Python launcher.
 
 Global options (`--data-dir`, `--format`) go **before** the subcommand.
+Both readers emit UTF-8, including when their output is redirected.
 
 ### Sessions
 
@@ -121,6 +122,8 @@ Agent reasoning and operational noise are omitted by default and identified as
 omissions. The two switches opt into them. Images and interactive/visual artifacts
 are represented as descriptions/references, not executed or expanded into binary,
 HTML, or SVG payloads. Readable artifact text stays in the record.
+Direct source JSON inspection bypasses that redaction: do not copy embedded
+image/snapshot bytes into analysis output.
 
 ### Knowledge graph
 
@@ -153,8 +156,9 @@ graph provenance `chatId` with `sessions.py read`; `messageId` locates the exact
 stored message when nonempty. Imported notes can have a `src_…` ID and no message
 anchor; their file paths are references, not permission to open arbitrary files.
 
-These readers support native session/graph format 1; an absent stamp is treated
-as v1. Newer formats are refused rather than guessed or migrated. Invalid records
+These readers support native session formats 1–2 (including v2 `sideChats` and
+redacted `imageSnapshots`) and graph format 1; an absent stamp is treated as v1.
+Newer formats are refused rather than guessed or migrated. Invalid records
 produce explicit errors or warnings, not an apparently complete empty history.
 Files may change while the app runs: output is a read, not a cross-file atomic
 snapshot. Re-read, or ask the user to close the app when a stable snapshot matters.

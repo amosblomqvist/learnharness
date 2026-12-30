@@ -14,8 +14,9 @@ import React from "react";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { SessionRow, timeAgo } from "../components/sidebar.tsx";
+import { SessionRow, SidebarLogo, timeAgo } from "../components/sidebar.tsx";
 import type { ChatListItem } from "../src/core/index.ts";
+import type { CatalogSessionKind } from "../components/session-kind-catalog.ts";
 
 function item(overrides: Partial<ChatListItem>): ChatListItem {
 	return {
@@ -44,6 +45,18 @@ describe("SessionRow", () => {
 		assert.ok(!html.includes("phase-strip"), "strip removed by design (too busy)");
 		assert.ok(!html.includes("bg-phase-"), "phase fills are retired app-wide");
 		assert.ok(!html.includes("border-phase-"), "phase rings are retired app-wide");
+	});
+
+	it("compact rows use monospace, hide metadata and preserve the practice icon and spinner", () => {
+		const chat = item({ kind: "practice", pendingQuestion: true, busy: true });
+		const html = renderToStaticMarkup(<SessionRow chat={chat} active={false} compact onOpen={() => {}} />);
+		assert.match(html, /\bh-8\b/);
+		assert.match(html, /\bfont-ui\b[^>]*>Test session/);
+		assert.match(html, /hover:bg-accent/);
+		assert.doesNotMatch(html, /transition-colors|duration-\d/);
+		assert.doesNotMatch(html, /Waiting for input|2026-01-02|session-dot/);
+		assert.match(html, /braille-spinner/);
+		assert.match(html, /aria-label="Practice session"/);
 	});
 
 	it("idle session: NO indicator — absence is the state", () => {
@@ -82,7 +95,9 @@ describe("SessionRow", () => {
 	});
 
 	it("the meta line: state replaces the count when the state is the useful fact", () => {
-		const awaiting = render(item({ pendingQuestion: true, updatedAt: "2026-01-02T01:00:00.000Z" }));
+		// Local noon: timeAgo renders the local date, so a fixed UTC instant
+		// lands on 2026-01-01 west of UTC.
+		const awaiting = render(item({ pendingQuestion: true, updatedAt: new Date(2026, 0, 2, 12).toISOString() }));
 		assert.ok(awaiting.includes("Waiting for input · 2026-01-02"), "awaiting meta keeps the existing date");
 		assert.ok(!awaiting.includes("messages"), "count yields to the state");
 		assert.ok(!awaiting.includes("braille-spinner"), "…and the spinner stays off");
@@ -129,7 +144,9 @@ describe("timeAgo", () => {
 		assert.equal(timeAgo("2026-01-02T11:55:00.000Z", now), "5m ago");
 		assert.equal(timeAgo("2026-01-02T09:00:00.000Z", now), "3h ago");
 		assert.equal(timeAgo("2025-12-31T12:00:00.000Z", now), "2d ago");
-		assert.equal(timeAgo("2025-06-02T12:00:00.000Z", now), "2025-06-02", "beyond a week: ISO — unambiguous, sortable");
+		// Local noon, so the local date is 2025-06-02 in every time zone.
+		const old = new Date(2025, 5, 2, 12).toISOString();
+		assert.equal(timeAgo(old, now), "2025-06-02", "beyond a week: ISO — unambiguous, sortable");
 	});
 
 	it("negative drift (clock skew) reads as just now, never a future date", () => {
@@ -159,5 +176,40 @@ describe("SessionRow practice badge (practice sessions, 2026-10-04)", () => {
 	it("a practice row with a posed problem says the problem is waiting", () => {
 		const html = render(item({ kind: "practice", pendingProblem: true }));
 		assert.match(html, /Problem waiting ·/);
+	});
+});
+
+it("a plugin practice session still shows its kind icon and practice status", () => {
+	const kind: CatalogSessionKind = { id: "lh:drill", label: "Drill", record: "graph", shape: "practice", icon: "<svg data-kind-icon/>", pluginId: "lh", pluginName: "LH" };
+	const html = renderToStaticMarkup(<SessionRow chat={item({ kind: "lh:drill", pendingProblem: true })} kind={kind} active={false} onOpen={() => {}} />);
+	assert.match(html, /Drill session/);
+	assert.match(html, /data-kind-icon/);
+	assert.match(html, /Problem waiting/);
+	assert.doesNotMatch(html, /session-kind-badge|lucide-dumbbell/);
+});
+
+describe("SidebarLogo (#1076)", () => {
+	const nativeCatalog = { ready: true, recordKinds: [] };
+
+	it("names the graph while graph rendering is on: home IS the graph view", () => {
+		const html = renderToStaticMarkup(<SidebarLogo graphRendering catalog={nativeCatalog} />);
+		assert.match(html, /href="\/"/);
+		assert.match(html, /aria-label="Knowledge graph"/);
+		assert.doesNotMatch(html, /aria-label="Home"/);
+	});
+
+	it("stays Home while rendering is off: home is the chains view", () => {
+		const html = renderToStaticMarkup(<SidebarLogo graphRendering={false} catalog={nativeCatalog} />);
+		assert.match(html, /aria-label="Home"/);
+		assert.doesNotMatch(html, /Knowledge graph/);
+	});
+
+	it("stays Home when a plugin record could be the destination, even with rendering on", () => {
+		const catalog = { ready: true, recordKinds: [
+			{ id: "lh:notebook", label: "Notebook", chunkTokens: 500, purge: false, pluginId: "lh", pluginName: "LH" },
+		] };
+		const html = renderToStaticMarkup(<SidebarLogo graphRendering catalog={catalog} />);
+		assert.match(html, /aria-label="Home"/);
+		assert.doesNotMatch(html, /Knowledge graph/);
 	});
 });

@@ -55,6 +55,7 @@ import { select } from "d3-selection";
 import { zoom, zoomIdentity, type ZoomBehavior, type ZoomTransform } from "d3-zoom";
 import type { Simulation, SimulationLinkDatum } from "d3-force";
 import { clusterHue, type Pt } from "./cluster-geometry.ts";
+import type { RenderedMode } from "@/src/core";
 import {
 	CHARGE_STRENGTH,
 	CLUSTER_PULL_STRENGTH,
@@ -74,6 +75,7 @@ import {
 } from "@/src/core";
 
 export type { GraphRenderSettings };
+export type PhysicsTuningMode = "reheat" | "at-rest" | "next-drag";
 
 // ─── Public data contract ──────────────────────────────────────────────────
 
@@ -110,6 +112,20 @@ export interface CanvasCluster {
 	members: string[];
 }
 
+/** Cluster region + label lightness (HSL %), per rendered mode — the
+ *  hues come from clusterHue, only the lightness follows the page. */
+export interface ClusterLightness {
+	ring: number;
+	label: number;
+}
+
+/** Dark keeps the original 60% regions / 78% labels; light darkens both so
+ *  the pastel regions and their labels read on the paper background. */
+export const CLUSTER_LIGHTNESS: Record<RenderedMode, ClusterLightness> = {
+	dark: { ring: 60, label: 78 },
+	light: { ring: 42, label: 30 },
+};
+
 /** Theme colors, resolved to #rrggbb by the caller (canvas wants hex,
  *  and the renderer must not read CSS itself). */
 export interface CanvasColors {
@@ -117,6 +133,7 @@ export interface CanvasColors {
 	edge: string;
 	label: string;
 	hoverText: string;
+	clusterLightness: ClusterLightness;
 }
 
 export interface CanvasData {
@@ -198,11 +215,11 @@ export function wrapRegionLabel(
 			if (!line) {
 				// The word alone overflows: char-split it, the remainder stays
 				// pending for the next line (paths have no spaces to help).
+				const chars = graphemes(word);
 				let chunk = "";
-				while (word.length > 0 && measure(chunk + word[0]) <= maxWidth) {
-					chunk += word[0];
-					word = word.slice(1);
-				}
+				let used = 0;
+				while (used < chars.length && measure(chunk + chars[used]) <= maxWidth) chunk += chars[used++];
+				word = chars.slice(used).join("");
 				if (chunk) {
 					lines.push(chunk);
 					pending[0] = word;
@@ -228,10 +245,17 @@ export function wrapRegionLabel(
 		lines.push(rest);
 		return lines;
 	}
-	let tail = rest;
-	while (tail.length > 1 && measure(`${tail}…`) > maxWidth) tail = tail.slice(0, -1);
-	lines.push(`${tail}…`);
+	const tail = graphemes(rest);
+	while (tail.length > 1 && measure(`${tail.join("")}…`) > maxWidth) tail.pop();
+	lines.push(`${tail.join("")}…`);
 	return lines;
+}
+
+const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+/** The user-perceived characters of `s` (emoji, flags and accented letters
+ *  stay whole) — the only safe units to split a label between. */
+function graphemes(s: string): string[] {
+	return Array.from(graphemeSegmenter.segment(s), (g) => g.segment);
 }
 
 /** Label-only cluster patch (rename-shuffle fix, 2026-09-23): apply a set
@@ -516,7 +540,7 @@ function wrapLabel(context: CanvasRenderingContext2D, text: string, maxWidth: nu
 			}
 		}
 		let chunk = "";
-		for (const char of word) {
+		for (const char of graphemes(word)) {
 			if (chunk && context.measureText(`${chunk}${char}`).width > maxWidth) {
 				lines.push(chunk);
 				chunk = char;
@@ -597,6 +621,7 @@ export class GraphCanvasRenderer {
 	private simActive = false;
 	private dragId: string | null = null;
 	private dragOrigin: Pt | null = null;
+	private dragStarted = false;
 	private simMoved = false; // any real movement since the last commit
 	private commitTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -646,6 +671,7 @@ export class GraphCanvasRenderer {
 	private regionMeta: { id: string; label: string | null; lines: string[] | null; cx: number; cy: number; hue: number }[] = [];
 	private regionTuning: RegionTuning = DEFAULT_REGION_TUNING;
 	private physicsTuning: PhysicsTuning = DEFAULT_PHYSICS_TUNING;
+	private physicsTuningNeedsBuild = false;
 	/** Gravity center for the live sim (graph bbox centroid at setData). */
 	private simCenter: Pt = { x: 0, y: 0 };
 	private regionBuiltVersion = -1;
@@ -805,19 +831,21 @@ export class GraphCanvasRenderer {
 		this.markDirty();
 	}
 
-	/** Live-sim physics controls: rebuilds the sim from the CURRENT
-	 *  node positions (same node objects — x/y and any drag pin fx/fy
-	 *  survive; velocities restart clean, which reads as "re-relax with
-	 *  the new feel"). A mid-settle change re-anneals, which is the
-	 *  honest response to new physics. */
-	setPhysicsTuning(input: Partial<PhysicsTuning>): void {
-		this.physicsTuning = sanitizePhysicsTuning(input);
+	/** Manual edits rebuild and reheat; initial tuning builds at rest.
+	 *  A reset must not even rebuild the sim: doing so during a drag or
+	 *  settle would change that motion and its eventual positions write.
+	 *  Keep the new tuning for the next real drag, data load or physics edit. */
+	setPhysicsTuning(input: Partial<PhysicsTuning>, mode: PhysicsTuningMode = "reheat"): void {
+		const next = sanitizePhysicsTuning(input);
+		const cur = this.physicsTuning;
+		if ((Object.keys(next) as (keyof PhysicsTuning)[]).every((k) => next[k] === cur[k])) return;
+		this.physicsTuning = next;
+		if (mode === "next-drag") {
+			this.physicsTuningNeedsBuild = true;
+			return;
+		}
 		this.buildSim();
-		// Reheat: a tuning change re-anneals the layout from its current
-		// state, so mode toggles (off/vertical/radial) visibly RE-FORM the
-		// graph instead of waiting for the next drag. Mid-drag is safe —
-		// buildSim preserved the pinned node's fx/fy.
-		if (this.sim) {
+		if (this.sim && mode === "reheat") {
 			this.sim.alpha(1);
 			this.simActive = true;
 		}
@@ -936,7 +964,11 @@ export class GraphCanvasRenderer {
 					this.dragOrigin !== null &&
 					Math.hypot(pos.x - this.dragOrigin.x, pos.y - this.dragOrigin.y) > CLICK_SLOP;
 				if (moved) {
-					// First real movement: reheat and glue the node to the cursor.
+					// Apply a reset only at the start of a new drag, not when
+					// an already-moving pointer sends its next event.
+					if (!this.dragStarted && this.physicsTuningNeedsBuild) this.buildSim();
+					this.dragStarted = true;
+					// Real movement: reheat and glue the node to the cursor.
 					if (this.commitTimer) {
 						clearTimeout(this.commitTimer);
 						this.commitTimer = null;
@@ -978,6 +1010,7 @@ export class GraphCanvasRenderer {
 			}
 			this.dragId = node.id;
 			this.dragOrigin = pos;
+			this.dragStarted = false;
 			const n = this.simById.get(node.id);
 			if (n) {
 				n.fx = n.x;
@@ -1300,10 +1333,9 @@ export class GraphCanvasRenderer {
 		ctx.font = prevFont;
 	}
 
-	/** (Re)create the live sim from data.nodes at their current
-	 *  positions + the current physics tuning. Called by setData and
-	 *  setPhysicsTuning. */
+	/** (Re)create the live sim from current positions and tuning. */
 	private buildSim(): void {
+		this.physicsTuningNeedsBuild = false;
 		const data = this.data;
 		if (!data || data.nodes.length === 0) {
 			this.sim = null;
@@ -1505,7 +1537,7 @@ export class GraphCanvasRenderer {
 			// counted spot (user report 2026-09-14). At alpha 1 the alpha
 			// channel is a pure coverage indicator: overlaps of any count
 			// contribute exactly 1.0.
-			rctx.strokeStyle = `hsla(${hue}, 65%, 60%, 1)`;
+			rctx.strokeStyle = `hsla(${hue}, 65%, ${data.colors.clusterLightness.ring}%, 1)`;
 			rctx.beginPath();
 			// Endpoints actually covered by a stroke's round caps.
 			const touched = new Set<string>();
@@ -1534,7 +1566,7 @@ export class GraphCanvasRenderer {
 			// radius as a round cap = dilation) covers exactly the members no
 			// stroke reached: every member is painted by its edges' caps OR
 			// one disc, never both — the no-double-counting rule survives.
-			rctx.fillStyle = `hsla(${hue}, 65%, 60%, 1)`;
+			rctx.fillStyle = `hsla(${hue}, 65%, ${data.colors.clusterLightness.ring}%, 1)`;
 			const discR = dilationW / cell;
 			for (const id of cluster.members) {
 				if (touched.has(id) || !isVisible(id)) continue;
@@ -1725,7 +1757,7 @@ export class GraphCanvasRenderer {
 			const lineH = (settings.clusterLabelSize * REGION_LABEL_LINE_HEIGHT) / k;
 			for (const rm of this.regionMeta) {
 				if (!rm.lines) continue;
-				ctx.fillStyle = `hsla(${rm.hue}, 55%, 78%, 0.85)`;
+				ctx.fillStyle = `hsla(${rm.hue}, 55%, ${data.colors.clusterLightness.label}%, 0.85)`;
 				const firstOffset = (-(rm.lines.length - 1) / 2) * lineH;
 				for (let i = 0; i < rm.lines.length; i++) {
 					ctx.fillText(rm.lines[i]!, rm.cx, rm.cy + firstOffset + i * lineH);

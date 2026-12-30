@@ -14,6 +14,7 @@ import { invalidInputResult, toToolResult } from "../tool-execute.ts";
 import type { ModelRole } from "../../../config.ts";
 import type { PiEngine } from "../models.ts";
 import { runSubagent } from "./pi-run.ts";
+import { ANTIGRAVITY_PROVIDER } from "../antigravity/constants.ts";
 import { healToolRecord } from "../tools/heal.ts";
 import { healEncodedArguments } from "../../core/argument-heal.ts";
 
@@ -62,8 +63,7 @@ export async function runSubmitAgent<T>(opts: {
 	/** Extra tools beside the submit call (the auditor's graph-exploration
 	 *  set, 2026-09-27): a small agentic loop instead of a bare retry. */
 	extraTools?: Record<string, AgentTool<any>>;
-	/** Turn budget for the loop (default 4 = retry-only; the auditor runs
-	 *  an exploration loop instead — 16). */
+	/** Optional assistant-turn cap; omitted = no turn-count limit. */
 	maxTurns?: number;
 	/** Debug: raw provider-event recording key (LH_PROVIDER_EVENTS=1). */
 	chatId?: string;
@@ -74,10 +74,13 @@ export async function runSubmitAgent<T>(opts: {
 	/** Semantic validation at the submit seam: the value is schema-valid
 	 *  but may violate a PIPELINE law (coverage, echo-equality). Returning
 	 *  a problem string yields an isError result (invalidInputResult) →
-	 *  the model retries within maxTurns. null = accept. */
+	 *  the model can correct its submission. null = accept. */
 	validate?: (value: T) => string | null;
 }): Promise<T> {
 	let submitted: T | undefined;
+	let nativeStep = 0;
+	const model = opts.engine?.model;
+	const native = model?.provider === ANTIGRAVITY_PROVIDER;
 	const result = await runSubagent(
 		[
 			// healToolRecord (owner, 2026-10-09): the standard argument heal
@@ -111,10 +114,13 @@ export async function runSubmitAgent<T>(opts: {
 			engine: opts.engine,
 			systemPrompt: opts.systemPrompt,
 			prompt: opts.prompt,
-			maxTurns: opts.maxTurns ?? 4,
+			maxTurns: opts.maxTurns,
 			abortSignal: opts.signal,
 			chatId: opts.chatId,
-			onAssistantMessage: (message, step) =>
+			// AGY reports usage at the prompt boundary, not on tool snapshots.
+			// Keep the admitted accounting even if its output is discarded.
+			onUsage: native ? usage => opts.onStep(usage, `${model.provider}:${model.id}`, ++nativeStep, "native prompt", "(not reported)") : undefined,
+			onAssistantMessage: native ? undefined : (message, step) =>
 				opts.onStep(
 					message.usage,
 					// Provider-qualified stamp (model slots wave, 2026-09-20):

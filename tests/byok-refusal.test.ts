@@ -4,7 +4,7 @@ import { parseModelsRefusal, parseProviderKeyRefusal, retryFailedResponse } from
 import { SessionModel } from "../components/session-core.ts";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { newUserMessage, type LhMessage } from "../src/core/native-messages.ts";
-import { prefillFromSlots, prefillLevelFromPin, setupStage } from "../components/setup-dialog.tsx";
+import { prefillFromSlots, prefillLevelFromPin } from "../components/setup-dialog.tsx";
 import {
 	isModelsRefusal,
 	isProviderKeyRefusal,
@@ -113,7 +113,7 @@ describe("providerKeyMissing — the envelope factory (provider-key interlude, 2
 	it("names the provider from the curated label and carries the exact machine code", () => {
 		const envelope = providerKeyMissing("openrouter", ["strong"]);
 		assert.deepEqual(envelope, {
-			error: "No OpenRouter key is set — add one in Settings → Keys",
+			error: "No OpenRouter key is set — add one in Settings → Providers",
 			code: PROVIDER_KEY_MISSING_CODE,
 			provider: "openrouter",
 			slots: ["strong"],
@@ -123,7 +123,7 @@ describe("providerKeyMissing — the envelope factory (provider-key interlude, 2
 
 	it("an unknown provider falls back to its raw id as the label", () => {
 		const envelope = providerKeyMissing("weird", ["cheap"]);
-		assert.equal(envelope.error, "No weird key is set — add one in Settings → Keys");
+		assert.equal(envelope.error, "No weird key is set — add one in Settings → Providers");
 	});
 });
 
@@ -150,6 +150,10 @@ describe("isProviderKeyRefusal — the job-record matcher (provider-key interlud
 		assert.equal(isProviderKeyRefusal(undefined), false);
 		assert.equal(isProviderKeyRefusal("FAILED: headless crashed"), false);
 		assert.equal(isProviderKeyRefusal(modelsNotConfigured(["strong"]).error), false, "the models refusal is a different failure");
+	});
+	it("names the Providers section, and still matches job records saved with the old Keys wording", () => {
+		assert.equal(providerKeyMissing("openai", ["cheap"]).error, "No OpenAI key is set — add one in Settings → Providers");
+		assert.equal(isProviderKeyRefusal("No OpenAI key is set — add one in Settings → Keys"), true);
 	});
 });
 
@@ -216,13 +220,5 @@ describe("prefillLevelFromPin — the setup dialog's level prefill (chunk 2)", (
 	it("a legacy pin with no stored level prefills the ordering's level", () => {
 		assert.equal(prefillLevelFromPin(entry(["low", "medium"]), {}), "medium");
 		assert.equal(prefillLevelFromPin(entry(["low", "medium"]), null), "medium");
-	});
-});
-
-describe("setupStage — unknown is not keyless", () => {
-	it("keys first (owner ordering), pickers when a provider is keyed", () => {
-		assert.equal(setupStage(null), "loading");
-		assert.equal(setupStage([{ id: "x", keyPresent: false }]), "keys");
-		assert.equal(setupStage([{ id: "x", keyPresent: true }]), "pickers");
 	});
 });

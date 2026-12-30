@@ -1,0 +1,657 @@
+/** Functional smoke in the actual LearnHarness right panel. Font mocking is only
+ * for this offline behavior check; this script does not judge appearance. */
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
+import puppeteer from "puppeteer-core";
+import { stopOwnedSmokeServer } from "../../../scripts/lib/owned-smoke-lifetime.mjs";
+
+const root = path.resolve(import.meta.dirname, "../../..");
+const plugin = path.join(root, "core-plugins/session-notes");
+const chrome = process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+assert.ok(fs.existsSync(chrome), "Set CHROME_PATH to local Chrome/Chromium");
+assert.ok(fs.lstatSync(plugin, { throwIfNoEntry: false })?.isDirectory() && fs.existsSync(path.join(plugin, "manifest.json")),
+  "Stage Session Notes with npm run plugins:build-core on LearnHarness 0.9.0 or later");
+const home = fs.mkdtempSync(path.join(os.tmpdir(), "lh-session-notes-"));
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+let server, browser, logs = "";
+try {
+  const data = path.join(home, "data"), auth = path.join(home, "auth.json");
+  const notesData = path.join(data, "core-plugin-data/session-notes");
+  fs.mkdirSync(path.join(data, "chats"), { recursive: true });
+  fs.writeFileSync(auth, "{}");
+  const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+  const at = "2026-12-01T00:00:00.000Z";
+  const passage = "A native passage for the notes proof.";
+  const richPassage = "## Reusable notes\n\nKeep this **emphasis** and *stress*.\n\n4. First item\n5. Second item";
+  const copiedRichPassage = richPassage.replace(/^([45]\.) /gm, "$1  ");
+  const footnote = "This has a footnote[^one].\n\n[^one]: Visible footnote paragraph.";
+  const footnoteQuote = "This has a footnote.\nFootnotes\nVisible footnote paragraph.";
+  const details = "Detail start.\n\n<details><summary>Visible summary</summary><p>Closed detail text</p></details>\n\nDetail end.";
+  // Both the legacy Turndown punctuation escapes and the selection-specific
+  // escapes must paint as literal characters when the Notes line is inactive.
+  const escapeCases = [
+    ["7) literal prose", "7&#41; literal prose", String.raw`7\) literal prose`],
+    ["8. literal period", "8&#46; literal period"],
+    ["- literal dash", "&#45; literal dash"],
+    ["+ literal plus", "&#43; literal plus"],
+    ["= literal equals", "&#61; literal equals"],
+    ["# literal hash", "&#35; literal hash"],
+    ["> literal quote", "&#62; literal quote"],
+    ["~~~ literal tilde fence", "&#126;&#126;&#126; literal tilde fence"],
+    ["Marks: `ticks` *stars* _underscores_ [brackets] and $ < ~", "Marks: &#96;ticks&#96; &#42;stars&#42; &#95;underscores&#95; &#91;brackets&#93; and &#36; &#60; &#126;"],
+    ["| Key |\n| --- |\n| Value |", "&#124; Key &#124;  \n&#124; --- &#124;  \n&#124; Value &#124;"],
+    ["Split: &#41; and &amp;.", "Split: &#38;#41; and &#38;amp;.", "Split: &amp;<span>#41;</span> and &amp;<span>amp;</span>."],
+    ["7) split-marker literal prose.", "7&#41; split-marker literal prose.", "7<span>)</span> split-marker literal prose."],
+    ["Format keeps nested bold, nested stress and nested() code.",
+      "Format keeps **nested bold**, *nested stress* and `nested()` code.",
+      "Format <span>keeps <strong><span>nested bold</span></strong></span>, *<span>nested stress</span>* and <span><code>nested()</code></span> code."],
+    [String.raw`Escapes: \[x\], \(y\), &copy; &#42; &#x2a;`, "Escapes: &#92;&#91;x&#92;&#93;, &#92;(y&#92;), &#38;copy; &#38;#42; &#38;#x2a;"],
+  ];
+  const escapedProse = escapeCases.map(([, markdown]) => markdown).join("\n\n");
+  const nativeProse = escapeCases.map(([, markdown, source = markdown]) => source).join("\n\n");
+  const labeledLink = "Link start [visible **bold** label](https://example.test/private) link end.";
+  for (const [id, kind] of [["chat_notes_teach", "teach"], ["chat_notes_practice", "practice"]]) {
+    fs.writeFileSync(path.join(data, "chats", `${id}.json`), JSON.stringify({ version: 1, id, kind, title: `Notes ${kind}`, createdAt: at, updatedAt: at, tree: { nodes: [], edges: [], version: 1 }, messages: [
+      { id: "u", role: "user", content: "Synthetic lesson", timestamp: 1 },
+      { id: "a", role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, stopReason: "stop", timestamp: 2, content: [{ type: "text", text: [richPassage, passage, details, nativeProse, labeledLink, footnote].join("\n\n") }] },
+    ] }));
+  }
+  const teach = path.join(notesData, "chat_notes_teach.md"), practice = path.join(notesData, "chat_notes_practice.md");
+  const source = ["# Proof heading", "Inline $x^2$ and `one` followed by words.", "```ts\nconst answer = 42;\n```", "$$\ny^2 = z\n$$",
+    "| Key | Value |\n|---|---|\n| Proof | 42 |", "```mermaid\nflowchart LR\nA-->B\n```", "Last plain text."].join("\n\n");
+  const require = createRequire(import.meta.url);
+  const { getFontAxes } = require("next/dist/compiled/@next/font/dist/google/get-font-axes.js");
+  const { getGoogleFontsUrl } = require("next/dist/compiled/@next/font/dist/google/get-google-fonts-url.js");
+  const fonts = Object.fromEntries(["JetBrains Mono", "Source Sans 3"].map(family => [getGoogleFontsUrl(family, getFontAxes(family, ["variable"], ["normal"]), "swap"), `@font-face { font-family:'${family}';src:local('Arial');font-weight:100 900; }`]));
+  fs.writeFileSync(path.join(home, "fonts.cjs"), `module.exports=${JSON.stringify(fonts)};`);
+  const listener = net.createServer(); listener.listen(0, "127.0.0.1"); await once(listener, "listening");
+  const port = listener.address().port; await new Promise(resolve => listener.close(resolve));
+  const origin = `http://127.0.0.1:${port}`;
+  const env = { PATH: process.env.PATH, HOME: home, TMPDIR: home, LH_DATA_DIR: data, LH_AUTH_FILE: auth, LH_IGNORE_ENV_KEYS: "1", NODE_ENV: "development", NEXT_TELEMETRY_DISABLED: "1", NEXT_FONT_GOOGLE_MOCKED_RESPONSES: path.join(home, "fonts.cjs") };
+  server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "--hostname", "127.0.0.1", "--port", String(port)], { cwd: root, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  server.stdout.on("data", chunk => { logs += chunk; }); server.stderr.on("data", chunk => { logs += chunk; });
+  const deadline = Date.now() + 60_000;
+  while (!logs.includes("Ready in")) {
+    if (server.exitCode !== null || Date.now() > deadline) throw new Error("Dev server did not start");
+    await delay(100);
+  }
+  browser = await puppeteer.launch({ executablePath: chrome, headless: true, userDataDir: path.join(home, "browser"), env, args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"] });
+  const page = await browser.newPage();
+  await browser.defaultBrowserContext().overridePermissions(origin, ["clipboard-read", "clipboard-sanitized-write"]);
+  await page.setViewport({ width: 1100, height: 760 });
+  page.setDefaultTimeout(15_000);
+  const errors = [], forbidden = [];
+  let rejectSaves = false, writes = 0, holdRead;
+  page.on("pageerror", error => errors.push(error.message));
+  await page.setRequestInterception(true);
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.origin !== origin) return request.abort();
+    if (request.method() === "POST" && /^\/api\/(?:chat|stt|chats\/[^/]+\/side-chats)(?:\/|$)/.test(url.pathname)) { forbidden.push(url.pathname); return request.abort(); }
+    if (url.pathname === "/api/plugins/session-notes/call") {
+      const op = JSON.parse(request.postData() ?? "{}").operation;
+      if (op === "read-note" && holdRead) {
+        const hold = holdRead;
+        holdRead = undefined;
+        hold(request);
+        return;
+      }
+      if (op === "save-note") {
+        writes++;
+        if (rejectSaves) return request.respond({ status: 500, contentType: "application/json", body: '{"error":"Synthetic disk failure"}' });
+      }
+    }
+    return request.continue();
+  });
+  const edit = '.lh-session-notes .cm-content', heading = `${edit} [data-lh-md-heading="1"]`, math = `${edit} .lh-notes-inline .katex[data-tex]`;
+  const code = `${edit} [data-lh-md-code="body"]`, codeEnd = `${edit} [data-lh-md-code="close"]`;
+  const inlineCode = `${edit} [data-streamdown="inline-code"]`, displayMath = `${edit} [data-testid="md-math"]`;
+  const table = `${edit} table`, mermaid = `${edit} [data-testid="md-mermaid"] svg`;
+  const action = '[aria-label="Open Notes"]', close = '[aria-label="Close Notes"]';
+  const composer = '[data-testid="composer"] [contenteditable="true"]';
+  const visible = selector => page.waitForSelector(selector, { visible: true });
+  const click = async selector => { await visible(selector); await page.click(selector); };
+  const lineIncludes = text => page.waitForFunction(text => [...document.querySelectorAll('.lh-session-notes .cm-line')].some(line => line.textContent.includes(text)), {}, text);
+  const errorBanner = '.lh-session-notes-error';
+  const notice = text => page.waitForFunction((selector, text) => document.querySelector(`${selector}:not([hidden]) [role=status]`)?.textContent.includes(text), {}, errorBanner, text);
+  const noError = () => page.waitForSelector(`${errorBanner}:not([hidden])`, { hidden: true });
+  const goto = session => page.goto(`${origin}/chat/chat_notes_${session}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+  const focused = selector => page.waitForFunction(selector => document.activeElement?.matches(selector), {}, selector);
+  async function openWithShortcut() {
+    // Dispatch to the actual host keyboard handler, not Chrome's reserved
+    // incognito accelerator, and prove that the configured default claimed it.
+    const claimed = await page.evaluate(() => !(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", {
+      key: "N", code: "KeyN", shiftKey: true, metaKey: true, bubbles: true, cancelable: true,
+    })));
+    assert.equal(claimed, true, "the host dispatches the default Notes shortcut");
+    await focused(edit);
+    await settlePaint();
+    assert.equal(await page.$eval(edit, editor => document.activeElement === editor), true);
+  }
+  const pauseNextRead = () => new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => { holdRead = undefined; reject(new Error("No Notes read to hold")); }, 15_000);
+    holdRead = request => { clearTimeout(timeout); resolve(request); };
+  });
+  const mod = process.platform === "darwin" ? "Meta" : "Control";
+  const chord = async (key, shift = false, commands) => {
+    await page.keyboard.down(mod); if (shift) await page.keyboard.down("Shift");
+    try { await page.keyboard.press(key, { commands }); } finally { if (shift) await page.keyboard.up("Shift"); await page.keyboard.up(mod); }
+  };
+  const saved = async (file, expected) => {
+    for (let i = 0; i < 80; i++) {
+      if (fs.existsSync(file) && fs.readFileSync(file, "utf8") === expected) return;
+      await delay(50);
+    }
+    assert.equal(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null, expected);
+  };
+
+  await goto("teach");
+  const pluginInfo = await page.evaluate(async () => {
+    const response = await fetch("/api/plugins");
+    if (!response.ok) throw new Error(await response.text());
+    return (await response.json()).plugins.find(plugin => plugin.id === "session-notes");
+  });
+  assert.deepEqual([pluginInfo.origin, pluginInfo.enabled, pluginInfo.status], ["core", false, "disabled"]);
+  assert.equal(await page.$(action), null);
+  assert.equal(fs.existsSync(notesData), false, "a disabled Core plugin does not create learner data");
+  fs.mkdirSync(notesData, { recursive: true });
+  fs.writeFileSync(teach, source);
+  await page.evaluate(async () => {
+    const response = await fetch("/api/plugins/session-notes", {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: true }),
+    });
+    if (!response.ok) throw new Error(await response.text());
+  });
+  await goto("teach");
+  const iconButton = await visible(`button[data-plugin-action="session-notes/open-notes"]${action}`);
+  const { __iconNode } = await import(pathToFileURL(path.join(root, "node_modules/lucide-react/dist/esm/icons/notebook-pen.mjs")).href);
+  const notebookPen = __iconNode.map(([tag, attrs]) => [tag, attrs.d]);
+  const svgPaths = button => [...button.querySelector('svg').children].map(path => [path.localName, path.getAttribute('d')]);
+  assert.deepEqual(await iconButton.evaluate(button => [button.textContent.trim(), button.title]), ["", "Open Notes"]);
+  assert.deepEqual(await iconButton.evaluate(svgPaths), notebookPen, "Open Notes uses its manifest icon");
+  await click(action); await focused(edit); await noError(); await visible(heading); await visible(math); await visible(code); await visible(displayMath); await visible(table);
+  await settlePaint();
+  assert.deepEqual(await page.evaluate(() => [document.activeElement.getAttribute("aria-label"), getSelection().isCollapsed, getSelection().focusNode?.textContent, getSelection().focusOffset]),
+    ["Session notes", true, "Last plain text.", "Last plain text.".length], "the button focuses the fresh editor with a caret at the end");
+  await page.keyboard.down("Shift");
+  try { await page.keyboard.press("ArrowLeft"); } finally { await page.keyboard.up("Shift"); }
+  await click(action); await focused(edit); await settlePaint();
+  assert.equal(await page.evaluate(() => getSelection().toString()), ".", "the button returns to the existing selection");
+  await openWithShortcut();
+  assert.equal(await page.evaluate(() => getSelection().toString()), ".", "the shortcut does not reset a mounted editor's selection");
+  assert.equal(writes, 0, "opening and focusing do not save");
+  await page.waitForFunction(selector => [...document.querySelectorAll(`${selector} .lh-notes-token`)].some(node => node.textContent === "const"), {}, code);
+  const initial = await page.evaluate(({ edit, heading, math, code, codeEnd, displayMath, table }) => {
+    const inline = document.querySelector(math), lead = inline.closest(".cm-line").firstChild;
+    const rect = document.createRange(); rect.setStart(lead, 0); rect.setEnd(lead, 1);
+    const panel = document.querySelector("[data-right-panel]").getBoundingClientRect();
+    const content = document.querySelector(edit), title = document.querySelector(heading), formula = document.querySelector(displayMath);
+    const box = selector => document.querySelector(selector).closest('.lh-notes-block').getBoundingClientRect();
+    const formulaBox = box(displayMath);
+    return { formula: inline.dataset.tex, count: document.querySelectorAll(math).length, lineY: rect.getBoundingClientRect().top,
+      formulaY: inline.getBoundingClientRect().top, heading: title.textContent, code: document.querySelector(code).textContent,
+      width: panel.width, documentFits: document.documentElement.scrollWidth === innerWidth,
+      topGap: title.getBoundingClientRect().top - content.getBoundingClientRect().top - parseFloat(getComputedStyle(content).paddingTop),
+      leftGap: formulaBox.top - document.querySelector(codeEnd).getBoundingClientRect().bottom, rightGap: box(table).top - formulaBox.bottom,
+      formulaGap: formulaBox.height - formula.querySelector('.katex').getBoundingClientRect().height };
+  }, { edit, heading, math, code, codeEnd, displayMath, table });
+  assert.equal(initial.heading, "Proof heading"); assert.equal(initial.formula, "x^2"); assert.equal(initial.count, 1);
+  assert.match(initial.code, /const answer = 42/); assert.ok(initial.width < 375 && initial.documentFits, JSON.stringify(initial));
+  assert.ok(Math.abs(initial.lineY - initial.formulaY) < 14, `formula was not inline: ${JSON.stringify(initial)}`);
+  assert.ok(initial.topGap < 10 && initial.leftGap <= 32 && initial.rightGap <= 32 && initial.formulaGap <= 38,
+    `rich blocks must not add blank editor lines around Markdown spacing: ${JSON.stringify(initial)}`);
+  await dragSubstring(heading, "Proof heading", 3, 10);
+  await dragSubstring(code, "const answer = 42;", 6, 12);
+  await clickGlyph(heading, "Proof heading", 10, "# Proof heading", 12); await visible(math);
+  assert.deepEqual(await page.$$eval(`${heading} .lh-notes-delimiter`, nodes => nodes.map(node => node.textContent.trim())), ["#"], "only the exposed Markdown marker is styled");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.down("Shift");
+  try { await page.keyboard.press("ArrowRight"); await page.keyboard.press("ArrowRight"); } finally { await page.keyboard.up("Shift"); }
+  assert.equal(await page.evaluate(() => getSelection().toString()), "di", "keyboard enters and extends through real heading text");
+  await click(math); await lineIncludes("$x^2$");
+  await page.keyboard.type("q"); await chord("z"); await lineIncludes("$x^2$");
+  await click(inlineCode); await lineIncludes("`one`");
+  await clickGlyph(code, "const answer = 42;", 12, "const answer = 42;", 12); await visible(heading); await visible(math);
+  await click(displayMath); await lineIncludes("y^2 = z"); await visible(code);
+  assert.equal(await page.$$eval(code, lines => lines.some(line => line.textContent.includes("y^2 = z"))), false, "display math source does not become a code block");
+  await clickGlyph(`${table} tbody td:last-child`, "42", 1, "| Proof | 42 |", 11); await visible(displayMath);
+  await click(mermaid); await lineIncludes("flowchart LR"); await visible(table);
+  await page.waitForFunction(selector => [...document.querySelectorAll(selector)].some(line => line.textContent.includes("flowchart LR")), {}, code);
+  assert.equal(await page.$(mermaid), null, "caret inside the diagram reveals editable code lines");
+  await clickGlyph(heading, "Proof heading", 10, "# Proof heading", 12); await visible(mermaid);
+  await dragAcrossInlineWidgets();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.down("Shift");
+  try { for (let i = 0; i < 32; i++) await page.keyboard.press("ArrowLeft"); } finally { await page.keyboard.up("Shift"); }
+  await visible(math); await visible(inlineCode);
+  await chord("c", false, ["Copy"]);
+  assert.match(await page.evaluate(() => navigator.clipboard.readText()), /\$x\^2\$ and `one`/, "keyboard extension keeps rendered widgets and copies their source");
+  await chord("a");
+  await visible(heading); await visible(math); await visible(code);
+  await chord("c", false, ["Copy"]);
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), source, "copy uses the selected Markdown source, including widget delimiters");
+  assert.equal(await page.$('.lh-session-notes .cm-selectionLayer'), null, "selection paint belongs to the browser");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.down("Shift");
+  try { await page.keyboard.press("ArrowLeft"); } finally { await page.keyboard.up("Shift"); }
+  assert.equal(await page.evaluate(() => getSelection().toString()), ".", "keyboard extension uses native selection");
+  await page.focus(close);
+  assert.deepEqual(await page.evaluate(() => [getSelection().toString(), document.activeElement.getAttribute('aria-label')]), ["", "Close Notes"]);
+  await page.focus(edit);
+  await settlePaint();
+  const caretAfterBlur = await page.evaluate(() => [getSelection().isCollapsed, getSelection().focusOffset, getSelection().focusNode?.textContent]);
+  assert.deepEqual(caretAfterBlur, [true, "Last plain text".length, "Last plain text."], "the note keeps the old selection's head, not its tail");
+  await chord("a");
+  await page.evaluate((close, passage) => {
+    document.querySelector(close).focus();
+    const para = [...document.querySelectorAll('p')].find(p => p.textContent === passage);
+    getSelection().selectAllChildren(para);
+  }, close, passage);
+  assert.equal(await page.evaluate(() => getSelection().toString()), passage, "Notes blur must leave a transcript selection alone");
+  await page.focus(edit); await settlePaint(); await page.keyboard.press("ArrowRight");
+  await page.evaluate(() => navigator.clipboard.writeText(" Pasted")); await chord("v", false, ["Paste"]);
+  await lineIncludes("Last plain text. Pasted");
+  await chord("z"); await lineIncludes("Last plain text.");
+  await chord("z", true); await lineIncludes("Last plain text. Pasted");
+  const cdp = await page.createCDPSession();
+  await cdp.send("Input.imeSetComposition", { text: "学", selectionStart: 1, selectionEnd: 1 });
+  await cdp.send("Input.insertText", { text: "学" });
+  await lineIncludes("Last plain text. Pasted学");
+  await click(close);
+  const edited = `${source} Pasted学`;
+  await saved(teach, edited);
+  await page.evaluate(async () => {
+    const heading = [...document.querySelectorAll('[data-source-message-id] h2')].find(h => h.textContent === "Reusable notes");
+    const source = heading.closest('[data-source-message-id]');
+    heading.scrollIntoView({ block: "center", behavior: "instant" });
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const last = [...source.querySelectorAll('li')].find(item => item.textContent === "Second item");
+    const range = document.createRange(); range.setStart(heading.firstChild, 0); range.setEndAfter(last);
+    const selected = getSelection(); selected.removeAllRanges(); selected.addRange(range);
+    heading.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  });
+  const addAction = '[data-testid="selection-toolbar"] button[aria-label="Add to Notes"]';
+  await (await visible(addAction)).click();
+  const afterRich = `${edited}\n\n${copiedRichPassage}`;
+  await saved(teach, afterRich);
+  const clip = await page.evaluate(async () => {
+    const heading = document.querySelector('[data-source-message-id] h2.sr-only');
+    const source = heading.closest('[data-source-message-id]');
+    const start = [...source.querySelectorAll('p')].find(p => p.textContent.startsWith('This has a footnote'));
+    const end = [...source.querySelectorAll('li p')].find(p => p.textContent.startsWith('Visible footnote paragraph.'));
+    start.scrollIntoView({ block: "center", behavior: "instant" });
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const range = document.createRange(); range.setStart(start.firstChild, 0); range.setEnd(end.firstChild, 'Visible footnote paragraph.'.length);
+    const selected = getSelection(); selected.removeAllRanges(); selected.addRange(range);
+    start.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    return getComputedStyle(heading).clipPath;
+  });
+  assert.equal(clip, "inset(50%)", "Streamdown's footnote heading is visually clipped");
+  await (await visible(addAction)).click();
+  const afterFootnote = `${afterRich}\n\n${footnoteQuote}`;
+  await saved(teach, afterFootnote);
+  let afterReviewedPassages = afterFootnote;
+  for (const [startText, endText, expected] of [
+    ["Detail start.", "Detail end.", "Detail start.\nVisible summary\nClosed detail text\nDetail end."],
+    [escapeCases[0][0], escapeCases.at(-1)[0], escapedProse],
+    ["Link start", null, "Link start  link end."],
+  ]) {
+    await page.evaluate(async ({ startText, endText }) => {
+      const paragraphs = [...document.querySelectorAll('[data-source-message-id] p')];
+      const start = paragraphs.find(p => p.textContent.startsWith(startText));
+      start.scrollIntoView({ block: "center", behavior: "instant" });
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const range = document.createRange();
+      if (endText) {
+        const end = paragraphs.find(p => p.textContent === endText);
+        range.setStart(start.firstChild, 0); range.setEnd(end.firstChild, endText.length);
+      } else range.selectNodeContents(start);
+      const selected = getSelection(); selected.removeAllRanges(); selected.addRange(range);
+      start.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    }, { startText, endText });
+    await (await visible(addAction)).click();
+    afterReviewedPassages += `\n\n${expected}`;
+    await saved(teach, afterReviewedPassages);
+  }
+  await page.evaluate(async passage => {
+    const para = [...document.querySelectorAll('p')].find(p => p.textContent === passage);
+    para.scrollIntoView({ block: "center", behavior: "instant" });
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const range = document.createRange(); range.selectNodeContents(para);
+    const selected = getSelection(); selected.removeAllRanges(); selected.addRange(range);
+    para.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  }, passage);
+  const addToNotes = await visible(addAction);
+  assert.deepEqual(await addToNotes.evaluate(svgPaths), notebookPen, "Add to Notes uses the same icon");
+  await addToNotes.click();
+  const afterSelections = `${afterReviewedPassages}\n\n${passage}`;
+  await saved(teach, afterSelections);
+  assert.equal(await page.$(edit), null, "selection action should not open Notes");
+
+  const settings = '[data-testid="settings-dialog"]';
+  await visible(composer); await page.focus(composer);
+  await chord(","); await visible(settings);
+  const handoffRead = pauseNextRead();
+  // Dispatch after Settings unmounts and before its deferred focus return.
+  const accepted = await page.evaluate(settings => new Promise(resolve => {
+    const observer = new MutationObserver(() => {
+      if (document.querySelector(settings)) return;
+      observer.disconnect();
+      queueMicrotask(() => resolve(!document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {
+        key: "N", code: "KeyN", shiftKey: true, metaKey: true, bubbles: true, cancelable: true,
+      }))));
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    document.querySelector('[data-testid="settings-close"]').click();
+  }), settings);
+  assert.equal(accepted, true, "the shortcut is accepted as Settings closes");
+  const pendingRead = await handoffRead;
+  await focused(composer); // Settings' own focus return, without learner input.
+  await pendingRead.continue();
+  await visible(edit); await settlePaint();
+  assert.equal(await page.$eval(edit, node => document.activeElement === node), true, "Settings' delayed return must not cancel an accepted Open Notes");
+  assert.deepEqual(await page.evaluate(() => [getSelection().isCollapsed, getSelection().focusNode?.textContent, getSelection().focusOffset]),
+    [true, passage, passage.length], "Notes receives the caret at the end after Settings closes");
+  await visible(heading); await lineIncludes(passage);
+  await page.$eval(edit, editor => editor.blur());
+  const literalLines = escapeCases.flatMap(([literal]) => literal.split("\n"));
+  // Ignore the trailing spaces in Markdown's hard-break syntax, not any
+  // punctuation or whitespace within the rendered prose.
+  const paintedLines = () => page.$$eval(`${edit} .cm-line`, lines => lines.filter(line => line.getClientRects().length).map(line => line.innerText.trimEnd()));
+  let painted = await paintedLines();
+  for (let i = 0; i < 80 && literalLines.some(line => !painted.includes(line)); i++) {
+    await delay(50); painted = await paintedLines();
+  }
+  assert.equal(await page.$eval(edit, editor => editor.contains(document.activeElement)), false);
+  assert.deepEqual(literalLines.filter(line => !painted.includes(line)), [], `Unfocused Notes lines: ${JSON.stringify(painted)}`);
+  const formatted = await page.$$eval(`${edit} .cm-line`, lines => {
+    const line = lines.find(line => line.innerText.startsWith("Format keeps nested bold"));
+    return [...line.querySelectorAll('strong, em, code')].map(mark => [mark.localName, mark.textContent]);
+  });
+  assert.deepEqual(formatted, [["strong", "nested bold"], ["em", "nested stress"], ["code", "nested()"]]);
+  await click('[data-session-id="chat_notes_practice"]'); await page.waitForFunction(() => location.pathname.endsWith("_practice"));
+  const slowRead = pauseNextRead();
+  await click(action);
+  const read = await slowRead;
+  await click(composer);
+  await read.continue();
+  await visible(edit); await settlePaint();
+  assert.equal(await page.$eval(composer, node => document.activeElement === node), true, "a late read does not steal focus after the user clicks back to the composer");
+  assert.equal(fs.existsSync(practice), false, "visiting an empty note must not create one");
+
+  await click(close);
+  const readBeforeTyping = pauseNextRead();
+  await click(action);
+  const typingRead = await readBeforeTyping;
+  await page.focus(composer); // No pointer input; typing must cancel on its own.
+  await page.keyboard.type("x"); await page.keyboard.press("Backspace");
+  await typingRead.continue();
+  await visible(edit); await settlePaint();
+  assert.equal(await page.$eval(composer, node => document.activeElement === node), true, "a late read does not steal focus after the user types elsewhere");
+
+  await click(close);
+  const readBeforeSwitch = pauseNextRead();
+  await click(action);
+  const departedRead = await readBeforeSwitch;
+  await click('[data-session-id="chat_notes_teach"]'); await page.waitForFunction(() => location.pathname.endsWith("_teach"));
+  await visible(heading); await click(composer);
+  const response = page.waitForResponse(item => item.request() === departedRead);
+  await departedRead.continue(); await response; await settlePaint();
+  assert.equal(await page.$eval(composer, node => document.activeElement === node), true, "a departed session's late read does not focus the current note");
+
+  await click('[data-session-id="chat_notes_practice"]'); await page.waitForFunction(() => location.pathname.endsWith("_practice")); await visible(edit);
+  await click(close);
+  const failedRead = pauseNextRead();
+  await click(action);
+  await (await failedRead).respond({ status: 500, contentType: "application/json", body: '{"error":"Synthetic read failure"}' });
+  await notice("Synthetic read failure");
+  assert.equal(await page.$(edit), null);
+  await pressButton("Retry load"); await visible(edit); await settlePaint();
+  assert.equal(await page.$eval(edit, node => document.activeElement === node), false, "Retry load does not resurrect a failed open's focus request");
+  await openWithShortcut();
+  assert.equal(await page.$eval(edit, node => node.textContent), "", "empty Notes has no placeholder");
+  await page.keyboard.type("Practice note");
+  await click('[data-session-id="chat_notes_teach"]'); await page.waitForFunction(() => location.pathname.endsWith("_teach"));
+  await saved(practice, "Practice note"); await visible(heading); await lineIncludes(passage);
+  assert.equal(fs.readFileSync(teach, "utf8"), afterSelections);
+
+  await click('[data-session-id="chat_notes_practice"]'); await page.waitForFunction(() => location.pathname.endsWith("_practice")); await visible(edit);
+  const tabEvents = await page.evaluateHandle(() => {
+    const controller = new AbortController(), events = [];
+    for (const type of ["lh:kbd-cycle-fields", "lh:kbd-cycle-thinking"]) {
+      window.addEventListener(type, () => events.push(type), { signal: controller.signal });
+    }
+    return { controller, events };
+  });
+  await clickGlyph(edit, "Practice note", 12, "Practice note", 12); await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Tab"); await saved(practice, "  Practice note");
+  await page.keyboard.type("!"); await saved(practice, "  Practice note!");
+  await chord("z"); await saved(practice, "  Practice note");
+  await page.keyboard.down("Shift");
+  try { await page.keyboard.press("Tab"); } finally { await page.keyboard.up("Shift"); }
+  await saved(practice, "Practice note");
+  assert.equal(await page.$eval(edit, node => document.activeElement === node), true);
+  assert.deepEqual(await tabEvents.evaluate(({ controller, events }) => { controller.abort(); return events; }), [], "editor Tab must not cycle host fields or thinking");
+  await tabEvents.dispose();
+  const parity = [String.raw`Legacy \(a+b\), &alpha;, \* escaped.`, "`two\nlines`", String.raw`\[z^2\]`,
+    "![Missing](https://example.test/blocked.png)", "> Quote **bold** and $x$.\n>\n> - Second **more** with `part`."].join("\n\n");
+  await replaceNote(parity);
+  await page.$eval(edit, node => node.blur()); // The paste ends inside the quote.
+  await visible(`${edit} .katex[data-tex="a+b"]`);
+  await visible(`${edit} .katex[data-tex="z^2"]`);
+  await page.waitForFunction(selector => {
+    const node = document.querySelector(selector);
+    return node?.textContent.includes("[Image blocked: Missing]") && node.textContent.includes("α, * escaped.") && node.textContent.includes("two lines");
+  }, {}, edit);
+  const bold = `${edit} [data-lh-md-quote]:not([data-lh-md-list]) strong`;
+  const nested = `${edit} [data-lh-md-list] strong`;
+  await dragSubstring(bold, "bold", 1, 3);
+  await clickGlyph(bold, "bold", 2, "Quote **bold** and ", 10, true);
+  await visible(nested);
+  await page.$eval(edit, node => node.blur());
+  await dragSubstring(nested, "more", 1, 3);
+  await clickGlyph(nested, "more", 2, "Second **more** with ", 11, true);
+  await visible(bold);
+  await page.focus(edit); await chord("a");
+  await settlePaint();
+  await chord("c", false, ["Copy"]);
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), parity, "rendered selection must copy exact source bytes");
+
+  const tall = `Before tall.\n\n\`\`\`text\n${Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the tall block`).join("\n")}\n\`\`\`\n\nAfter tall.`;
+  await replaceNote(tall);
+  await codeAndAnchor();
+  await saved(practice, tall); await noError();
+
+  rejectSaves = true;
+  await replaceNote("Unsaved text");
+  await noError();
+  async function pressButton(label) {
+    const button = await page.waitForFunction(label => [...document.querySelectorAll('button')].find(button => button.textContent.trim() === label && !button.disabled), {}, label);
+    await button.asElement().click();
+  }
+  await notice("Could not save notes.");
+  assert.equal(fs.readFileSync(practice, "utf8"), tall);
+  assert.equal(await page.evaluate(() => navigator.userActivation.hasBeenActive), true);
+  const nativeWarning = once(page, "dialog", { signal: AbortSignal.timeout(10_000) });
+  const closing = page.close({ runBeforeUnload: true });
+  const [dialog] = await nativeWarning;
+  assert.equal(dialog.type(), "beforeunload", "failed saves must produce a native dismissal warning");
+  await dialog.dismiss(); await closing;
+  assert.ok(!page.isClosed(), "cancelling the browser close keeps the draft open");
+  await lineIncludes("Unsaved text");
+  rejectSaves = false;
+  await pressButton("Retry save");
+  await saved(practice, "Unsaved text"); await noError();
+  assert.equal(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))), true, "clean documents remove the warning");
+
+  fs.writeFileSync(practice, "Other window won");
+  await replaceNote("My unsaved draft");
+  await notice("This note changed outside this editor.");
+  assert.ok(!await page.$eval('.lh-session-notes-controls', controls => controls.textContent.includes('Retry save')));
+  await pressButton("Copy draft");
+  await notice("Draft copied.");
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "My unsaved draft");
+  await pressButton("Load saved note");
+  await page.waitForSelector('textarea[aria-label="Unsaved Markdown draft"]', { visible: true });
+  await page.keyboard.press("Escape"); await lineIncludes("My unsaved draft");
+  await pressButton("Load saved note");
+  await pressButton("Replace draft with saved note");
+  await noError(); await lineIncludes("Other window won");
+  assert.equal(fs.readFileSync(practice, "utf8"), "Other window won");
+
+  // Dismissing a page despite its warning is not an acknowledged save.
+  rejectSaves = true;
+  await replaceNote("Unsaved text to discard");
+  await notice("Could not save notes.");
+  const discardWarning = once(page, "dialog", { signal: AbortSignal.timeout(10_000) });
+  const closed = once(page, "close", { signal: AbortSignal.timeout(10_000) });
+  const discard = page.close({ runBeforeUnload: true });
+  const [confirmClose] = await discardWarning;
+  assert.equal(confirmClose.type(), "beforeunload");
+  await confirmClose.accept(); await Promise.all([discard, closed]);
+  assert.equal(fs.readFileSync(practice, "utf8"), "Other window won");
+  assert.deepEqual(errors, []); assert.deepEqual(forbidden, []);
+  assert.equal(fs.existsSync(path.join(data, "plugins/session-notes")), false, "Core Notes does not copy or store code/data in a Community folder");
+  console.log(`Session Notes: disabled Core discovery and activation, actual right panel (${Math.round(initial.width)}px; block gaps ${initial.topGap}/${initial.leftGap}/${initial.rightGap}px), Open Notes focus/default shortcut including empty and delayed reads, host rendering and source caret offsets, tall-block anchoring, drag/clipboard/undo/IME/Tab, spacing, early save and native dirty warning, error-only recovery, panel close/session switch, closed append and restoration.`);
+
+  async function replaceNote(text) {
+    await page.focus(edit); await chord("a");
+    await page.evaluate(text => navigator.clipboard.writeText(text), text);
+    await chord("v", false, ["Paste"]);
+  }
+  async function dragSubstring(selector, text, from, to) {
+    await page.focus(close);
+    const node = await visible(selector);
+    await node.scrollIntoView();
+    const [start, end] = await node.evaluate((node, { text, from, to }) => {
+      const start = node.textContent.indexOf(text);
+      if (start < 0) throw new Error(`Missing editable text: ${text}`);
+      return [from, to].map(offset => {
+        const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+        let remaining = start + offset;
+        for (let source; (source = walker.nextNode());) {
+          if (remaining > source.length) { remaining -= source.length; continue; }
+          const range = document.createRange(); range.setStart(source, remaining); range.setEnd(source, remaining);
+          const rect = range.getBoundingClientRect();
+          return { x: rect.left, y: (rect.top + rect.bottom) / 2 };
+        }
+        throw new Error(`Missing offset ${offset} in ${text}`);
+      });
+    }, { text, from, to });
+    const selection = () => page.evaluate(() => {
+      const native = getSelection();
+      return [native.toString(), native.getRangeAt(0).getBoundingClientRect().width > 0];
+    });
+    await page.mouse.move(start.x, start.y); await page.mouse.down();
+    await page.mouse.move(end.x, end.y, { steps: 6 });
+    assert.deepEqual(await selection(), [text.slice(from, to), true]);
+    await page.mouse.up(); await settlePaint();
+    assert.deepEqual(await selection(), [text.slice(from, to), true], "a partial drag stays natively selected after mouseup");
+  }
+  async function dragAcrossInlineWidgets() {
+    await page.$eval(heading, node => node.scrollIntoView({ block: "start" }));
+    const begin = await page.$eval(heading, node => {
+      const rect = node.getBoundingClientRect();
+      return { x: rect.left + 5, y: rect.top + rect.height / 2 };
+    });
+    const richHeading = await visible(heading);
+    const geometry = () => richHeading.evaluate(node => ({ connected: node.isConnected, rect: node.getBoundingClientRect().toJSON() }));
+    const before = await geometry();
+    await page.mouse.move(begin.x, begin.y);
+    await page.mouse.down();
+    await settlePaint();
+    assert.deepEqual(await geometry(), before, "mousedown does not reveal or shift the rendered heading");
+    const end = await page.$eval(edit, node => {
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const text = walker.currentNode;
+        if (!text.textContent.includes("followed by words.")) continue;
+        const range = document.createRange(); range.setStart(text, text.length - 1); range.setEnd(text, text.length);
+        const rect = range.getBoundingClientRect();
+        return { x: rect.right, y: rect.top + rect.height / 2 };
+      }
+      throw new Error("Missing prose after inline widgets");
+    });
+    await page.mouse.move(end.x, end.y, { steps: 4 });
+    assert.deepEqual(await geometry(), before, "drag does not reveal or shift the rendered heading");
+    await page.mouse.up();
+    await visible(heading); await visible(math); await visible(inlineCode);
+    assert.match(await page.evaluate(() => getSelection().toString()), /followed by words/, "browser draws a real text range across rendered widgets");
+    await chord("c", false, ["Copy"]);
+    assert.match(await page.evaluate(() => navigator.clipboard.readText()), /Inline \$x\^2\$ and `one`/, "drag copy uses raw Markdown for rich inline ranges");
+  }
+  async function clickGlyph(selector, text, index, line, expected, partial = false) {
+    const target = await visible(selector);
+    await target.scrollIntoView();
+    const at = await target.evaluate((node, { text, index }) => {
+      let left = index;
+      if (!node.textContent.includes(text)) return null;
+      left += node.textContent.indexOf(text);
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      for (let glyph; (glyph = walker.nextNode());) {
+        if (left >= glyph.length) { left -= glyph.length; continue; }
+        const range = document.createRange(); range.setStart(glyph, left); range.setEnd(glyph, left + 1);
+        const rect = range.getBoundingClientRect();
+        return { x: rect.left + rect.width * .15, y: (rect.top + rect.bottom) / 2 };
+      }
+      return null;
+    }, { text, index });
+    assert.ok(at, `no rendered glyph at ${selector}:${index}`);
+    await page.mouse.click(at.x, at.y);
+    await lineIncludes(line);
+    const position = await page.evaluate(() => {
+      const selected = getSelection(), node = selected.anchorNode;
+      const line = (node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement)?.closest('.cm-line');
+      if (!line) return null;
+      const range = document.createRange(); range.selectNodeContents(line); range.setEnd(node, selected.anchorOffset);
+      return { line: line.textContent, offset: range.toString().length };
+    });
+    assert.deepEqual(position && { line: partial ? position.line.slice(0, line.length) : position.line, offset: position.offset }, { line, offset: expected },
+      `rendered glyph must map to the internal source position (${selector})`);
+  }
+
+  async function codeAndAnchor() {
+    await page.waitForFunction(selector => {
+      const node = document.querySelector(selector);
+      const scroller = node?.closest('.cm-scroller');
+      return scroller && scroller.scrollHeight - scroller.clientHeight >= 500;
+    }, {}, code);
+    await settlePaint();
+    await page.$eval(code, node => { node.closest('.cm-scroller').scrollTop = 500; });
+    await settlePaint();
+    const coords = await page.$eval(code, node => {
+      const scroller = node.closest('.cm-scroller');
+      const rect = scroller.getBoundingClientRect();
+      return { x: rect.left + 100, y: rect.top + 175, scroll: scroller.scrollTop };
+    });
+    assert.ok(coords.scroll >= 450, `tall code did not scroll: ${JSON.stringify(coords)}`);
+    await page.mouse.click(coords.x, coords.y);
+    await settlePaint();
+    const caret = await page.evaluate(() => {
+      const editor = document.querySelector('.lh-session-notes .cm-content');
+      const selection = getSelection();
+      return { focused: editor === document.activeElement, text: selection.focusNode?.textContent,
+        y: selection.rangeCount ? selection.getRangeAt(0).getBoundingClientRect().top : null,
+        scroll: editor.closest('.cm-scroller').scrollTop };
+    });
+    assert.ok(caret.focused && /Line \d+ of the tall block/.test(caret.text), `click within tall code did not reveal its nearby source: ${JSON.stringify(caret)}`);
+    assert.ok(Math.abs(caret.y - coords.y) < 70, `entering tall code shifted the caret to a different viewport region: ${JSON.stringify({ coords, caret })}`);
+  }
+  function settlePaint() { return page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))); }
+} catch (error) {
+  console.error(logs.slice(-6000));
+  throw error;
+} finally {
+  try { await browser?.close(); }
+  finally {
+    await stopOwnedSmokeServer(server);
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}

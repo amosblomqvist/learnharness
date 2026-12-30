@@ -12,6 +12,7 @@
  *   its own Esc) → dictation stop → abort in-flight turn.
  * - The key map persists overrides in localStorage (`lh:keymap`, overrides
  *   only) merged over DEFAULT_BINDINGS — the settings wave adds the editor.
+ *   The desktop app also keeps them in a device file (saved-shortcuts.ts).
  *
  * Binding strings are normalized, cross-platform:
  *   "mod+d"    — mod = ⌘ on macOS, Ctrl elsewhere (both are accepted live)
@@ -24,6 +25,8 @@ export type KeyAction =
 	| "open-model-picker"
 	| "cycle-thinking"
 	| "toggle-sidebar"
+	| "toggle-right-panel"
+	| "close-right-panel-tab"
 	| "sessions-search"
 	| "jump-graph"
 	| "new-session"
@@ -34,19 +37,31 @@ export type KeyAction =
 	| "question-next-row"
 	| "question-prev-row"
 	| "question-pick-row"
+	| "question-pick-number"
 	| "question-submit"
 	| "open-settings"
-	| "toggle-user-thinking";
+	| "toggle-user-thinking"
+	| "toggle-why"
+	| "toggle-agent-thinking"
+	| "open-session-structure"
+	| "toggle-question-thread"
+	| "focus-panel-left"
+	| "focus-panel-right"
+	| "scroll-up"
+	| "scroll-down"
+	| "scroll-half-up"
+	| "scroll-half-down";
 
-/** Where the cheat sheet groups an action (display only — dispatch is
- *  global; a seam that isn't mounted simply no-ops). */
-export type KeyScope = "global" | "chat" | "graph";
+/** Where Settings and the cheat sheet group an action. The dispatcher and
+ *  mounted surfaces enforce each action's runtime scope. */
+export type KeyScope = "global" | "chat" | "graph" | "right-panel";
 
 export interface KeyActionDef {
 	id: KeyAction;
 	/** Cheat-sheet label. */
 	label: string;
 	scope: KeyScope;
+	/** "" = unbound until the user assigns a key in Settings → Keyboard. */
 	binding: string;
 	/** Display-only (cheat sheet) — contextual keys a SURFACE owns (the
 	 *  question dock's row machine); never dispatched from the registry,
@@ -57,10 +72,18 @@ export interface KeyActionDef {
 export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "toggle-dictation", label: "Toggle dictation", scope: "global", binding: "mod+d" },
 	{ id: "open-settings", label: "Open settings", scope: "global", binding: "mod+," },
-	{ id: "open-model-picker", label: "Model selector", scope: "global", binding: "mod+k" },
-	{ id: "cycle-thinking", label: "Cycle thinking level", scope: "global", binding: "shift+tab" },
+	{ id: "open-model-picker", label: "Model selector", scope: "chat", binding: "mod+k" },
+	{ id: "cycle-thinking", label: "Cycle thinking level", scope: "chat", binding: "shift+tab" },
 	{ id: "toggle-sidebar", label: "Toggle sessions sidebar", scope: "global", binding: "mod+b" },
+	{ id: "toggle-right-panel", label: "Toggle right panel", scope: "global", binding: "mod+shift+b" },
+	{ id: "close-right-panel-tab", label: "Close right panel tab", scope: "right-panel", binding: "mod+w" },
 	{ id: "sessions-search", label: "Search sessions", scope: "global", binding: "mod+shift+f" },
+	{ id: "focus-panel-left", label: "Focus the panel to the left", scope: "global", binding: "alt+arrowleft" },
+	{ id: "focus-panel-right", label: "Focus the panel to the right", scope: "global", binding: "alt+arrowright" },
+	{ id: "scroll-up", label: "Scroll up", scope: "global", binding: "" },
+	{ id: "scroll-down", label: "Scroll down", scope: "global", binding: "" },
+	{ id: "scroll-half-up", label: "Scroll up half a page", scope: "global", binding: "" },
+	{ id: "scroll-half-down", label: "Scroll down half a page", scope: "global", binding: "" },
 	// (The Alt+↑/↓/↵ session cycle was RETIRED, owner 2026-10-10: barely
 	// used, felt laggy. Session navigation lives IN the search now — ↑/↓
 	// walk the filtered list, Enter opens (first match when nothing
@@ -69,6 +92,10 @@ export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "new-session", label: "New session", scope: "global", binding: "mod+n" },
 	{ id: "rename-session", label: "Rename session", scope: "chat", binding: "f2" },
 	{ id: "toggle-user-thinking", label: "Toggle all your thinking", scope: "chat", binding: "mod+t" },
+	{ id: "toggle-why", label: "Toggle all Why", scope: "chat", binding: "mod+y" },
+	{ id: "toggle-agent-thinking", label: "Toggle all agent thinking", scope: "chat", binding: "" },
+	{ id: "open-session-structure", label: "Open Session Structure", scope: "chat", binding: "" },
+	{ id: "toggle-question-thread", label: "Question · ask for a nudge (side thread)", scope: "chat", binding: "mod+j" },
 	// Mod+F is surface-scoped: graph node search and session text Find share
 	// one action/binding. Only the currently mounted surface listens.
 	{ id: "find", label: "Find", scope: "global", binding: "mod+f" },
@@ -84,20 +111,24 @@ export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "question-next-row", label: "Question · next row", scope: "chat", binding: "arrowdown", displayOnly: true },
 	{ id: "question-prev-row", label: "Question · previous row", scope: "chat", binding: "arrowup", displayOnly: true },
 	{ id: "question-pick-row", label: "Question · pick row", scope: "chat", binding: "space", displayOnly: true },
+	{ id: "question-pick-number", label: "Question · select row by number", scope: "chat", binding: "1–9", displayOnly: true },
 	{ id: "question-submit", label: "Question · submit", scope: "chat", binding: "enter", displayOnly: true },
 ];
 
+export type KeymapAction = KeyAction | `plugin:${string}:${string}`;
+export type KeymapOverrides = Partial<Record<KeymapAction, string>>;
+export const KEYMAP_CHANGED_EVENT = "lh:keymap-changed";
 const STORAGE_KEY = "lh:keymap";
 
-/** localStorage overrides ({actionId: binding}) — read once per module
- *  instance; the settings editor will write this key. Guarded: SSR and a
- *  corrupt/absent store both fall back to defaults. */
-export function loadOverrides(): Partial<Record<KeyAction, string>> {
+/** localStorage overrides ({actionId: binding}), read on every call; the
+ *  settings editor writes this key. Guarded: SSR and a corrupt/absent store
+ *  both fall back to defaults. */
+export function loadOverrides(): KeymapOverrides {
 	if (typeof window === "undefined") return {};
 	try {
 		const raw = window.localStorage.getItem(STORAGE_KEY);
 		if (!raw) return {};
-		const parsed = JSON.parse(raw) as Partial<Record<KeyAction, string>>;
+		const parsed = JSON.parse(raw) as KeymapOverrides;
 		if (parsed && typeof parsed === "object") return parsed;
 	} catch {
 		/* corrupt store = defaults */
@@ -108,7 +139,7 @@ export function loadOverrides(): Partial<Record<KeyAction, string>> {
 /** Write the full overrides map ({actionId: binding}) — the settings
  *  editor's rebind/reset persistence. Guarded: SSR no-ops. An empty
  *  map clears the store entirely (all-defaults). */
-export function saveOverrides(overrides: Partial<Record<KeyAction, string>>): void {
+export function saveOverrides(overrides: KeymapOverrides): void {
 	if (typeof window === "undefined") return;
 	try {
 		if (Object.keys(overrides).length) window.localStorage.setItem(STORAGE_KEY, JSON.stringify(overrides));
@@ -116,14 +147,18 @@ export function saveOverrides(overrides: Partial<Record<KeyAction, string>>): vo
 	} catch {
 		/* storage unavailable = overrides don't persist, defaults keep working */
 	}
+	window.dispatchEvent?.(new window.Event(KEYMAP_CHANGED_EVENT));
 }
 
 /** The live key map: defaults with user overrides applied. */
 export function effectiveKeymap(): Map<string, KeyAction> {
 	const overrides = loadOverrides();
 	const map = new Map<string, KeyAction>();
-	for (const def of KEYBOARD_ACTIONS) {
+	// Saved keys go in last: a default, such as a newly added one, never takes
+	// a key the learner chose for something else.
+	for (const saved of [false, true]) for (const def of KEYBOARD_ACTIONS) {
 		if (def.displayOnly) continue; // surface-owned, never dispatched
+		if ((overrides[def.id] !== undefined) !== saved) continue;
 		const binding = overrides[def.id] ?? def.binding;
 		if (typeof binding === "string" && binding) map.set(binding, def.id);
 	}
@@ -147,6 +182,9 @@ export function bindingForAction(id: KeyAction): string {
  * Normalize a KeyboardEvent to a canonical binding string. Rules:
  * - mod matches BOTH meta (⌘) and ctrl — Ctrl+K works on a Mac keyboard too.
  * - a printable key ("?") bakes its shift in: "shift+/?" collapses to "?".
+ * - with mod or alt held, a single non-ASCII character falls back to its
+ *   physical A–Z/comma position (Russian Ctrl+"л" → mod+k). ASCII characters
+ *   keep following `key`, including AZERTY/Dvorak mappings.
  */
 export function eventBinding(e: KeyboardEvent): string {
 	const mod = e.metaKey || e.ctrlKey;
@@ -159,7 +197,19 @@ export function eventBinding(e: KeyboardEvent): string {
 	if (mod) mods.push("mod");
 	if (e.altKey) mods.push("alt");
 	if (e.shiftKey) mods.push("shift");
-	return [...mods, e.key.toLowerCase()].join("+");
+	return [...mods, modifiedKey(e)].join("+");
+}
+
+/** The key part of a modified binding. A non-ASCII `key` (the layout's own
+ *  letter) falls back to `code` — KeyK → "k", Comma → "," — the only keys the
+ *  registry binds by character. */
+function modifiedKey(e: KeyboardEvent): string {
+	const key = e.key.toLowerCase();
+	// Inspect the reported character: lowercasing can expand it (İ → i̇).
+	if (e.key.length !== 1 || e.key <= "\x7f" || !(e.metaKey || e.ctrlKey || e.altKey)) return key;
+	if (e.code === "Comma") return ",";
+	const letter = /^Key([A-Z])$/.exec(e.code);
+	return letter?.[1] ? letter[1].toLowerCase() : key;
 }
 
 /** The window event name a registry action dispatches/answers on —
@@ -174,15 +224,43 @@ export function kbdEventForAction(action: KeyAction): string {
 	return `lh:kbd-${action}`;
 }
 
-/** True when the event lands in a typing surface (input, textarea, or a
- *  contentEditable). In one, only mod/alt combos (and Tab, which types
- *  nothing) may fire — bare keys belong to the field (typing, caret). */
-export function isTypingSurface(e: KeyboardEvent): boolean {
-	const target = e.target as HTMLElement | null;
-	if (!target) return false;
+/** The real origin, including a field inside a plugin's open shadow root. */
+export function keyOrigin(e: KeyboardEvent): HTMLElement | null {
+	return (e.composedPath?.()[0] ?? e.target) as HTMLElement | null;
+}
+
+/** Inputs that hold no text. They keep only the keys they use. */
+const CONTROL_INPUTS = new Set(["checkbox", "radio", "range", "button", "submit", "reset", "image", "file", "color"]);
+const SPACE_CONTROLS = "button, summary, audio, video, [role='button'], [role='checkbox'], [role='radio'], [role='switch'], input[type='checkbox'], input[type='radio'], input[type='button'], input[type='submit'], input[type='reset'], input[type='image'], input[type='file'], input[type='color']";
+const SLIDERS = "input[type='range'], [role='slider']";
+const RADIOS = "input[type='radio'], [role='radio']";
+
+/** A typing surface: a text input, textarea, select or contentEditable. */
+export function isTextField(target: HTMLElement): boolean {
 	const tag = target.tagName;
-	if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+	if (tag === "INPUT") return !CONTROL_INPUTS.has((target.getAttribute("type") ?? "").toLowerCase());
+	if (tag === "TEXTAREA" || tag === "SELECT") return true;
 	return target.isContentEditable;
+}
+
+/** True when the event lands in a typing surface. In one, only mod/alt combos
+ *  (and Tab, which types nothing) may fire — bare keys belong to the field. */
+export function isTypingSurface(e: KeyboardEvent): boolean {
+	const target = keyOrigin(e);
+	return !!target && isTextField(target);
+}
+
+/** Whatever is focused goes first. A press without Mod or Alt belongs to a
+ *  text field; Space belongs to the button or checkbox it would activate,
+ *  and arrows and paging keys to a slider. Controls that handle other keys
+ *  claim them with preventDefault. */
+export function focusKeepsKey(e: KeyboardEvent): boolean {
+	if (e.metaKey || e.ctrlKey || e.altKey) return false;
+	if (isTypingSurface(e)) return true;
+	const target = keyOrigin(e);
+	if (e.key === " ") return !!target?.closest?.(SPACE_CONTROLS);
+	if (/^(?:Arrow(?:Up|Down|Left|Right)|Home|End|PageUp|PageDown)$/.test(e.key) && target?.closest?.(SLIDERS)) return true;
+	return e.key.startsWith("Arrow") && !!target?.closest?.(RADIOS);
 }
 
 /** macOS styling for binding display ("⌘D", "⇧⇥", "⌥↑"). */
@@ -202,18 +280,28 @@ const KEY_GLYPH: Record<string, string> = {
 	tab: "⇥",
 	escape: "Esc",
 	space: "Space",
+	" ": "Space",
 };
 
 /** Format a binding for display: "mod+shift+f" → "⌘⇧F". */
 export function formatBinding(binding: string): string {
-	const parts = binding.split("+");
-	const key = parts.pop()!; // last part is always the key
+	if (!binding) return "";
 	const glyphs: string[] = [];
-	for (const part of parts) {
-		if (part === "mod") glyphs.push(MOD_GLYPH);
-		else if (part === "alt") glyphs.push(ALT_GLYPH);
-		else if (part === "shift") glyphs.push(SHIFT_GLYPH);
+	let rest = binding;
+	while (true) {
+		if (rest.startsWith("mod+") && rest.length > 4) {
+			glyphs.push(MOD_GLYPH);
+			rest = rest.slice(4);
+		} else if (rest.startsWith("alt+") && rest.length > 4) {
+			glyphs.push(ALT_GLYPH);
+			rest = rest.slice(4);
+		} else if (rest.startsWith("shift+") && rest.length > 6) {
+			glyphs.push(SHIFT_GLYPH);
+			rest = rest.slice(6);
+		} else {
+			break;
+		}
 	}
-	const keyGlyph = KEY_GLYPH[key] ?? key.toUpperCase();
+	const keyGlyph = KEY_GLYPH[rest] ?? rest.toUpperCase();
 	return glyphs.join("") + keyGlyph;
 }

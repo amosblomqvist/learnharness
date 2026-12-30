@@ -10,10 +10,12 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { describe, it } from "node:test";
+import { after, describe, it } from "node:test";
+import { createCanvas } from "@napi-rs/canvas";
 import { readTool } from "../src/agent/tools/read.ts";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lh-read-test-"));
+after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 function write(name: string, content: string): string {
 	const file = path.join(tmp, name);
@@ -89,6 +91,35 @@ describe("read tool — text semantics", () => {
 		assert.ok(out.length < 52_000, "the 50KB ceiling must cut the 80KB body");
 	});
 
+	it("truncates an over-50KB single-line file without returning empty output or looping offset", async () => {
+		const file = write("single-long.txt", "a".repeat(60_000));
+		const out = (await run({ path: file })).text;
+		assert.equal(out.split("\n")[0], "a".repeat(51_200), "returns exactly the first 50KB of the line");
+		assert.match(out, /Showing line 1 of 1 \(truncated at 50\.0KB limit; remainder of line omitted\)\./);
+		assert.doesNotMatch(out, /Use offset=/, "a 1-line file must not instruct a non-existent or looping offset");
+	});
+
+	it("advances offset past an over-50KB line when subsequent lines exist and preserves UTF-8 boundaries", async () => {
+		// The leading byte makes the byte cap fall inside a four-byte code point.
+		const emojiLine = "a" + "😀".repeat(15_000);
+		const file = write("multi-long.txt", `${emojiLine}\nsecond line\nthird line`);
+		const first = (await run({ path: file })).text;
+		assert.equal(first.split("\n")[0], "a" + "😀".repeat(12_799));
+		assert.ok(Buffer.byteLength(first.split("\n")[0]!, "utf8") <= 51_200);
+		assert.ok(!first.includes("\uFFFD"), "truncation must not split multi-byte UTF-8 characters");
+		assert.match(first, /Showing line 1 of 3 \(truncated at 50\.0KB limit; remainder of line omitted\)\. Use offset=2 to continue\./);
+		const second = (await run({ path: file, offset: 2 })).text;
+		assert.equal(second, "second line\nthird line");
+	});
+
+	it("truncates a long line at a later offset with an explicit limit", async () => {
+		const file = write("later-long.txt", `first line\n${"b".repeat(60_000)}\nlast line`);
+		const out = (await run({ path: file, offset: 2, limit: 1 })).text;
+		assert.equal(out.split("\n")[0], "b".repeat(51_200));
+		assert.match(out, /Showing line 2 of 3 \(truncated at 50\.0KB limit; remainder of line omitted\)\. Use offset=3 to continue\./);
+		assert.equal((await run({ path: file, offset: 3 })).text, "last line");
+	});
+
 	it("an explicit limit that stops short gets a remaining-lines notice", async () => {
 		const body = Array.from({ length: 10 }, (_, i) => `l${i + 1}`).join("\n");
 		const file = write("ten.txt", body);
@@ -100,8 +131,10 @@ describe("read tool — text semantics", () => {
 describe("read tool — image semantics (native content parts)", () => {
 	it("returns native text + image parts for image files, details null (output-less part)", async () => {
 		const file = path.join(tmp, "dot.png");
-		// minimal valid PNG header bytes are enough — detection is by extension
-		fs.writeFileSync(file, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+		// Detection now sniffs bytes and the native processor decodes the image.
+		const canvas = createCanvas(1, 1);
+		canvas.getContext("2d").fillRect(0, 0, 1, 1);
+		fs.writeFileSync(file, canvas.toBuffer("image/png"));
 		const result = await readTool.execute!("test", { path: file });
 		assert.equal(result.content.length, 2);
 		const parts = result.content as Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
