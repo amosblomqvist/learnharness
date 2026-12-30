@@ -383,7 +383,7 @@
 /* Room for the language list, which opens below the box. */
 .lh-setup--languages { min-height: 24rem; }
 
-/* A secondary toggle the same size as the host's adjacent Submit control. */
+/* A correction scene's reply saved as "I don't know". */
 .lh-typed-dont-know { color: var(--muted-foreground, #8d8d8d); }
 
 /* The dictogloss card shares the speech transport and uses the drill's rebuild box. */
