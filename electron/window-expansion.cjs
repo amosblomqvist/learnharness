@@ -17,8 +17,15 @@ function expandAppWindow(event, minimumCssWidth, { BrowserWindow, screen, truste
 	const bounds = win.getBounds();
 	const { x, y, width, height } = bounds;
 	// The legacy request needs no screen/zoom lookup.
-	const target = minimumCssWidth === undefined ? expansionWidth(width, undefined, 1, 0, sidebarThreshold)
-		: expansionWidth(width, minimumCssWidth, win.webContents.getZoomFactor(), screen.getDisplayMatching(bounds).workArea.width, sidebarThreshold, win.getContentBounds().width);
+	let target;
+	if (minimumCssWidth === undefined) target = expansionWidth(width, undefined, 1, 0, sidebarThreshold);
+	else {
+		const workArea = screen.getDisplayMatching(bounds).workArea;
+		// The window grows right, so only the space right of it counts; the
+		// sidebar threshold and Math.max still prevent any shrinking.
+		const availableWidth = Math.min(workArea.width, (workArea.x ?? 0) + workArea.width - x);
+		target = expansionWidth(width, minimumCssWidth, win.webContents.getZoomFactor(), availableWidth, sidebarThreshold, win.getContentBounds().width);
+	}
 	if (width < target) win.setBounds({ x, y, width: target, height });
 }
 module.exports = { expansionWidth, expandAppWindow };
