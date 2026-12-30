@@ -37,7 +37,7 @@ When a server lists a model's effort levels in `/models`, LearnHarness offers th
 
 - When it accepts `none`, Off sends `none` and the model stops thinking.
 - When the model always thinks, the picker hides Off.
-- When it does not say, Off sends no effort and the server's default applies, which **may still be thinking**.
+- When it does not say, Off sends no effort and the picker calls it **server default**, because the server may still think.
 
 You can pick each model's levels yourself, for servers that report none or report them wrong. Your choice replaces the reported list and counts as reasoning support. Pick `off` only if the server accepts `none`. Without it, Off sends no effort.
 

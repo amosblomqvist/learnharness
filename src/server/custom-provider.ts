@@ -106,6 +106,17 @@ function toPiModel(
 	};
 }
 
+/** Hosts where Pi uses the provider's own request format, which always sends a
+ *  way to turn thinking off. Mirrors detectCompat in pi-ai's openai-completions. */
+const PI_SENDS_OFF = /deepseek\.com|openrouter\.ai|api\.z\.ai|open\.bigmodel\.cn|api\.together\.(ai|xyz)/i;
+
+/** Does Off send this custom model nothing, leaving thinking to its server? */
+export function offUsesServerDefault(model: Model<Api>): boolean {
+	if (model.provider !== CUSTOM_PROVIDER.id) return false;
+	if (!model.reasoning) return true;
+	return model.thinkingLevelMap?.off === undefined && !PI_SENDS_OFF.test(model.baseUrl);
+}
+
 /** Build an OpenAI-compatible provider from parts. baseUrl must be normalized. */
 export function buildOpenAiCompatibleProvider(input: {
 	baseUrl: string;

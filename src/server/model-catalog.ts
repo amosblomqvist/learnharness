@@ -21,7 +21,7 @@ import { clampThinkingLevel, getSupportedThinkingLevels, type Api, type Model } 
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { piModels } from "../agent/models.ts";
-import { customProviderAvailable } from "./custom-provider.ts";
+import { customProviderAvailable, offUsesServerDefault } from "./custom-provider.ts";
 import { chatGPTConnected, chatGPTModel, chatGPTModels, chatGPTStatus, refreshChatGPTModels } from "../agent/chatgpt-bridge.ts";
 import { NATIVE_SUBSCRIPTIONS } from "../core/contracts/subscriptions.ts";
 import { nativeSubscriptionId, nativeSubscriptionConnected, nativeSubscriptionModel, nativeSubscriptionModels, refreshSubscriptionModels } from "../agent/subscription-bridge.ts";
@@ -77,7 +77,7 @@ export function firstComposerModel(models: ModelsSettings | undefined, session?:
 	const model = session?.model ?? models?.strong?.model;
 	const thinkingLevel = session?.thinkingLevel ?? models?.strong?.thinkingLevel;
 	const entry = model && connectionModel(model.provider, model.id);
-	return { model, thinkingLevel, levels: entry ? getSupportedThinkingLevels(entry) : undefined };
+	return { model, thinkingLevel, levels: entry ? getSupportedThinkingLevels(entry) : undefined, ...(entry && offUsesServerDefault(entry) ? { offUsesServerDefault: true } : {}) };
 }
 
 /** The picker's client-safe model entry (contract: core/contracts/models.ts). */
@@ -200,6 +200,7 @@ export function toModelDto(model: Model<Api>): ModelDto {
 		reasoning: model.reasoning,
 		input: [...model.input],
 		supportedLevels: getSupportedThinkingLevels(model),
+		...(offUsesServerDefault(model) ? { offUsesServerDefault: true } : {}),
 		cost: model.provider === CLAUDE_CODE_PROVIDER || model.provider === ANTIGRAVITY_PROVIDER || model.provider === CUSTOM_PROVIDER.id ? null : {
 			input: model.cost.input,
 			output: model.cost.output,
