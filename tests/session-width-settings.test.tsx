@@ -145,3 +145,57 @@ it("Appearance rows: the slider commits on release (Full = absent) and the toggl
 		}
 	}
 });
+
+it("Transcript width reverts to the stored width when the save is refused or rejected", async () => {
+	const dom = parseHTML(`<!doctype html><html><body><div id="root"></div></body></html>`);
+	const { document } = dom;
+	const previous = new Map<string, PropertyDescriptor | undefined>();
+	const globals = globalThis as Record<string, unknown>;
+	for (const [key, value] of Object.entries({
+		window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
+		IS_REACT_ACT_ENVIRONMENT: true,
+		fetch: async () => Response.json({ themes: [DEFAULT_THEME] }),
+	})) {
+		previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+		Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+	}
+	const { createRoot } = await import("react-dom/client");
+	const root = createRoot(document.getElementById("root")!);
+	const writes: AppearanceSettings[] = [];
+	let refuse: () => boolean | Promise<boolean> = () => false;
+	function Panel() {
+		const { delta } = useAppearance();
+		return <AppearanceSection appearance={delta} onSectionChange={next => { writes.push(next); return refuse(); }} />;
+	}
+	const slider = () => document.querySelector<HTMLInputElement>('[data-testid="input-transcript-width"]')!;
+	const label = () => document.querySelector('[data-testid="transcript-width-value"]')!.textContent;
+	const nativeValue = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
+	const drag = async (value: number) => {
+		await act(async () => {
+			nativeValue.call(slider(), String(value));
+			slider().dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+			slider().dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+		});
+	};
+	try {
+		await act(async () => root.render(<InteractionLayersProvider><AppearanceProvider initialAppearance={{ transcriptMaxWidth: 60 }} initialTheme={DEFAULT_THEME}><Panel /></AppearanceProvider></InteractionLayersProvider>));
+		assert.equal(slider().value, "60");
+		assert.equal(label(), "960px");
+		await drag(80);
+		assert.deepEqual(writes.at(-1), { transcriptMaxWidth: 80 });
+		assert.equal(slider().value, "60", "refused save reverts the slider");
+		assert.equal(label(), "960px", "refused save reverts the label");
+		assert.equal(document.documentElement.style.getPropertyValue("--lh-transcript-max"), "60rem");
+		refuse = () => Promise.reject(new Error("save refused"));
+		await drag(90);
+		assert.deepEqual(writes.at(-1), { transcriptMaxWidth: 90 });
+		assert.equal(slider().value, "60", "rejected save reverts the slider");
+		assert.equal(label(), "960px", "rejected save reverts the label");
+	} finally {
+		await act(async () => root.unmount());
+		for (const [key, descriptor] of previous) {
+			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+			else delete globals[key];
+		}
+	}
+});

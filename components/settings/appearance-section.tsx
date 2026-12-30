@@ -68,19 +68,46 @@ export function transcriptWidthLabel(rem: number | null): string {
  * a local draft while dragging; the section PUT happens once, on the
  * native `change` (release / keyboard step) — not one write per tick.
  */
-function TranscriptWidthSlider({ value, onCommit }: { value: number | null; onCommit: (rem: number | null) => void }) {
+function TranscriptWidthSlider({
+	value,
+	onCommit,
+}: {
+	value: number | null;
+	onCommit: (rem: number | null) => boolean | Promise<boolean>;
+}) {
 	const position = value ?? TRANSCRIPT_FULL_POSITION;
 	const [draft, setDraft] = useState(position);
 	const inputRef = useRef<HTMLInputElement>(null);
 	const commitRef = useRef(onCommit);
 	commitRef.current = onCommit;
+	const positionRef = useRef(position);
+	positionRef.current = position;
 	useEffect(() => setDraft(position), [position]);
 	useEffect(() => {
 		const input = inputRef.current;
 		if (!input) return;
+		let attempt = 0;
 		const onChange = () => {
+			const current = ++attempt;
+			const revert = () => {
+				if (current !== attempt) return;
+				const stored = String(positionRef.current);
+				setDraft(positionRef.current);
+				// Sync the DOM too: a refusal can leave the native value changed
+				// with draft already equal to the stored position (no re-render).
+				if (input.value !== stored) input.value = stored;
+			};
 			const next = Number(input.value);
-			commitRef.current(next >= TRANSCRIPT_FULL_POSITION ? null : next);
+			try {
+				const result = commitRef.current(next >= TRANSCRIPT_FULL_POSITION ? null : next);
+				if (typeof result === "boolean") {
+					if (!result) revert();
+				} else {
+					void result.then((ok) => { if (!ok) revert(); }, revert);
+				}
+			} catch {
+				revert();
+			}
 		};
 		input.addEventListener("change", onChange);
 		return () => input.removeEventListener("change", onChange);
@@ -508,7 +535,7 @@ export function AppearanceSection({
 				<TranscriptWidthSlider
 					value={resolved.transcriptMaxWidth}
 					// Full = absence (the unset representation for numbers).
-					onCommit={(rem) => { void onSectionChange({ ...appearance, transcriptMaxWidth: rem ?? undefined }); }}
+					onCommit={(rem) => onSectionChange({ ...appearance, transcriptMaxWidth: rem ?? undefined })}
 				/>
 			</SettingsRow>
 			<SettingsRow label="Adapt question layout" testid="row-adaptive-questions">
