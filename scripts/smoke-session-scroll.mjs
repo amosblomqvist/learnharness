@@ -287,8 +287,8 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					assert.ok(controls, "submit control remains visible below the scrolling content");
 					const overlay = ".lh-chat-dock-overlay";
 					const region = form + " [data-dock-scroll-area]";
-					// CDP sends wheel packets, not gesture boundaries. A quiet interval
-					// separates deliberate wheel gestures; a touchend separates contacts.
+					// Use a quiet interval for unrelated setup steps. The rapid-pair
+					// regression below deliberately does not wait for that interval.
 					const quiet = () => delay(300);
 					const atRest = async () => {
 						const wait = () => page.waitForFunction(selector => {
@@ -321,6 +321,17 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						await wheelTranscriptPadding(page, delta, label + ": second gesture");
 						await page.waitForSelector(bar, { visible: true });
 					};
+
+					// Two normal wheel notches should work on the second, even
+					// when there wasn't 200 ms of silence between them.
+					for (const [deltaY, wasFolded] of [[-100, false], [100, true]]) {
+						await wheelTranscriptPadding(page, deltaY, "rapid pair: first notch");
+						assert.equal(!!await page.$(bar), wasFolded, "first notch only arms");
+						await delay(65);
+						await page.mouse.wheel({ deltaY });
+						await page.waitForSelector(wasFolded ? region : bar, { visible: true });
+						await delay(450); // finish the morph, not part of the pair
+					}
 
 					// A single burst can contain one large wheel event, many packets,
 					// or a long touchpad tail. None of its distance is a second gesture.
@@ -480,7 +491,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 								// the transcript, unlike a dispatch on a scrollable child.
 								const scroll = document.querySelector(columnSelector).parentElement.parentElement;
 								const before = scroll.scrollTop;
-								const event = new WheelEvent("wheel", { deltaY: -120, bubbles: true, cancelable: true });
+								const event = new WheelEvent("wheel", { deltaY: -120 / (1 + samples.length / 5), bubbles: true, cancelable: true });
 								dock.dispatchEvent(event);
 								samples.push({ animate, prevented: event.defaultPrevented, movement: scroll.scrollTop - before, folded: !!document.querySelector(bar) });
 								if ((!animate && ++post >= 3) || performance.now() > deadline) { resolve(samples); return; }

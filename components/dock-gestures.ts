@@ -2,98 +2,112 @@
 export const DOCK_COLLAPSE_DIST = 96;
 export const DOCK_FOLD_DURATION = 320;
 
-// Browsers expose a stream of WheelEvents, not a portable wheel-end event.
-// A touch contact, in contrast, has an explicit start and end.
+// How long inertial scroll events (not wheel gestures) still belong to the
+// native scrollport rather than to scrollbar/keyboard navigation.
 export const DOCK_WHEEL_IDLE_MS = 200;
-export const DOCK_REPEAT_WINDOW_MS = 3000;
+
 type Input = { source: "wheel" | "touch" };
 type Action = "fold" | "open";
+type WheelSample = { deltaY: number; deltaMode: number; momentum?: boolean };
+type Burst = {
+	input: Input; direction: Action; time: number; last: number; peak: number;
+	trough: number | null; single: boolean; momentum: boolean;
+};
 
-/** The first physical gesture only arms the edge. Distance and the number
- * of samples in a burst/contact have no bearing on the decision. */
+// A WheelEvent has no portable contact ID. Recognize spaced notches and a
+// new acceleration after a swipe has faded, rather than waiting for its last
+// pixel (or counting every event in a swipe). Times are original event times.
+function beginsWheelInput(burst: Burst, direction: Action, sample: WheelSample, now: number) {
+	if (sample.momentum) return false;
+	const gap = now - burst.time, size = Math.abs(sample.deltaY);
+	if (burst.momentum || direction !== burst.direction || gap >= DOCK_WHEEL_IDLE_MS) return true;
+	// Line/page steps are already quantized. In pixel mode, a pair of
+	// isolated equal steps is a useful detent signal, independent of OS scale.
+	if (sample.deltaMode !== 0 && gap >= 32) return true;
+	if (burst.single && size === burst.last && gap >= 56) return true;
+	// Sparse, steadily shrinking packets are still one flick. An unmarked
+	// device can deliver a new swipe's first (weak) sample in that tail;
+	// its next rise confirms the new input.
+	if (burst.trough === null) return gap >= 64 && size >= burst.last;
+	// A lone irregular packet in a decaying tail isn't a second flick.
+	// Look for a pause and new energy, or two rising samples out of the trough.
+	return size > burst.last && size >= Math.max(2 * burst.trough, burst.trough + 1)
+		&& (gap >= 64 || burst.last > burst.trough);
+}
+
+/** The first input arms this edge until the user actually leaves it, not
+ * until a double-click timer expires. The same input cannot vote twice. */
 export function createDockGestureGate() {
-	let wheel: Input | null = null;
-	let lastWheel = -Infinity;
-	let armed: { input: Input; action: Action; owner: object; at: number } | null = null;
-	let committed: { input: Input; action: Action } | null = null;
+	let wheel: Burst | null = null;
+	let armed: { input: Input; action: Action; owner: object } | null = null;
+	let committed: Input | null = null;
 	return {
-		wheel(now: number, direction: Action): Input {
-			// Only the continuing direction of a committed burst is consumed.
-			// Turning the wheel back must not require waiting for a quiet gap.
-			const reversed = committed?.input === wheel && committed.action !== direction;
-			if (!wheel || now - lastWheel >= DOCK_WHEEL_IDLE_MS || reversed) wheel = { source: "wheel" };
-			lastWheel = now;
-			return wheel;
-		},
-		keepWheelAlive(now: number) {
-			if (wheel && now - lastWheel < DOCK_WHEEL_IDLE_MS) lastWheel = now;
+		wheel(now: number, direction: Action, sample: WheelSample): Input {
+			const size = Math.abs(sample.deltaY);
+			if (!wheel || beginsWheelInput(wheel, direction, sample, now)) {
+				wheel = { input: { source: "wheel" }, direction, time: now, last: size,
+					peak: size, trough: null, single: true, momentum: !!sample.momentum };
+			} else {
+				wheel.single = false;
+				wheel.peak = Math.max(wheel.peak, size);
+				if (size <= wheel.peak / 2) wheel.trough = Math.min(wheel.trough ?? size, size);
+				wheel.time = now;
+				wheel.last = size;
+				wheel.momentum = !!sample.momentum;
+			}
+			return wheel.input;
 		},
 		touch(): Input {
 			wheel = null;
 			return { source: "touch" };
 		},
-		/** A native approach records its gesture but can never perform the
-		 * transition. A second gesture must actually start at the edge. */
-		visit(input: Input, action: Action, owner: object, atEdge: boolean, now: number) {
-			if (committed?.input === input) return false;
+		/** A native approach can arm, but only a new direct input at the
+		 * same edge can commit. Marked OS inertia never casts a vote. */
+		visit(input: Input, action: Action, owner: object, atEdge: boolean) {
+			if (committed === input || (wheel?.input === input && wheel.momentum)) return false;
 			const repeat = atEdge && armed !== null && armed.input !== input
-				&& armed.input.source === input.source && armed.action === action
-				&& armed.owner === owner && now - armed.at < DOCK_REPEAT_WINDOW_MS;
-			if (repeat) { armed = null; committed = { input, action }; return true; }
-			armed = { input, action, owner, at: now };
+				&& armed.input.source === input.source && armed.action === action && armed.owner === owner;
+			if (repeat) { armed = null; committed = input; return true; }
+			armed = { input, action, owner };
 			return false;
 		},
-		consumed: (input: Input) => committed?.input === input,
+		consumed: (input: Input) => committed === input,
 		disarm() { armed = null; },
-		reset() { armed = null; committed = wheel = null; lastWheel = -Infinity; },
+		reset() { armed = wheel = committed = null; },
 	};
 }
 
-/** An internally scrolling dock owns the rest of the same directional wheel
- * burst, including inertia after it reaches an edge. A fresh burst at the
- * edge may operate the dock, but cannot reuse any inner-scroll pixels. */
+/** The native scroller and the edge gate use the same gesture identity.
+ * Its remaining packets stay in the inner region, but a new impulse at
+ * that edge is immediately eligible; there is no second idle timer. */
 export function createDockInnerWheel() {
-	let direction = 0;
-	let last = -Infinity;
-	const reset = () => { direction = 0; last = -Infinity; };
+	let native: Input | null = null;
 	return {
-		owns(delta: number, canScroll: boolean, now: number) {
-			const sign = Math.sign(delta);
-			if (!sign) return false;
-			const owned = canScroll || (direction === sign && now - last < DOCK_WHEEL_IDLE_MS);
-			if (owned) { direction = sign; last = now; }
-			else reset();
-			return owned;
+		owns(input: Input, canScroll: boolean) {
+			if (canScroll) native = input;
+			return native === input;
 		},
-		keepAlive(now: number) {
-			if (direction && now - last < DOCK_WHEEL_IDLE_MS) last = now;
-			else reset();
-		},
-		reset,
+		reset() { native = null; },
 	};
 }
 
-/** A physical return burst that began away from the latest input owns its
- * native scrolling and momentum. Only a fresh gesture at the actual end
- * may request a reveal. Scrollbar/keyboard/click reset it. */
+/** A physical return that began away from the latest input owns its native
+ * scrolling and momentum. Scroll events lack an input ID, so their quiet
+ * window stays separate from the wheel classifier. */
 export function createDockReturnIntent() {
-	let lastWheel = -Infinity;
+	let wheelArrival: Input | null = null;
 	let nativeAt = -Infinity;
-	let wheelArrival = false;
 	let touchArrival = false;
 	let touching = false;
-	const reset = () => { lastWheel = nativeAt = -Infinity; wheelArrival = touchArrival = touching = false; };
+	const reset = () => { nativeAt = -Infinity; wheelArrival = null; touchArrival = touching = false; };
 	return {
-		wheel(away: boolean, now: number) {
-			const owns = away || (wheelArrival && now - lastWheel < DOCK_WHEEL_IDLE_MS);
-			wheelArrival = owns;
-			if (owns) lastWheel = nativeAt = now;
-			else lastWheel = -Infinity;
-			return owns;
+		wheel(input: Input, away: boolean, now: number) {
+			if (away) wheelArrival = input;
+			if (wheelArrival !== input) return false;
+			nativeAt = now;
+			return true;
 		},
-		keepAlive(now: number) {
-			if (wheelArrival && now - lastWheel < DOCK_WHEEL_IDLE_MS) lastWheel = nativeAt = now;
-		},
+		nativeScroll(now: number) { nativeAt = now; },
 		startTouch(away: boolean) { reset(); touching = true; touchArrival = away; },
 		touch(away: boolean, now: number) {
 			if (away || touchArrival) { touchArrival = true; nativeAt = now; return true; }

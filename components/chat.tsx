@@ -3453,24 +3453,21 @@ export function DockOverlay({
 			const target = dockEventTarget(event);
 			const vertical = verticalDockWheel(event);
 			if (!vertical) {
-				// Tiny diagonal/stationary samples can extend an existing burst
-				// but never start one or count as a deliberate edge gesture.
-				if (event.deltaMode === 0 && Math.max(Math.abs(event.deltaX), Math.abs(event.deltaY)) <= 4) {
-					gate.keepWheelAlive(now); innerWheel.keepAlive(now); returnIntent.keepAlive(now);
-				}
+				// A sideways packet can finish a pixel of native alignment.
+				// Don't count it as a vote or extend the interval between notches.
 				if (boundary === el && event.deltaY !== 0) nativeScrollAt = now;
-				if (boundary === el && event.deltaY > 0 && distance() > 0 && canReveal()) returnIntent.wheel(true, now);
+				if (boundary === el && event.deltaY > 0 && distance() > 0 && canReveal()) returnIntent.nativeScroll(now);
 				return true;
 			}
 			const up = event.deltaY < 0;
-			const input = gate.wheel(now, up ? "fold" : "open");
+			const input = gate.wheel(event.timeStamp, up ? "fold" : "open", event);
 			if (gate.consumed(input)) { consumeWheel(event); return true; }
 			const inside = canScrollInside(target, boundary, event.deltaY);
-			const owner = dockScrollOwner(target, boundary) ?? boundary;
-			if (boundary === overlay && innerWheel.owns(event.deltaY, inside, now)) {
+			const owner = dockScrollOwner(target, boundary) ?? el;
+			if (boundary === overlay && innerWheel.owns(input, inside)) {
 				// Native arrival (including a final packet that lands precisely
 				// on top) is gesture one. Contain its momentum at that edge.
-				if (up && pendingRef.current && expandedRef.current) gate.visit(input, "fold", owner, false, now);
+				if (up && pendingRef.current && expandedRef.current) gate.visit(input, "fold", owner, false);
 				else gate.disarm();
 				if (!inside) consumeWheel(event);
 				return true;
@@ -3481,25 +3478,30 @@ export function DockOverlay({
 			if (ownsTransitionEdge(boundary)) { consumeWheel(event); return true; }
 			if (!up) {
 				if (!canReveal()) { gate.disarm(); return false; }
-				const native = returnIntent.wheel(!physicallyAtEnd() || !!transfer || !event.cancelable, now);
+				// At the hard bottom an uncancelable wheel has no remaining native
+				// distance. It can still be the learner's deliberate second step.
+				const away = !physicallyAtEnd() || (!event.cancelable && distance() > 0);
+				const native = returnIntent.wheel(input, away || !!transfer, now);
 				if (native || transfer) {
 					nativeScrollAt = now;
-					gate.visit(input, "open", owner, false, now);
+					gate.visit(input, "open", owner, false);
 					return !event.cancelable && boundary === overlay;
 				}
 				consumeWheel(event);
-				if (gate.visit(input, "open", owner, true, now)) unfold();
+				if (gate.visit(input, "open", owner, true)) unfold();
 				return true;
 			}
 			returnIntent.reset();
 			const atDock = boundary === overlay && expandedRef.current;
 			if (!event.cancelable || transfer || (!canPull() && !atDock)) {
-				gate.disarm();
+				// A non-cancelable tail contained by the dock isn't navigation
+				// away from its edge. Don't discard an already armed fold.
+				if (event.cancelable || !atDock) gate.disarm();
 				nativeScrollAt = now;
 				return !event.cancelable && boundary === overlay;
 			}
 			consumeWheel(event);
-			if (gate.visit(input, "fold", owner, true, now)) fold();
+			if (gate.visit(input, "fold", owner, true)) fold();
 			return true;
 		};
 		// Nested controls see their wheel first; consumed edge gestures do
@@ -3552,10 +3554,10 @@ export function DockOverlay({
 			if (gate.consumed(contact)) { if (event.cancelable) event.preventDefault(); return; }
 			const target = dockEventTarget(event);
 			const inside = canScrollInside(target, boundary, delta);
-			const owner = dockScrollOwner(target, boundary) ?? boundary;
+			const owner = dockScrollOwner(target, boundary) ?? el;
 			if (!touchHeld && (inside || touchInner)) {
 				touchInner = true; // never convert a native inner pan into a second vote
-				if (boundary === overlay && up && pendingRef.current && expandedRef.current) gate.visit(contact, "fold", owner, false, now);
+				if (boundary === overlay && up && pendingRef.current && expandedRef.current) gate.visit(contact, "fold", owner, false);
 				else gate.disarm();
 				return;
 			}
@@ -3567,15 +3569,15 @@ export function DockOverlay({
 			if (up && expandedRef.current && (canPull() || boundary === overlay) && !transfer) {
 				if (!event.cancelable) return;
 				event.preventDefault(); touchHeld = true;
-				if (gate.visit(contact, "fold", owner, true, now)) fold();
+				if (gate.visit(contact, "fold", owner, true)) fold();
 			} else if (!up && canReveal()) {
 				if (returnIntent.touch(!physicallyAtEnd() || !!transfer || !event.cancelable, now) || transfer) {
 					nativeScrollAt = now;
-					gate.visit(contact, "open", owner, false, now);
+					gate.visit(contact, "open", owner, false);
 					return;
 				}
 				event.preventDefault(); touchHeld = true;
-				if (gate.visit(contact, "open", owner, true, now)) unfold();
+				if (gate.visit(contact, "open", owner, true)) unfold();
 			} else {
 				gate.disarm();
 				if (touchHeld && event.cancelable) event.preventDefault();

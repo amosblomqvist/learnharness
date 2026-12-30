@@ -1,109 +1,128 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createDockGestureGate, createDockInnerWheel, createDockReturnIntent, DOCK_REPEAT_WINDOW_MS, DOCK_WHEEL_IDLE_MS } from "../components/dock-gestures.ts";
+import { createDockGestureGate, createDockInnerWheel, createDockReturnIntent } from "../components/dock-gestures.ts";
+
+type Action = "open" | "fold";
+const wheel = (gate: ReturnType<typeof createDockGestureGate>, action: Action, now: number,
+	size = 100, deltaMode = 0, momentum = false) =>
+	gate.wheel(now, action, { deltaY: action === "open" ? size : -size, deltaMode, momentum });
 
 for (const action of ["fold", "open"] as const) {
-	test(`${action}: one wheel burst cannot toggle, no matter how many deltas reach the edge`, () => {
-		const gate = createDockGestureGate(), region = {};
-		assert.equal(gate.visit(gate.wheel(0, action), action, region, true, 0), false);
-		for (const time of [12, 35, 101, 202, 300]) {
-			assert.equal(gate.visit(gate.wheel(time, action), action, region, true, time), false);
+	test(`${action}: two rapid detents work on the second step, not the fifth`, () => {
+		for (const [gap, size, mode] of [[56, 100, 0], [65, 120, 0], [90, 8, 0], [120, 3, 1], [150, 1, 2]] as const) {
+			const gate = createDockGestureGate(), region = {};
+			assert.equal(gate.visit(wheel(gate, action, 0, size, mode), action, region, true), false);
+			const second = wheel(gate, action, gap, size, mode);
+			assert.equal(gate.visit(second, action, region, true), true);
+			assert.equal(gate.consumed(second), true);
+			assert.equal(gate.visit(second, action, region, true), false);
 		}
-		const second = gate.wheel(300 + DOCK_WHEEL_IDLE_MS, action);
-		assert.equal(gate.visit(second, action, region, true, 500), true);
-		assert.equal(gate.consumed(gate.wheel(510, action)), true);
-		assert.equal(gate.visit(second, action, region, true, 510), false);
 	});
-	test(`${action}: reversing a committed wheel burst releases its direction without waiting for idle`, () => {
-		const gate = createDockGestureGate(), region = {}, reverse = action === "fold" ? "open" : "fold";
-		gate.visit(gate.wheel(0, action), action, region, true, 0);
-		assert.equal(gate.visit(gate.wheel(250, action), action, region, true, 250), true);
-		assert.equal(gate.consumed(gate.wheel(300, action)), true);
-		for (const now of [350, 400, 450, 500, 550]) {
-			const input = gate.wheel(now, reverse);
-			assert.equal(gate.consumed(input), false);
-			assert.equal(gate.visit(input, reverse, region, true, now), false);
-		}
-		assert.equal(gate.visit(gate.wheel(750, reverse), reverse, region, true, 750), true);
-	});
-	test(`${action}: native arrival counts as the first, but not the committing gesture`, () => {
+
+	test(`${action}: one noisy flick stays one gesture; a renewed flick can overlap its tail`, () => {
 		const gate = createDockGestureGate(), region = {};
-		assert.equal(gate.visit(gate.wheel(10, action), action, region, false, 10), false);
-		gate.keepWheelAlive(170); // diagonal tail of the same approach
-		assert.equal(gate.visit(gate.wheel(260, action), action, region, true, 260), false);
-		assert.equal(gate.visit(gate.wheel(500, action), action, region, true, 500), true);
+		let time = 0;
+		const vote = (size: number) => gate.visit(wheel(gate, action, time += 12, size), action, region, true);
+		for (const size of [6, 18, 40, 31, 23, 26, 18, 12, 8, 9, 5, 3, 2, 1]) assert.equal(vote(size), false);
+		assert.equal(vote(3), false, "a lone uptick is not a new gesture");
+		assert.equal(vote(7), true, "renewed acceleration, without waiting to go quiet");
 	});
-	test(`${action}: each touch contact counts once even across long pauses`, () => {
+
+	test(`${action}: a tagged OS tail cannot vote, even after a gap or a spike`, () => {
+		const gate = createDockGestureGate(), region = {};
+		const first = wheel(gate, action, 0);
+		assert.equal(gate.visit(first, action, region, true), false);
+		for (const [t, size] of [[80, 72], [200, 21], [550, 94]] as const) {
+			const tail = wheel(gate, action, t, size, 0, true);
+			assert.equal(tail, first);
+			assert.equal(gate.visit(tail, action, region, true), false);
+		}
+		assert.equal(gate.visit(wheel(gate, action, 555, 1), action, region, true), true);
+	});
+
+	test(`${action}: pausing to read at the same edge doesn't discard the first gesture`, () => {
+		const gate = createDockGestureGate(), region = {};
+		assert.equal(gate.visit(wheel(gate, action, 0), action, region, true), false);
+		assert.equal(gate.visit(wheel(gate, action, 20000, 1), action, region, true), true);
+	});
+
+	test(`${action}: physical touch contact, not timing or move count, defines the gesture`, () => {
 		const gate = createDockGestureGate(), region = {}, finger = gate.touch();
-		assert.equal(gate.visit(finger, action, region, true, 0), false);
-		assert.equal(gate.visit(finger, action, region, true, 3100), false);
-		assert.equal(gate.visit(gate.touch(), action, region, true, 3200), true);
+		assert.equal(gate.visit(finger, action, region, false), false);
+		assert.equal(gate.visit(finger, action, region, true), false);
+		assert.equal(gate.visit(gate.touch(), action, region, true), true);
 	});
 }
 
-test("unrelated direction, surface, input source, explicit cancellation or stale arm cannot toggle", () => {
-	const region = {}, other = {}, gate = createDockGestureGate();
-	const vote = (now: number, owner = region, action: "fold" | "open" = "fold") => gate.visit(gate.wheel(now, action), action, owner, true, now);
-	assert.equal(vote(0), false);
-	assert.equal(vote(250, other), false);
-	assert.equal(vote(500, other, "open"), false);
-	assert.equal(gate.visit(gate.touch(), "open", other, true, 510), false);
-	assert.equal(vote(800), false);
+test("steady frame-spaced samples and an isolated bump in a tail are not another swipe", () => {
+	for (const trace of [
+		[[0, 12], [33, 12], [66, 12], [99, 12]],
+		[[0, 72], [70, 58], [143, 43], [216, 30], [310, 18], [380, 9]],
+		[[0, 6], [8, 18], [16, 40], [24, 27], [32, 17], [40, 9], [48, 4], [56, 2], [96, 5], [104, 2], [112, 1]],
+	] as const) {
+		const gate = createDockGestureGate(), region = {};
+		for (const [t, size] of trace) assert.equal(gate.visit(wheel(gate, "open", t, size), "open", region, true), false);
+	}
+});
+
+test("unrelated direction, surface, input source or explicit cancellation cannot complete a pair", () => {
+	const gate = createDockGestureGate(), region = {}, other = {};
+	const vote = (n: number, action: Action, owner = region) => gate.visit(wheel(gate, action, n), action, owner, true);
+	assert.equal(vote(0, "fold"), false);
+	assert.equal(vote(90, "fold", other), false);
+	assert.equal(vote(180, "open", other), false);
+	assert.equal(gate.visit(gate.touch(), "open", other, true), false);
+	assert.equal(vote(500, "open", other), false);
 	gate.disarm();
-	assert.equal(vote(1200), false);
-	assert.equal(vote(1200 + DOCK_REPEAT_WINDOW_MS), false);
+	assert.equal(vote(600, "open", other), false);
 	gate.reset();
-	assert.equal(vote(5000), false);
+	assert.equal(vote(700, "open", other), false);
+	assert.equal(vote(800, "open", other), true);
+	assert.equal(gate.consumed(wheel(gate, "fold", 805)), false, "immediate reversal releases committed input");
 });
 
-test("inner scroll owns a continuing wheel burst through its edge", () => {
-	const gesture = createDockInnerWheel();
-	assert.equal(gesture.owns(-120, true, 0), true);
-	assert.equal(gesture.owns(0, false, 8), false, "stationary sample leaves ownership alone");
-	assert.equal(gesture.owns(-120, false, 16), true);
-	assert.equal(gesture.owns(-120, false, 170), true, "momentum renews inner ownership");
-	assert.equal(gesture.owns(-120, false, 170 + DOCK_WHEEL_IDLE_MS), false, "fresh intent can operate the edge");
-	assert.equal(gesture.owns(-60, true, 400), true);
-	assert.equal(gesture.owns(30, true, 416), true, "reverse movement stays native while the region can scroll");
-	assert.equal(gesture.owns(30, false, 430), true);
-	gesture.reset();
-	assert.equal(gesture.owns(30, false, 431), false);
+test("inner scroll contains the entire native arrival, but not the next quick notch", () => {
+	const gate = createDockGestureGate(), region = {}, inner = createDockInnerWheel();
+	const first = wheel(gate, "fold", 0);
+	assert.ok(inner.owns(first, true));
+	assert.equal(gate.visit(first, "fold", region, false), false);
+	const tail = wheel(gate, "fold", 16, 68);
+	assert.ok(inner.owns(tail, false), "the tail stays in the panel even at its top edge");
+	assert.equal(gate.visit(tail, "fold", region, false), false);
+	const second = wheel(gate, "fold", 100, 100);
+	assert.equal(inner.owns(second, false), false);
+	assert.equal(gate.visit(second, "fold", region, true), true);
+	inner.reset();
+	assert.equal(inner.owns(first, false), false);
 });
 
-test("small intervening samples renew a live inner burst, not an expired one", () => {
-	const gesture = createDockInnerWheel();
-	assert.equal(gesture.owns(-120, true, 0), true);
-	gesture.keepAlive(150); // minor diagonal sample
-	gesture.keepAlive(190); // stationary sample
-	assert.equal(gesture.owns(-120, false, 210), true);
-	assert.equal(gesture.owns(-120, false, 240), true);
-	gesture.keepAlive(440); // real 200ms idle, cannot revive the old gesture
-	assert.equal(gesture.owns(-120, false, 450), false);
-});
-
-test("a wheel burst reaching the physical bottom stays native until idle", () => {
-	const intent = createDockReturnIntent();
-	assert.equal(intent.wheel(true, 0), true);
-	assert.equal(intent.scroll(16), true);
-	assert.equal(intent.wheel(false, 32), true, "tail of the arrival burst cannot reveal");
-	intent.keepAlive(190);
-	assert.equal(intent.wheel(false, 220), true);
-	assert.equal(intent.scroll(240), true);
-	assert.equal(intent.wheel(false, 440), false, "fresh deliberate burst is eligible to open");
+test("native transcript arrival arms but cannot open until the next direct impulse", () => {
+	const gate = createDockGestureGate(), region = {}, intent = createDockReturnIntent();
+	const first = wheel(gate, "open", 0);
+	assert.ok(intent.wheel(first, true, 0));
+	assert.equal(gate.visit(first, "open", region, false), false);
+	const tail = wheel(gate, "open", 16, 40);
+	assert.ok(intent.wheel(tail, false, 16));
+	assert.ok(intent.scroll(25), "native scroll event cannot take the keyboard reveal path");
+	const second = wheel(gate, "open", 100, 100);
+	assert.equal(intent.wheel(second, false, 100), false);
+	assert.equal(gate.visit(second, "open", region, true), true);
 	intent.reset();
-	assert.equal(intent.scroll(441), false, "explicit navigation bypass");
+	assert.equal(intent.scroll(101), false);
 });
 
-test("touch arrival and inertial return do not acquire a new opening pull", () => {
+test("a native sideways alignment or touch arrival is not a scrollbar reveal", () => {
 	const intent = createDockReturnIntent();
+	intent.nativeScroll(0);
+	assert.ok(intent.scroll(16));
 	intent.startTouch(true);
-	assert.equal(intent.touch(true, 0), true);
-	assert.equal(intent.touch(false, 30), true);
+	assert.ok(intent.touch(true, 20));
+	assert.ok(intent.touch(false, 30));
 	intent.endTouch(40);
-	assert.equal(intent.scroll(140), true);
-	assert.equal(intent.scroll(200), true, "inertial scroll renews native ownership");
+	assert.ok(intent.scroll(140));
+	assert.ok(intent.scroll(200), "inertia renews native ownership");
 	assert.equal(intent.scroll(420), false);
 	intent.startTouch(false);
-	assert.equal(intent.touch(false, 421), false, "fresh touch at the physical end is eligible");
-	assert.equal(intent.touch(true, 460), true, "uncancelable or departing movement becomes native");
+	assert.equal(intent.touch(false, 421), false);
+	assert.equal(intent.touch(true, 460), true, "departing movement becomes native");
 });
