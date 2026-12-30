@@ -441,7 +441,9 @@
 				"shared_35_side_conversations": "Side conversations",
 				"shared_40_formatting": "Formatting",
 				"practice_00_base": "Base",
-				"practice_10_doctrine": "Doctrine"
+				"practice_10_doctrine": "Doctrine",
+				"shared_17_learning_evidence": "Learning evidence",
+				"shared_18_saved_session_evidence": "Saved session evidence"
 			},
 			"querySavedSessions": "Session tools",
 			"querySavedSessionsHint": "Lets the main session agent search and query saved learning sessions."

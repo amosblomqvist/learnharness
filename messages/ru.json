@@ -441,7 +441,9 @@
 				"shared_35_side_conversations": "Боковые разговоры",
 				"shared_40_formatting": "Форматирование",
 				"practice_00_base": "Основа",
-				"practice_10_doctrine": "Доктрина"
+				"practice_10_doctrine": "Доктрина",
+				"shared_17_learning_evidence": "Доказательства обучения",
+				"shared_18_saved_session_evidence": "Доказательства сохранённых сессий"
 			},
 			"querySavedSessions": "Инструменты сессии",
 			"querySavedSessionsHint": "Позволяет агенту основной сессии искать и запрашивать сохранённые учебные сессии."
