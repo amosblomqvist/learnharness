@@ -2,32 +2,29 @@
  * toggle; each word is a button that shows its meaning (the repository's for a saved word, the tutor's for any other).
  * Below it, the first open question with its options and "I don't know". The card asks the backend which questions the
  * chat has answered when it mounts and each time it turns active again, so a reload or a new turn shows the next open
- * question (taps live in the open card and go out with each answer). The submitted card keeps the text, folded and
- * read-only, before the question and its options, and adds the result and the question's word below. */
+ * question (taps live in the open card and go out with each answer). The submitted card shows the result as its badge, the
+ * question with its options, the question's word in its sentence, and the text, folded and read-only, at the bottom. */
 import type { JsonValue, PluginProblemEditorHandle, PluginSelectedProblemEditorProps, PluginSelectedProblemRenderer, PluginProblemSubmissionState } from "learnharness-plugin-api";
 import { element, idOf, newDomId } from "../../speech/dom.ts";
 import { choiceEntries, mountSingleChoice, type OptionUi } from "../../speech/editor.ts";
 import { hingeOptionSeed } from "../../option-order.ts";
-import { combine, mountBadge, mountOptionRecord, type ChoiceCardUi } from "../../speech/views.ts";
+import { combine, mountOptionRecord, type ChoiceCardUi } from "../../speech/views.ts";
 import { mountContextDisclosure, type ContextDisclosureUi } from "../../speech/answered-presentation.ts";
 import { spacedScript } from "../words/normalize.ts";
-import { RESULT_LINES, comesBackLater, type ResultEvents } from "./result-view.ts";
+import { RESULT_LINES, comesBackLater, mountResultBadge, type ResultEvents } from "./result-view.ts";
 import { HINGE_TYPE_ID, isWordToken, type HingePayload, type HingeSubmission, type HingeToken } from "../questions/hinge-reading.ts";
 import { joinWords } from "../words/word-match.ts";
 import { inLanguage, inLanguageRow, ownDirection } from "../page/words-nodes.ts";
 import { editorEntry, editorKeys, type OptionStop } from "../../speech/editor-keys.ts";
-
-/** A label with its own final mark keeps it; any other ends with ".". */
-const ended = (label: string) => (/[.!?…。！？]$/u.test(label.trimEnd()) ? label : `${label}.`);
 
 /** The card's text. */
 export const HINGE_CARD_TEXT = {
   heading: "The text",
   showPronunciation: "Show pronunciation",
   hidePronunciation: "Hide pronunciation",
-  hint: "Tap a word to see its meaning. Looking up the word a question is about makes that answer helped: it is saved, but it is not a pass.",
+  hint: "Tap a word to see its meaning. If a question is about that word, your answer counts as correct with help.",
   lookup: (word: string, pronunciation: string, meaning: string) => `${word} · ${pronunciation} · ${meaning}`,
-  helped: (word: string) => `You looked up ${word}. Its question is now helped.`,
+  helped: (word: string) => `You looked up ${word}, so its question now counts as answered with help.`,
   noMeaning: "No meaning was given for this word.",
   questionHeading: (n: number, m: number) => `Question ${n} of ${m}`,
   options: "Answer options",
@@ -35,13 +32,6 @@ export const HINGE_CARD_TEXT = {
   litLabel: (word: string) => `${word}, answered`,
   allAnswered: "Every question is answered. The tutor closes the text.",
   loadFailed: "Could not load your answers so far. Answer the question shown.",
-  lookedUpBadge: "looked up",
-  /** The submitted card's result lines and the label of the lit word. */
-  resultRight: "Right.",
-  resultWrong: (label: string) => `Not quite. The answer is ${ended(label)}`,
-  resultHelped: "Right, with help. Not a pass.",
-  resultDontKnow: (label: string) => `Didn't know. The answer is ${ended(label)}`,
-  hingeLabel: "The word it turns on",
 } as const;
 
 /** What the card calls in the plugin's backend, and the host's live events (when to look at results again). */
@@ -107,7 +97,7 @@ type Meanings = Record<string, { itemIds: number[]; meaning: string }>;
  * and token index, so a lit word can take its place; `places` gives each button's sentence (from 1) and token index. */
 function hingeText(document: Document, payload: HingePayload, problemId: string, readOnly = false) {
   const head = element(document, "div", "lh-hinge__head");
-  const text = element(document, "div", "lh-hinge__text");
+  const text = element(document, "div", "lh-hinge__text lh-prose");
   // Several answers to one reading can be mounted alongside its editor.
   text.id = readOnly ? newDomId("lh-hinge-submitted-text") : idOf("lh-hinge-text", problemId);
   text.setAttribute("role", "group");
@@ -288,7 +278,7 @@ export function mountHingeEditor(container: HTMLElement, props: PluginSelectedPr
     const pronunciation = word.token.pronunciation?.trim();
     const shownLine = meaning === undefined ? HINGE_CARD_TEXT.noMeaning
       : pronunciation ? HINGE_CARD_TEXT.lookup(word.token.w, pronunciation, meaning) : `${word.token.w} · ${meaning}`;
-    lookup.replaceChildren(inLanguage(element(document, "span", "lh-hinge__meaning", shownLine), payload.language));
+    lookup.replaceChildren(inLanguage(element(document, "span", "lh-hinge__meaning lh-prose", shownLine), payload.language));
     const helps = question !== null && !answered?.has(question) && !lit.has(question);
     if (helps) {
       const helped = element(document, "span", "lh-hinge__helped", HINGE_CARD_TEXT.helped(word.token.w));
@@ -339,7 +329,7 @@ export function mountHingeEditor(container: HTMLElement, props: PluginSelectedPr
     const question = payload.questions[open - 1]!;
     const title = HINGE_CARD_TEXT.questionHeading(open, payload.questions.length);
     const qhead = element(document, "h3", "lh-hinge__qhead", title);
-    const asked = element(document, "p", "lh-hinge__question", question.question);
+    const asked = element(document, "p", "lh-hinge__question lh-prose", question.question);
     const group = document.createElement("div");
     questions.append(qhead, asked, group);
     const entries = choiceEntries(document, question.options, hingeOptionSeed(props.problemId, open), option => option.label, "assign", payload.language);
@@ -450,11 +440,10 @@ function readHingeResult(processing: unknown, submission: HingeSubmission): Hing
   return { kind: !r.correct ? "miss" : r.lookedUp ? "helped" : "right", ...details };
 }
 
-/** The folded, read-only text, then the question and its options in the order the editor showed them, the pick green
- * when right and red when wrong, the right option green, and the result line from the saved processing; then
- * the question's sentence with its word lit and the word's pronunciation and meaning, and "comes back later" while a
- * retest is owed. A failed processing shows the pick and "Not checked.". The
- * badge "looked up" stays. */
+/** The result from the saved processing as the card's badge; the question and its options in the order the editor showed
+ * them, the pick green when right and red when wrong, the right option green; then the question's sentence with its word
+ * lit, the word's pronunciation and meaning, and "comes back later" while a retest is owed; the folded, read-only text
+ * last. A failed processing shows the pick and "Not checked". */
 export function mountHingeSubmitted(container: HTMLElement, props: Parameters<NonNullable<PluginSelectedProblemRenderer<HingePayload, HingeSubmission>["mountSubmitted"]>>[1], deps: HingeDeps): () => void {
   if (props.signal.aborted) return () => {};
   const document = container.ownerDocument;
@@ -471,13 +460,12 @@ export function mountHingeSubmitted(container: HTMLElement, props: Parameters<No
     const { head, text } = hingeText(document, payload, props.problemId, true);
     const passage = element(document, "div", "lh-hinge__card");
     passage.append(head, text);
-    cleanups.push(mountContextDisclosure(body, deps.ui, HINGE_CARD_TEXT.heading, passage, signal));
     const result = question ? readHingeResult(props.processing, submission) : null;
     const choice = "choice" in submission ? submission.choice.trim() : null;
     const right = question ? question.options.find(option => option.label.trim() === question.correctAnswer.trim()) : undefined;
     if (question) {
       body.append(element(document, "h3", "lh-hinge__qhead", HINGE_CARD_TEXT.questionHeading(n, payload.questions.length)),
-        element(document, "p", "lh-hinge__question", question.question));
+        element(document, "p", "lh-hinge__question lh-prose", question.question));
       const slot = element(document, "div", "lh-hinge__options");
       body.append(slot);
       const entries = choiceEntries(document, question.options, hingeOptionSeed(props.problemId, n), option => option.label, { result }, payload.language);
@@ -486,25 +474,21 @@ export function mountHingeSubmitted(container: HTMLElement, props: Parameters<No
       }));
       cleanups.push(mountOptionRecord(slot, deps.ui, HINGE_CARD_TEXT.options, rows, signal));
     }
-    const label = right?.label ?? question?.correctAnswer ?? "";
-    const line = !result ? RESULT_LINES.notChecked : result.kind === "right" ? HINGE_CARD_TEXT.resultRight : result.kind === "helped" ? HINGE_CARD_TEXT.resultHelped
-      : result.kind === "miss" ? HINGE_CARD_TEXT.resultWrong(label) : HINGE_CARD_TEXT.resultDontKnow(label);
-    const resultLine = element(document, "p", "lh-hinge__result", line);
-    resultLine.setAttribute("data-result", result ? result.kind : "not_checked");
-    body.append(resultLine);
-    const lookedUp = !!result && props.processing && "result" in props.processing && (props.processing.result as Record<string, unknown>).lookedUp === true;
-    if (lookedUp) cleanups.push(mountBadge(props.headerContainer ?? container, deps.ui, HINGE_CARD_TEXT.lookedUpBadge, undefined, signal));
+    const badge = mountResultBadge(props.headerContainer ?? container, deps.ui, signal);
+    cleanups.push(badge.dispose);
+    badge.show(result ? result.kind : "not_checked");
     if (question && result) {
       announceAnswered(props.problemId, n);
-      mountHingeBox(body, props, deps, result, () => signal.aborted);
+      mountHingeWord(body, props, deps, result, () => signal.aborted);
     }
+    cleanups.push(mountContextDisclosure(body, deps.ui, HINGE_CARD_TEXT.heading, passage, signal));
   } catch (error) { dispose(); throw error; }
   return dispose;
 }
 
 /** The question's sentence with its word lit (where the backend says it sits), the word's pronunciation from its tokens
  * and its meaning (the repository's for a saved word, else the tutor's), and "comes back later" while a retest is owed. */
-function mountHingeBox(body: HTMLElement, props: Parameters<NonNullable<PluginSelectedProblemRenderer<HingePayload, HingeSubmission>["mountSubmitted"]>>[1], deps: HingeDeps,
+function mountHingeWord(body: HTMLElement, props: Parameters<NonNullable<PluginSelectedProblemRenderer<HingePayload, HingeSubmission>["mountSubmitted"]>>[1], deps: HingeDeps,
   result: HingeResult, gone: () => boolean): void {
   const document = body.ownerDocument;
   const payload = props.input.payload;
@@ -512,8 +496,7 @@ function mountHingeBox(body: HTMLElement, props: Parameters<NonNullable<PluginSe
   const question = payload.questions[n - 1]!;
   const entry = payload.target[n - 1];
   const tokens = payload.text[question.sentence - 1] ?? [];
-  const box = element(document, "div", "lh-hinge__box");
-  const sentence = element(document, "p", "lh-hinge__shown");
+  const sentence = element(document, "p", "lh-hinge__shown lh-prose");
   sentence.setAttribute("data-spaced", String(spacedScript(payload.language)));
   inLanguageRow(sentence, payload.language, tokens.map(token => token.w).join(" "));
   const spaces = spacesBefore([tokens], payload.language)[0] ?? [];
@@ -523,9 +506,8 @@ function mountHingeBox(body: HTMLElement, props: Parameters<NonNullable<PluginSe
     sentence.append(node);
     return node;
   });
-  const wordLine = inLanguage(element(document, "p", "lh-hinge__wordline"), payload.language);
-  box.append(element(document, "span", "lh-hinge__label", HINGE_CARD_TEXT.hingeLabel), sentence, wordLine);
-  body.append(box);
+  const wordLine = inLanguage(element(document, "p", "lh-hinge__wordline lh-prose"), payload.language);
+  body.append(sentence, wordLine);
   const owed = result.kind !== "right";
   const later = owed ? comesBackLater(body, result.word ?? entry?.form ?? "") : null;
   const progress = deps.call("practice-progress", { chatId: props.chatId, problemId: props.problemId }).then(reply => {

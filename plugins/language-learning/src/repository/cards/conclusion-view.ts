@@ -1,7 +1,10 @@
-/** A concluded practice question: the outcome as its badge, and the solution committed at the pose. The host shows the
- * verdict above it. */
+/** A concluded practice question: the outcome as its badge, and the solution committed at the pose under its own heading,
+ * as on the host's own conclusion. The host shows the tutor's comment above it. */
 import type { PluginConcludeRenderer, PluginFrontendContext } from "learnharness-plugin-api";
-import { markdown } from "../../speech/views.ts";
+import { element } from "../../speech/dom.ts";
+import { combine, markdown } from "../../speech/views.ts";
+import { DICTOGLOSS_TYPE_ID } from "../questions/dictogloss.ts";
+import { squash } from "../words/normalize.ts";
 import { CONCLUDE_TYPE_ID, type ConcludePayload, type Outcome } from "../questions/conclude.ts";
 
 /** The labels and colors of the host's own practice conclusion. */
@@ -12,15 +15,30 @@ const BADGES: Record<Outcome, { text: string; color?: string }> = {
   surrendered: { text: "Surrendered", color: "var(--lh-error)" },
 };
 
-export function concludeRenderer({ ui }: { ui: Pick<PluginFrontendContext["ui"], "mountMarkdown"> }): PluginConcludeRenderer<{ modelSolution?: unknown }, ConcludePayload> {
+type ConcludeDeps = { ui: Pick<PluginFrontendContext["ui"], "mountMarkdown">; call(operation: string, input?: unknown): Promise<unknown> };
+type ConcludedPayload = { modelSolution?: unknown; passage?: { text?: unknown } };
+
+export function concludeRenderer({ ui, call }: ConcludeDeps): PluginConcludeRenderer<ConcludedPayload, ConcludePayload> {
   return {
     id: CONCLUDE_TYPE_ID,
     supportedContractVersions: [1],
     formatConclusionBadge: input => BADGES[input.payload.outcome],
     mountConcluded(container, context) {
-      const solution = context.problem.input.payload.modelSolution;
-      if (typeof solution !== "string") return;
-      return markdown(container, ui, "lh-conclusion__solution", solution, context.signal);
+      const { modelSolution: solution, passage } = context.problem.input.payload;
+      if (typeof solution !== "string" || !solution.trim()) return;
+      const show = () => {
+        if (context.signal.aborted) return;
+        const section = element(container.ownerDocument, "div", "lh-conclusion");
+        section.append(element(container.ownerDocument, "div", "lh-conclusion__heading", "Model solution"));
+        container.append(section);
+        return combine([() => section.remove(), markdown(section, ui, "lh-conclusion__solution lh-prose", solution, context.signal)]);
+      };
+      // An answered dictogloss already shows its passage on the answer's own card; one that was never answered shows it here.
+      if (context.problem.typeId !== DICTOGLOSS_TYPE_ID || typeof passage?.text !== "string" || squash(passage.text) !== squash(solution)) return show();
+      return call("practice-results", { chatId: context.chatId, problemId: context.problemId }).then(reply => {
+        const answers = (reply as { answers?: unknown } | null)?.answers;
+        return Array.isArray(answers) && answers.length ? undefined : show();
+      }, show);
     },
   };
 }

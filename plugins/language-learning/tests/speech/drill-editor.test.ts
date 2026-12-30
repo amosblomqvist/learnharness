@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { drillAudioSource, drillState, mountDrillEditor, mountDrillSubmitted, readDrillDraft } from "../../src/speech/drill-editor.ts";
+import { saysDontKnow } from "../../src/speech/dont-know.ts";
 import { newDocument } from "../repository/words-dom.ts";
 import { answeredRows, answerWidgets, optionButtons, optionWidgets, pickOption } from "../option-widgets.ts";
 import { createPlaybackStore, failed, finished, startedAt } from "../../src/speech/playback-state.ts";
@@ -96,15 +97,23 @@ test("\"I don't know\" makes a drill ready with the press: at once on a read or 
   assert.deepEqual(readDrillDraft({ status: "ready", value: { status: "answered", dontKnow: true } }, { text: "x" }), { dontKnow: true }, "the host's saved press is adopted");
 });
 
-test("a pick drill uses the dashed skip row, a typed drill uses the Submit-row toggle, and both keep the skip on the submitted card", () => {
+test("only the bare words count as a typed \"I don't know\", and not when the question is about \"know\"", () => {
+  for (const text of ["I don't know", "i dont know", " I DON’T KNOW! ", "don't know…", "idk"]) assert.ok(saysDontKnow(text, {}), text);
+  for (const text of ["", "I don't know him", "don't", "know", "no sé"]) assert.ok(!saysDontKnow(text, {}), text);
+  assert.ok(!saysDontKnow("I don't know", { target: [{ form: "to know" }] }), "the word being tested");
+  assert.ok(!saysDontKnow("I don't know", { modelSolution: "I don't know." }), "the answer itself");
+  assert.ok(saysDontKnow("I don't know", { target: [{ form: "knowledge" }], modelSolution: "碗" }));
+});
+
+test("a pick drill uses the dashed skip row, a typed drill takes \"I don't know\" in its box, and both keep the skip on the submitted card", () => {
   const document = newDocument();
   const deps = { ui: { ...optionWidgets, ...answerWidgets, mountBadge: () => ({ update() {}, dispose() {} }) }, load: async () => { throw new Error("no audio"); }, loadDialogue: async () => { throw new Error("no audio"); }, store: createPlaybackStore() } as never;
-  const mount = (payload: DrillPayload) => {
+  const mount = (payload: DrillPayload, submission: object = { status: "empty" }) => {
     const container = document.createElement("div"), submitRowContainer = document.createElement("div");
     const states: unknown[] = [];
-    const handle = mountDrillEditor(container, { chatId: "c1", problemId: `p-${payload.form}`, submitRowContainer, contractVersion: 1, signal: new AbortController().signal, active: true, submission: { status: "empty" },
+    const handle = mountDrillEditor(container, { chatId: "c1", problemId: `p-${payload.form}`, submitRowContainer, contractVersion: 1, signal: new AbortController().signal, active: true, submission,
       input: { statement: "?", payload: { ...payload, modelSolution: "碗" } }, onChange: (state: unknown) => states.push(state) } as never, deps);
-    return { container, submitRowContainer, states, handle, button: submitRowContainer.querySelector("button")! };
+    return { container, submitRowContainer, states, handle };
   };
   const picked = mount(read);
   assert.equal(picked.submitRowContainer.childElementCount, 0);
@@ -126,16 +135,23 @@ test("a pick drill uses the dashed skip row, a typed drill uses the Submit-row t
   picked.handle.dispose();
 
   const typed = mount(write);
-  assert.equal(typed.button.textContent, "I don't know");
+  assert.equal(typed.submitRowContainer.childElementCount, 0, "a typed drill has nothing beside Submit");
   const box = typed.container.querySelector("textarea")!;
-  box.value = "碗"; box.dispatchEvent(new document.defaultView!.Event("input"));
-  typed.button.dispatchEvent(new document.defaultView!.Event("click"));
-  assert.equal(box.disabled, true, "the box is locked");
-  assert.deepEqual(typed.states.at(-1), { status: "ready", value: { status: "answered", dontKnow: true } });
-  typed.button.dispatchEvent(new document.defaultView!.Event("click"));
-  assert.equal(box.disabled, false);
-  assert.deepEqual(typed.states.at(-1), { status: "ready", value: { status: "answered", text: "碗" } }, "the typed text comes back");
+  assert.ok(box.classList.contains("lh-input"), "the app's own answer text");
+  const type = (text: string) => { box.value = text; box.dispatchEvent(new document.defaultView!.Event("input")); };
+  type("碗");
+  assert.deepEqual(typed.states.at(-1), { status: "ready", value: { status: "answered", text: "碗" } });
+  type("I don’t know.");
+  assert.deepEqual(typed.states.at(-1), { status: "ready", value: { status: "answered", dontKnow: true } }, "typed, it is sent as not knowing");
+  typed.handle.update({ active: true, submission: typed.states.at(-1) as never });
+  assert.deepEqual([box.value, box.disabled], ["I don’t know.", false], "the host's echo leaves the typed words alone");
+  type("I don't know the word");
+  assert.deepEqual(typed.states.at(-1), { status: "ready", value: { status: "answered", text: "I don't know the word" } }, "anything more is an answer to check");
   typed.handle.dispose();
+
+  const restored = mount(write, { status: "ready", value: { status: "answered", dontKnow: true } });
+  assert.equal(restored.container.querySelector("textarea")!.value, "I don't know", "given back as the words after a reload");
+  restored.handle.dispose();
 
   const submitted = document.createElement("div");
   mountDrillSubmitted(submitted, { chatId: "c1", problemId: "p9", contractVersion: 1, signal: new AbortController().signal,

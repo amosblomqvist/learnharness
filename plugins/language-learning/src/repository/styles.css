@@ -424,8 +424,13 @@
 .lr-words-status:empty { margin: 0; }
 /* The story relay card. The story reads as one page. The learner's lines are underlined, not told by
  * colour alone, and named for screen readers. The rest follows the drill's card (lh-listening-*). */
-.lh-story__heading { margin: 0 0 0.375rem; color: var(--muted-foreground, #8d8d8d); font-size: 12px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.04em; }
-.lh-story__text { margin: 0 0 0.75rem; padding: 0; list-style: none; color: var(--foreground, #e6e6e6); font-size: var(--lh-prose-size, 16px); line-height: 1.9; overflow-wrap: anywhere; }
+/* Every small heading on the practice cards looks like the app's own ("Concluded", "Model solution"). */
+.lh-story__heading, .lh-hinge__heading, .lh-hinge__qhead, .lh-dictogloss__heading, .lh-conclusion__heading { margin: 0 0 0.25rem; color: var(--muted-foreground, #8d8d8d); font-size: var(--text-xs, 11px); font-weight: 500; line-height: 1.4; letter-spacing: 0.025em; text-transform: uppercase; }
+.lh-conclusion__solution { font-size: 15px; }
+/* The solution on a concluded question, divided from the tutor's comment like the app's own conclusion. */
+.lh-hinge__head .lh-hinge__heading { margin: 0; }
+.lh-conclusion { margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--border, #434343); }
+.lh-story__text { margin: 0 0 0.75rem; padding: 0; list-style: none; color: var(--foreground, #e6e6e6); line-height: 1.9; overflow-wrap: anywhere; }
 .lh-story__line { display: inline; }
 .lh-story__line + .lh-story__line::before { content: " "; }
 .lh-story__line[data-by="learner"] .lh-story__said {
@@ -436,18 +441,9 @@
 }
 .lh-story__who { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 /* A missed sentence struck through before the tutor's fix, at the story's own size and
-   close to its text colour so it reads in dark and light, the turn's word in bold, and the legend above the story: the
-   learner's tint for "Yours", plain text for "The tutor wrote it". */
+   close to its text colour so it reads in dark and light, and the turn's word in bold. */
 .lh-story__struck { margin-inline-end: 0.25em; color: color-mix(in srgb, var(--foreground, #e6e6e6) 80%, transparent); text-decoration: line-through; text-decoration-color: var(--lh-error, #ef4444); text-decoration-thickness: 2px; }
 .lh-story__word { font-weight: 700; }
-.lh-story__legend { display: flex; flex-wrap: wrap; gap: 0.25rem 0.875rem; margin: 0 0 0.375rem; color: var(--muted-foreground, #8d8d8d); font-size: 12px; }
-.lh-story__legend[hidden] { display: none; }
-.lh-story__key { display: inline-flex; align-items: center; gap: 0.3rem; }
-/* Each swatch looks like its line: the learner's underline and tint; for the tutor's plain lines, only a faint frame. */
-.lh-story__swatch { display: inline-block; box-sizing: border-box; width: 1.25rem; height: 0.75rem; border-radius: 3px; }
-.lh-story__key[data-by="learner"] .lh-story__swatch { border-bottom: 2px solid var(--muted-foreground, #8d8d8d); background: color-mix(in srgb, var(--muted-foreground, #8d8d8d) 13%, transparent); }
-.lh-story__key[data-by="tutor"] .lh-story__swatch { border: 1px solid var(--border, #434343); }
-.lh-story__task { margin: 0 0 0.25rem; font-size: 0.875rem; }
 .lh-story__cue { margin: 0 0 0.5rem; color: var(--muted-foreground, #8d8d8d); font-size: 0.875rem; overflow-wrap: anywhere; }
 .lh-story__chip {
   display: inline-block;
@@ -468,9 +464,8 @@
 .lh-hinge__card { margin: 0 0 0.75rem; padding: 0.75rem 1rem; border: 1px solid var(--border, #434343); border-radius: 0.75rem; background: var(--card, transparent); min-width: 0; }
 .lh-hinge__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.375rem 0.75rem; margin-bottom: 0.375rem; }
 .lh-hinge__head > * { min-width: 0; }
-.lh-hinge__heading { margin: 0; color: var(--muted-foreground, #8d8d8d); font-size: 12px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.04em; }
 .lh-hinge__toggle { font-size: 12px; padding: 0.2rem 0.6rem; }
-.lh-hinge__text { display: flex; flex-wrap: wrap; align-items: flex-end; row-gap: 0.375rem; column-gap: 0; color: var(--foreground, #e6e6e6); font-size: var(--lh-prose-size, 16px); line-height: 1.4; min-width: 0; }
+.lh-hinge__text { display: flex; flex-wrap: wrap; align-items: flex-end; row-gap: 0.375rem; column-gap: 0; color: var(--foreground, #e6e6e6); line-height: 1.4; min-width: 0; }
 .lh-hinge__sentence { display: contents; }
 /* A space only where the text has one: none before punctuation, none in a script written without spaces. */
 .lh-hinge__text [data-space="before"] { margin-inline-start: 0.3em; }
@@ -500,38 +495,22 @@ button.lh-hinge__word:focus-visible { outline: 2px solid var(--ring, #8d8d8d); o
 .lh-hinge__lookup { display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; margin: 0.5rem 0 0; padding: 0.375rem 0.625rem; border: 1px solid var(--border, #434343); border-radius: 0.5rem; font-size: 0.875rem; overflow-wrap: anywhere; }
 .lh-hinge__lookup[hidden] { display: none; }
 .lh-hinge__helped { width: 100%; color: var(--muted-foreground, #8d8d8d); font-size: 12px; }
-.lh-hinge__qhead { margin: 0.5rem 0 0.25rem; color: var(--muted-foreground, #8d8d8d); font-size: 12px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.04em; }
 .lh-hinge__question { margin: 0 0 0.5rem; font-weight: 500; overflow-wrap: anywhere; }
 .lh-hinge__all { margin: 0.5rem 0 0; font-size: 0.875rem; }
 
-/* A result in the five result words, coloured with the host's tokens so light and dark follow the
-   app. Right green, Right with help amber, Miss red, Said another way and Didn't know grey with a dashed outline;
-   Checking… and Not checked. are plain grey text. */
-.lh-result { display: inline-flex; align-items: center; padding: 0.05rem 0.5rem; border: 1px solid transparent; border-radius: 999px; font-size: 12px; font-weight: 500; line-height: 1.5; white-space: nowrap; }
-.lh-result[data-result="right"] { color: var(--lh-success, #22c55e); border-color: color-mix(in srgb, var(--lh-success, #22c55e) 50%, transparent); background: color-mix(in srgb, var(--lh-success, #22c55e) 12%, transparent); }
-.lh-result[data-result="helped"] { color: var(--lh-warning, #f59e0b); border-color: color-mix(in srgb, var(--lh-warning, #f59e0b) 50%, transparent); background: color-mix(in srgb, var(--lh-warning, #f59e0b) 12%, transparent); }
-.lh-result[data-result="miss"] { color: var(--lh-error, var(--destructive, #ef4444)); border-color: color-mix(in srgb, var(--lh-error, var(--destructive, #ef4444)) 50%, transparent); background: color-mix(in srgb, var(--lh-error, var(--destructive, #ef4444)) 12%, transparent); }
-.lh-result[data-result="saidAnotherWay"], .lh-result[data-result="didntKnow"] { color: var(--muted-foreground, #8d8d8d); border: 1px dashed var(--muted-foreground, #8d8d8d); }
-.lh-result[data-result="checking"], .lh-result[data-result="not_checked"] { padding: 0; border: none; border-radius: 0; color: var(--muted-foreground, #8d8d8d); font-weight: 400; }
 .lh-result-later { margin: 0.25rem 0 0; color: var(--muted-foreground, #8d8d8d); font-size: 0.875rem; overflow-wrap: anywhere; }
 
 /* The hinge reading's submitted card. The options as the editor showed them, the pick green
-   when right and red when wrong, the right option green; no colours when the answer was not checked. The result line
-   takes the colour of its result. The question's sentence with its word lit in the accent colour. */
+   when right and red when wrong, the right option green; no colours when the answer was not checked. Then the question's
+   sentence with its word lit, and the word's meaning. */
 .lh-hinge-result { min-width: 0; }
 .lh-hinge__options { margin-block-end: 0.5rem; }
 .lh-hinge__sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-.lh-hinge__result { margin: 0 0 0.5rem; font-weight: 500; overflow-wrap: anywhere; }
-.lh-hinge__result[data-result="right"] { color: var(--lh-success, #22c55e); }
-.lh-hinge__result[data-result="helped"] { color: var(--lh-warning, #f59e0b); }
-.lh-hinge__result[data-result="miss"] { color: var(--lh-error, var(--destructive, #ef4444)); }
-.lh-hinge__result[data-result="didntKnow"], .lh-hinge__result[data-result="not_checked"] { color: var(--muted-foreground, #8d8d8d); }
-.lh-hinge__box { margin: 0 0 0.25rem; padding: 0.5rem 0.75rem; border: 1px solid var(--border, #434343); border-radius: 0.5rem; min-width: 0; }
-.lh-hinge__label { display: block; margin-bottom: 0.25rem; color: var(--muted-foreground, #8d8d8d); font-size: 11px; font-weight: 500; letter-spacing: 0.05em; text-transform: uppercase; }
-.lh-hinge__shown { display: flex; flex-wrap: wrap; margin: 0 0 0.25rem; font-size: var(--lh-prose-size, 16px); line-height: 1.5; overflow-wrap: anywhere; }
+.lh-hinge__shown { display: flex; flex-wrap: wrap; margin: 0 0 0.125rem; overflow-wrap: anywhere; }
 .lh-hinge__shown [data-space="before"] { margin-inline-start: 0.3em; }
 .lh-hinge__tok[data-lit="true"], .lh-hinge__word[data-lit="true"] { border-radius: 0.25rem; background: color-mix(in srgb, var(--muted-foreground, #8d8d8d) 18%, transparent); box-shadow: inset 0 -2px 0 var(--muted-foreground, #8d8d8d); }
-.lh-hinge__wordline { margin: 0; font-size: 0.875rem; overflow-wrap: anywhere; }
+/* A tested word's pronunciation and meaning, small and quiet under the answer it belongs to. */
+.lh-hinge__wordline, .lh-story-result__word { margin: 0; color: var(--muted-foreground, #8d8d8d); font-size: 0.875rem; overflow-wrap: anywhere; }
 .lh-hinge__wordline:empty { display: none; }
 /* In the editor's text an answered question's word is lit quietly and is no longer a button. */
 .lh-hinge__word[data-lit="true"] { cursor: default; border-color: transparent; }
@@ -540,5 +519,3 @@ button.lh-hinge__word:focus-visible { outline: 2px solid var(--ring, #8d8d8d); o
 
 /* The turn's result below the sentence on its submitted card. */
 .lh-story-result { margin: 0.375rem 0 0; min-width: 0; }
-.lh-story-result__row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.625rem; margin: 0; }
-.lh-story-result__word { overflow-wrap: anywhere; }

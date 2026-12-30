@@ -78,10 +78,9 @@ it("the story card: the story runs in its own direction, and so does every line 
   assert.deepEqual([...container.querySelectorAll(".lh-story__said")].map(node => node.getAttribute("dir")), ["rtl", "rtl", "rtl"]);
   assert.equal(container.querySelector(".lh-story__chip")!.getAttribute("dir"), "auto");
   assert.equal(container.querySelector("textarea")!.getAttribute("dir"), "auto");
-  assert.deepEqual(unmarked(container.querySelector(".lh-story__task")), [null, null]);
   assert.deepEqual(unmarked(container.querySelector(".lh-story__who")), [null, null]);
   const done = newDocument().createElement("div");
-  mountStorySubmitted(done, { ...base, input: { statement: "?", payload: { ...payload, modelSolution: "x" } }, submission: { status: "answered", text: "عندي كتاب.", startShown: false } } as never, { ui: { ...answerWidgets, mountDisclosure } as never });
+  mountStorySubmitted(done, { ...base, input: { statement: "?", payload: { ...payload, modelSolution: "x" } }, submission: { status: "answered", text: "عندي كتاب.", startShown: false } } as never, { ui: { ...answerWidgets, mountDisclosure, mountBadge: () => ({ update() {}, dispose() {} }) } as never });
   assert.equal(done.querySelector("[data-test-learner-answer]")!.getAttribute("dir"), "auto");
 });
 

@@ -76,7 +76,7 @@ it("shows the text with every word a button and pronunciation hidden until the t
   assert.equal(word("博物馆").getAttribute("aria-label"), "博物馆", "each word button is named by its word");
   assert.equal(word("博物馆").querySelector(".lh-hinge__pron")!.textContent, "bówùguǎn");
   assert.equal(container.querySelectorAll("button.lh-hinge__word").length, 38, "every word of the text, no punctuation");
-  assert.equal(container.querySelector(".lh-hinge__hint")!.textContent, "Tap a word to see its meaning. Looking up the word a question is about makes that answer helped: it is saved, but it is not a pass.");
+  assert.equal(container.querySelector(".lh-hinge__hint")!.textContent, "Tap a word to see its meaning. If a question is about that word, your answer counts as correct with help.");
   assert.equal(container.querySelector(".lh-hinge__qhead")!.textContent, "Question 1 of 5");
   assert.equal(container.querySelector(".lh-hinge__question")!.textContent, "What place did they visit in Shanghai before they went for noodles?");
   assert.equal(container.querySelector("[role=radiogroup]")!.getAttribute("aria-label"), "Question 1 of 5: Answer options");
@@ -149,9 +149,9 @@ it("a tap shows the repository's meaning for a saved word and the tutor's for an
   click(word("朋友"));
   assert.equal(line.textContent, "朋友 · péngyou · friend (saved)", "the repository's meaning for a saved word");
   click(word("羊肉面"));
-  assert.equal(line.textContent, "羊肉面 · yángròumiàn · lamb noodles (saved)You looked up 羊肉面. Its question is now helped.");
+  assert.equal(line.textContent, "羊肉面 · yángròumiàn · lamb noodles (saved)You looked up 羊肉面, so its question now counts as answered with help.");
   click(word("香菜"));
-  assert.match(line.textContent!, /You looked up 香菜\. Its question is now helped\.$/, "a word brought by its form");
+  assert.match(line.textContent!, /You looked up 香菜, so its question now counts as answered with help\.$/, "a word brought by its form");
   assert.equal(word("参观").getAttribute("data-looked"), "true", "a looked-up word is marked");
   pick("A museum");
   assert.deepEqual(states.at(-1), { status: "ready", value: { status: "answered", question: 1, choice: "A museum", tapped: ["参观", "朋友", "羊肉面", "香菜"] } });
@@ -184,13 +184,13 @@ it("a tap on any part of a question's word, \"Straße\" of die Straße, is looki
   await flush();
   const line = container.querySelector(".lh-hinge__lookup")!;
   click(word("Straße"));
-  assert.equal(line.textContent, "Straße · Straße (tutor)You looked up Straße. Its question is now helped.", "die Straße / Straße: the open question's word");
+  assert.equal(line.textContent, "Straße · Straße (tutor)You looked up Straße, so its question now counts as answered with help.", "die Straße / Straße: the open question's word");
   click(word("Die"));
   assert.equal(line.textContent, "Die · Die (tutor)", "a token of no question's word is a supporting word");
   click(word("Bahnhof"));
-  assert.equal(line.textContent, "Bahnhof · Bahnhof (tutor)You looked up Bahnhof. Its question is now helped.", "a part of a later question's word, as a tap on that whole word");
+  assert.equal(line.textContent, "Bahnhof · Bahnhof (tutor)You looked up Bahnhof, so its question now counts as answered with help.", "a part of a later question's word, as a tap on that whole word");
   click(word("Hund"));
-  assert.equal(line.textContent, "Hund · Hund (tutor)You looked up Hund. Its question is now helped.", "a word of one token, unchanged");
+  assert.equal(line.textContent, "Hund · Hund (tutor)You looked up Hund, so its question now counts as answered with help.", "a word of one token, unchanged");
   pick("Along the street");
   assert.deepEqual(states.at(-1), { status: "ready", value: { status: "answered", question: 1, choice: "Along the street", tapped: ["die Straße", "Die", "Der Bahnhof", "Hund"] } });
 });
@@ -230,9 +230,9 @@ it("a tap looks up a question's word only inside that word's own place in the te
   ar.click(at(ar.container, 2, "كتاب"));
   assert.equal(arLine.querySelector(".lh-hinge__helped"), null, "كتاب outside question 1's word: a supporting word");
   ar.click(at(ar.container, 1, "بِالكِتَابِ"));
-  assert.equal(arLine.querySelector(".lh-hinge__helped")?.textContent, "You looked up بِالكِتَابِ. Its question is now helped.", "بِالكِتَابِ, the named form of the saved كتاب");
+  assert.equal(arLine.querySelector(".lh-hinge__helped")?.textContent, "You looked up بِالكِتَابِ, so its question now counts as answered with help.", "بِالكِتَابِ, the named form of the saved كتاب");
   ar.click(at(ar.container, 2, "جديد"));
-  assert.equal(arLine.querySelector(".lh-hinge__helped")?.textContent, "You looked up جديد. Its question is now helped.", "a word of one token, unchanged");
+  assert.equal(arLine.querySelector(".lh-hinge__helped")?.textContent, "You looked up جديد, so its question now counts as answered with help.", "a word of one token, unchanged");
   ar.pick("With the book");
   assert.deepEqual(ar.states.at(-1), { status: "ready", value: { status: "answered", question: 1, choice: "With the book", tapped: ["كتاب", "بِالكِتَابِ", "جديد"] } });
   const de = mount({ payload: house, spans: HOUSE_SPANS });
@@ -241,7 +241,7 @@ it("a tap looks up a question's word only inside that word's own place in the te
   de.click(at(de.container, 2, "einem"));
   assert.equal(deLine.querySelector(".lh-hinge__helped"), null, "\"einem\" outside \"einem Haus\": a supporting word");
   de.click(at(de.container, 1, "Haus"));
-  assert.equal(deLine.querySelector(".lh-hinge__helped")?.textContent, "You looked up Haus. Its question is now helped.", "\"Haus\" of \"einem Haus\"");
+  assert.equal(deLine.querySelector(".lh-hinge__helped")?.textContent, "You looked up Haus, so its question now counts as answered with help.", "\"Haus\" of \"einem Haus\"");
   de.pick("In a house");
   assert.deepEqual(de.states.at(-1), { status: "ready", value: { status: "answered", question: 1, choice: "In a house", tapped: ["einem", "einem Haus"] } });
 });
@@ -300,7 +300,7 @@ async function submitted(submission: object, processing?: object, options: { pro
   const badges: string[] = [];
   const calls: string[] = [];
   document.body.append(container);
-  const ui = { ...optionWidgets, mountDisclosure, mountBadge: (_slot: HTMLElement, props: { text: string }) => { badges.push(props.text); return { update() {}, dispose() {} }; } };
+  const ui = { ...optionWidgets, mountDisclosure, mountBadge: (slot: HTMLElement, props: { text: string }) => { badges.push(props.text); slot.textContent = props.text; return { update() {}, dispose() {} }; } };
   const spans = [{ sentence: 2, tokens: [3] }, { sentence: 4, tokens: [4] }, { sentence: 5, tokens: [1] }, { sentence: 6, tokens: [5] }, { sentence: 6, tokens: [8] }];
   const call = async (op: string) => {
     calls.push(op);
@@ -313,7 +313,7 @@ async function submitted(submission: object, processing?: object, options: { pro
   };
   const dispose = mountHingeSubmitted(container, { chatId: "c1", problemId: options.problemId ?? "p1", contractVersion: 1, signal: new AbortController().signal, headerContainer: header,
     input: { statement: "?", payload: { ...payload, modelSolution: "x" } }, submission, ...(processing ? { processing } : {}) } as never, { ui: ui as never, call });
-  const at = { result: container.querySelector(".lh-hinge__result")?.textContent ?? null };
+  const at = { result: header.textContent };
   await flush();
   const options_ = answeredRows(container);
   return {
@@ -321,18 +321,16 @@ async function submitted(submission: object, processing?: object, options: { pro
     heading: container.querySelector(".lh-hinge__qhead")?.textContent,
     question: container.querySelector(".lh-hinge__question")?.textContent,
     options: options_.map(o => [o.textContent, o.getAttribute("data-selected") === "true" ? "true" : null, o.getAttribute("data-correct")]),
-    result: container.querySelector(".lh-hinge__result"),
     lit: [...container.querySelectorAll(".lh-hinge__tok[data-lit=true]")].map(n => n.textContent),
     sentence: [...container.querySelectorAll(".lh-hinge__tok")].map(n => n.textContent).join(""),
-    label: container.querySelector(".lh-hinge__label")?.textContent ?? null,
     wordLine: container.querySelector(".lh-hinge__wordline")?.textContent ?? null,
     later: container.querySelector(".lh-result-later")?.textContent ?? null,
   };
 }
 
-it("the submitted card shows the result at once: the question, its options in the order posed with the pick green when right, \"Right.\", the sentence with the word lit and its pronunciation and meaning", async () => {
+it("the submitted card shows the result at once: the question, its options in the order posed with the pick green when right, the badge \"Correct\", the sentence with the word lit and its pronunciation and meaning", async () => {
   const card = await submitted({ status: "answered", question: 1, choice: "A museum", tapped: [] }, { result: { question: 1, word: "博物馆", correct: true, lookedUp: false } });
-  assert.equal(card.resultAtOnce, "Right.", "at once, from the saved processing, without waiting for the tutor");
+  assert.equal(card.resultAtOnce, "Correct", "at once, from the saved processing, without waiting for the tutor");
   assert.equal(card.heading, "Question 1 of 5");
   assert.equal(card.question, "What place did they visit in Shanghai before they went for noodles?");
   const order = shuffleOptions(payload.questions[0]!.options, "p1:1").map(o => o.label);
@@ -340,18 +338,17 @@ it("the submitted card shows the result at once: the question, its options in th
   assert.ok(answeredRows(card.container).every(row => !row.hasAttribute("data-letter")), "old saved results carry no letters");
   assert.deepEqual(card.options.find(([label]) => label === "A museum"), ["A museum", "true", "true"]);
   assert.ok(card.options.filter(([label]) => label !== "A museum").every(([, pick, right]) => pick === null && right === "false"));
-  assert.equal(card.result!.getAttribute("data-result"), "right");
-  assert.equal(card.label, "The word it turns on");
   assert.equal(card.sentence, "我们参观了博物馆。");
   assert.deepEqual(card.lit, ["博物馆"]);
   assert.equal(card.wordLine, "博物馆 · bówùguǎn · museum", "the token's pronunciation and the tutor's meaning for a word that isn't saved");
   assert.equal(card.later, null, "a right answer owes nothing");
-  assert.deepEqual(card.badges, []);
+  assert.deepEqual(card.badges, ["Correct"], "the result, once, in the card's top row");
+  assert.ok(!card.container.textContent!.includes("Correct"));
   card.dispose();
   assert.equal(card.container.children.length, 0);
 });
 
-it("keeps the full text folded above the question and result, and opening it does not let the learner record a tap", async () => {
+it("keeps the full text folded below the question and its word, and opening it does not let the learner record a tap", async () => {
   let release!: () => void;
   const beforeMeanings = new Promise<void>(resolve => { release = resolve; });
   const submission = { status: "answered", question: 1, choice: "A museum", tapped: [] };
@@ -361,7 +358,7 @@ it("keeps the full text folded above the question and result, and opening it doe
   assert.equal(context.getAttribute("aria-expanded"), "false");
   assert.equal(card.container.querySelector(".lh-hinge__text"), null);
   assert.deepEqual([...context.parentElement!.parentElement!.children].map(node => node === context.parentElement ? "text" : node.className),
-    ["text", "lh-hinge__qhead", "lh-hinge__question", "lh-hinge__options", "lh-hinge__result", "lh-hinge__box"]);
+    ["lh-hinge__qhead", "lh-hinge__question lh-prose", "lh-hinge__options", "lh-hinge__shown lh-prose", "lh-hinge__wordline lh-prose", "text"]);
   context.click();
   const text = card.container.querySelector(".lh-hinge__text")!;
   assert.equal(text.getAttribute("lang"), "zh");
@@ -402,7 +399,7 @@ it("without randomUUID, two answers to the same reading each control their own e
     document.body.append(container);
     t.after(mountHingeSubmitted(container, { chatId: "c1", problemId: "same-reading", contractVersion: 1, signal: new AbortController().signal,
       input: { statement: "?", payload: { ...payload, modelSolution: "x" } }, submission: { status: "answered", question, dontKnow: true, tapped: [] },
-    } as never, { ui: { ...optionWidgets, mountDisclosure } as never, call: async () => ({}) }));
+    } as never, { ui: { ...optionWidgets, mountDisclosure, mountBadge: () => ({ update() {}, dispose() {} }) } as never, call: async () => ({}) }));
     container.querySelector<HTMLButtonElement>(".host-disclosure")!.click();
     return { text: container.querySelector(".lh-hinge__text")!, toggle: container.querySelector<HTMLButtonElement>(".lh-hinge__toggle")! };
   });
@@ -421,10 +418,9 @@ it("the hinge options take their answered letters and order from the saved submi
   card.dispose();
 });
 
-it("the submitted card after a miss: the pick red, the right option green, \"Not quite. The answer is …\", the repository's meaning and \"comes back later\"", async () => {
+it("the submitted card after a miss: the pick red, the right option green, the badge \"Incorrect\", the repository's meaning and \"comes back later\"", async () => {
   const card = await submitted({ status: "answered", question: 2, choice: "The bill", tapped: [] }, { result: { question: 2, word: "菜单", correct: false, lookedUp: false } });
-  assert.equal(card.result!.textContent, "Not quite. The answer is The menu.");
-  assert.equal(card.result!.getAttribute("data-result"), "miss");
+  assert.deepEqual(card.badges, ["Incorrect"]);
   assert.deepEqual(card.options.find(([label]) => label === "The bill"), ["The bill", "true", "false"]);
   assert.deepEqual(card.options.find(([label]) => label === "The menu"), ["The menu", null, "true"]);
   assert.deepEqual(card.lit, ["菜单"]);
@@ -432,19 +428,16 @@ it("the submitted card after a miss: the pick red, the right option green, \"Not
   assert.equal(card.later, "菜单 comes back later.");
 });
 
-it("the submitted card after a looked-up right answer says \"Right, with help. Not a pass.\", keeps the \"looked up\" badge and owes a retest", async () => {
+it("the submitted card after a looked-up right answer has the one badge \"Correct with help\" and owes a retest", async () => {
   const card = await submitted({ status: "answered", question: 4, choice: "Two bowls of lamb noodles", tapped: ["羊肉面"] }, { result: { question: 4, word: "羊肉面", correct: true, lookedUp: true } });
-  assert.equal(card.result!.textContent, "Right, with help. Not a pass.");
-  assert.equal(card.result!.getAttribute("data-result"), "helped");
-  assert.deepEqual(card.badges, ["looked up"]);
+  assert.deepEqual(card.badges, ["Correct with help"]);
   assert.equal(card.wordLine, "羊肉面 · yángròumiàn · lamb noodles (saved)");
   assert.equal(card.later, "羊肉面 comes back later.");
 });
 
-it("the submitted card after \"I don't know\" says \"Didn't know. The answer is …\" with the right option green and no pick, and owes a retest", async () => {
+it("the submitted card after \"I don't know\" has the badge \"Didn't know\", with the right option green and no pick, and owes a retest", async () => {
   const card = await submitted({ status: "answered", question: 5, dontKnow: true, tapped: [] }, { result: { question: 5, word: "香菜", dontKnow: true, lookedUp: false } });
-  assert.equal(card.result!.textContent, "Didn't know. The answer is Cilantro.");
-  assert.equal(card.result!.getAttribute("data-result"), "didntKnow");
+  assert.deepEqual(card.badges, ["Didn't know"]);
   assert.ok(card.options.every(([, pick]) => pick === null), "no pick");
   assert.deepEqual(card.options.find(([label]) => label === "Cilantro"), ["Cilantro", null, "true"]);
   assert.deepEqual(card.lit, ["香菜"]);
@@ -452,14 +445,13 @@ it("the submitted card after \"I don't know\" says \"Didn't know. The answer is 
   assert.equal(card.later, "香菜 comes back later.");
 });
 
-it("an answer saved before the result views shows its result from the same saved fields; one whose processing failed shows the pick and \"Not checked.\" with no colours", async () => {
+it("an answer saved before the result views shows its result from the same saved fields; one whose processing failed shows the pick and \"Not checked\" with no colours", async () => {
   const old = await submitted({ status: "answered", question: 3, choice: "They were sold out", tapped: [] }, { result: { question: 3, word: "卖完", correct: true, lookedUp: false } });
-  assert.equal(old.result!.textContent, "Right.");
+  assert.deepEqual(old.badges, ["Correct"]);
   assert.equal(old.wordLine, "卖完 · mài wán · sold out");
   for (const processing of [{ error: { message: "failed" } }, undefined, { result: { question: 2, word: "菜单", correct: true, lookedUp: false } }]) {
     const failed = await submitted({ status: "answered", question: 3, choice: "They were too spicy", tapped: [] }, processing);
-    assert.equal(failed.result!.textContent, "Not checked.", JSON.stringify(processing));
-    assert.equal(failed.result!.getAttribute("data-result"), "not_checked");
+    assert.deepEqual(failed.badges, ["Not checked"], JSON.stringify(processing));
     assert.deepEqual(failed.options.find(([label]) => label === "They were too spicy"), ["They were too spicy", "true", null], "the pick, with no colours");
     assert.ok(failed.options.every(([, , right]) => right === null));
     assert.equal(failed.later, null);
@@ -522,7 +514,7 @@ it("lights a question's word at once when its submitted card says it is answered
   const document = newDocument();
   mountHingeSubmitted(document.createElement("div"), { chatId: "c1", problemId: "p-b4", contractVersion: 1, signal: new AbortController().signal,
     input: { statement: "?", payload: { ...payload, modelSolution: "x" } }, submission: { status: "answered", question: 1, choice: "A museum", tapped: [] },
-    processing: { result: { question: 1, word: "博物馆", correct: true, lookedUp: false } } } as never, { ui: { ...optionWidgets, mountDisclosure } as never, call: async () => ({}) });
+    processing: { result: { question: 1, word: "博物馆", correct: true, lookedUp: false } } } as never, { ui: { ...optionWidgets, mountDisclosure, mountBadge: () => ({ update() {}, dispose() {} }) } as never, call: async () => ({}) });
   const lit = [...card.container.querySelectorAll<HTMLElement>(".lh-hinge__text [data-lit=true]")];
   assert.deepEqual(lit.map(node => node.querySelector(".lh-hinge__w")!.textContent), ["博物馆"], "lit while the card is still inactive");
   assert.equal(card.container.querySelector(".lh-hinge__qhead")!.textContent, "Question 1 of 5", "the open question moves on when the turn ends, as before");
@@ -534,7 +526,7 @@ it("a word its submitted card lit stays lit after a refresh whose answers do not
   const document = newDocument();
   mountHingeSubmitted(document.createElement("div"), { chatId: "c1", problemId: "p-g5", contractVersion: 1, signal: new AbortController().signal,
     input: { statement: "?", payload: { ...payload, modelSolution: "x" } }, submission: { status: "answered", question: 1, choice: "A museum", tapped: [] },
-    processing: { result: { question: 1, word: "博物馆", correct: true, lookedUp: false } } } as never, { ui: { ...optionWidgets, mountDisclosure } as never, call: async () => ({}) });
+    processing: { result: { question: 1, word: "博物馆", correct: true, lookedUp: false } } } as never, { ui: { ...optionWidgets, mountDisclosure, mountBadge: () => ({ update() {}, dispose() {} }) } as never, call: async () => ({}) });
   await flush();
   const lit = () => [...card.container.querySelectorAll<HTMLElement>(".lh-hinge__text [data-lit=true]")].map(node => node.querySelector(".lh-hinge__w")!.textContent);
   assert.deepEqual(lit(), ["博物馆"], "announced before the first answers came back, which do not list it");
@@ -567,7 +559,7 @@ it("the lookup line is cleared when the next question opens and when the last qu
   await flush();
   const line = card.container.querySelector<HTMLElement>(".lh-hinge__lookup")!;
   card.click(card.word("羊肉面"));
-  assert.equal(line.textContent, "羊肉面 · yángròumiàn · lamb noodles (saved)You looked up 羊肉面. Its question is now helped.");
+  assert.equal(line.textContent, "羊肉面 · yángròumiàn · lamb noodles (saved)You looked up 羊肉面, so its question now counts as answered with help.");
   card.pick("A museum");
   assert.deepEqual(card.states.at(-1), { status: "ready", value: { status: "answered", question: 1, choice: "A museum", tapped: ["羊肉面"] } }, "the tap goes out with the answer");
   card.handle.update({ active: false, submission: card.states.at(-1) as never });
@@ -609,21 +601,11 @@ it("a tap on a question's word in the form the question names in appears_as, one
   await flush();
   const line = container.querySelector(".lh-hinge__lookup")!;
   click(word("Haus"));
-  assert.equal(line.textContent, "Haus · Haus (tutor)You looked up Haus. Its question is now helped.", "the open question's word as it stands");
+  assert.equal(line.textContent, "Haus · Haus (tutor)You looked up Haus, so its question now counts as answered with help.", "the open question's word as it stands");
   click(word("sieht"));
-  assert.equal(line.textContent, "sieht · sieht (tutor)You looked up sieht. Its question is now helped.", "a later question's word as it stands");
+  assert.equal(line.textContent, "sieht · sieht (tutor)You looked up sieht, so its question now counts as answered with help.", "a later question's word as it stands");
   click(word("einem"));
   assert.equal(line.textContent, "einem · einem (tutor)", "a supporting word");
-});
-
-it("the result line adds no full stop after a label that already ends with one, in any script", async () => {
-  const { HINGE_CARD_TEXT } = await import("../../../src/repository/cards/hinge-card.ts");
-  assert.equal(HINGE_CARD_TEXT.resultWrong("It is small."), "Not quite. The answer is It is small.");
-  assert.equal(HINGE_CARD_TEXT.resultDontKnow("Is it small?"), "Didn't know. The answer is Is it small?");
-  assert.equal(HINGE_CARD_TEXT.resultWrong("Wait…"), "Not quite. The answer is Wait…");
-  assert.equal(HINGE_CARD_TEXT.resultWrong("很小。"), "Not quite. The answer is 很小。");
-  assert.equal(HINGE_CARD_TEXT.resultWrong("A dog"), "Not quite. The answer is A dog.", "a label with no final mark gets one");
-  assert.equal(HINGE_CARD_TEXT.resultDontKnow("The menu"), "Didn't know. The answer is The menu.");
 });
 
 /** An Arabic text with ذهب saved twice, "went" [1] and "gold" [2]; question 1 is on [2]. */

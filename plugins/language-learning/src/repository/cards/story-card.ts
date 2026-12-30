@@ -1,16 +1,16 @@
 /** The story relay card. The story builds on the card as one page: the story so far with the
- * learner's lines marked, the tutor's new line, the cue above the box, "Give me a start" and "I don't know". The start
- * stays out of the page until the press, which makes the turn helped. The submitted card keeps the story (folded),
- * task and cue above the sentence, and adds the turn's result below it. */
+ * learner's lines marked, the tutor's new line, the cue above the box and "Give me a start". The start stays out of the
+ * page until the press, which makes the turn helped. The submitted card shows the turn's result as its badge, the cue, the
+ * sentence and its word, and the story, folded, at the bottom. */
 import type { JsonValue, PluginProblemEditorHandle, PluginSelectedProblemEditorProps, PluginSelectedProblemRenderer, PluginProblemSubmissionState, PluginQuestionEditorKey } from "learnharness-plugin-api";
 import { element, idOf } from "../../speech/dom.ts";
-import { mountTypedDontKnow } from "../../speech/dont-know.ts";
+import { DONT_KNOW_LABEL, saysDontKnow } from "../../speech/dont-know.ts";
 import { mountContextDisclosure, mountLearnerText, mountSkippedAnswer, type ContextDisclosureUi, type LearnerAnswerUi } from "../../speech/answered-presentation.ts";
-import { combine, mountBadge, type Ui } from "../../speech/views.ts";
+import { combine, type Ui } from "../../speech/views.ts";
 import { STORY_TYPE_ID, type StoryLine, type StoryPayload, type StorySubmission } from "../questions/story-relay.ts";
 import { type TextSpan } from "../words/word-match.ts";
 import type { StoryLineMark } from "../results/story-lines.ts";
-import { RESULT_LINES, comesBackLater, mountResult, sameValue, watchResults, type ResultEvents } from "./result-view.ts";
+import { RESULT_LINES, comesBackLater, mountResultBadge, sameValue, watchResults, type ResultEvents } from "./result-view.ts";
 import type { AnswerResult, WordOutcome } from "../results/practice-results.ts";
 import { inLanguageRow, ownDirection } from "../page/words-nodes.ts";
 import { editorKeys } from "../../speech/editor-keys.ts";
@@ -21,17 +21,13 @@ const STORY_CARD_TEXT = {
   yourLine: "Your sentence",
   cueWord: (cue: string) => `Your sentence must use: ${cue}`,
   cueMeaning: (cue: string) => `Your sentence must use the word for: ${cue}`,
-  task: "Continue the story with one sentence of your own.",
   placeholder: "Write the next sentence",
   boxLabel: "Your sentence",
   start: "Give me a start",
-  startHint: "Puts the first words of a sentence in the box. This turn is then helped.",
+  startHint: "Puts the first words of a sentence in the box. Your answer then counts as correct with help.",
   startFailed: "The start could not be given. Press the button to try again.",
-  started: "Start given: this turn is helped.",
-  startBadge: "start given",
-  /** The legend, and the name of each kind of line for screen readers. */
-  legendYours: "Yours",
-  legendTutor: "The tutor wrote it",
+  started: "Start given, so your answer counts as correct with help.",
+  /** The name of each kind of line for screen readers. */
   tutorLine: "The tutor's sentence",
   missedLine: "Your sentence, missed",
   fixLine: "The tutor's fix",
@@ -93,13 +89,13 @@ async function chatLanguage(call: StoryDeps["call"], chatId: string): Promise<st
 /** `call` reaches the plugin's backend, which keeps the press of "Give me a start". */
 type StoryDeps = { ui: Ui & LearnerAnswerUi & ContextDisclosureUi; call?(operation: string, input?: unknown): Promise<unknown> } & Partial<ResultEvents>;
 
-/** The editor's draft: the box's text, whether the start was shown (never undone once shown), and the press of "I don't know". */
-type StoryDraft = { text: string; startShown: boolean; dontKnow?: true };
+/** The editor's draft: the box's text and whether the start was shown (never undone once shown). */
+type StoryDraft = { text: string; startShown: boolean };
 
-/** The box's sentence, or "I don't know", each with whether the start was shown. A blank box is empty; a box of
- * spaces is not ready. */
-export function storyState(draft: StoryDraft): PluginProblemSubmissionState {
-  if (draft.dontKnow) return { status: "ready", value: { status: "answered", dontKnow: true, startShown: draft.startShown } };
+/** The box's sentence, or `dontKnow` when it only says "I don't know", each with whether the start was shown. A blank box
+ * is empty; a box of spaces is not ready. */
+export function storyState(draft: StoryDraft, payload: Parameters<typeof saysDontKnow>[1] = {}): PluginProblemSubmissionState {
+  if (saysDontKnow(draft.text, payload)) return { status: "ready", value: { status: "answered", dontKnow: true, startShown: draft.startShown } };
   if (draft.text === "") return { status: "empty" };
   return { status: /\S/.test(draft.text) ? "ready" : "unready", value: { status: "answered", text: draft.text, startShown: draft.startShown } };
 }
@@ -110,33 +106,24 @@ export function giveStart(draft: StoryDraft, start: string): StoryDraft {
   return { ...draft, text: typed ? `${start} ${typed}` : start, startShown: true };
 }
 
-/** Adopt the host's value when it carries a sentence or the press; a start once shown stays shown. */
+/** Adopt the host's value when it carries a sentence, or "I don't know" for an empty box; a start once shown stays shown. */
 export function readStoryDraft(submission: PluginProblemSubmissionState, current: StoryDraft): StoryDraft {
   if (submission.status === "empty" || !submission.value || typeof submission.value !== "object" || Array.isArray(submission.value)) return current;
   const value = submission.value as Record<string, JsonValue>;
   const startShown = current.startShown || value.startShown === true;
   if (typeof value.text === "string") return { text: value.text, startShown };
-  if (value.dontKnow === true) return { text: current.text, startShown, dontKnow: true };
+  if (value.dontKnow === true) return { text: current.text || DONT_KNOW_LABEL, startShown };
   return current;
 }
 
 /** The same story, line marks and cue for the editor and transcript. The disclosure takes the place of the heading in
- * the transcript. The legend appears only when there is a line of each kind. */
+ * the transcript. */
 function storyPrompt(document: Document, props: Pick<PluginSelectedProblemEditorProps<StoryPayload>, "input" | "chatId" | "problemId" | "signal">,
   options: { call: StoryDeps["call"]; gone(): boolean; heading: boolean; onLanguage?(language: string): void }) {
   const payload = props.input.payload;
   const heading = options.heading ? element(document, "h3", "lh-story__heading", STORY_CARD_TEXT.heading) : null;
   if (heading) heading.id = idOf("lh-story-heading", props.problemId);
-  const legend = element(document, "p", "lh-story__legend");
-  for (const [by, text] of [["learner", STORY_CARD_TEXT.legendYours], ["tutor", STORY_CARD_TEXT.legendTutor]] as const) {
-    const key = element(document, "span", "lh-story__key");
-    key.setAttribute("data-by", by);
-    const swatch = element(document, "span", "lh-story__swatch");
-    swatch.setAttribute("aria-hidden", "true");
-    key.append(swatch, text);
-    legend.append(key);
-  }
-  const list = element(document, "ol", "lh-story__text");
+  const list = element(document, "ol", "lh-story__text lh-prose");
   if (heading) list.setAttribute("aria-labelledby", heading.id);
   else list.setAttribute("aria-label", STORY_CARD_TEXT.heading);
   const story = payload.story ?? [];
@@ -145,10 +132,7 @@ function storyPrompt(document: Document, props: Pick<PluginSelectedProblemEditor
     // The lines follow the story's own direction, the list's, line by line too.
     inLanguageRow(list, undefined, [...story.map(line => line.text), payload.line].join(" "));
     storyText.rtl = list.getAttribute("dir") === "rtl";
-    const items = [...story.map((line, i) => storyLine(document, line, marks?.[i], storyText)), storyLine(document, { by: "tutor", text: payload.line }, undefined, storyText)];
-    list.replaceChildren(...items);
-    const kinds = new Set(items.map(item => item.getAttribute("data-by")));
-    legend.hidden = !(kinds.has("learner") && kinds.has("tutor"));
+    list.replaceChildren(...story.map((line, i) => storyLine(document, line, marks?.[i], storyText)), storyLine(document, { by: "tutor", text: payload.line }, undefined, storyText));
   };
   renderStory();
   const gone = () => props.signal.aborted || options.gone();
@@ -159,10 +143,9 @@ function storyPrompt(document: Document, props: Pick<PluginSelectedProblemEditor
     renderStory(lines as StoryLineMark[]);
   }, () => {});
 
-  const task = element(document, "p", "lh-story__task", STORY_CARD_TEXT.task);
   const cue = element(document, "p", "lh-story__cue");
   const [before] = (payload.form === "own_sentence" ? STORY_CARD_TEXT.cueWord : STORY_CARD_TEXT.cueMeaning)("\u0000").split("\u0000");
-  const chip = ownDirection(element(document, "span", "lh-story__chip", payload.cue));
+  const chip = ownDirection(element(document, "span", "lh-story__chip lh-prose", payload.cue));
   cue.append(before!, chip);
   // Only a word cue is in the story's language; a meaning cue is in the language the tutor explains in.
   void chatLanguage(options.call, props.chatId).then(language => {
@@ -172,7 +155,7 @@ function storyPrompt(document: Document, props: Pick<PluginSelectedProblemEditor
     if (payload.form === "own_sentence") chip.lang = language;
     options.onLanguage?.(language);
   }, () => {});
-  return { story: heading ? [heading, legend, list] : [legend, list], task, cue };
+  return { story: heading ? [heading, list] : [list], cue };
 }
 
 export function mountStoryEditor(container: HTMLElement, props: PluginSelectedProblemEditorProps<StoryPayload>, deps: Pick<StoryDeps, "call"> = {}): PluginProblemEditorHandle {
@@ -185,29 +168,22 @@ export function mountStoryEditor(container: HTMLElement, props: PluginSelectedPr
   let disposed = false;
   let active = props.active;
   let draft = readStoryDraft(props.submission, { text: "", startShown: false });
-  const { story, task, cue } = storyPrompt(document, props, { call: deps.call, gone: () => disposed, heading: true });
-  root.append(...story, task, cue);
+  const { story, cue } = storyPrompt(document, props, { call: deps.call, gone: () => disposed, heading: true });
+  root.append(...story, cue);
 
   const textarea = document.createElement("textarea");
-  textarea.className = "lh-listening-recall lh-story__box";
+  textarea.className = "lh-listening-recall lh-input lh-story__box";
   textarea.rows = 2;
   textarea.placeholder = STORY_CARD_TEXT.placeholder;
   textarea.setAttribute("aria-label", STORY_CARD_TEXT.boxLabel);
   ownDirection(textarea);
-  textarea.addEventListener("input", () => { if (active && !draft.dontKnow) { draft = { ...draft, text: textarea.value }; publish(); } });
+  textarea.addEventListener("input", () => { if (active) { draft = { ...draft, text: textarea.value }; publish(); } });
   root.append(textarea);
   const started = element(document, "p", "lh-story__helped", STORY_CARD_TEXT.started);
   started.setAttribute("role", "status");
   root.append(started);
 
-  // "I don't know", a toggle that locks the box while pressed; "Give me a start", once.
-  const dontKnow = mountTypedDontKnow(root, textarea, props.submitRowContainer, () => {
-    if (!active) return;
-    draft = draft.dontKnow ? { text: draft.text, startShown: draft.startShown } : { ...draft, dontKnow: true };
-    apply();
-    publish();
-  });
-  cleanups.push(dontKnow.dispose);
+  // "Give me a start", once.
   const start = element(document, "button", "lh-listening-button lh-story__start", STORY_CARD_TEXT.start);
   start.type = "button";
   const hint = element(document, "p", "lh-listening-editor__hint lh-story__hint", STORY_CARD_TEXT.startHint);
@@ -218,14 +194,14 @@ export function mountStoryEditor(container: HTMLElement, props: PluginSelectedPr
   failed.hidden = true;
   let starting = false;
   const give = () => {
-    if (disposed || draft.startShown || draft.dontKnow) return;
+    if (disposed || draft.startShown) return;
     draft = giveStart(draft, payload.start);
     apply();
     publish();
     textarea.focus();
   };
   start.addEventListener("click", () => {
-    if (!active || starting || draft.startShown || draft.dontKnow) return;
+    if (!active || starting || draft.startShown) return;
     failed.hidden = true;
     // The start shows once the backend has kept the press, so a reload that loses this draft still saves the turn as helped.
     const kept = deps.call?.("story-start", { problemId: props.problemId });
@@ -237,13 +213,13 @@ export function mountStoryEditor(container: HTMLElement, props: PluginSelectedPr
 
   const publish = () => {
     if (disposed || props.signal.aborted) return;
-    props.onChange(storyState(draft));
+    props.onChange(storyState(draft, payload));
   };
   const apply = () => {
-    if (!draft.dontKnow && textarea.value !== draft.text) textarea.value = draft.text;
-    textarea.disabled = !active || !!draft.dontKnow;
-    dontKnow.set(!!draft.dontKnow, !active);
-    start.disabled = !active || draft.startShown || !!draft.dontKnow;
+    if (textarea.value !== draft.text) textarea.value = draft.text;
+    textarea.disabled = !active;
+    start.disabled = !active || draft.startShown;
+    hint.hidden = draft.startShown;
     started.hidden = !draft.startShown;
   };
   apply();
@@ -273,18 +249,17 @@ export function mountStoryEditor(container: HTMLElement, props: PluginSelectedPr
     },
     focus() {
       if (disposed || !active) return;
-      (draft.dontKnow ? dontKnow.button : textarea).focus();
+      textarea.focus();
     },
-    handleKeyDown: editorKeys(root, () => draft.dontKnow ? dontKnow.button : textarea, [], dontKnow.button),
+    handleKeyDown: editorKeys(root, () => textarea, []),
     dispose,
   };
 }
 
-/** The folded story, the task and cue, then the submitted sentence or skip line, with the badge "start given" when
- * the start was shown. Below it the turn's result, "Checking…" until the background check has saved it, then the
- * result in the five words, the word with its pronunciation and meaning, and "comes back later" while a retest is owed;
- * "Didn't know" at once after "I don't know"; "Not checked." for a skipped batch or a checked
- * turn with no row on its word. The card looks once when it mounts and again by watchResults, and ignores a
+/** The turn's result as the card's badge: "Checking…" until the background check has saved it, "Didn't know" at once after
+ * "I don't know", and "Not checked" for a skipped batch or a checked turn with no row on its word. Then the cue, the
+ * submitted sentence or skip line, once checked the word with its pronunciation and meaning and "comes back later" while a
+ * retest is owed, and the folded story last. The card looks once when it mounts and again by watchResults, and ignores a
  * reply older than its latest look. */
 export function mountStorySubmitted(container: HTMLElement, props: Parameters<NonNullable<PluginSelectedProblemRenderer<StoryPayload, StorySubmission>["mountSubmitted"]>>[1], deps: StoryDeps): () => void {
   if (props.signal.aborted) return () => {};
@@ -300,32 +275,31 @@ export function mountStorySubmitted(container: HTMLElement, props: Parameters<No
     cleanups.push(() => { gone = true; });
     let language: string | undefined;
     let resultWord: HTMLElement | undefined;
-    const { story, task, cue } = storyPrompt(document, props, { call: deps.call, gone: () => gone, heading: false, onLanguage: found => {
+    const { story, cue } = storyPrompt(document, props, { call: deps.call, gone: () => gone, heading: false, onLanguage: found => {
       language = found;
       if (resultWord) resultWord.lang = found;
     } });
     const context = element(document, "div", "lh-story");
     context.append(...story);
-    cleanups.push(mountContextDisclosure(body, deps.ui, STORY_CARD_TEXT.heading, context, signal));
-    body.append(task, cue);
+    body.append(cue);
     const dontKnow = "dontKnow" in submission;
     cleanups.push(dontKnow ? mountSkippedAnswer(body) : mountLearnerText(body, deps.ui, submission.text, signal));
-    if (submission.startShown) cleanups.push(mountBadge(props.headerContainer ?? container, deps.ui, STORY_CARD_TEXT.startBadge, undefined, signal));
+    const badge = mountResultBadge(props.headerContainer ?? container, deps.ui, signal);
+    cleanups.push(badge.dispose);
     const result = element(document, "div", "lh-story-result");
     body.append(result);
+    cleanups.push(mountContextDisclosure(body, deps.ui, STORY_CARD_TEXT.heading, context, signal));
     const render = (answer: AnswerResult | null) => {
       const word = answer?.state === "checked" ? answer.words[0] : undefined;
       const outcome: WordOutcome = word ? word.result : dontKnow ? "didntKnow" : answer?.state === "not_checked" ? "not_checked" : "checking";
+      badge.show(outcome);
       result.replaceChildren();
-      const row = element(document, "p", "lh-story-result__row");
-      mountResult(row, outcome);
       resultWord = undefined;
       if (word && outcome !== "checking" && outcome !== "not_checked") {
-        resultWord = ownDirection(element(document, "span", "lh-story-result__word", RESULT_LINES.wordLine(word.form, word.pronunciation, word.meaning)));
+        resultWord = ownDirection(element(document, "p", "lh-story-result__word lh-prose", RESULT_LINES.wordLine(word.form, word.pronunciation, word.meaning)));
         if (language) resultWord.lang = language;
-        row.append(resultWord);
+        result.append(resultWord);
       }
-      result.append(row);
       if (word?.owes) comesBackLater(result, word.form);
     };
     render(null);

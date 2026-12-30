@@ -206,7 +206,7 @@ export function activate(ctx: PluginFrontendContext, share?: (sound: SharedSound
     hingeRenderer({ ui: ctx.ui, call: (operation, input) => ctx.call(operation, input), ...events }),
     dictoglossRenderer({ ui: ctx.ui, load, store, call: (operation, input) => ctx.call(operation, input), ...events })];
   const unregisterProblems = problemRenderers.map(renderer => ctx.registerProblemRenderer(renderer as PluginSelectedProblemRenderer));
-  unregisterProblems.push(ctx.registerConcludeRenderer(concludeRenderer({ ui: ctx.ui })));
+  unregisterProblems.push(ctx.registerConcludeRenderer(concludeRenderer({ ui: ctx.ui, call: (operation, input) => ctx.call(operation, input) })));
   const unregisterAllProblems = () => { for (const off of [...unregisterProblems].reverse()) off(); };
   const readAloud = createReadAloud({
     call: (method, input) => ctx.call(method, input),

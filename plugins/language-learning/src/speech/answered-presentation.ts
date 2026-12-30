@@ -7,13 +7,13 @@ export type DisclosureUi = Pick<PluginUi, "mountAnswerDisclosure">;
 export type LearnerAnswerUi = Pick<PluginUi, "mountLearnerAnswer">;
 export type ContextDisclosureUi = Pick<PluginUi, "mountDisclosure">;
 
-/** A card's original context, not a Why/Answer section: no answer shortcut. Keep one mount so later results cannot
+/** A card's original context at its bottom, in the look of the app's Why line but without its shortcut. Keep one mount so later results cannot
  * close the disclosure or replace its focused control. */
 export function mountContextDisclosure(container: HTMLElement, ui: ContextDisclosureUi, label: string, content: HTMLElement, signal: AbortSignal): () => void {
   const slot = container.ownerDocument.createElement("div");
   container.append(slot);
   try {
-    const handle = ui.mountDisclosure(slot, { label, content, expanded: false, onChange: expanded => handle.update({ expanded }) }, { signal });
+    const handle = ui.mountDisclosure(slot, { label, content, expanded: false, appearance: "text", onChange: expanded => handle.update({ expanded }) }, { signal });
     return () => { try { handle.dispose(); } finally { slot.remove(); } };
   } catch (error) { slot.remove(); throw error; }
 }

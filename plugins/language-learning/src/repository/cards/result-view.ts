@@ -1,35 +1,40 @@
-/** What the hinge reading, dictogloss and story relay cards share to show a result: its words,
- * its look and the rule for when a card that waits for the background check asks the backend again. */
+/** What the hinge reading, dictogloss and story relay cards share to show a result: its badge, the lines under it
+ * and the rule for when a card that waits for the background check asks the backend again. */
 import { element } from "../../speech/dom.ts";
-import type { Result } from "../results/results.ts";
+import { mountBadge, type Ui } from "../../speech/views.ts";
 import type { WordOutcome } from "../results/practice-results.ts";
 
-/** The five result words. */
-export const RESULT_TEXT: Record<Result, string> = {
-  right: "Right",
-  helped: "Right, with help",
-  miss: "Miss",
-  saidAnotherWay: "Said another way",
-  didntKnow: "Didn't know",
+/** Each result, and each state of an answer that has none, as the app's quiz badge shows an outcome. */
+export const RESULT_BADGES: Record<WordOutcome, { text: string; color?: string }> = {
+  right: { text: "Correct", color: "var(--lh-success)" },
+  helped: { text: "Correct with help", color: "var(--lh-warning)" },
+  miss: { text: "Incorrect", color: "var(--lh-error)" },
+  saidAnotherWay: { text: "Said another way" },
+  didntKnow: { text: "Didn't know" },
+  checking: { text: "Checking…" },
+  not_checked: { text: "Not checked" },
 };
 
-/** The states and the lines under a result. */
+/** The lines under a result. */
 export const RESULT_LINES = {
-  checking: "Checking…",
-  notChecked: "Not checked.",
   comesBack: (word: string) => `${word} comes back later.`,
   /** The word, its pronunciation and its meaning; a part that is missing is left out with its separator. */
   wordLine: (word: string, pronunciation: string | undefined, meaning: string | undefined) =>
     [word, pronunciation, meaning].map(part => part?.trim() ?? "").filter(Boolean).join(" · "),
 } as const;
 
-/** A result, or the state of an answer that has none, as one element with `data-result` (its colour). */
-export function mountResult(container: HTMLElement, result: WordOutcome): HTMLElement {
-  const text = result === "checking" ? RESULT_LINES.checking : result === "not_checked" ? RESULT_LINES.notChecked : RESULT_TEXT[result];
-  const node = element(container.ownerDocument, "span", "lh-result", text);
-  node.setAttribute("data-result", result);
-  container.append(node);
-  return node;
+/** One result badge, in a card's top row or on a word's row. `show` replaces it; null shows none. */
+export function mountResultBadge(container: HTMLElement, ui: Ui, signal: AbortSignal): { show(result: WordOutcome | null): void; dispose(): void } {
+  let current: WordOutcome | null = null;
+  let release = () => {};
+  const show = (result: WordOutcome | null) => {
+    if (result === current) return;
+    release();
+    release = () => {};
+    current = result;
+    if (result) release = mountBadge(container, ui, RESULT_BADGES[result].text, RESULT_BADGES[result].color, signal);
+  };
+  return { show, dispose: () => show(null) };
 }
 
 /** The line under a result that owes a retest. */

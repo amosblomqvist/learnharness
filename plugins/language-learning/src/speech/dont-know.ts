@@ -2,6 +2,15 @@
 import { element } from "./dom.ts";
 
 export const DONT_KNOW_LABEL = "I don't know";
+/** Whether a typed practice answer only says "I don't know", so it is sent as that and not checked as an attempt. Not when
+ * the question itself is about "know", where the same words can be the answer. */
+export function saysDontKnow(text: string, payload: { target?: readonly { form?: string }[]; modelSolution?: unknown }): boolean {
+  const said = text.trim().toLowerCase().replace(/['’]/g, "").replace(/[.!…]+$/, "");
+  if (!["i dont know", "dont know", "idk"].includes(said)) return false;
+  const about = [payload.modelSolution, ...(payload.target ?? []).map(entry => entry.form)];
+  return !about.some(part => typeof part === "string" && /\bknow\b/i.test(part));
+}
+
 export const DONT_KNOW_OPTION = { key: "dont-know", label: DONT_KNOW_LABEL, dontKnow: true } as const;
 
 export function dontKnowButton(document: Document, onToggle: () => void): { button: HTMLButtonElement; set(pressed: boolean, disabled: boolean): void } {

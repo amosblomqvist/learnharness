@@ -5,7 +5,7 @@ import type { JsonValue, PluginProblemEditorHandle, PluginSelectedProblemEditorP
 import { voicedLines, type DialoguePayload } from "./dialogue-contract.ts";
 import type { LoadCachedDialogue, LoadDialogue } from "./dialogue-views.ts";
 import { element } from "./dom.ts";
-import { mountTypedDontKnow } from "./dont-know.ts";
+import { DONT_KNOW_LABEL, saysDontKnow } from "./dont-know.ts";
 import { mountLearnerText, mountSkippedAnswer, type LearnerAnswerUi } from "./answered-presentation.ts";
 import { choiceEntries, mountSingleChoice, type OptionUi } from "./editor.ts";
 import type { PlaybackRecord, PlaybackStore } from "./playback-state.ts";
@@ -87,17 +87,19 @@ export function mountDrillEditor(container: HTMLElement, props: PluginSelectedPr
   const release = combine(cleanups);
   let disposed = false;
   let active = props.active;
-  let draft = readDrillDraft(props.submission, {});
+  /** A typed "I don't know" is sent as `dontKnow`; read back into an empty box, it is those words again. */
+  const read = (submission: PluginProblemSubmissionState, current: Draft): Draft => {
+    const next = readDrillDraft(submission, current);
+    return next.dontKnow && test.answer !== "pick" ? (current.text ? current : { text: DONT_KNOW_LABEL }) : next;
+  };
+  let draft = read(props.submission, {});
   let choices: ReturnType<typeof mountSingleChoice> | undefined;
   let textarea: HTMLTextAreaElement | undefined;
-  let dontKnow: ReturnType<typeof mountTypedDontKnow> | undefined;
-  /** The text typed before "I don't know" was pressed, given back when the press is undone. */
-  let typed = draft.text ?? "";
   const record = () => deps.store.get(props.problemId);
   const unavailable = () => !!source && record().audioUnavailable;
   const publish = () => {
     if (disposed || props.signal.aborted) return;
-    props.onChange(drillState(payload, draft, record()));
+    props.onChange(drillState(payload, draft.text !== undefined && saysDontKnow(draft.text, payload) ? { dontKnow: true } : draft, record()));
   };
 
   const latch = createOpenLatch(props.active);
@@ -120,30 +122,22 @@ export function mountDrillEditor(container: HTMLElement, props: PluginSelectedPr
     }
   } else {
     textarea = document.createElement("textarea");
-    textarea.className = "lh-listening-recall";
+    textarea.className = "lh-listening-recall lh-input";
     textarea.rows = 3;
     textarea.placeholder = "Type your answer";
     textarea.setAttribute("aria-label", "Your answer");
     ownDirection(textarea);
-    textarea.addEventListener("input", () => { if (active && textarea && !draft.dontKnow) { draft = { text: textarea.value }; typed = textarea.value; publish(); } });
+    textarea.addEventListener("input", () => { if (active && textarea) { draft = { text: textarea.value }; publish(); } });
     root.append(textarea);
-    dontKnow = mountTypedDontKnow(root, textarea, props.submitRowContainer, () => {
-      if (!active || unavailable()) return;
-      draft = draft.dontKnow ? { text: typed } : { dontKnow: true };
-      apply();
-      publish();
-    });
-    cleanups.push(dontKnow.dispose);
   }
 
   const apply = () => {
     const disabled = !active || unavailable();
     choices?.update();
     if (textarea) {
-      if (!draft.dontKnow && textarea.value !== (draft.text ?? "")) textarea.value = draft.text ?? "";
-      textarea.disabled = disabled || !!draft.dontKnow;
+      if (textarea.value !== (draft.text ?? "")) textarea.value = draft.text ?? "";
+      textarea.disabled = disabled;
     }
-    dontKnow?.set(!!draft.dontKnow, disabled);
   };
   if (source) cleanups.push(deps.store.subscribe(props.problemId, () => { apply(); publish(); }));
   apply();
@@ -156,21 +150,21 @@ export function mountDrillEditor(container: HTMLElement, props: PluginSelectedPr
   };
   if (props.signal.aborted) dispose();
   else { props.signal.addEventListener("abort", dispose, { once: true }); publish(); }
-  const preferred = () => textarea && draft.dontKnow ? dontKnow?.button : textarea ?? choices?.node;
+  const preferred = () => textarea ?? choices?.node;
   const optionStops = choices ? [choices] : [];
   return {
     update(next) {
       if (disposed) return;
       active = next.active;
-      draft = readDrillDraft(next.submission, draft);
+      draft = read(next.submission, draft);
       apply();
       if (active) latch.open();
     },
     focus() {
       if (disposed || !active) return;
-      editorEntry(root, preferred(), optionStops, dontKnow?.button)?.focus();
+      editorEntry(root, preferred(), optionStops)?.focus();
     },
-    handleKeyDown: editorKeys(root, preferred, optionStops, dontKnow?.button),
+    handleKeyDown: editorKeys(root, preferred, optionStops),
     dispose,
   };
 }

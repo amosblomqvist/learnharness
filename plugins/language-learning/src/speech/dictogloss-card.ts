@@ -1,19 +1,18 @@
-/** The dictogloss card. A first line and a note that the notes go in the app's
- * "Your thinking" box below (a plugin cannot relabel it); a small player that plays the passage twice, each
+/** The dictogloss card. One line on what to do, with the notes in the app's "Your thinking" box; a small player that plays the passage twice, each
  * listen spent in the backend when it starts so a reload gives no extra listen, with Play and Pause
  * only (no Stop, no 0.75×, no Regenerate) and Retry and Continue another way when the audio fails; the rebuild
- * box, which opens after the second listen, with "I don't know" beside it; and "Show text", which ends the passage. The
- * passage is never on the page before "Show text". The submitted card starts with the rebuild, then the check's status,
- * the passage and, once saved, each judged word's result, with no replay. */
+ * box, which opens after the second listen; and "Skip and show text", which ends the passage. The passage is never on the
+ * page before that. The submitted card shows the check's status as its badge, the rebuild, the passage and, once saved,
+ * each judged word's result, with no replay. */
 import type { JsonValue, PluginProblemEditorHandle, PluginSelectedProblemEditorProps, PluginSelectedProblemRenderer, PluginProblemSubmissionState, PluginQuestionEditorKey } from "learnharness-plugin-api";
 import { element, idOf } from "./dom.ts";
-import { mountTypedDontKnow, DONT_KNOW_LABEL } from "./dont-know.ts";
+import { DONT_KNOW_LABEL, saysDontKnow } from "./dont-know.ts";
+import { mountSkippedAnswer } from "./answered-presentation.ts";
 import { failed, type PlaybackStore } from "./playback-state.ts";
 import { createSpeechPlayer, readableError, type LoadedAudio, type LoadOptions, type PlayerState } from "./player.ts";
 import { combine, mountBadge, type Ui } from "./views.ts";
 import { DICTOGLOSS_LISTENS, DICTOGLOSS_LISTEN_PLAY_BY_MS, DICTOGLOSS_NO_LISTEN_LEFT, DICTOGLOSS_TYPE_ID, type DictoglossPayload, type DictoglossSubmission } from "../repository/questions/dictogloss.ts";
-import { RESULT_LINES, RESULT_TEXT, comesBackLater, mountResult, sameValue, watchResults, type ResultEvents } from "../repository/cards/result-view.ts";
-import { RESULTS, type Result } from "../repository/results/results.ts";
+import { RESULT_LINES, comesBackLater, mountResultBadge, sameValue, watchResults, type ResultEvents } from "../repository/cards/result-view.ts";
 import type { AnswerResult, WordOutcome } from "../repository/results/practice-results.ts";
 import type { TextSpan } from "../repository/words/word-match.ts";
 import { inLanguage, ownDirection } from "../repository/page/words-nodes.ts";
@@ -26,8 +25,7 @@ import { mountWaveform } from "./waveform-view.ts";
 
 /** The card's text. */
 export const DICTOGLOSS_CARD_TEXT = {
-  intro: "You will hear a short passage twice, with no text. Then the audio locks and you write it down from memory.",
-  notes: "Take notes in Your thinking below while you listen. Notes are never judged. Once your rebuild is written, Enter there sends it: use Shift+Enter for a new line.",
+  intro: "You'll hear a short passage twice, then write it down from memory. You can take notes in Your thinking while it plays.",
   player: "Listen",
   play: "Play",
   playAgain: "Play again",
@@ -43,16 +41,14 @@ export const DICTOGLOSS_CARD_TEXT = {
   noListenLeft: DICTOGLOSS_NO_LISTEN_LEFT,
   listenFailed: "The listen could not be started. Press Play to try again.",
   otherStarting: "A listen started elsewhere is still loading.",
-  showFailed: "The text could not be shown. Press Show text to try again.",
+  showFailed: "The text could not be shown. Press Skip and show text to try again.",
   progress: "How far the passage has played",
-  boxLabel: "Your rebuild",
+  boxLabel: "Your version",
   placeholder: "Write the whole passage from memory",
-  boxClosed: "The box opens after the second listen.",
-  showText: "Show text",
-  showTextHint: "Ends this passage. Nothing is saved.",
+  boxClosed: "Opens after the second listen",
+  showText: "Skip and show text",
   passageHeading: "The passage",
   shownHint: "Submit to go on. Nothing is saved.",
-  dontKnow: DONT_KNOW_LABEL,
   retry: "Retry",
   continueAnotherWay: "Continue another way",
   unavailable: "Audio is unavailable. Submit to go on. Nothing is saved.",
@@ -60,14 +56,9 @@ export const DICTOGLOSS_CARD_TEXT = {
   textShownNote: "The text was shown. Nothing was saved.",
   unavailableBadge: "audio unavailable",
   unavailableNote: "Audio was unavailable. Nothing was saved.",
-  /** The submitted card's headings and the counts of each result that occurs, in the order they are listed. */
-  rebuildHeading: "Your rebuild",
-  wordsHeading: "The judged words",
-  counts: (counts: Record<Result, number>) => RESULTS.filter(result => counts[result] > 0).map(result => {
-    const n = counts[result];
-    return result === "right" ? `${n} right` : result === "helped" ? `${n} right, with help` : result === "miss" ? `${n} ${n === 1 ? "miss" : "misses"}`
-      : result === "saidAnotherWay" ? `${n} said another way` : `${n} didn't know`;
-  }).join(" · "),
+  /** The submitted card's headings. */
+  rebuildHeading: "Your version",
+  wordsHeading: "Words tested",
 } as const;
 
 type Load = (text: string, language: string, options?: LoadOptions) => Promise<LoadedAudio>;
@@ -81,31 +72,31 @@ export type DictoglossDeps = {
   media?: Pick<PlayerEnvironment, "audio" | "createURL" | "revokeURL"> & Partial<Pick<PlayerEnvironment, "decode" | "watch">>;
 } & Partial<ResultEvents>;
 
-/** The editor's draft: the rebuild box's text, the press of "I don't know" and of "Show text". */
-export type DictoglossDraft = { rebuild: string; dontKnow?: true; textShown?: true };
+/** The editor's draft: the rebuild box's text and the press of "Skip and show text". */
+export type DictoglossDraft = { rebuild: string; textShown?: true };
 /** Where the audio stands: the listens spent, whether the audio is locked (both spent and none playing), and whether
  * the learner chose Continue another way. */
 export type DictoglossAudio = { listens: number; locked: boolean; unavailable: boolean };
 
 /** No audio is audio_unavailable; "Show text" is the text shown with the listens used, at any time;
- * the rebuild and "I don't know" only once the audio is locked, each with the listens used. */
-export function dictoglossState(draft: DictoglossDraft, audio: DictoglossAudio): PluginProblemSubmissionState {
+ * the rebuild, or `dontKnow` when it only says "I don't know", only once the audio is locked, with the listens used. */
+export function dictoglossState(draft: DictoglossDraft, audio: DictoglossAudio, payload: Parameters<typeof saysDontKnow>[1] = {}): PluginProblemSubmissionState {
   if (audio.unavailable) return { status: "ready", value: { status: "audio_unavailable" } };
   if (draft.textShown) return { status: "ready", value: { status: "text_shown", listens: audio.listens } };
   if (!audio.locked) return { status: "empty" };
-  if (draft.dontKnow) return { status: "ready", value: { status: "answered", dontKnow: true, listens: audio.listens } };
+  if (saysDontKnow(draft.rebuild, payload)) return { status: "ready", value: { status: "answered", dontKnow: true, listens: audio.listens } };
   if (draft.rebuild === "") return { status: "empty" };
   return { status: /\S/.test(draft.rebuild) ? "ready" : "unready", value: { status: "answered", rebuild: draft.rebuild, listens: audio.listens } };
 }
 
-/** Adopt the host's value when it carries a rebuild, the press of "I don't know" or the text shown; its echo of audio
+/** Adopt the host's value when it carries a rebuild, "I don't know" for an empty box, or the text shown; its echo of audio
  * unavailable keeps the draft. */
 export function readDictoglossDraft(submission: PluginProblemSubmissionState, current: DictoglossDraft): DictoglossDraft {
   if (submission.status === "empty" || !submission.value || typeof submission.value !== "object" || Array.isArray(submission.value)) return current;
   const value = submission.value as Record<string, JsonValue>;
   if (value.status === "text_shown") return { rebuild: current.rebuild, textShown: true };
   if (typeof value.rebuild === "string") return { rebuild: value.rebuild };
-  if (value.dontKnow === true) return { rebuild: current.rebuild, dontKnow: true };
+  if (value.dontKnow === true) return { rebuild: current.rebuild || DONT_KNOW_LABEL };
   return current;
 }
 
@@ -143,7 +134,7 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
   let pending = false;
   let asking: ReturnType<typeof setTimeout> | undefined;
 
-  root.append(element(document, "p", "lh-dictogloss__intro", DICTOGLOSS_CARD_TEXT.intro), element(document, "p", "lh-listening-note lh-dictogloss__notes", DICTOGLOSS_CARD_TEXT.notes));
+  root.append(element(document, "p", "lh-listening-editor__hint lh-dictogloss__intro", DICTOGLOSS_CARD_TEXT.intro));
 
   // Same transport as the other speech cards, without seeking, speed or a new take: each listen is counted.
   const player = element(document, "div", "lh-player lh-dictogloss__player");
@@ -174,36 +165,19 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
 
   // The rebuild box, closed until the second listen ends.
   const box = document.createElement("textarea");
-  box.className = "lh-listening-recall lh-dictogloss__box";
+  box.className = "lh-listening-recall lh-input lh-dictogloss__box";
   box.id = idOf("lh-dictogloss-box", props.problemId);
   box.rows = 4;
-  box.placeholder = DICTOGLOSS_CARD_TEXT.placeholder;
+  box.setAttribute("aria-label", DICTOGLOSS_CARD_TEXT.boxLabel);
   // The rebuild is written in the language being learned.
   inLanguage(box, passage.language);
-  const boxLabel = element(document, "label", "lh-dictogloss__label", DICTOGLOSS_CARD_TEXT.boxLabel);
-  boxLabel.setAttribute("for", box.id);
-  const closed = element(document, "p", "lh-listening-editor__hint lh-dictogloss__closed", DICTOGLOSS_CARD_TEXT.boxClosed);
-  closed.id = idOf("lh-dictogloss-closed", props.problemId);
   box.value = draft.rebuild;
-  box.addEventListener("input", () => { if (active && !draft.dontKnow && !draft.textShown) { draft = { rebuild: box.value }; publish(); } });
-  const rebuild = element(document, "div", "lh-dictogloss__rebuild");
-  rebuild.append(boxLabel, box, closed);
-  root.append(rebuild);
+  box.addEventListener("input", () => { if (active && !draft.textShown) { draft = { rebuild: box.value }; publish(); } });
+  root.append(box);
 
-  // "I don't know" beside Submit; "Show text" and its hint stay with the box.
-  const dontKnow = mountTypedDontKnow(root, box, props.submitRowContainer, () => {
-    if (!active || !locked() || draft.textShown || record().audioUnavailable) return;
-    draft = draft.dontKnow ? { rebuild: draft.rebuild } : { rebuild: draft.rebuild, dontKnow: true };
-    apply();
-    publish();
-  });
-  cleanups.push(dontKnow.dispose);
   const show = button(DICTOGLOSS_CARD_TEXT.showText, "lh-dictogloss__show");
-  const showHint = element(document, "span", "lh-listening-editor__hint lh-dictogloss__show-hint", DICTOGLOSS_CARD_TEXT.showTextHint);
-  showHint.id = idOf("lh-dictogloss-show", props.problemId);
-  show.setAttribute("aria-describedby", showHint.id);
   const actions = element(document, "div", "lh-dictogloss__actions");
-  actions.append(show, showHint);
+  actions.append(show);
   root.append(actions);
 
   // The passage, only after "Show text"; the hint for audio that is unavailable.
@@ -215,7 +189,7 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
 
   const publish = () => {
     if (disposed || props.signal.aborted) return;
-    props.onChange(dictoglossState(draft, { listens: listens ?? 0, locked: locked(), unavailable: record().audioUnavailable }));
+    props.onChange(dictoglossState(draft, { listens: listens ?? 0, locked: locked(), unavailable: record().audioUnavailable }, { ...props.input.payload, modelSolution: passage.text }));
   };
   /** Both listens are used, none is playing and none may come back: the audio is locked and the box opens. */
   const locked = () => (listens ?? 0) >= DICTOGLOSS_LISTENS && !busy(state.phase) && !pending;
@@ -352,19 +326,16 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     const showError = error && !unavailable && !draft.textShown && !locked() && !refused && !startingElsewhere();
     status.render({ text, error: showError, offerContinue: showError && record().failures >= 2, offerRegenerate: false });
     waveform.draw();
-    if (!draft.dontKnow && !draft.textShown && box.value !== draft.rebuild) box.value = draft.rebuild;
-    box.disabled = !active || !open || !!draft.dontKnow;
-    closed.hidden = locked() || !!draft.textShown || unavailable;
-    // The box points to the line about when it opens only while that line shows; a box that never opens asks for nothing.
-    if (closed.hidden) box.removeAttribute("aria-describedby"); else box.setAttribute("aria-describedby", closed.id);
-    box.placeholder = draft.textShown || unavailable ? "" : DICTOGLOSS_CARD_TEXT.placeholder;
-    dontKnow.set(!!draft.dontKnow, !active || !open);
+    if (!draft.textShown && box.value !== draft.rebuild) box.value = draft.rebuild;
+    box.disabled = !active || !open;
+    // A closed box says when it opens; one that never opens asks for nothing.
+    box.placeholder = draft.textShown || unavailable ? "" : locked() ? DICTOGLOSS_CARD_TEXT.placeholder : DICTOGLOSS_CARD_TEXT.boxClosed;
     show.disabled = !active || !!draft.textShown || listens === null || unavailable || prepared.status === "loading";
     // The greyed, locked look once both listens are spent.
     if (locked()) player.setAttribute("data-locked", "true"); else player.removeAttribute("data-locked");
     if (draft.textShown && shown.hidden) {
       shown.replaceChildren(element(document, "h3", "lh-dictogloss__heading", DICTOGLOSS_CARD_TEXT.passageHeading),
-        inLanguage(element(document, "p", "lh-dictogloss__passage", passage.text), passage.language), element(document, "p", "lh-listening-editor__hint", DICTOGLOSS_CARD_TEXT.shownHint));
+        inLanguage(element(document, "p", "lh-dictogloss__passage lh-prose", passage.text), passage.language), element(document, "p", "lh-listening-editor__hint", DICTOGLOSS_CARD_TEXT.shownHint));
       shown.hidden = false;
     }
     unavailableHint.hidden = !unavailable;
@@ -455,9 +426,9 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     },
     focus() {
       if (disposed || !active) return;
-      editorEntry(root, draft.dontKnow ? dontKnow.button : box, [], dontKnow.button)?.focus();
+      editorEntry(root, box)?.focus();
     },
-    handleKeyDown: editorKeys(root, () => draft.dontKnow ? dontKnow.button : box, [], dontKnow.button),
+    handleKeyDown: editorKeys(root, () => box),
     dispose,
   };
 }
@@ -487,27 +458,32 @@ function markText(node: HTMLElement, text: string, marks: { span: TextSpan; resu
   node.replaceChildren(...parts);
 }
 
-/** Mount the rebuild, feedback and passage once. Updating the check only changes the marks and the result below the
- * rebuild, not the rebuild's position. */
-function mountResultParts(body: HTMLElement, card: { submission: Extract<DictoglossSubmission, { status: "answered" }>; passage: string; learned<T extends HTMLElement>(node: T): T }) {
+/** Mount the rebuild and passage once. Updating the check only changes the badge, the marks and the words at the bottom,
+ * not the rebuild's position. */
+function mountResultParts(body: HTMLElement, card: { submission: Extract<DictoglossSubmission, { status: "answered" }>; passage: string; learned<T extends HTMLElement>(node: T): T; header: HTMLElement; ui: Ui; signal: AbortSignal }) {
   const document = body.ownerDocument;
-  const { submission, passage, learned } = card;
+  const { submission, passage, learned, ui, signal } = card;
   const dontKnow = "dontKnow" in submission;
+  const cleanups: (() => void)[] = [];
+  const badge = mountResultBadge(card.header, ui, signal);
+  cleanups.push(badge.dispose);
   const side = (kind: string, heading: string, text: HTMLElement) => {
     const node = element(document, "section", `lh-dictogloss__side lh-dictogloss__side--${kind}`);
     node.append(element(document, "h3", "lh-dictogloss__heading", heading), text);
     return node;
   };
-  const rebuildText = "rebuild" in submission ? learned(element(document, "p", "lh-dictogloss__text", submission.rebuild))
-    : element(document, "p", "lh-dictogloss__text lh-typed-dont-know", DONT_KNOW_LABEL);
-  const feedback = element(document, "div", "lh-dictogloss__feedback");
-  const passageText = learned(element(document, "p", "lh-dictogloss__text", passage));
-  body.append(side("rebuild", DICTOGLOSS_CARD_TEXT.rebuildHeading, rebuildText), feedback, side("passage", DICTOGLOSS_CARD_TEXT.passageHeading, passageText));
+  const rebuildText = "rebuild" in submission ? learned(element(document, "p", "lh-dictogloss__text lh-prose", submission.rebuild)) : null;
+  if (rebuildText) body.append(side("rebuild", DICTOGLOSS_CARD_TEXT.rebuildHeading, rebuildText));
+  else cleanups.push(mountSkippedAnswer(body));
+  const passageText = learned(element(document, "p", "lh-dictogloss__text lh-prose", passage));
+  body.append(side("passage", DICTOGLOSS_CARD_TEXT.passageHeading, passageText));
   const list = element(document, "section", "lh-dictogloss__words");
   const rows = element(document, "ul", "lh-dictogloss__rows");
   list.append(element(document, "h3", "lh-dictogloss__heading", DICTOGLOSS_CARD_TEXT.wordsHeading), rows);
+  let releaseRows = () => {};
+  cleanups.push(() => releaseRows());
   let rebuildMarked = false;
-  return (answer: AnswerResult | null) => {
+  const render = (answer: AnswerResult | null) => {
     const checked = answer?.state === "checked";
     const waiting: WordOutcome = dontKnow ? "didntKnow" : answer?.state === "not_checked" ? "not_checked" : "checking";
     const words = answer?.words ?? [];
@@ -515,47 +491,38 @@ function mountResultParts(body: HTMLElement, card: { submission: Extract<Dictogl
       const word = words[i];
       return word && parts ? parts.map(span => ({ span, result: neutral ?? word.result })) : [];
     });
+    // Once checked, each word has its own result; "I don't know" is one result for the whole card.
+    badge.show(checked && !dontKnow ? null : waiting);
     markText(passageText, passage, marks(answer?.passageSpans, checked ? undefined : waiting));
-    if ("rebuild" in submission && (checked || rebuildMarked)) {
+    if (rebuildText && "rebuild" in submission && (checked || rebuildMarked)) {
       const rebuildMarks = checked ? marks(answer?.rebuildSpans, undefined) : [];
       rebuildMarked = rebuildMarks.length > 0;
       markText(rebuildText, submission.rebuild, rebuildMarks);
     }
-    if (!checked) {
-      const line = element(document, "p", "lh-dictogloss__state");
-      mountResult(line, waiting);
-      feedback.replaceChildren(line);
-      list.remove();
-      return;
-    }
-    const counts = Object.fromEntries(RESULTS.map(result => [result, 0])) as Record<Result, number>;
-    for (const w of words) if ((RESULTS as readonly string[]).includes(w.result)) counts[w.result as Result]++;
-    const legend = element(document, "div", "lh-dictogloss__legend");
-    for (const result of RESULTS) {
-      const key = element(document, "span", "lh-dictogloss__key");
-      const swatch = element(document, "span", "lh-dictogloss__swatch");
-      swatch.setAttribute("data-result", result);
-      swatch.setAttribute("aria-hidden", "true");
-      key.append(swatch, RESULT_TEXT[result]);
-      legend.append(key);
-    }
-    feedback.replaceChildren(element(document, "p", "lh-dictogloss__counts", DICTOGLOSS_CARD_TEXT.counts(counts)), legend);
-    if (!words.length) { list.remove(); return; }
+    releaseRows();
+    releaseRows = () => {};
+    if (!checked || !words.length) { list.remove(); return; }
+    const badges: (() => void)[] = [];
+    releaseRows = combine(badges);
     rows.replaceChildren(...words.map(w => {
       const row = element(document, "li", "lh-dictogloss__word");
-      row.append(learned(element(document, "span", "lh-dictogloss__wordline", RESULT_LINES.wordLine(w.form, w.pronunciation, w.meaning))));
-      mountResult(row, w.result);
+      row.append(learned(element(document, "span", "lh-dictogloss__wordline lh-prose", RESULT_LINES.wordLine(w.form, w.pronunciation, w.meaning))));
+      if (!dontKnow) {
+        const result = mountResultBadge(row, ui, signal);
+        badges.push(result.dispose);
+        result.show(w.result);
+      }
       if (w.owes) comesBackLater(row, w.form);
       return row;
     }));
     if (!list.parentNode) body.append(list);
   };
+  return { render, dispose: combine(cleanups) };
 }
 
-/** The rebuild (or "I don't know") first, then "Checking…" and the passage until the
- * background check has saved the result; then the counts, the legend, the judged words coloured in both, and a row per
- * judged word with its pronunciation, meaning, result and "comes back later". "Not checked." with no colours for a
- * skipped batch. "I don't know" is Didn't know at once. The text shown and audio
+/** The rebuild (or the skip line) and the passage, with "Checking…" as the card's badge until the background check has
+ * saved the result; then the judged words coloured in both, and a row per judged word with its pronunciation, meaning,
+ * result and "comes back later". "Not checked" with no colours for a skipped batch. "I don't know" is Didn't know at once. The text shown and audio
  * unavailable stay a badge and a note. The card looks once when it mounts and again by watchResults, and
  * ignores a reply older than its latest look. */
 export function mountDictoglossSubmitted(container: HTMLElement, props: Parameters<NonNullable<PluginSelectedProblemRenderer<DictoglossPayload, DictoglossSubmission>["mountSubmitted"]>>[1], deps: DictoglossDeps): () => void {
@@ -586,7 +553,9 @@ export function mountDictoglossSubmitted(container: HTMLElement, props: Paramete
     let gone = false;
     cleanups.push(() => { gone = true; });
 
-    const render = mountResultParts(body, { submission, passage, learned });
+    const parts = mountResultParts(body, { submission, passage, learned, header: props.headerContainer ?? container, ui: deps.ui, signal });
+    cleanups.push(parts.dispose);
+    const { render } = parts;
     render(null);
 
     // A reply older than one already shown is ignored; a look that fails changes nothing.

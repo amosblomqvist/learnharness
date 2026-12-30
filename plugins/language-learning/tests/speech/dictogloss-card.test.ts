@@ -10,7 +10,7 @@ const PASSAGE = "上周我和朋友去了上海。我们参观了博物馆。我
 const payload: DictoglossPayload = { target: [{ id: 1 }, { id: 2 }, { id: 3 }], passage: { text: PASSAGE, language: "zh" } };
 const open = { listens: 0, locked: false, unavailable: false };
 
-test("the card's value: nothing before the second listen ends, then the rebuild or \"I don't know\" with both listens; the text shown at any time; no audio as audio_unavailable", () => {
+test("the card's value: nothing before the second listen ends, then the rebuild or a typed \"I don't know\" with both listens; the text shown at any time; no audio as audio_unavailable", () => {
   assert.deepEqual(dictoglossState({ rebuild: "" }, open), { status: "empty" });
   assert.deepEqual(dictoglossState({ rebuild: "我们参观了" }, { ...open, listens: 1 }), { status: "empty" }, "no rebuild before the second listen ends");
   assert.deepEqual(dictoglossState({ rebuild: "我们参观了" }, { ...open, listens: 2 }), { status: "empty" }, "nor while the second listen plays");
@@ -18,8 +18,8 @@ test("the card's value: nothing before the second listen ends, then the rebuild 
   assert.deepEqual(dictoglossState({ rebuild: "" }, locked), { status: "empty" });
   assert.deepEqual(dictoglossState({ rebuild: "  " }, locked), { status: "unready", value: { status: "answered", rebuild: "  ", listens: 2 } });
   assert.deepEqual(dictoglossState({ rebuild: "我们参观了博物馆。" }, locked), { status: "ready", value: { status: "answered", rebuild: "我们参观了博物馆。", listens: 2 } });
-  assert.deepEqual(dictoglossState({ rebuild: "我们", dontKnow: true }, locked), { status: "ready", value: { status: "answered", dontKnow: true, listens: 2 } });
-  assert.deepEqual(dictoglossState({ rebuild: "", dontKnow: true }, { ...open, listens: 1 }), { status: "empty" }, "\"I don't know\" sits beside the box");
+  assert.deepEqual(dictoglossState({ rebuild: "I don't know." }, locked), { status: "ready", value: { status: "answered", dontKnow: true, listens: 2 } });
+  assert.deepEqual(dictoglossState({ rebuild: "I don't know" }, locked, { modelSolution: "I don't know him." }), { status: "ready", value: { status: "answered", rebuild: "I don't know", listens: 2 } }, "a rebuild when the passage is about \"know\"");
   assert.deepEqual(dictoglossState({ rebuild: "", textShown: true }, { ...open, listens: 1 }), { status: "ready", value: { status: "text_shown", listens: 1 } }, "Show text from the first listen");
   assert.deepEqual(dictoglossState({ rebuild: "我们", textShown: true }, locked), { status: "ready", value: { status: "text_shown", listens: 2 } });
   assert.deepEqual(dictoglossState({ rebuild: "我们" }, { ...open, unavailable: true }), { status: "ready", value: { status: "audio_unavailable" } }, "Continue another way");
@@ -28,7 +28,7 @@ test("the card's value: nothing before the second listen ends, then the rebuild 
 test("the host's saved value is adopted as the draft", () => {
   assert.deepEqual(readDictoglossDraft({ status: "empty" }, { rebuild: "x" }), { rebuild: "x" });
   assert.deepEqual(readDictoglossDraft({ status: "ready", value: { status: "answered", rebuild: "我们", listens: 2 } }, { rebuild: "" }), { rebuild: "我们" });
-  assert.deepEqual(readDictoglossDraft({ status: "ready", value: { status: "answered", dontKnow: true, listens: 2 } }, { rebuild: "我们" }), { rebuild: "我们", dontKnow: true });
+  assert.deepEqual(readDictoglossDraft({ status: "ready", value: { status: "answered", dontKnow: true, listens: 2 } }, { rebuild: "" }), { rebuild: "I don't know" }, "given back as the words");
   assert.deepEqual(readDictoglossDraft({ status: "ready", value: { status: "text_shown", listens: 1 } }, { rebuild: "" }), { rebuild: "", textShown: true });
   assert.deepEqual(readDictoglossDraft({ status: "ready", value: { status: "audio_unavailable" } }, { rebuild: "x" }), { rebuild: "x" });
 });
@@ -97,7 +97,7 @@ test("the card plays the passage twice, each listen spent in the backend when it
   const c = card();
   await flush();
   assert.ok(c.text().includes(DICTOGLOSS_CARD_TEXT.intro));
-  assert.equal(c.$(".lh-dictogloss__notes").textContent, "Take notes in Your thinking below while you listen. Notes are never judged. Once your rebuild is written, Enter there sends it: use Shift+Enter for a new line.");
+  assert.equal(DICTOGLOSS_CARD_TEXT.intro, "You'll hear a short passage twice, then write it down from memory. You can take notes in Your thinking while it plays.");
   assert.ok(!c.text().includes("0.75"), "no slow playback");
   assert.equal(c.button("Regenerate audio"), undefined);
   assert.equal(c.button("Stop"), undefined);
@@ -106,12 +106,11 @@ test("the card plays the passage twice, each listen spent in the backend when it
   assert.equal(c.$(".lh-dictogloss__status").textContent, "Ready. The passage plays twice.");
   const box = c.$("textarea") as HTMLTextAreaElement;
   assert.equal(box.disabled, true, "the box is closed");
-  assert.equal(box.placeholder, "Write the whole passage from memory");
-  assert.equal(c.container.querySelector(`label[for="${box.id}"]`)!.textContent, "Your rebuild");
-  assert.ok(c.text().includes("The box opens after the second listen."));
+  assert.equal(box.placeholder, "Opens after the second listen", "a closed box says when it opens");
+  assert.equal(box.getAttribute("aria-label"), "Your version");
   assert.equal(c.$(".lh-dictogloss__progress").getAttribute("role"), "progressbar");
   assert.equal(c.$(".lh-dictogloss__progress").getAttribute("aria-label"), "How far the passage has played");
-  assert.equal(c.button(DICTOGLOSS_CARD_TEXT.dontKnow)!.disabled, true);
+  assert.equal(c.submitRowContainer.childElementCount, 0, "nothing beside Submit");
   assert.deepEqual(c.loads.map(args => args.slice(0, 2)), [[PASSAGE, "zh"]], "the audio is loaded when the card opens");
 
   c.button("Play")!.click();
@@ -157,7 +156,7 @@ test("the card plays the passage twice, each listen spent in the backend when it
   assert.equal(c.$(".lh-dictogloss__status").textContent, "Audio locked. The passage will not play again.");
   assert.equal(c.$(".lh-dictogloss__player").getAttribute("data-locked"), "true", "the locked look after the second listen");
   assert.equal(box.disabled, false, "the box opens after the second listen");
-  assert.equal(c.$(".lh-dictogloss__closed").hidden, true, "the line about the closed box goes");
+  assert.equal(box.placeholder, "Write the whole passage from memory");
   const play = c.container.querySelector<HTMLButtonElement>(".lh-dictogloss__play")!;
   assert.equal(play.disabled, true, "no third play");
   assert.equal(play.getAttribute("aria-disabled"), null);
@@ -166,28 +165,22 @@ test("the card plays the passage twice, each listen spent in the backend when it
   assert.equal(c.calls.filter(call => call.operation === "dictogloss-listen").length, 2);
   box.value = "我们参观了博物馆。"; box.dispatchEvent(new c.document.defaultView!.Event("input"));
   assert.deepEqual(c.states.at(-1), { status: "ready", value: { status: "answered", rebuild: "我们参观了博物馆。", listens: 2 } });
-  const skip = c.button(DICTOGLOSS_CARD_TEXT.dontKnow)!;
-  assert.equal(skip.parentElement, c.submitRowContainer);
-  assert.ok(c.container.contains(c.button(DICTOGLOSS_CARD_TEXT.showText)!), "Show text stays in the card");
-  skip.click();
-  assert.deepEqual(c.states.at(-1), { status: "ready", value: { status: "answered", dontKnow: true, listens: 2 } });
-  assert.equal(box.disabled, true, "the box is locked while \"I don't know\" is pressed");
+  assert.ok(c.container.contains(c.button(DICTOGLOSS_CARD_TEXT.showText)!), "Skip and show text stays in the card");
+  box.value = "I don't know"; box.dispatchEvent(new c.document.defaultView!.Event("input"));
+  assert.deepEqual(c.states.at(-1), { status: "ready", value: { status: "answered", dontKnow: true, listens: 2 } }, "typed, it is sent as not knowing");
+  assert.equal(box.disabled, false);
   c.abort.abort();
   assert.equal(c.container.children.length, 0);
-  assert.equal(c.submitRowContainer.children.length, 0);
 });
 
-test("with \"I don't know\" pressed, Tab goes from it to Show text, which still works, then on to the host's next field", async () => {
+test("Tab goes from the box to Skip and show text, then on to the host's next field", async () => {
   const c = card({ used: 2 });
   await flush();
   const focus = trackFocus(c.document);
-  const skip = c.button(DICTOGLOSS_CARD_TEXT.dontKnow)!, show = c.button(DICTOGLOSS_CARD_TEXT.showText)!;
-  skip.click();
   c.handle.focus?.();
-  assert.equal(focus(), skip);
+  assert.equal(focus(), c.$("textarea"));
   assert.equal(c.handle.handleKeyDown?.("Tab"), "handled");
-  assert.equal(focus(), show);
-  assert.equal(show.disabled, false);
+  assert.equal(focus(), c.button("Skip and show text"));
   assert.equal(c.handle.handleKeyDown?.("Tab"), "pass");
   c.handle.dispose();
 });
@@ -228,13 +221,12 @@ test("a listen the backend refuses with an answer, as it does, locks the audio l
   refused.handle.dispose();
 });
 
-test("Show text ends the passage: it stops the audio, shows the passage with its hint, locks the box and sends the text shown with the listens used", async () => {
+test("Skip and show text ends the passage: it stops the audio, shows the passage with its hint, locks the box and sends the text shown with the listens used", async () => {
   const c = card();
   await flush();
   c.button("Play")!.click();
   await flush();
-  assert.ok(c.text().includes("Ends this passage. Nothing is saved."));
-  c.button("Show text")!.click();
+  c.button("Skip and show text")!.click();
   assert.equal(c.$(".lh-dictogloss__shown").textContent, "", "not before the backend has kept the press");
   await flush();
   assert.equal(c.$(".lh-dictogloss__shown h3").textContent, "The passage");
@@ -242,17 +234,16 @@ test("Show text ends the passage: it stops the audio, shows the passage with its
   assert.ok(c.text().includes("Submit to go on. Nothing is saved."));
   assert.deepEqual(c.states.at(-1), { status: "ready", value: { status: "text_shown", listens: 1 } });
   assert.equal(c.container.querySelector<HTMLButtonElement>(".lh-dictogloss__play")!.disabled, true);
-  assert.equal(c.button("Show text")!.disabled, true);
+  assert.equal(c.button("Skip and show text")!.disabled, true);
   assert.equal((c.$("textarea") as HTMLTextAreaElement).disabled, true);
   c.handle.dispose();
 });
 
-test("the status line and the rebuild box say what is true in each state: the box points to the closed-box line only while it is closed, and after Show text the audio is locked and the box asks for nothing", async () => {
+test("the status line and the rebuild box say what is true in each state: the closed box says when it opens, and after Skip and show text the audio is locked and the box asks for nothing", async () => {
   const c = card();
   await flush();
   const box = c.$("textarea") as HTMLTextAreaElement;
-  const closed = c.$(".lh-dictogloss__closed");
-  assert.equal(box.getAttribute("aria-describedby"), closed.id, "closed: the box points to the line that says when it opens");
+  assert.equal(box.placeholder, DICTOGLOSS_CARD_TEXT.boxClosed);
   c.button("Play")!.click();
   await flush();
   c.end();
@@ -260,20 +251,17 @@ test("the status line and the rebuild box say what is true in each state: the bo
   await flush();
   c.end();
   assert.equal(box.disabled, false);
-  assert.equal(box.getAttribute("aria-describedby"), null, "open: no line says the box opens later");
   assert.equal(box.placeholder, DICTOGLOSS_CARD_TEXT.placeholder);
   c.handle.dispose();
 
   const shown = card();
   await flush();
-  shown.button("Show text")!.click();
+  shown.button("Skip and show text")!.click();
   await flush();
   const shownBox = shown.$("textarea") as HTMLTextAreaElement;
   assert.equal(shown.$(".lh-dictogloss__status").textContent, DICTOGLOSS_CARD_TEXT.locked, "not \"Ready. The passage plays twice.\"");
   assert.equal(shownBox.disabled, true);
-  assert.equal(shownBox.getAttribute("aria-describedby"), null, "the box never opens, so no line says it will");
-  assert.equal(shownBox.placeholder, "", "nor does it ask for the passage");
-  assert.equal(shown.$(".lh-dictogloss__closed").hidden, true);
+  assert.equal(shownBox.placeholder, "", "a box that never opens says nothing");
   shown.handle.dispose();
 });
 
@@ -290,11 +278,11 @@ test("a listen the backend does not answer never plays and is not counted, and S
 
   const hidden = card({ failing: "dictogloss-show" });
   await flush();
-  hidden.button("Show text")!.click();
+  hidden.button("Skip and show text")!.click();
   await flush();
   assert.equal(hidden.$(".lh-dictogloss__shown").textContent, "");
   assert.equal(hidden.$(".lh-dictogloss__status").textContent, DICTOGLOSS_CARD_TEXT.showFailed);
-  assert.equal(hidden.button("Show text")!.disabled, false);
+  assert.equal(hidden.button("Skip and show text")!.disabled, false);
   assert.ok(!hidden.states.some(state => (state as { value?: { status?: string } }).value?.status === "text_shown"));
   hidden.handle.dispose();
 });
@@ -371,7 +359,7 @@ test("Show text is remembered in the backend, so a card mounted again after a re
   await flush();
   c.button("Play")!.click();
   await flush();
-  c.button("Show text")!.click();
+  c.button("Skip and show text")!.click();
   await flush();
   assert.deepEqual(c.calls.filter(call => call.operation === "dictogloss-show").map(call => call.input), [{ problemId: "p1" }], "the press is sent to the backend");
   c.handle.dispose();
@@ -381,7 +369,7 @@ test("Show text is remembered in the backend, so a card mounted again after a re
   assert.ok(reloaded.$(".lh-dictogloss__shown").textContent!.includes(PASSAGE), "the passage stays shown");
   assert.deepEqual(reloaded.states.at(-1), { status: "ready", value: { status: "text_shown", listens: 2 } });
   assert.equal((reloaded.$("textarea") as HTMLTextAreaElement).disabled, true, "the box stays closed");
-  assert.equal(reloaded.button("Show text")!.disabled, true);
+  assert.equal(reloaded.button("Skip and show text")!.disabled, true);
   reloaded.handle.dispose();
 });
 
@@ -422,7 +410,7 @@ test("audio that fails offers Retry, then Continue another way after two failure
   assert.equal(c.loads.length, 1, "the load at open failed");
   assert.equal(c.$(".lh-dictogloss__status").textContent, "Text-to-speech is unavailable. Try again.");
   assert.equal(c.button("Continue another way")?.hidden ?? true, true);
-  assert.equal(c.button("Show text")!.disabled, false, "Show text opens after the failure");
+  assert.equal(c.button("Skip and show text")!.disabled, false, "Show text opens after the failure");
   c.button("Retry")!.click();
   await flush();
   assert.equal(c.calls.filter(call => call.operation === "dictogloss-listen").length, 0, "a listen that never started is not spent");
@@ -445,13 +433,13 @@ test("the audio is prepared when the card opens; Play and Show text wait until i
   t.mock.timers.tick(300);
   assert.equal(c.$(".lh-player__row .lh-dictogloss__status").textContent, "Preparing audio…", "the shared metadata row shows a slow load");
   assert.equal(c.container.querySelector<HTMLButtonElement>(".lh-dictogloss__play")!.disabled, true, "Play waits for the audio");
-  assert.equal(c.button("Show text")!.disabled, true, "Show text waits for the audio");
+  assert.equal(c.button("Skip and show text")!.disabled, true, "Show text waits for the audio");
   assert.equal(c.$(".lh-dictogloss__player").getAttribute("data-locked"), null);
   resolve({ blob: new Blob([new Uint8Array([1])], { type: "audio/mpeg" }) });
   await flush();
   assert.equal(c.$(".lh-dictogloss__status").textContent, "Ready. The passage plays twice.");
   assert.equal(c.button("Play")!.disabled, false);
-  assert.equal(c.button("Show text")!.disabled, false);
+  assert.equal(c.button("Skip and show text")!.disabled, false);
   c.button("Play")!.click();
   await flush();
   assert.equal(c.loads.length, 1, "the first Play uses the prepared audio");
@@ -478,6 +466,9 @@ test("a card that opens with both listens spent loads nothing and has the locked
   half.handle.dispose();
 });
 
+/** The badge's text, on the page. */
+const badgeUi = { mountBadge: (slot: HTMLElement, props: { text: string }) => { slot.textContent = props.text; return { update() {}, dispose() {} }; } } as never;
+
 /** A submitted card with a fake backend for practice-results and fake live events. */
 function submitted(submission: object, replies: unknown[] = []) {
   const document = newDocument();
@@ -489,7 +480,7 @@ function submitted(submission: object, replies: unknown[] = []) {
   let reply: unknown = { answers: [] };
   const queue = [...replies];
   const deps: DictoglossDeps = {
-    ui: { mountBadge: (_slot: HTMLElement, props: { text: string }) => { badges.push(props.text); return { update() {}, dispose() {} }; } } as never,
+    ui: { mountBadge: (slot: HTMLElement, props: { text: string }) => { badges.push(props.text); slot.textContent = props.text; return { update() {}, dispose() {} }; } } as never,
     load: async () => { throw new Error("no audio on a submitted card"); },
     store: createPlaybackStore(),
     call: async (operation, input) => { calls.push({ operation, input }); if (queue.length) reply = queue.shift(); return reply; },
@@ -501,7 +492,7 @@ function submitted(submission: object, replies: unknown[] = []) {
   const dispose = mountDictoglossSubmitted(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: page.signal, headerContainer: header,
     input: { statement: "?", payload: { ...payload, modelSolution: PASSAGE } }, submission } as never, deps);
   const looks = () => calls.filter(call => call.operation === "practice-results").length;
-  return { container, badges, calls, looks, listeners, dispose, page, setReply: (next: unknown) => { reply = next; }, $: (selector: string) => container.querySelector(selector) as HTMLElement | null,
+  return { container, header, badges, calls, looks, listeners, dispose, page, setReply: (next: unknown) => { reply = next; }, $: (selector: string) => container.querySelector(selector) as HTMLElement | null,
     marks: (side: string) => [...container.querySelectorAll(`${side} .lh-dictogloss__mark`)].map(node => [node.textContent, node.getAttribute("data-result")]) };
 }
 
@@ -513,27 +504,23 @@ const checking = { answers: [{ submission: REBUILD, state: "checking", passageSp
 const checked = { answers: [{ submission: REBUILD, state: "checked", passageSpans: SPANS, rebuildSpans: [[{ start: 4, end: 7 }], [], [{ start: 10, end: 12 }]],
   words: [word("博物馆", "bówùguǎn", "museum", "right", false), word("参观", "cānguān", "to visit", "saidAnotherWay", true), word("香菜", "xiāngcài", "cilantro", "miss", true)] }] };
 
-test("at Submit the card shows the rebuild, then Checking…, then the passage with neutral marks, and no list yet", async () => {
+test("at Submit the card shows Checking… in its badge, the rebuild, then the passage with neutral marks, and no list yet", async () => {
   const c = submitted(REBUILD, [checking]);
-  assert.equal(c.$(".lh-dictogloss__state")!.textContent, "Checking…", "at once, before the backend answers");
+  assert.equal(c.header.textContent, "Checking…", "at once, before the backend answers");
   await flush();
   assert.equal(c.looks(), 1, "one look when the card mounts");
   assert.deepEqual(c.calls[0]!.input, { chatId: "c1", problemId: "p1" });
-  const parts = [...c.container.querySelectorAll(".lh-dictogloss__side h3, .lh-dictogloss__state")];
-  assert.deepEqual(parts.map(node => node.textContent), ["Your rebuild", "Checking…", "The passage"]);
+  assert.deepEqual([...c.container.querySelectorAll("h3")].map(node => node.textContent), ["Your version", "The passage"]);
   assert.equal(c.container.querySelector("audio, button"), null, "no replay after answering");
   assert.equal(c.$(".lh-dictogloss__side--passage .lh-dictogloss__text")!.textContent, PASSAGE);
   assert.equal(c.$(".lh-dictogloss__side--rebuild .lh-dictogloss__text")!.textContent, REBUILD.rebuild);
   assert.deepEqual(c.marks(".lh-dictogloss__side--passage"), [["参观", "checking"], ["博物馆", "checking"], ["香菜", "checking"]], "neutral marks, in text order");
   assert.deepEqual(c.marks(".lh-dictogloss__side--rebuild"), []);
-  assert.equal(c.$(".lh-dictogloss__state [data-result]")!.getAttribute("data-result"), "checking");
-  assert.equal(c.$(".lh-dictogloss__counts"), null);
-  assert.equal(c.$(".lh-dictogloss__legend"), null, "the legend shows once checked");
   assert.equal(c.$(".lh-dictogloss__words"), null);
   c.dispose();
 });
 
-test("on the plugin's changed notice the card looks again and, once checked, shows the counts, the legend, the passage and the rebuild coloured, and each judged word with its pronunciation, meaning, result and comes back later", async () => {
+test("on the plugin's changed notice the card looks again and, once checked, shows the passage and the rebuild coloured, and each judged word with its pronunciation, meaning, result and comes back later", async () => {
   const c = submitted(REBUILD, [checking]);
   await flush();
   const rebuild = c.$(".lh-dictogloss__side--rebuild")!;
@@ -543,23 +530,18 @@ test("on the plugin's changed notice the card looks again and, once checked, sho
   for (const listener of c.listeners.notification) listener({ topic: "changed" });
   await flush();
   assert.equal(c.looks(), 2);
-  assert.equal(c.$(".lh-dictogloss__state"), null, "Checking… goes");
+  assert.equal(c.header.textContent, "", "Checking… goes; each word has its own result");
   assert.ok(c.$(".lh-dictogloss__side--rebuild") === rebuild && rebuild.querySelector(".lh-dictogloss__text") === rebuildText, "checking keeps the rebuild in place");
   assert.ok(c.$(".lh-dictogloss__side--passage") === passage, "checking keeps the passage in place");
-  const parts = [...c.container.querySelectorAll(".lh-dictogloss__side h3, .lh-dictogloss__counts, .lh-dictogloss__legend, .lh-dictogloss__words h3")];
-  assert.deepEqual(parts.map(node => node.classList.contains("lh-dictogloss__legend") ? "legend" : node.textContent),
-    ["Your rebuild", "1 right · 1 miss · 1 said another way", "legend", "The passage", "The judged words"]);
-  assert.deepEqual([...c.container.querySelectorAll(".lh-dictogloss__legend .lh-dictogloss__key")].map(node => [node.textContent, node.querySelector("[data-result]")!.getAttribute("data-result")]),
-    [["Right", "right"], ["Right, with help", "helped"], ["Miss", "miss"], ["Said another way", "saidAnotherWay"], ["Didn't know", "didntKnow"]]);
+  assert.deepEqual([...c.container.querySelectorAll("h3")].map(node => node.textContent), ["Your version", "The passage", "Words tested"]);
   assert.deepEqual(c.marks(".lh-dictogloss__side--passage"), [["参观", "saidAnotherWay"], ["博物馆", "right"], ["香菜", "miss"]]);
   assert.deepEqual(c.marks(".lh-dictogloss__side--rebuild"), [["博物馆", "right"], ["香彩", "miss"]]);
   assert.equal(c.$(".lh-dictogloss__side--rebuild .lh-dictogloss__text")!.textContent, REBUILD.rebuild, "the rebuild as written");
-  assert.equal(c.$(".lh-dictogloss__words h3")!.textContent, "The judged words");
   const rows = [...c.container.querySelectorAll(".lh-dictogloss__word")];
-  assert.deepEqual(rows.map(row => [row.querySelector(".lh-dictogloss__wordline")!.textContent, row.querySelector(".lh-result")!.textContent, row.querySelector(".lh-result")!.getAttribute("data-result"), row.querySelector(".lh-result-later")?.textContent ?? null]), [
-    ["博物馆 · bówùguǎn · museum", "Right", "right", null],
-    ["参观 · cānguān · to visit", "Said another way", "saidAnotherWay", "参观 comes back later."],
-    ["香菜 · xiāngcài · cilantro", "Miss", "miss", "香菜 comes back later."],
+  assert.deepEqual(rows.map(row => [row.querySelector(".lh-dictogloss__wordline")!.textContent, row.querySelector(".lh-listening-badge")!.textContent, row.querySelector(".lh-result-later")?.textContent ?? null]), [
+    ["博物馆 · bówùguǎn · museum", "Correct", null],
+    ["参观 · cānguān · to visit", "Said another way", "参观 comes back later."],
+    ["香菜 · xiāngcài · cilantro", "Incorrect", "香菜 comes back later."],
   ]);
   for (const listener of c.listeners.notification) listener({ topic: "changed" });
   await flush();
@@ -604,33 +586,32 @@ test("the card looks again on a settled turn of its own chat and after a reconne
 
   // Two looks in flight: the older reply, settling last, does not undo the newer one.
   const document = newDocument();
-  const container = document.createElement("div");
+  const container = document.createElement("div"), header = document.createElement("div");
   const pending: ((value: unknown) => void)[] = [];
   let notify!: (event: { topic: string }) => void;
-  mountDictoglossSubmitted(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, headerContainer: document.createElement("div"),
+  mountDictoglossSubmitted(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, headerContainer: header,
     input: { statement: "?", payload: { ...payload, modelSolution: PASSAGE } }, submission: REBUILD } as never,
-  { ui: {} as never, load: async () => { throw new Error("x"); }, store: createPlaybackStore(), call: () => new Promise(done => pending.push(done)), onNotification: listener => { notify = listener; return () => {}; } });
+  { ui: badgeUi, load: async () => { throw new Error("x"); }, store: createPlaybackStore(), call: () => new Promise(done => pending.push(done)), onNotification: listener => { notify = listener; return () => {}; } });
   notify({ topic: "changed" });
   pending[1]!(checked);
   await flush();
   pending[0]!(checking);
   await flush();
-  assert.equal(container.querySelector(".lh-dictogloss__counts")!.textContent, "1 right · 1 miss · 1 said another way", "the stale reply is ignored");
+  assert.deepEqual([header.textContent, container.querySelectorAll(".lh-dictogloss__word").length], ["", 3], "the stale reply is ignored");
 });
 
 test("the card itself shows no colour before its answer is checked, nor on an answer not checked, whatever results and spans the reply carries", async () => {
   const early = { answers: [{ ...checked.answers[0], state: "checking" }] };
   const c = submitted(REBUILD, [early]);
   await flush();
-  assert.equal(c.$(".lh-dictogloss__state")!.textContent, "Checking…");
+  assert.equal(c.header.textContent, "Checking…");
   assert.deepEqual(c.marks(".lh-dictogloss__side--passage").map(([, result]) => result), ["checking", "checking", "checking"], "neutral marks");
   assert.deepEqual(c.marks(".lh-dictogloss__side--rebuild"), [], "no marks in the rebuild");
-  assert.equal(c.$(".lh-dictogloss__counts"), null);
   assert.equal(c.$(".lh-dictogloss__words"), null);
   c.dispose();
   const unchecked = submitted(REBUILD, [{ answers: [{ ...checked.answers[0], state: "not_checked" }] }]);
   await flush();
-  assert.equal(unchecked.$(".lh-dictogloss__state")!.textContent, "Not checked.");
+  assert.equal(unchecked.header.textContent, "Not checked");
   assert.deepEqual(unchecked.marks(".lh-dictogloss__side--passage").map(([, result]) => result), ["not_checked", "not_checked", "not_checked"]);
   assert.deepEqual(unchecked.marks(".lh-dictogloss__side--rebuild"), []);
   assert.equal(unchecked.$(".lh-dictogloss__words"), null);
@@ -639,42 +620,39 @@ test("the card itself shows no colour before its answer is checked, nor on an an
 
 test("a look that fails changes nothing on the card, so the checked result an earlier look brought stays", async () => {
   const document = newDocument();
-  const container = document.createElement("div");
+  const container = document.createElement("div"), header = document.createElement("div");
   const pending: { done(value: unknown): void; fail(error: unknown): void }[] = [];
   let notify!: (event: { topic: string }) => void;
-  mountDictoglossSubmitted(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, headerContainer: document.createElement("div"),
+  mountDictoglossSubmitted(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, headerContainer: header,
     input: { statement: "?", payload: { ...payload, modelSolution: PASSAGE } }, submission: REBUILD } as never,
-  { ui: {} as never, load: async () => { throw new Error("x"); }, store: createPlaybackStore(), call: () => new Promise((done, fail) => pending.push({ done, fail })),
+  { ui: badgeUi, load: async () => { throw new Error("x"); }, store: createPlaybackStore(), call: () => new Promise((done, fail) => pending.push({ done, fail })),
     onNotification: listener => { notify = listener; return () => {}; } });
   notify({ topic: "changed" });
   pending[0]!.done(checked);
   pending[1]!.fail(new Error("backend restarting"));
   await flush();
-  assert.equal(container.querySelector(".lh-dictogloss__state"), null, "no Checking…");
-  assert.equal(container.querySelector(".lh-dictogloss__counts")!.textContent, "1 right · 1 miss · 1 said another way");
+  assert.deepEqual([header.textContent, container.querySelectorAll(".lh-dictogloss__word").length], ["", 3], "no Checking…");
   // The newer look failing first, the older reply still shows.
   const again = document.createElement("div");
   const later: typeof pending = [];
   mountDictoglossSubmitted(again, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, headerContainer: document.createElement("div"),
     input: { statement: "?", payload: { ...payload, modelSolution: PASSAGE } }, submission: REBUILD } as never,
-  { ui: {} as never, load: async () => { throw new Error("x"); }, store: createPlaybackStore(), call: () => new Promise((done, fail) => later.push({ done, fail })),
+  { ui: badgeUi, load: async () => { throw new Error("x"); }, store: createPlaybackStore(), call: () => new Promise((done, fail) => later.push({ done, fail })),
     onNotification: listener => { notify = listener; return () => {}; } });
   notify({ topic: "changed" });
   later[1]!.fail(new Error("backend restarting"));
   await flush();
   later[0]!.done(checked);
   await flush();
-  assert.equal(again.querySelector(".lh-dictogloss__counts")!.textContent, "1 right · 1 miss · 1 said another way");
+  assert.equal(again.querySelectorAll(".lh-dictogloss__word").length, 3);
 });
 
-test("a skipped batch's card says Not checked., shows the passage and the rebuild, and no colours", async () => {
+test("a skipped batch's card says Not checked, shows the passage and the rebuild, and no colours", async () => {
   const notChecked = { answers: [{ ...checking.answers[0], state: "not_checked", words: checking.answers[0]!.words.map(w => ({ ...w, result: "not_checked" })) }] };
   const c = submitted(REBUILD, [notChecked]);
   await flush();
-  assert.equal(c.$(".lh-dictogloss__state")!.textContent, "Not checked.");
-  assert.equal(c.$(".lh-dictogloss__state [data-result]")!.getAttribute("data-result"), "not_checked");
+  assert.equal(c.header.textContent, "Not checked");
   assert.deepEqual(c.marks(".lh-dictogloss__side--passage").map(([, result]) => result), ["not_checked", "not_checked", "not_checked"], "no colours");
-  assert.equal(c.$(".lh-dictogloss__counts"), null);
   assert.equal(c.$(".lh-dictogloss__words"), null);
   assert.equal(c.$(".lh-result-later"), null, "nothing comes back");
   c.dispose();
@@ -685,11 +663,11 @@ test("\"I don't know\" shows Didn't know at once with no Checking…, then every
   const reply = { answers: [{ submission: dontKnow, state: "checked", passageSpans: SPANS,
     words: [word("博物馆", "bówùguǎn", "museum", "didntKnow", true), word("参观", "cānguān", "to visit", "didntKnow", true), word("香菜", "xiāngcài", "cilantro", "didntKnow", true)] }] };
   const c = submitted(dontKnow, [reply]);
-  assert.ok(!c.container.textContent!.includes("Checking…"), "no Checking…");
-  assert.equal(c.$(".lh-dictogloss__state [data-result]")!.getAttribute("data-result"), "didntKnow");
-  assert.equal(c.$(".lh-dictogloss__side--rebuild .lh-dictogloss__text")!.textContent, "I don't know");
+  assert.equal(c.$(".lh-skipped-answer")!.textContent, "Answered “I don't know”.");
+  assert.equal(c.$(".lh-dictogloss__side--rebuild"), null);
   await flush();
-  assert.equal(c.$(".lh-dictogloss__counts")!.textContent, "3 didn't know");
+  assert.deepEqual(c.badges, ["Didn't know"], "one result for the whole card, at once and with no Checking…");
+  assert.equal(c.$(".lh-dictogloss__word .lh-listening-badge"), null, "not repeated on each word");
   assert.deepEqual(c.marks(".lh-dictogloss__side--passage").map(([, result]) => result), ["didntKnow", "didntKnow", "didntKnow"]);
   assert.deepEqual([...c.container.querySelectorAll(".lh-result-later")].map(node => node.textContent), ["博物馆 comes back later.", "参观 comes back later.", "香菜 comes back later."]);
   c.dispose();
@@ -699,17 +677,12 @@ test("the card takes the first answer equal to its own submission, and keeps Che
   const other = { ...checked.answers[0], submission: { status: "answered", rebuild: "别的。", listens: 2 } };
   const c = submitted(REBUILD, [{ answers: [other, checking.answers[0]] }]);
   await flush();
-  assert.equal(c.$(".lh-dictogloss__state")!.textContent, "Checking…", "its own entry is the second one");
+  assert.equal(c.header.textContent, "Checking…", "its own entry is the second one");
   c.dispose();
   const none = submitted(REBUILD, [{ answers: [] }]);
   await flush();
-  assert.equal(none.$(".lh-dictogloss__state")!.textContent, "Checking…");
+  assert.equal(none.header.textContent, "Checking…");
   none.dispose();
-});
-
-test("counts: the results that occur, in a fixed order, one miss or several misses", () => {
-  assert.equal(DICTOGLOSS_CARD_TEXT.counts({ right: 2, helped: 1, miss: 1, saidAnotherWay: 0, didntKnow: 0 }), "2 right · 1 right, with help · 1 miss");
-  assert.equal(DICTOGLOSS_CARD_TEXT.counts({ right: 0, helped: 0, miss: 3, saidAnotherWay: 1, didntKnow: 2 }), "3 misses · 1 said another way · 2 didn't know");
 });
 
 test("Show text and audio unavailable stay a badge and a note, with no passage and no result", async () => {

@@ -1,43 +1,39 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { readFileSync } from "node:fs";
-import { RESULT_LINES, RESULT_TEXT, comesBackLater, mountResult, watchResults } from "../../../src/repository/cards/result-view.ts";
+import { RESULT_BADGES, RESULT_LINES, comesBackLater, mountResultBadge, watchResults } from "../../../src/repository/cards/result-view.ts";
 import { RESULTS } from "../../../src/repository/results/results.ts";
 import { newDocument } from "../words-dom.ts";
 
-it("names the five results and the two states in their expected wording", () => {
-  assert.deepEqual(RESULTS.map(result => RESULT_TEXT[result]), ["Right", "Right, with help", "Miss", "Said another way", "Didn't know"]);
-  assert.equal(RESULT_LINES.checking, "Checking…");
-  assert.equal(RESULT_LINES.notChecked, "Not checked.");
+it("names each result and state as the card's badge, in the app's quiz colours, so light and dark follow the app", () => {
+  assert.deepEqual(RESULTS.map(result => RESULT_BADGES[result].text), ["Correct", "Correct with help", "Incorrect", "Said another way", "Didn't know"]);
+  assert.deepEqual([RESULT_BADGES.checking.text, RESULT_BADGES.not_checked.text], ["Checking…", "Not checked"]);
+  assert.deepEqual(Object.entries(RESULT_BADGES).filter(([, badge]) => badge.color).map(([result, badge]) => [result, badge.color]),
+    [["right", "var(--lh-success)"], ["helped", "var(--lh-warning)"], ["miss", "var(--lh-error)"]], "the rest are muted");
   assert.equal(RESULT_LINES.comesBack("逛"), "逛 comes back later.");
   assert.equal(RESULT_LINES.wordLine("逛", "guàng", "to stroll"), "逛 · guàng · to stroll");
   assert.equal(RESULT_LINES.wordLine("逛", undefined, "to stroll"), "逛 · to stroll", "without the middle part when there is no pronunciation");
   assert.equal(RESULT_LINES.wordLine("逛", "  ", "to stroll"), "逛 · to stroll", "a blank pronunciation is none");
 });
 
-it("mounts a result with its data-result and its word, a state as plain text, and the comes-back-later line", () => {
+it("shows one badge at a time, replaces it only when the result changes, and removes it on null and dispose; the comes-back-later line is added below", () => {
   const document = newDocument();
   const container = document.createElement("div");
-  for (const result of RESULTS) {
-    const node = mountResult(container, result);
-    assert.deepEqual([node.className, node.getAttribute("data-result"), node.textContent], ["lh-result", result, RESULT_TEXT[result]]);
-  }
-  assert.equal(mountResult(container, "checking").textContent, "Checking…");
-  assert.equal(mountResult(container, "not_checked").getAttribute("data-result"), "not_checked");
-  assert.equal(mountResult(container, "not_checked").textContent, "Not checked.");
-  assert.equal(container.children.length, RESULTS.length + 3, "each one is added to the container");
+  let mounts = 0;
+  const ui = { mountBadge: (slot: HTMLElement, props: { text: string }) => { mounts++; slot.textContent = props.text; return { update() {}, dispose() {} }; } } as never;
+  const badge = mountResultBadge(container, ui, new AbortController().signal);
+  assert.equal(container.children.length, 0, "none before the first result");
+  badge.show("checking");
+  badge.show("checking");
+  assert.deepEqual([container.children.length, container.textContent, mounts], [1, "Checking…", 1]);
+  badge.show("right");
+  assert.deepEqual([container.children.length, container.textContent, mounts], [1, "Correct", 2]);
+  badge.show(null);
+  assert.equal(container.children.length, 0);
+  badge.show("miss");
+  badge.dispose();
+  assert.equal(container.children.length, 0);
   const later = comesBackLater(container, "参观");
   assert.deepEqual([later.className, later.textContent, later.parentElement === container], ["lh-result-later", "参观 comes back later.", true]);
-});
-
-it("styles each result with the host's colour tokens, so light and dark follow the app", () => {
-  const css = readFileSync(new URL("../../../src/repository/styles.css", import.meta.url), "utf8");
-  const rule = (selector: string) => css.split("\n").find(line => line.startsWith(selector)) ?? "";
-  assert.match(rule('.lh-result[data-result="right"]'), /var\(--lh-success/);
-  assert.match(rule('.lh-result[data-result="helped"]'), /var\(--lh-warning/);
-  assert.match(rule('.lh-result[data-result="miss"]'), /var\(--lh-error/);
-  assert.match(rule('.lh-result[data-result="saidAnotherWay"], .lh-result[data-result="didntKnow"]'), /dashed[\s\S]*var\(--muted-foreground/);
-  assert.match(rule('.lh-result[data-result="checking"], .lh-result[data-result="not_checked"]'), /var\(--muted-foreground/);
 });
 
 /** A fake host for one card: its notification, app event and resync listeners. */

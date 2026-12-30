@@ -12,7 +12,7 @@ const story: StoryPayload = {
   line: "吃完以后，他有一点累。", start: "下午他去",
 };
 
-it("the editor's state: empty, a sentence, a start put in the box, and \"I don't know\", each saying whether the start was shown", () => {
+it("the editor's state: empty, a sentence, a start put in the box, and a typed \"I don't know\", each saying whether the start was shown", () => {
   assert.deepEqual(storyState({ text: "", startShown: false }), { status: "empty" });
   assert.deepEqual(storyState({ text: "  ", startShown: false }), { status: "unready", value: { status: "answered", text: "  ", startShown: false } });
   assert.deepEqual(storyState({ text: "下午他去逛了公园。", startShown: false }), { status: "ready", value: { status: "answered", text: "下午他去逛了公园。", startShown: false } });
@@ -20,11 +20,11 @@ it("the editor's state: empty, a sentence, a start put in the box, and \"I don't
   assert.deepEqual(started, { text: "下午他去", startShown: true }, "the start goes into an empty box");
   assert.deepEqual(storyState(started), { status: "ready", value: { status: "answered", text: "下午他去", startShown: true } });
   assert.deepEqual(giveStart({ text: "逛了公园。", startShown: false }, "下午他去"), { text: "下午他去 逛了公园。", startShown: true }, "typed text stays after the start");
-  assert.deepEqual(storyState({ text: "", startShown: true, dontKnow: true }), { status: "ready", value: { status: "answered", dontKnow: true, startShown: true } });
-  assert.deepEqual(storyState({ text: "x", startShown: false, dontKnow: true }), { status: "ready", value: { status: "answered", dontKnow: true, startShown: false } });
+  assert.deepEqual(storyState({ text: "I don't know", startShown: true }), { status: "ready", value: { status: "answered", dontKnow: true, startShown: true } });
+  assert.deepEqual(storyState({ text: "I don't know", startShown: false }, { modelSolution: "I don't know him." }), { status: "ready", value: { status: "answered", text: "I don't know", startShown: false } }, "a sentence when the question is about \"know\"");
   assert.deepEqual(readStoryDraft({ status: "ready", value: { status: "answered", text: "他累了。", startShown: true } }, { text: "", startShown: false }), { text: "他累了。", startShown: true }, "the host's value is adopted");
-  assert.deepEqual(readStoryDraft({ status: "ready", value: { status: "answered", dontKnow: true, startShown: false } }, { text: "x", startShown: true }), { text: "x", startShown: true, dontKnow: true },
-    "a start once shown stays shown");
+  assert.deepEqual(readStoryDraft({ status: "ready", value: { status: "answered", dontKnow: true, startShown: false } }, { text: "", startShown: true }), { text: "I don't know", startShown: true },
+    "given back as the words; a start once shown stays shown");
   assert.deepEqual(readStoryDraft({ status: "empty" }, { text: "x", startShown: true }), { text: "x", startShown: true });
 });
 
@@ -43,7 +43,7 @@ function mount(payload: StoryPayload, active = true) {
   const buttons = [...container.querySelectorAll("button")] as HTMLButtonElement[];
   const click = (node: HTMLElement) => node.dispatchEvent(new document.defaultView!.Event("click"));
   return { document, container, states, handle, click, box: container.querySelector("textarea")!,
-    start: buttons.find(b => b.textContent === "Give me a start")!, dontKnow: submitRowContainer.querySelector("button")!, submitRowContainer };
+    start: buttons.find(b => b.textContent === "Give me a start")!, submitRowContainer };
 }
 
 it("\"Give me a start\" is remembered in the backend, so a card mounted again after a reload keeps the start and the turn helped", async () => {
@@ -97,8 +97,8 @@ it("a \"Give me a start\" the backend does not keep puts nothing in the box and 
   handle.dispose();
 });
 
-it("shows the story so far with the learner's lines marked, the tutor's new line, the cue above the box and the task, and never the start before the press", () => {
-  const { container, box, start, dontKnow, handle } = mount(story);
+it("shows the story so far with the learner's lines marked, the tutor's new line, the cue above the box, and never the start before the press", () => {
+  const { container, box, start, handle, submitRowContainer } = mount(story);
   const heading = container.querySelector(".lh-story__heading")!;
   assert.equal(heading.textContent, "The story so far");
   const list = container.querySelector("ol.lh-story__text")!;
@@ -110,19 +110,15 @@ it("shows the story so far with the learner's lines marked, the tutor's new line
   assert.equal(lines[0]!.textContent, "The tutor's sentence周六早上，小明去了北京。", "every line has a name for screen readers");
   assert.equal(lines[2]!.textContent, "The tutor's sentence吃完以后，他有一点累。");
   assert.equal(lines[2]!.querySelector(".lh-story__who")!.textContent, "The tutor's sentence");
-  const legend = container.querySelector(".lh-story__legend") as HTMLElement;
-  assert.equal(legend.hidden, false, "a line of each kind: the legend shows");
-  assert.deepEqual([...legend.querySelectorAll(".lh-story__key")].map(key => [key.getAttribute("data-by"), key.textContent]), [["learner", "Yours"], ["tutor", "The tutor wrote it"]]);
-  assert.ok(legend.compareDocumentPosition(list) & 4, "the legend sits above the story");
-  assert.equal(container.querySelector(".lh-story__task")!.textContent, "Continue the story with one sentence of your own.");
+  assert.ok(!container.textContent!.includes("Continue the story"), "the question already says it");
   assert.equal(container.querySelector(".lh-story__cue")!.textContent, "Your sentence must use: 逛");
   assert.equal(box.placeholder, "Write the next sentence");
   assert.equal(box.getAttribute("aria-label"), "Your sentence");
   assert.ok(!container.textContent!.includes("下午他去"), "the start stays hidden until the press");
   const hint = container.querySelector(`#${start.getAttribute("aria-describedby")}`)!;
-  assert.equal(hint.textContent, "Puts the first words of a sentence in the box. This turn is then helped.");
+  assert.equal(hint.textContent, "Puts the first words of a sentence in the box. Your answer then counts as correct with help.");
   assert.equal(start.type, "button");
-  assert.equal(dontKnow.type, "button");
+  assert.equal(submitRowContainer.childElementCount, 0, "nothing beside Submit");
   handle.dispose();
   assert.equal(container.children.length, 0);
   const cued = mount({ ...story, form: "write_cued", cue: "to stroll" });
@@ -130,7 +126,7 @@ it("shows the story so far with the learner's lines marked, the tutor's new line
   cued.handle.dispose();
 });
 
-it("the story's marks come from the payload, then from story-lines: a struck line shows the learner's sentence in <s>, then the tutor's fix, the turn's word in bold in learner lines and the struck sentence, never in a tutor line, and the legend only with a line of each kind", async () => {
+it("the story's marks come from the payload, then from story-lines: a struck line shows the learner's sentence in <s>, then the tutor's fix, the turn's word in bold in learner lines and the struck sentence, never in a tutor line", async () => {
   const flush = () => new Promise(resolve => setTimeout(resolve, 0));
   const three: StoryPayload = { ...story, story: [{ by: "tutor", text: "周六早上，小明去了北京。" }, { by: "learner", text: "下午他去逛了公园。" }, { by: "tutor", text: "晚上他饿了。" }, { by: "learner", text: "朋友给他推荐了一家饭馆。" }] };
   const document = newDocument();
@@ -158,13 +154,9 @@ it("the story's marks come from the payload, then from story-lines: a struck lin
   assert.equal(struck.textContent, "Your sentence, missed朋友推荐他一家饭馆。The tutor's fix朋友给他推荐了一家饭馆。", "then the fix, each named for screen readers");
   assert.ok(struck.querySelector("s")!.compareDocumentPosition(struck.querySelector(".lh-story__said")!) & 4, "the fix after the struck sentence");
   assert.equal(struck.querySelector(".lh-story__said strong"), null, "never bold in a tutor line");
-  assert.equal((container.querySelector(".lh-story__legend") as HTMLElement).hidden, false);
   handle.dispose();
 
-  // Only tutor lines: no legend; a reply that does not fit the story keeps the payload's marks.
-  const plain = mount({ ...story, story: [{ by: "tutor", text: "周六早上，小明去了北京。" }] });
-  assert.equal((plain.container.querySelector(".lh-story__legend") as HTMLElement).hidden, true, "no legend without a line of each kind");
-  plain.handle.dispose();
+  // A reply that does not fit the story keeps the payload's marks.
   const other = document.createElement("div");
   const kept = mountStoryEditor(other, { chatId: "c1", problemId: "p3", contractVersion: 1, signal: new AbortController().signal, active: true, submission: { status: "empty" },
     input: { statement: "?", payload: { ...story, modelSolution: "x" } }, onChange: () => {} } as never, { call: async operation => (operation === "story-lines" ? { lines: [{ by: "learner", bold: [] }] } : {}) });
@@ -180,36 +172,32 @@ it("the story's marks come from the payload, then from story-lines: a struck lin
   await flush();
   assert.deepEqual([...after.querySelectorAll("ol li")].map(li => li.getAttribute("data-by")), ["tutor", "tutor", "tutor"]);
   assert.equal(after.querySelector("s"), null);
-  assert.equal((after.querySelector(".lh-story__legend") as HTMLElement).hidden, true);
   dk.dispose();
 });
 
-it("\"Give me a start\" puts the start in the box once and makes the turn helped; \"I don't know\" locks the box and gives the press back with the start's state", () => {
-  const { container, box, start, dontKnow, states, click, document } = mount(story);
+it("\"Give me a start\" puts the start in the box once and makes the turn helped; a typed \"I don't know\" goes out as that with the start's state, and the box stays open", () => {
+  const { container, box, start, states, click, document } = mount(story);
   box.value = "逛了公园。"; box.dispatchEvent(new document.defaultView!.Event("input"));
   assert.deepEqual(states.at(-1), { status: "ready", value: { status: "answered", text: "逛了公园。", startShown: false } });
   click(start);
   assert.equal(box.value, "下午他去 逛了公园。");
   assert.equal(start.disabled, true, "a start is given once");
-  assert.equal(container.querySelector(".lh-story__helped")!.textContent, "Start given: this turn is helped.");
+  assert.equal(container.querySelector(".lh-story__helped")!.textContent, "Start given, so your answer counts as correct with help.");
   assert.equal(container.querySelector(".lh-story__helped")!.getAttribute("role"), "status");
   assert.deepEqual(states.at(-1), { status: "ready", value: { status: "answered", text: "下午他去 逛了公园。", startShown: true } });
-  click(dontKnow);
-  assert.equal(dontKnow.getAttribute("aria-pressed"), "true");
-  assert.equal(box.disabled, true);
-  assert.deepEqual(states.at(-1), { status: "ready", value: { status: "answered", dontKnow: true, startShown: true } });
-  click(dontKnow);
+  assert.equal((container.querySelector(`#${start.getAttribute("aria-describedby")}`) as HTMLElement).hidden, true, "what the button does is no longer news");
+  box.value = "I don't know"; box.dispatchEvent(new document.defaultView!.Event("input"));
   assert.equal(box.disabled, false);
-  assert.deepEqual(states.at(-1), { status: "ready", value: { status: "answered", text: "下午他去 逛了公园。", startShown: true } }, "the sentence comes back");
+  assert.deepEqual(states.at(-1), { status: "ready", value: { status: "answered", dontKnow: true, startShown: true } });
 });
 
-it("Tab walks to Give me a start; Down from the end of the sentence reaches I don't know beside Submit", () => {
-  const { box, start, dontKnow, handle, document, states, submitRowContainer } = mount(story);
+it("Tab walks to Give me a start, then on to the host's next field", () => {
+  const { box, start, handle, document, submitRowContainer } = mount(story);
   trackFocus(document);
   assert.equal(handle.handleKeyDown?.("Tab"), "pass", "nothing of the card is focused: the host's Tab");
   box.focus();
   assert.equal(handle.handleKeyDown!("Tab"), "handled");
-  assert.equal(document.activeElement, start, "Tab skips the Submit-row toggle");
+  assert.equal(document.activeElement, start, "the card's one button");
   assert.equal(handle.handleKeyDown!("Tab"), "pass", "past the last button the host's Tab goes on to Your thinking");
   assert.equal(handle.handleKeyDown!("Enter"), "handled", "Enter on a walked button is the button's");
   assert.equal(box.value, story.start, "it pressed Give me a start");
@@ -217,24 +205,19 @@ it("Tab walks to Give me a start; Down from the end of the sentence reaches I do
   assert.equal(handle.handleKeyDown!("Enter"), "pass", "Enter in the box goes to the host, which sends a ready sentence");
   assert.equal(handle.handleKeyDown!("Tab"), "pass", "a used Give me a start is skipped");
   Object.assign(box, { selectionStart: box.value.length, selectionEnd: box.value.length });
-  assert.equal(press(box, "ArrowDown").defaultPrevented, true);
-  assert.equal(document.activeElement, dontKnow);
-  assert.equal(dontKnow.parentElement, submitRowContainer);
-  assert.equal(handle.handleKeyDown!("Enter"), "handled");
-  assert.deepEqual(states.at(-1), { status: "ready", value: { status: "answered", dontKnow: true, startShown: true } });
-  assert.equal(handle.handleKeyDown!("Tab"), "pass");
+  assert.equal(press(box, "ArrowDown").defaultPrevented, false, "Down is the box's own");
   handle.dispose();
   assert.equal(submitRowContainer.childElementCount, 0);
 });
 
-it("an inactive card locks the box and both buttons", () => {
-  const { box, start, dontKnow, handle } = mount(story, false);
-  assert.ok(box.disabled && start.disabled && dontKnow.disabled);
+it("an inactive card locks the box and the button", () => {
+  const { box, start, handle } = mount(story, false);
+  assert.ok(box.disabled && start.disabled);
   handle.update({ active: true, submission: { status: "empty" } } as never);
-  assert.ok(!box.disabled && !start.disabled && !dontKnow.disabled);
+  assert.ok(!box.disabled && !start.disabled);
 });
 
-it("the submitted card shows the unquoted sentence, the start badge when helped, or the muted skip line", () => {
+it("the submitted card shows the unquoted sentence or the muted skip line, with its one badge", () => {
   const document = newDocument();
   const submitted = (submission: object) => {
     const container = document.createElement("div"), header = document.createElement("div");
@@ -242,11 +225,11 @@ it("the submitted card shows the unquoted sentence, the start badge when helped,
     mountStorySubmitted(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, headerContainer: header,
       input: { statement: "?", payload: { ...story, modelSolution: "x" } }, submission } as never, { ui: host as never });
     return { text: container.querySelector("[data-test-learner-answer], .lh-skipped-answer")?.textContent,
-      result: container.querySelector(".lh-story-result")?.textContent, badges };
+      badges };
   };
-  assert.deepEqual(submitted({ status: "answered", text: "下午他去逛了公园。", startShown: false }), { text: "下午他去逛了公园。", result: "Checking…", badges: [] });
-  assert.deepEqual(submitted({ status: "answered", text: "下午他去逛了公园。", startShown: true }), { text: "下午他去逛了公园。", result: "Checking…", badges: ["start given"] });
-  assert.deepEqual(submitted({ status: "answered", dontKnow: true, startShown: false }), { text: "Answered “I don't know”.", result: "Didn't know", badges: [] });
+  assert.deepEqual(submitted({ status: "answered", text: "下午他去逛了公园。", startShown: false }), { text: "下午他去逛了公园。", badges: ["Checking…"] });
+  assert.deepEqual(submitted({ status: "answered", text: "下午他去逛了公园。", startShown: true }), { text: "下午他去逛了公园。", badges: ["Checking…"] });
+  assert.deepEqual(submitted({ status: "answered", dontKnow: true, startShown: false }), { text: "Answered “I don't know”.", badges: ["Didn't know"] });
   const renderer = storyRenderer({ ui: ui().ui as never });
   assert.equal(renderer.id, "story_relay");
   assert.deepEqual(renderer.supportedContractVersions, [1]);
@@ -271,18 +254,17 @@ function submittedCard(submission: object, replies: unknown[]) {
       return {};
     },
     onNotification: listener => { notify = listener; return () => { notify = () => {}; }; }, onAppEvent: () => () => {}, onResync: () => () => {} });
-  const result = () => container.querySelector(".lh-story-result .lh-result");
-  return { container, header, badges, dispose, notify: () => notify({ topic: "changed" }), looks: () => looks, result: () => [result()?.textContent, result()?.getAttribute("data-result")],
+  return { container, header, badges, dispose, notify: () => notify({ topic: "changed" }), looks: () => looks, result: () => header.textContent,
     wordLine: () => container.querySelector(".lh-story-result__word")?.textContent ?? null, later: () => container.querySelector(".lh-result-later")?.textContent ?? null };
 }
 const SENTENCE = { status: "answered", text: "下午他去逛了公园。", startShown: false };
 const turn = (state: string, result: string, owes = false) => ({ answers: [{ submission: SENTENCE, state, words: [{ form: "逛", pronunciation: "guàng", meaning: "to stroll", result, owes }] }] });
 
-it("the turn's submitted card says Checking… below the sentence, then on the changed notice fills in the result, the word with its pronunciation and meaning, and stops looking", async () => {
+it("the turn's submitted card says Checking… in its badge, then on the changed notice fills in the result, the word with its pronunciation and meaning, and stops looking", async () => {
   const flush = () => new Promise(resolve => setTimeout(resolve, 0));
   const c = submittedCard(SENTENCE, [turn("checking", "checking"), turn("checked", "right")]);
   assert.equal(c.container.querySelector("[data-test-learner-answer]")!.textContent, "下午他去逛了公园。", "the sentence, unquoted");
-  assert.deepEqual(c.result(), ["Checking…", "checking"]);
+  assert.equal(c.result(), "Checking…");
   await flush();
   assert.equal(c.looks(), 1);
   assert.equal(c.wordLine(), null, "no word before the check");
@@ -292,7 +274,7 @@ it("the turn's submitted card says Checking… below the sentence, then on the c
   assert.equal(c.container.querySelector(".lh-story__text"), null);
   assert.equal(c.container.querySelector("[data-test-disclosure]"), null, "not a Why/Answer shortcut target");
   assert.deepEqual([...context.parentElement!.parentElement!.children].map(node => node === context.parentElement ? "story" : node.className || "sentence"),
-    ["story", "lh-story__task", "lh-story__cue", "sentence", "lh-story-result"]);
+    ["lh-story__cue", "sentence", "lh-story-result", "story"]);
   const focused = trackFocus(c.container.ownerDocument);
   context.focus();
   context.click();
@@ -304,9 +286,9 @@ it("the turn's submitted card says Checking… below the sentence, then on the c
   c.notify();
   await flush();
   assert.equal(context.getAttribute("aria-expanded"), "true");
-  assert.equal(c.container.querySelector(".lh-story__text"), list, "checking only replaces the result below the story");
+  assert.equal(c.container.querySelector(".lh-story__text"), list, "checking only changes the badge and the word above the story");
   assert.equal(focused(), context, "the result leaves focus on the disclosure");
-  assert.deepEqual(c.result(), ["Right", "right"]);
+  assert.equal(c.result(), "Correct");
   assert.equal(c.wordLine(), "逛 · guàng · to stroll");
   c.notify();
   await flush();
@@ -314,66 +296,65 @@ it("the turn's submitted card says Checking… below the sentence, then on the c
   c.dispose();
   const right = submittedCard(SENTENCE, [turn("checked", "right")]);
   await flush();
-  assert.deepEqual(right.result(), ["Right", "right"]);
+  assert.equal(right.result(), "Correct");
   assert.equal(right.wordLine(), "逛 · guàng · to stroll");
-  assert.equal(right.later(), null, "Right owes nothing");
+  assert.equal(right.later(), null, "a right answer owes nothing");
   right.dispose();
   assert.equal(right.container.children.length, 0);
 });
 
-it("a partial row shows Miss with comes back later; \"I don't know\" shows Didn't know at once; a skipped batch says Not checked.; start given stays in the header", async () => {
+it("a partial row shows Incorrect with comes back later; \"I don't know\" shows Didn't know at once; a skipped batch says Not checked; a given start is Correct with help", async () => {
   const flush = () => new Promise(resolve => setTimeout(resolve, 0));
   const miss = submittedCard(SENTENCE, [turn("checked", "miss", true)]);
   await flush();
-  assert.deepEqual(miss.result(), ["Miss", "miss"]);
+  assert.equal(miss.result(), "Incorrect");
   assert.equal(miss.later(), "逛 comes back later.");
   const dontKnow = { status: "answered", dontKnow: true, startShown: false };
   const dk = submittedCard(dontKnow, [{ answers: [{ submission: dontKnow, state: "checked", words: [{ form: "逛", meaning: "to stroll", result: "didntKnow", owes: true }] }] }]);
   assert.equal(dk.container.querySelector(".lh-skipped-answer")!.textContent, "Answered “I don't know”.");
-  assert.deepEqual(dk.result(), ["Didn't know", "didntKnow"], "at once, with no Checking…");
+  assert.equal(dk.result(), "Didn't know", "at once, with no Checking…");
   await flush();
   assert.equal(dk.wordLine(), "逛 · to stroll");
   assert.equal(dk.later(), "逛 comes back later.");
   const skipped = submittedCard(SENTENCE, [turn("not_checked", "not_checked")]);
   await flush();
-  assert.deepEqual(skipped.result(), ["Not checked.", "not_checked"]);
+  assert.equal(skipped.result(), "Not checked");
   assert.equal(skipped.wordLine(), null);
   assert.equal(skipped.later(), null);
   const noRow = submittedCard(SENTENCE, [turn("checked", "not_checked")]);
   await flush();
-  assert.deepEqual(noRow.result(), ["Not checked.", "not_checked"], "a checked turn with no row on its word");
+  assert.equal(noRow.result(), "Not checked", "a checked turn with no row on its word");
   const helped = { ...SENTENCE, startShown: true };
   const started = submittedCard(helped, [{ answers: [{ ...turn("checked", "helped", true).answers[0], submission: helped }] }]);
   await flush();
-  assert.deepEqual(started.badges, ["start given"]);
-  assert.equal(started.header.textContent, "start given");
-  assert.deepEqual(started.result(), ["Right, with help", "helped"]);
+  assert.deepEqual(started.badges, ["Checking…", "Correct with help"]);
+  assert.equal(started.result(), "Correct with help", "one badge at a time");
 });
 
 it("a look that fails changes nothing on the turn's card, so the checked result an earlier look brought stays", async () => {
   const flush = () => new Promise(resolve => setTimeout(resolve, 0));
   const document = newDocument();
-  const container = document.createElement("div");
+  const container = document.createElement("div"), header = document.createElement("div");
   const pending: { done(value: unknown): void; fail(error: unknown): void }[] = [];
   let notify!: (event: { topic: string }) => void;
-  mountStorySubmitted(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, headerContainer: document.createElement("div"),
+  mountStorySubmitted(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, headerContainer: header,
     input: { statement: "?", payload: { ...story, modelSolution: "x" } }, submission: SENTENCE } as never,
   { ui: ui().ui as never, call: op => op === "practice-results" ? new Promise((done, fail) => pending.push({ done, fail })) : Promise.resolve({}), onNotification: listener => { notify = listener; return () => {}; } });
   notify({ topic: "changed" });
   pending[0]!.done(turn("checked", "right"));
   pending[1]!.fail(new Error("backend restarting"));
   await flush();
-  assert.equal(container.querySelector(".lh-story-result .lh-result")!.getAttribute("data-result"), "right");
+  assert.equal(header.textContent, "Correct");
   assert.equal(container.querySelector(".lh-story-result__word")!.textContent, "逛 · guàng · to stroll");
 });
 
 it("with two looks in flight, the older reply settling last does not undo the newer one on the turn's card", async () => {
   const flush = () => new Promise(resolve => setTimeout(resolve, 0));
   const document = newDocument();
-  const container = document.createElement("div");
+  const container = document.createElement("div"), header = document.createElement("div");
   const pending: ((value: unknown) => void)[] = [];
   let notify!: (event: { topic: string }) => void;
-  mountStorySubmitted(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, headerContainer: document.createElement("div"),
+  mountStorySubmitted(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, headerContainer: header,
     input: { statement: "?", payload: { ...story, modelSolution: "x" } }, submission: SENTENCE } as never,
   { ui: ui().ui as never, call: op => op === "practice-results" ? new Promise(done => pending.push(done)) : Promise.resolve({}), onNotification: listener => { notify = listener; return () => {}; } });
   notify({ topic: "changed" });
@@ -381,7 +362,7 @@ it("with two looks in flight, the older reply settling last does not undo the ne
   await flush();
   pending[0]!(turn("checking", "checking"));
   await flush();
-  assert.equal(container.querySelector(".lh-story-result .lh-result")!.getAttribute("data-result"), "right", "the stale reply is ignored");
+  assert.equal(header.textContent, "Correct", "the stale reply is ignored");
 });
 
 /** The one rule of styles.css whose selector is exactly this, or "". */
@@ -400,29 +381,11 @@ it("the struck sentence is drawn at the story's own size in the story's text col
   assert.match(rule, /text-decoration-thickness: 2px;/, "still clearly struck");
 });
 
-it("each legend swatch looks like the line it stands for: \"Yours\" with the learner line's underline and tint, \"The tutor wrote it\" with no underline and no tint, as tutor lines have none", () => {
+it("the learner's story lines use a neutral colour from the host's tokens, not the accent, so in the light theme they cannot read as the Miss red or the red strike line", () => {
   const css = readFileSync(new URL("../../../src/repository/styles.css", import.meta.url), "utf8");
   const said = /\.lh-story__line\[data-by="learner"\] \.lh-story__said \{([^}]*)\}/.exec(css)?.[1] ?? "";
-  const learner = cssRule(".lh-story__key[data-by=\"learner\"] .lh-story__swatch");
-  assert.match(said, /border-bottom: 2px solid var\(--muted-foreground/);
-  assert.match(learner, /border-bottom: 2px solid var\(--muted-foreground, #8d8d8d\);/, "the learner line's underline");
-  assert.match(learner, /background: color-mix\(in srgb, var\(--muted-foreground, #8d8d8d\) 13%, transparent\);/, "the learner line's tint");
-  assert.doesNotMatch(cssRule(".lh-story__swatch"), /border-bottom/, "no underline on every swatch");
-  const tutor = cssRule(".lh-story__key[data-by=\"tutor\"] .lh-story__swatch");
-  assert.notEqual(tutor, "", "the tutor's swatch has its own rule");
-  assert.doesNotMatch(tutor, /border-bottom|background/, "no underline and no tint on the tutor's swatch");
-});
-
-it("the learner's story lines and the \"Yours\" swatch use a neutral colour from the host's tokens, not the accent, so in the light theme they cannot read as the Miss red or the red strike line, and the swatch still matches the lines", () => {
-  const css = readFileSync(new URL("../../../src/repository/styles.css", import.meta.url), "utf8");
-  const said = /\.lh-story__line\[data-by="learner"\] \.lh-story__said \{([^}]*)\}/.exec(css)?.[1] ?? "";
-  const swatch = cssRule(".lh-story__key[data-by=\"learner\"] .lh-story__swatch");
   const accent = /--lh-accent|--accent|--primary|--ring|--lh-error|--destructive/;
   assert.doesNotMatch(said, accent, "the learner's lines name no accent token");
-  assert.doesNotMatch(swatch, accent, "the \"Yours\" swatch names no accent token");
-  const underline = /border-bottom: 2px solid (var\([^;]*\));/, tint = /background: (color-mix\([^;]*\));/;
   assert.match(said, /border-bottom: 2px solid var\(--muted-foreground, #8d8d8d\);/);
   assert.match(said, /background: color-mix\(in srgb, var\(--muted-foreground, #8d8d8d\) 13%, transparent\);/);
-  assert.equal(underline.exec(swatch)?.[1], underline.exec(said)?.[1], "the swatch's underline is the lines'");
-  assert.equal(tint.exec(swatch)?.[1], tint.exec(said)?.[1], "the swatch's tint is the lines'");
 });
