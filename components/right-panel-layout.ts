@@ -41,7 +41,7 @@ export function absorbPanels<Panel extends { readonly id: number; readonly width
 /** Lists exactly the panels that hold tabs, and none for just panel 0. */
 export function tidyPanels({ panels: listed, ...layout }: PanelLayout): PanelLayout {
 	if (!listed) listed = [{ id: 0 }];
-	const used = new Set(layout.entries.map(({ panel = 0 }) => panel));
+	const used = new Set([...layout.entries.map(({ panel = 0 }) => panel), ...layout.newerPanels ?? []]);
 	const all = listed.map(panel => panel.id ? panel : { id: 0, width: layout.width });
 	const kept = absorbPanels(all, id => used.has(id));
 	// The next panel to open is as wide as they were.

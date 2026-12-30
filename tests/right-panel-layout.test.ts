@@ -204,7 +204,7 @@ test("what a newer build added is kept when this build saves the same page, and 
 		floating: [{ ...popup, frame: { ...frame, screen: 2 }, newer: "float" }], split: [[0], [1, 2]] };
 	const { storage, document } = browserStorage({ [KEY]: JSON.stringify({ version: 2, newer: "value", views: [{ key: SESSION, newer: "view", layout: saved }] }) });
 	const store = rightPanelLayouts(document());
-	assert.deepEqual(store.get(SESSION), { ...layout([a, native, b], [a.id, b.id, native.id]), floating: [popup] });
+	assert.deepEqual(store.get(SESSION), { ...layout([a, native, b], [a.id, b.id, native.id]), floating: [popup], newerPanels: [0] });
 	store.update(SESSION, open(c));
 	store.update(SESSION, old => ({ ...old, floating: [{ ...popup, frame: { ...frame, x: 40 } }] }));
 	store.prunePlugins((_owner, id) => id !== "notes");

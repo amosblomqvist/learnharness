@@ -17,6 +17,8 @@ export interface PanelLayout {
 	readonly floating?: readonly PanelIntent[];
 	/** Left to right. Panel 0 has the layout's own width. */
 	readonly panels?: readonly { readonly id: number; readonly width?: number }[];
+	/** Panels with tabs of a kind only a newer build knows. Never stored. */
+	readonly newerPanels?: readonly number[];
 }
 export interface SavedView {
 	key: PanelViewKey;

@@ -116,17 +116,19 @@ function parseLayout(value, key, stored = false) {
 	const panels = value.panels === undefined ? undefined : parsePanels(value.panels);
 	if (value.panels !== undefined && !panels) return;
 	const known = intent => !isNewerKind(intent.id);
+	const newer = stored ? [...new Set(value.entries.filter(entry => !known(entry)).map(entry => entry.panel ?? 0).filter(isPanelId))] : value.newerPanels ?? [];
 	const tabs = entries.filter(known), windows = floating.filter(known), lastUsed = recent.filter(id => !isNewerKind(id));
 	return Object.freeze({ entries: Object.freeze(tabs), active: lastUsed.at(-1) ?? null, recent: Object.freeze(lastUsed), visible: value.visible && tabs.length > 0,
-		...(value.width !== undefined ? { width: value.width } : {}), ...(windows.length ? { floating: Object.freeze(windows) } : {}), ...(panels && { panels }) });
+		...(value.width !== undefined ? { width: value.width } : {}), ...(windows.length ? { floating: Object.freeze(windows) } : {}), ...(panels && { panels }), ...(newer.length && { newerPanels: Object.freeze(newer) }) });
 }
 
+const toStore = ({ newerPanels: _, ...layout }) => layout;
 function savedView(key, layout) {
-	return { key, layout, raw: JSON.stringify({ key, layout }) };
+	return { key, layout, raw: JSON.stringify({ key, layout: toStore(layout) }) };
 }
 function usedView(key) { return { key, raw: JSON.stringify({ key }) }; }
-function openedView(key, layout) { return { key, layout, raw: JSON.stringify({ key, layout, opened: true }) }; }
-function emptyLayout(layout) { return !layout.entries.length && !layout.floating?.length && layout.width === undefined; }
+function openedView(key, layout) { return { key, layout, raw: JSON.stringify({ key, layout: toStore(layout), opened: true }) }; }
+function emptyLayout(layout) { return !layout.entries.length && !layout.floating?.length && !layout.newerPanels?.length && layout.width === undefined; }
 function needsV2(layout) {
 	return !!layout.floating?.length || layout.entries.some(({ id }) => id[0] === "plugin-window" || id[0] === "native-plan" || id[0] === "native-demo" || id[0] === "native-structure");
 }
@@ -215,7 +217,7 @@ function mergeLayout(saved, next) {
 	});
 	const { entries, floating, recent } = makeRoom(restoreNewerKinds(saved.entries, merge(next.entries), intent => intent.id),
 		restoreNewerKinds(saved.floating ?? [], merge(next.floating ?? []), intent => intent.id), restoreRecent(saved.recent, next.recent), keep);
-	const { floating: _, panels: __, ...rest } = next;
+	const { floating: _, panels: __, ...rest } = toStore(next);
 	const inUse = new Set(entries.map(({ panel = 0 }) => panel)), savedPanels = new Map(saved.panels?.map(panel => [panel.id, panel]));
 	const nextPanels = next.panels ?? [], isNext = id => nextPanels.some(panel => panel.id === id);
 	const panels = [...nextPanels, ...[...savedPanels.values()].filter(({ id }) => !isNext(id))].filter(({ id }) => inUse.has(id))

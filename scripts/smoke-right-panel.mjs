@@ -1503,17 +1503,19 @@ export function activate(ctx) {
 		assert.equal(await trigger.evaluate(button => button.isConnected), false, 'the More of the joined panels is gone');
 		assert.equal(await page.evaluate(() => { const entry = document.activeElement?.closest('[data-right-panel-entry]'); return entry && !entry.hidden ? document.getElementById(entry.getAttribute('aria-labelledby'))?.textContent : document.activeElement?.outerHTML.slice(0, 200); }), proof(5), `focus on the More ${from} goes to the shown content`);
 	}
+	const fourWidth = await check('Four panels');
 	await roomForTwo();
-	const [, joined] = await splitLayout();
+	const [, joined] = await splitLayout(), narrowWidth = await check('Four panels in a narrow window');
 	await page.mouse.move(...await tabPoint(proof(1))); await page.mouse.down(); await page.mouse.move(joined.right - 30, 500, { steps: 8 });
 	const preview = await page.$eval('[data-right-panel-drop="area"]', drop => { const { left, right } = drop.getBoundingClientRect(); return { left, right }; });
 	assert.ok(Math.abs(preview.left - joined.left) < 2 && Math.abs(preview.right - joined.right) < 2, `right of joined panels the preview covers all of them ${JSON.stringify({ preview, joined })}`);
 	await page.mouse.up(); await delay(150);
 	assert.deepEqual(await tabsByPanel(), [[proof(2)], ['Saved notes', ...tail, proof(1)]]);
+	assert.ok(Math.abs(await check('Closed a panel in a narrow window') - narrowWidth) < 2, 'the main column keeps its width in a narrow window');
 	assert.equal(await page.evaluate(() => document.activeElement?.closest('[data-right-panel-tab]')?.textContent), proof(1), 'a tab that joins them keeps focus');
 	await wide();
 	assert.deepEqual(await tabsByPanel(), [[proof(2)], ['Saved notes'], [...tail, proof(1)]], 'and they come back');
-	await checkSplit('Joined panels apart again');
+	assert.ok(Math.abs((await checkSplit('Joined panels apart again')).width - fourWidth) < 2, 'and the panels get the width back that they had');
 	assert.deepEqual(forbidden, []); assert.deepEqual(errors, []);
 	console.log("Right-panel browser proof passed.");
 } catch (error) { console.error(logs.slice(-12_000)); throw error; }

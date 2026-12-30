@@ -25,12 +25,13 @@ function Page() {
 
 /** One panel is 600px wide and ends at the right edge of the page. Headers are
  * 60px high and tabs 100px wide. */
-async function fixture(storage = new Map<string, string>(), open: readonly Name[] = ["alpha", "beta", "gamma"]) {
+async function fixture(storage = new Map<string, string>(), open: readonly Name[] = ["alpha", "beta", "gamma"], failing = new Set<Name>()) {
 	const registrations = {} as Record<Name, PluginSidePanelRegistration>, mounts: Name[] = [];
 	if (!storage.has("lh:right-panel-width")) storage.set("lh:right-panel-width", "600");
 	const widths = () => { const panel = findCurrentSurfaceBoundary(document)?.rightPanel; return panel ? panelColumnWidths(panel.getSnapshot().columns.map(column => column.width), total) : []; };
 	const f = await mountPluginChrome({ activate(context) {
 		for (const id of names) registrations[id] = context.registerSidePanel({ id, title: id, mount(root) {
+			if (failing.has(id)) throw new Error("Deliberate mount failure");
 			mounts.push(id);
 			const input = root.ownerDocument.createElement("input"); input.dataset.in = id; root.append(input);
 		} });
@@ -391,7 +392,74 @@ cases("joining panels for lack of room moves the main column's edge no more than
 		assert.equal(Math.round(f.widths().reduce((sum, width) => sum + width, 0)), 719);
 		await act(async () => { f.panel().setWidths(new Map([[f.column("beta"), 360]])); });
 		await f.resize(1600);
-		assert.deepEqual(f.widths(), [420, 240, 240], "joined panels share what they are given, and keep their minimum");
+		assert.deepEqual(f.widths(), [300, 240, 240], "joined panels share what they are given, and the other one has room for their minimums");
+	} finally { await f.close(); }
+});
+
+cases("a panel whose tab can't be shown lends its space to the one beside it, and takes it back", async () => {
+	const storage = new Map([["lh:right-panel-width", "800"]]);
+	let f = await fixture(storage, names);
+	try {
+		await f.split("gamma", "alpha", "right"); await f.move("delta", "gamma", null);
+		assert.deepEqual(f.shown(), ["alpha *beta", "gamma *delta"]);
+	} finally { await f.close(); }
+	const failing = new Set<Name>(["gamma"]);
+	f = await fixture(storage, [], failing);
+	try {
+		assert.deepEqual(f.shown(), ["alpha *beta", "*delta"]); assert.deepEqual(f.widths(), [400, 400]);
+		await act(async () => { f.entry("delta").close(); });
+		assert.deepEqual(f.shown(), ["alpha *beta"]); assert.deepEqual(f.widths(), [800]);
+		failing.clear();
+		await f.open("gamma");
+		assert.deepEqual(f.shown(), ["alpha *beta", "*gamma"]); assert.deepEqual(f.widths(), [400, 400]);
+	} finally { await f.close(); }
+	failing.add("gamma");
+	f = await fixture(storage, ["delta"], failing);
+	try {
+		assert.deepEqual(f.shown(), ["alpha beta *delta"]); assert.deepEqual(f.widths(), [800]);
+		const preview = previewed(f, "delta", "alpha", "right");
+		await f.split("delta", "alpha", "right");
+		assert.deepEqual(boxOf(f, "delta"), preview); assert.deepEqual(f.widths(), [400, 400]);
+		await f.move("delta", "alpha", null);
+		assert.deepEqual(f.widths(), [800]);
+	} finally { await f.close(); }
+});
+
+cases("a panel with a tab from a newer build keeps its place, and widths don't add up over visits", async () => {
+	const KEY = "lh:right-panel-layout", newer = ["native-newer", "thing"], view = ["plugin-view", "fixture", "first"];
+	const storage = new Map([[KEY, JSON.stringify({ version: 1, views: [{ key: view, layout: {
+		entries: [{ id: identity("alpha") }, { id: identity("beta"), panel: 1 }, { id: newer, panel: 1 }], recent: [newer, identity("beta"), identity("alpha")], active: identity("alpha"),
+		visible: true, width: 400, panels: [{ id: 0 }, { id: 1, width: 400 }] } }] })]]);
+	const saved = () => { const { entries, panels, width } = JSON.parse(storage.get(KEY)!).views[0].layout; return { tabs: entries.map((entry: { id: string[]; panel?: number }) => [entry.id.at(-1), entry.panel ?? 0]), panels, width }; };
+	for (let visit = 0; visit < 3; visit++) {
+		const f = await fixture(storage, []);
+		try {
+			if (!visit) { assert.deepEqual(f.widths(), [400, 400]); await act(async () => { f.entry("beta").close(); }); }
+			assert.deepEqual(f.shown(), ["*alpha"]); assert.deepEqual(f.widths(), [800]);
+			await f.open("gamma"); await act(async () => { f.panel().select(f.entry("alpha").id); }); await act(async () => { f.entry("gamma").close(); });
+			assert.deepEqual(f.widths(), [800]);
+		} finally { await f.close(); }
+		assert.deepEqual(saved(), { tabs: [["alpha", 0], ["thing", 1]], panels: [{ id: 0 }, { id: 1, width: 400 }], width: 400 });
+	}
+});
+
+cases("changes in a narrow window keep what is shown there, and the width the panels had comes back with the room", async () => {
+	const f = await fixture(new Map([["lh:right-panel-width", "900"]]));
+	try {
+		await f.split("gamma", "alpha", "right"); await f.resize(800);
+		assert.deepEqual(f.widths(), [240, 240]);
+		await f.move("gamma", "alpha", null);
+		assert.deepEqual(f.widths(), [480]);
+		await f.resize(1600);
+		assert.deepEqual(f.widths(), [900]); assert.equal(f.layout().width, 900);
+		await f.split("gamma", "alpha", "right");
+		await act(async () => { f.panel().setWidths(new Map([[f.column("alpha"), 650], [f.column("gamma"), 250]])); });
+		await f.resize(1100);
+		const [wide, slim] = f.widths(); assert.equal(Math.round(wide! + slim!), 780);
+		await f.split("beta", "alpha", "left");
+		assert.deepEqual(f.widths().map(Math.round), [Math.round(wide! / 2), Math.round(wide! / 2), Math.round(slim!)], "half of what is shown");
+		await f.resize(1600);
+		assert.equal(Math.round(f.widths().reduce((sum, width) => sum + width, 0)), 900);
 	} finally { await f.close(); }
 });
 
@@ -417,9 +485,7 @@ it("panels keep 240px and the main column 320px, and share what is missing", () 
 	assert.deepEqual(panelColumnWidths([300, 500], 1600), [300, 500]);
 	assert.deepEqual(panelColumnWidths([340, 540], 1000), [290, 390]);
 	assert.deepEqual(panelColumnWidths([100, 100, 100], 1040), [240, 240, 240]);
-	const fitted = (widths: number[], ...rest: [number?, number?, number[]?]) => fitPanels(widths.map((width, id) => ({ id, width })), ...rest).map(panel => panel.width);
-	assert.deepEqual(fitted([200, 200, 600], 3, 0, [0, 1]), [240, 240, 520]);
-	assert.deepEqual(fitted([100, 400, 600], 3, 0, [0, 1]), [240, 260, 600], "the panels split come first");
-	assert.deepEqual(fitted([320, 320], 2, 360, [0, 1]), [280, 360], "the last one keeps room for the window's buttons");
-	assert.deepEqual(fitted([300, 150, 150], 2), [300, 150, 150], "joined panels need one minimum");
+	assert.deepEqual(fitPanels([200, 200, 600], 0, [true, true]), [240, 240, 520]);
+	assert.deepEqual(fitPanels([100, 400, 600], 0, [true, true]), [240, 260, 600], "the panels split come first");
+	assert.deepEqual(fitPanels([320, 320], 360, [true, true]), [280, 360], "the last one keeps room for the window's buttons");
 });

@@ -16,7 +16,8 @@ export interface RightPanelEntry {
 	identity?: PanelIdentity;
 }
 /** One of the panels side by side, as shown now. When there isn't room for them
- * all, the last ones are shown as part of the one before them. */
+ * all, the last ones are shown as part of the one before them. One whose tabs
+ * aren't here leaves its space to that one too, or to the next if it is first. */
 export interface RightPanelColumn {
 	readonly id: number;
 	readonly panels: readonly number[];
@@ -28,6 +29,7 @@ export interface RightPanelColumn {
 /** The room there is, and how wide panels are until that is chosen. */
 export interface PanelFrame { readonly total: number; readonly chromeMinimum: number; readonly base: number; readonly first: number }
 interface PanelWidth { readonly id: number; readonly width: number }
+const sum = (items: readonly number[]) => items.reduce((all, item) => all + item, 0);
 interface PanelSnapshot {
 	/** Every tab, left to right. */
 	entries: readonly RightPanelEntry[];
@@ -153,31 +155,52 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 	const widthOf = (panel: number) => (panel ? panelWidths.get(panel) : preferredWidth()) ?? (panel ? frame.base : frame.first);
 	const setWidth = (panel: number, width: number) => { panelWidths.set(panel, width); dirtyWidths.add(panel); };
 	const columnsFor = (entries: readonly RightPanelEntry[], active: string | null): RightPanelColumn[] => {
-		const used = new Set(entries.map(panelOf));
-		const groups = [...panelOrder.filter(id => used.delete(id)), ...used].map(id => ({ id, panels: [id], entries: entries.filter(entry => panelOf(entry) === id) }));
-		while (groups.length > Math.max(1, capacity)) {
-			const last = groups.pop()!, into = groups.at(-1)!;
-			into.panels.push(...last.panels);
-			into.entries.push(...last.entries);
+		const live = new Set(entries.map(panelOf)), groups = groupPanels([...new Set([...panelOrder, ...live])], live, capacity);
+		const widths = fitPanels(groups.map(panels => sum(panels.map(widthOf))), frame.chromeMinimum);
+		return groups.map((panels, index) => {
+			const shown = panels.flatMap(id => entries.filter(entry => panelOf(entry) === id));
+			return { id: panels.find(id => live.has(id))!, panels, entries: shown, active: shown.some(entry => entry.id === active) ? active! : activeFor(shown)!, width: widths[index]! };
+		});
+	};
+	const shownWidths = (wanted: readonly number[]) => frame.total ? panelColumnWidths(wanted, frame.total, frame.chromeMinimum) : wanted;
+	/** The widths after `change`, for panels `ids` of which `live` have tabs to show.
+	 * While there isn't room for what they ask, the change is made to what is
+	 * shown, and they ask for as much together as before. */
+	const reshape = (ids: readonly number[], live: ReadonlySet<number>, change: (panels: readonly PanelWidth[]) => readonly PanelWidth[], near: readonly number[] = []): PanelWidth[] => {
+		const { columns } = snapshot, groups = groupPanels(ids, live, capacity), wanted = columns.map(column => column.width);
+		const apply = (widths: readonly number[]) => {
+			const changed = new Map(change(columns.length ? shareWidths(columns.map(column => column.panels.map(id => ({ id, width: widthOf(id) }))), widths) : panelOrder.map(id => ({ id, width: widthOf(id) }))).map(panel => [panel.id, panel]));
+			const panels = (groups.length ? groups : [ids]).map(group => group.map(id => changed.get(id) ?? { id, width: widthOf(id) })), sums = panels.map(items => sum(items.map(item => item.width)));
+			return { panels, widths: groups.length ? fitPanels(sums, frame.chromeMinimum, groups.map(group => group.some(id => near.includes(id)))) : sums };
+		};
+		const asked = apply(wanted), seen = apply(shownWidths(wanted));
+		if (!groups.length || shownWidths(asked.widths).every((width, index) => Math.abs(width - seen.widths[index]!) < 0.01)) return shareWidths(asked.panels, asked.widths);
+		const min = panelMinimums(groups.length, frame.chromeMinimum), more = (sum(asked.widths) - sum(seen.widths)) / (sum(seen.widths) - sum(min));
+		return shareWidths(seen.panels, seen.widths.map((width, index) => width + (width - min[index]!) * more));
+	};
+	/** Sets widths by shown panel, and makes the others ask for what they got. */
+	const chooseWidths = (widths?: ReadonlyMap<number, number>) => {
+		for (const { id, panels, width } of snapshot.columns) {
+			for (const panel of shareWidths([panels.map(id => ({ id, width: widthOf(id) }))], [widths?.get(id) ?? width])) {
+				if (widths?.has(id) || Math.abs(panel.width - widthOf(panel.id)) > 0.01) setWidth(panel.id, panel.width);
+			}
 		}
-		return groups.map(group => ({ ...group, active: group.entries.some(entry => entry.id === active) ? active! : activeFor(group.entries)!, width: group.panels.reduce((sum, id) => sum + widthOf(id), 0) }));
 	};
-	/** Each panel as wide as it is shown, sharing that when they are joined. */
-	const shownWidths = (): PanelWidth[] => {
-		const { columns } = snapshot, wanted = columns.map(column => column.width);
-		const widths = frame.total ? panelColumnWidths(wanted, frame.total, frame.chromeMinimum) : wanted;
-		return columns.flatMap((column, index) => column.panels.map(id => ({ id, width: widthOf(id) * widths[index]! / column.width })));
-	};
-	const fit = (panels: readonly PanelWidth[], near?: readonly number[]) => fitPanels(panels, capacity, frame.chromeMinimum, near);
-	/** Closes the panels without tabs, or `widths` are those of the ones left.
-	 * One that wasn't shown leaves no gap to fill. */
-	const settlePanels = (widths?: readonly PanelWidth[]) => {
-		const used = new Set(placement.values()), shown = shownWidths();
-		panelOrder = panelOrder.filter(id => used.has(id));
-		if (!widths && shown.every(({ id }) => used.has(id))) return;
-		// The next panel to open is as wide as they were.
-		if (!used.size) widths = shown.length > 1 || shown[0]!.id ? [{ id: 0, width: shown.reduce((sum, panel) => sum + panel.width, 0) }] : [];
-		for (const { id, width } of widths ?? fit(absorbPanels(shown, id => used.has(id)))) setWidth(id, width);
+	/** The panels with tabs, also ones that aren't here yet or that this build doesn't know. */
+	const keptPanels = () => new Set([...placement.values(), ...layout.newerPanels ?? []]);
+	/** Closes the panels without tabs, and tells whether there were any. */
+	const settlePanels = () => {
+		const kept = keptPanels(), ids = panelOrder.filter(id => kept.has(id));
+		if (ids.length === panelOrder.length) return false;
+		if (ids.length) {
+			const live = new Set(snapshot.entries.flatMap(entry => placement.get(entryKey(entry)) ?? []));
+			for (const { id, width } of reshape(ids, live, panels => absorbPanels(panels, id => kept.has(id)))) setWidth(id, width);
+		} else if (panelOrder.length > 1 || panelOrder[0]) {
+			// The next panel to open is as wide as they were.
+			setWidth(0, sum(snapshot.columns.length ? snapshot.columns.map(column => column.width) : panelOrder.map(widthOf)));
+		}
+		panelOrder = ids;
+		return true;
 	};
 	/** The tab that has focus, or whose Close button has. */
 	const focusedTab = () => region.ownerDocument.activeElement?.closest<HTMLElement>("[data-right-panel-tab-slot]")?.dataset.rightPanelTabSlot;
@@ -195,7 +218,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		const id = region.contains(element) ? element?.closest<HTMLElement>("[data-right-panel-in]")?.dataset.rightPanelIn : undefined;
 		return snapshot.columns.find(column => String(column.id) === id) ?? columnOf(snapshot.active);
 	};
-	const panelsWith = (identity: PanelIdentity) => columnOf(snapshot.entries.find(entry => entry.identity && sameIdentity(entry.identity, identity))?.id)?.panels;
+	const panelsWith = (identity: PanelIdentity) => columnOf(snapshot.entries.find(entry => entry.identity && sameIdentity(entry.identity, identity))?.id)?.entries.map(panelOf);
 	/** The tab that showing `id` hides. */
 	const hiddenBy = (id: string | null) => { const shown = columnOf(id)?.active; return shown === id ? undefined : entryOf(shown); };
 	const placeNew = (key: string) => {
@@ -205,7 +228,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 	};
 	const syncPanels = () => {
 		for (const { id, panel = 0 } of layout.entries) placement.set(panelIdentityKey(id), panel);
-		const saved = layout.panels?.map(panel => panel.id) ?? (layout.entries.length ? [0] : []);
+		const saved = layout.panels?.map(panel => panel.id) ?? (layout.entries.length || layout.newerPanels?.length ? [0] : []);
 		const live = new Set(snapshot.entries.map(panelOf)), kept = panelOrder.filter(id => saved.includes(id) || live.has(id));
 		panelOrder = String(kept.filter(id => saved.includes(id))) === String(saved) ? kept : [...saved, ...kept.filter(id => !saved.includes(id))];
 		if (widthsRead) return;
@@ -217,7 +240,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 	const withWidths = (previous: PanelLayout, ids: readonly number[] = panelOrder, widths: ReadonlyMap<number, number> = panelWidths): PanelLayout => {
 		const saved = previous.panels?.map(panel => panel.id) ?? [0];
 		// Saved panels that weren't read yet stay as they are.
-		if (previous.entries.some(({ panel = 0 }) => !ids.includes(panel))) ids = saved;
+		if ([...previous.entries.map(({ panel = 0 }) => panel), ...previous.newerPanels ?? []].some(id => !ids.includes(id))) ids = saved;
 		const width = widths.get(0) ?? previous.width;
 		return tidyPanels({ ...previous, ...(width !== undefined && { width }), panels: ids.map(id => {
 			const width = id ? widths.get(id) ?? previous.panels?.find(panel => panel.id === id)?.width : undefined;
@@ -444,6 +467,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		recent = mergeKeys(recent, layout.recent.map(panelIdentityKey));
 		const known = new Set([...snapshot.entries.map(entryKey), ...layout.entries.map(entry => panelIdentityKey(entry.id))]);
 		for (const key of placement.keys()) if (!known.has(key)) placement.delete(key);
+		settlePanels();
 		syncPanels();
 		if (!snapshot.entries.some(entry => entry.unpin && !entry.identity) && (layout.entries.length || !snapshot.entries.some(entry => !entry.identity))) wantsVisible = layout.visible;
 		const active = passiveActiveFor(snapshot.entries);
@@ -481,7 +505,8 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		}
 		const entries = [...snapshot.entries.filter(item => item.id !== entry.id), entry];
 		const active = explicit ? activeFor(entries) : passiveActiveFor(entries);
-		const shown = active === entry.id ? entryOf(snapshot.columns.find(column => column.panels.includes(panelOf(entry)))?.active) : hiddenBy(active);
+		const shown = active === entry.id ? columnsFor(inOrder(entries), active).find(column => column.active === active)!.entries
+			.find(item => item.id !== active && snapshot.columns.some(column => column.active === item.id)) : hiddenBy(active);
 		const retirement = active !== snapshot.active ? captureRetirement(shown, { chromeChanges: true, includeReveal: !snapshot.visible, headers: changedColumns(entries, active), retireTabsExcept: active }) : undefined;
 		publish(entries, active, wantsVisible);
 		// A move owns its own focus handoff. Retire the other tab's
@@ -512,6 +537,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		if (usedEntry === id) usedEntry = null;
 		finishMotion();
 		const key = entryKey(entry);
+		if (currentPage()) chooseWidths();
 		attachedIntents.delete(key);
 		if (!entry.identity || !layout.entries.some(item => sameIdentity(item.id, entry.identity!))) {
 			recent = recent.filter(item => item !== key); order = order.filter(item => item !== key); placement.delete(key);
@@ -542,17 +568,17 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		if (entry) remove(entry.id);
 		attempt?.controller.abort();
 		order = order.filter(item => item !== key); recent = recent.filter(item => item !== key);
-		if (placement.delete(key)) settlePanels();
+		if (placement.delete(key) && settlePanels()) { flushWidth(); publish(snapshot.entries, snapshot.active); }
 	};
 	/** Puts a tab in `panel`, before the tab `before` or last, and shows it. */
-	const move = (entry: RightPanelEntry, panel: number, before?: RightPanelEntry, widths?: readonly PanelWidth[]) => {
+	const move = (entry: RightPanelEntry, panel: number, before?: RightPanelEntry) => {
 		const key = entryKey(entry), next = order.filter(item => item !== key);
 		const last = next.findLastIndex(item => placement.get(item) === panel);
 		next.splice(before ? next.indexOf(entryKey(before)) : last < 0 ? next.length : last + 1, 0, key);
 		const target = snapshot.columns.find(column => column.panels.includes(panel)), hides = target && target.active !== entry.id ? entryOf(target.active) : undefined;
 		order = next;
 		placement.set(key, panel);
-		settlePanels(widths);
+		settlePanels();
 		recent = touch(recent, key);
 		const retirement = captureRetirement(hides, { chromeChanges: true, headers: changedColumns(snapshot.entries, entry.id), retireTabsExcept: entry.id });
 		usedEntry = null;
@@ -570,7 +596,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		if (from < 0 || to < 0) return "same";
 		const alone = snapshot.columns[from]!.entries.length === 1;
 		if (alone && (from === to || from === to + (side === "left" ? -1 : 1))) return "same";
-		if (side === "right" && snapshot.columns[to]!.panels.length > 1) return "full";
+		if (side === "right" && new Set(snapshot.columns[to]!.entries.map(panelOf)).size > 1) return "full";
 		return snapshot.columns.length + (alone ? 0 : 1) <= capacity ? "opens" : "full";
 	};
 	/** The panels after such a split, left to right. The new one gets half of the
@@ -578,14 +604,20 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 	const splitPanels = (id: string, column: number, side: "left" | "right") => {
 		const entry = entryOf(id), target = snapshot.columns.find(item => item.id === column);
 		if (!entry || !target || splitResult(id, column, side) !== "opens") return;
-		const panel = 1 + Math.max(0, ...panelOrder, ...placement.values()), beside = side === "left" ? target.panels[0]! : target.panels.at(-1)!;
-		const key = entryKey(entry), stays = new Set([...placement].flatMap(([item, at]) => item === key ? [] : [at]));
-		const shown = shownWidths(), half = shown.reduce((sum, item) => target.panels.includes(item.id) ? sum + item.width / 2 : sum, 0);
-		const insert = <Item,>(items: readonly Item[], idOf: (item: Item) => number, added: Item) =>
-			items.flatMap(item => idOf(item) !== beside ? [item] : side === "left" ? [added, item] : [item, added]);
-		const halved = shown.map(item => target.panels.includes(item.id) ? { ...item, width: item.width / 2 } : item);
-		return { entry, panel, order: insert(panelOrder, item => item, panel),
-			widths: fit(absorbPanels(insert(halved, item => item.id, { id: panel, width: half }), item => item === panel || stays.has(item)), [panel, ...target.panels]) };
+		const panel = 1 + Math.max(0, ...panelOrder, ...keptPanels()), beside = side === "left" ? target.panels[0]! : target.panels.at(-1)!;
+		const key = entryKey(entry), kept = new Set([panel, ...layout.newerPanels ?? [], ...[...placement].flatMap(([item, at]) => item === key ? [] : [at])]);
+		const insert = (items: readonly number[]) => items.flatMap(item => item !== beside ? [item] : side === "left" ? [panel, item] : [item, panel]);
+		const ids = insert(panelOrder).filter(id => kept.has(id)), live = new Set([panel, ...snapshot.entries.filter(item => item !== entry).map(panelOf)]);
+		const groups = groupPanels(ids, live, capacity), at = groups.findIndex(group => group.includes(panel));
+		const widths = reshape(ids, live, panels => {
+			const width = new Map(panels.map(item => [item.id, item.width])), half = sum(target.panels.map(id => width.get(id)!)) / 2;
+			width.set(panel, half);
+			// A panel whose tabs aren't here may now be shown with the new one.
+			const all = [panel, ...target.panels].filter(id => kept.has(id)), beside = all.filter(id => groups[at]!.includes(id));
+			for (const part of [beside, all.filter(id => !beside.includes(id))]) for (const { id, width: share } of shareWidths([part.map(id => ({ id, width: width.get(id)! }))], [half])) width.set(id, share);
+			return absorbPanels(insert(panels.map(item => item.id)).filter(id => kept.has(id) || !target.panels.includes(id)).map(id => ({ id, width: width.get(id)! })), id => kept.has(id));
+		}, [panel, ...target.panels]);
+		return { entry, panel, ids, widths, at, groups };
 	};
 	return {
 		region,
@@ -633,10 +665,8 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		isLayoutReady: () => layoutStore?.ready ?? true,
 		/** Widths by shown panel, as far as they changed. Joined ones share theirs. */
 		setWidths(widths: ReadonlyMap<number, number>, commit = true) {
-			for (const [panel, width] of widths) {
-				const joined = snapshot.columns.find(column => column.id === panel)?.panels ?? [panel], share = width / joined.reduce((sum, id) => sum + widthOf(id), 0);
-				for (const id of joined) setWidth(id, widthOf(id) * share);
-			}
+			chooseWidths(widths);
+			for (const [id, width] of widths) if (!snapshot.columns.some(column => column.id === id)) setWidth(id, width);
 			if (commit) flushWidth();
 			publish(snapshot.entries, snapshot.active, snapshot.visible);
 		},
@@ -728,6 +758,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			const next = target.entries.find(item => item.id === before);
 			const last = target.entries.findLast(item => item.id !== id);
 			const panel = next ? panelOf(next) : last ? panelOf(last) : panelOf(entry);
+			chooseWidths();
 			move(entry, panel, next);
 		},
 		splitResult,
@@ -735,21 +766,22 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		splitTab(id: string, column: number, side: "left" | "right") {
 			const split = splitPanels(id, column, side);
 			if (!split) return;
-			panelOrder = split.order;
-			move(split.entry, split.panel, undefined, split.widths);
+			panelOrder = split.ids;
+			for (const { id, width } of split.widths) setWidth(id, width);
+			move(split.entry, split.panel);
 		},
 		/** Where that panel would be, measured from the right edge of them all. */
 		splitPreview(id: string, column: number, side: "left" | "right"): { right: number; width: number } | undefined {
 			const split = splitPanels(id, column, side);
 			if (!split) return;
-			const at = split.widths.findIndex(item => item.id === split.panel);
-			return { right: split.widths.slice(at + 1).reduce((sum, item) => sum + item.width, 0), width: split.widths[at]!.width };
+			const { at, groups } = split, widths = shownWidths(groups.map(group => sum(split.widths.filter(item => group.includes(item.id)).map(item => item.width))));
+			return { right: sum(widths.slice(at + 1)), width: widths[at]! };
 		},
 		setFrame(next: PanelFrame) {
-			const defaults = next.base !== frame.base || next.first !== frame.first;
+			const changed = next.base !== frame.base || next.first !== frame.first || next.chromeMinimum !== frame.chromeMinimum;
 			frame = next;
 			this.setCapacity(panelCapacity(next.total, next.chromeMinimum));
-			if (defaults && snapshot.entries.length) publish(snapshot.entries, snapshot.active);
+			if (changed && snapshot.entries.length) publish(snapshot.entries, snapshot.active);
 		},
 		/** Shows as many panels as fit, joining the others to the one before them. */
 		setCapacity(next: number) {
@@ -938,29 +970,40 @@ export function panelColumnWidths(desired: readonly number[], total: number, chr
 	if (desired.length < 2) return desired.map(width => panelWidth(width, total, chromeMinimum));
 	const min = panelMinimums(desired.length, chromeMinimum);
 	const wanted = desired.map((width, index) => Math.max(min[index]!, width));
-	const sum = (widths: readonly number[]) => widths.reduce((all, width) => all + width, 0);
 	const share = Math.min(1, Math.max(0, total - 320 - sum(min)) / Math.max(1, sum(wanted) - sum(min)));
 	return wanted.map((width, index) => min[index]! + (width - min[index]!) * share);
 }
 
-/** Raises panels to their minimum. The room comes from the panels `near` a split
+/** Which panels are shown together, left to right. */
+function groupPanels(ids: readonly number[], live: ReadonlySet<number>, capacity: number): number[][] {
+	const groups: number[][] = [];
+	let first: number[] = [];
+	for (const id of ids) {
+		if (live.has(id)) { groups.push([...first, id]); first = []; }
+		else (groups.at(-1) ?? first).push(id);
+	}
+	while (groups.length > Math.max(1, capacity)) { const last = groups.pop()!; groups.at(-1)!.push(...last); }
+	return groups;
+}
+
+/** Gives each group its width, shared as its panels share theirs now. */
+const shareWidths = (groups: readonly (readonly PanelWidth[])[], widths: readonly number[]): PanelWidth[] => groups.flatMap((panels, index) => {
+	const all = sum(panels.map(panel => panel.width));
+	return panels.map(panel => ({ ...panel, width: panel.width * widths[index]! / all }));
+});
+
+/** Raises panels to their minimum. The room comes from the ones `near` a split
  * first, then from the others, and only what is still missing is added. */
-export function fitPanels(panels: readonly PanelWidth[], capacity = Infinity, chromeMinimum = 0, near: readonly number[] = []): PanelWidth[] {
-	const count = Math.min(panels.length, Math.max(1, capacity));
-	if (count < 2) return [...panels];
-	// The last ones are joined when there isn't room for them all.
-	const joined = Array.from({ length: count }, (_, index) => panels.slice(index, index === count - 1 ? undefined : index + 1));
-	const min = panelMinimums(count, chromeMinimum), before = joined.map(items => items.reduce((sum, item) => sum + item.width, 0));
-	const widths = before.map((width, index) => Math.max(width, min[index]!));
-	let missing = widths.reduce((sum, width, index) => sum + width - before[index]!, 0);
+export function fitPanels(desired: readonly number[], chromeMinimum = 0, near: readonly boolean[] = []): number[] {
+	const min = panelMinimums(desired.length, chromeMinimum), widths = desired.map((width, index) => Math.max(width, min[index]!));
+	let missing = sum(widths) - sum(desired);
 	for (const isNear of [true, false]) {
-		const spare = widths.map((width, index) => joined[index]!.some(item => near.includes(item.id)) === isNear ? width - min[index]! : 0);
-		const all = spare.reduce((sum, item) => sum + item, 0), taken = Math.min(missing, all);
-		if (!taken) continue;
+		const spare = widths.map((width, index) => !!near[index] === isNear ? width - min[index]! : 0), all = sum(spare), taken = Math.min(missing, all);
+		if (!(taken > 0)) continue;
 		spare.forEach((item, index) => { widths[index]! -= item * taken / all; });
 		missing -= taken;
 	}
-	return joined.flatMap((items, index) => items.map(item => ({ ...item, width: item.width * widths[index]! / before[index]! })));
+	return widths;
 }
 
 export function panelWidth(desired: number, total: number, chromeMinimum = 0): number {
