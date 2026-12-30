@@ -29,7 +29,7 @@ if (!chrome) throw new Error("Set CHROME_PATH to a local Chrome/Chromium executa
 const evidence = fs.mkdtempSync(path.join(os.tmpdir(), "lh-rich-browser-"));
 console.log(`Disposable browser evidence: ${evidence}`);
 const helper = await build({ absWorkingDir: root, stdin: { contents: 'export {sanitizeSvg} from "./src/svg.ts"; export {prepareInk} from "./src/appearance.ts";', resolveDir: root }, bundle: true, format: "esm", platform: "browser", write: false });
-const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="./styles.css"><link rel="stylesheet" href="/reference-katex/katex.css"><style>
+const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="./styles.css"><link rel="stylesheet" href="./reference-katex/katex.css"><style>
 html{color-scheme:dark;--foreground:#d8dee9;--lh-ink-code:#ff00ff}html.light{color-scheme:light}body{background:#141414;color:var(--foreground);font:16px system-ui;margin:24px}#cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}article{min-width:0}h2{font-size:15px}pre{white-space:pre-wrap}html.light body{background:#f7f7f7}
 </style></head><body><h1>Rich code blocks — disposable fixture</h1><p id="reference-math">Chat LaTeX size: ${katex.renderToString("N+mg+R+x_1", { output: "html", throwOnError: true })}</p><div id="cards"></div><script type="module">
 import {activate} from './main.js';
@@ -59,15 +59,17 @@ ownedCleanup=await activate({signal:new AbortController().signal,cleanup(fn){own
 });
 window.ready=true;
 </script></body></html>`;
-const requests = [];
+const requests = [], baselineRequests = [];
 const server = http.createServer((req, res) => {
   const pathname = decodeURIComponent(new URL(req.url, "http://localhost").pathname);
-  requests.push(pathname);
-  if (pathname === "/" || (baseline && pathname === '/baseline/')) { res.setHeader("content-type", "text/html"); res.end(html); return; }
-  if (pathname === "/test-utils.js") { res.setHeader("content-type", "text/javascript"); res.end(helper.outputFiles[0].text); return; }
-  const prefix = pathname.startsWith('/reference-katex/') ? '/reference-katex' : (baseline && pathname.startsWith('/baseline/')) ? '/baseline' : '';
-  const directory = prefix === '/reference-katex' ? katexAssets : prefix === '/baseline' ? baseline : built;
-  const assetPath = pathname.slice(prefix.length);
+  const fromBaseline = baseline && pathname.startsWith('/baseline/');
+  const localPath = fromBaseline ? pathname.slice('/baseline'.length) : pathname;
+  (fromBaseline ? baselineRequests : requests).push(localPath);
+  if (localPath === "/") { res.setHeader("content-type", "text/html"); res.end(html); return; }
+  if (!fromBaseline && localPath === "/test-utils.js") { res.setHeader("content-type", "text/javascript"); res.end(helper.outputFiles[0].text); return; }
+  const reference = localPath.startsWith('/reference-katex/');
+  const directory = reference ? katexAssets : fromBaseline ? baseline : built;
+  const assetPath = reference ? localPath.slice('/reference-katex'.length) : localPath;
   const file = path.resolve(directory, "." + assetPath);
   if (!file.startsWith(directory + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404); res.end(); return; }
   const mime = { ".js": "text/javascript", ".css": "text/css", ".gz": "application/octet-stream", ".ttf": "font/ttf", ".woff2": "font/woff2", ".woff": "font/woff" };
@@ -123,9 +125,9 @@ function assertLabels(sample, inside, outside) {
   assert.equal(sample.red.text, 'Red');
   assert.ok(sample.red.fills.length && sample.red.fills.every(fill => fill === explicitRed));
 }
-function assertBundledTex(prefix) {
+function assertBundledTex(requestPaths, variant) {
   for (const asset of ['tex-worker.js', 'tex/tex.wasm.gz']) {
-    assert.ok(requests.includes(`${prefix}/assets/${asset}`), `No local request for ${prefix}/assets/${asset}`);
+    assert.ok(requestPaths.includes(`/assets/${asset}`), `No local ${variant} request for /assets/${asset}`);
   }
 }
 async function checkBaseline() {
@@ -146,7 +148,7 @@ async function checkBaseline() {
     const light = await readReportedIssue(page);
     assert.deepEqual(errors, [], 'A browser or worker error is not the expected old contrast failure.');
     assert.ok(network.every(url => url.startsWith(base + '/') || url.startsWith('data:')));
-    assertBundledTex('/baseline');
+    assertBundledTex(baselineRequests, 'baseline');
     assert.deepEqual(dark.ctm, { hasIs2D: false, finite: true });
     assert.deepEqual(dark.inverse, dark.ctm);
     assertLabels(dark, darkThemeText, darkThemeText);
@@ -332,7 +334,7 @@ async function runBrowserTests() {
   if (baseline) {
     assert.deepEqual(reportedDark.ctm, { hasIs2D: false, finite: true });
     assert.deepEqual(reportedDark.inverse, reportedDark.ctm);
-    assertBundledTex('');
+    assertBundledTex(requests, 'candidate');
   }
   assert.ok(dark1689.inside.length === 3 && dark1689.outside.length === 3);
   for (const t of dark1689.inside) {
