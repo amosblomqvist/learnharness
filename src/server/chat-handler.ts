@@ -344,7 +344,7 @@ export async function handleChatInput(
 	const saved = stores.chatStore.getChat(chatId);
 	const unknownChat = () => Response.json({ error: serverTranslate(locale, "serverErrors.unknownChat") }, { status: 404 });
 	if (!saved) return unknownChat();
-	if (chatDeletionReserved(chatId)) return deletionPendingResponse();
+	if (chatDeletionReserved(chatId)) return deletionPendingResponse((key) => serverTranslate(locale, key));
 	const sessionKind = await resolveChatSessionKind(saved);
 	if (sessionKind.status === "unavailable") return sessionKindUnavailableResponse(sessionKind);
 	const bindingCurrent = (current: ChatRecord | null) => canDeliverWake?.() !== false && sessionKindStillCurrent(sessionKind, saved, current);
@@ -360,11 +360,11 @@ export async function handleChatInput(
 	// practitioner from turn 1; teaching runs prober → probe_done → teacher;
 	// free runs one ordinary conversation agent.
 	const shape = sessionShape(sessionKind);
-	if (chatDeletionReserved(chatId)) return deletionPendingResponse();
+	if (chatDeletionReserved(chatId)) return deletionPendingResponse((key) => serverTranslate(locale, key));
 	await reconcilePluginQuestionCompatibility(stores.chatStore, chatId, current => !chatDeletionReserved(chatId) && bindingCurrent(current));
 	const initialRecord = stores.chatStore.getChat(chatId);
 	if (!initialRecord) return unknownChat();
-	if (chatDeletionReserved(chatId)) return deletionPendingResponse();
+	if (chatDeletionReserved(chatId)) return deletionPendingResponse((key) => serverTranslate(locale, key));
 	if (!bindingCurrent(initialRecord)) return bindingChanged();
 	let record = initialRecord;
 	const backgroundInput = input.type === "continue" || input.type === "steers";
@@ -685,7 +685,7 @@ export async function handleChatInput(
 		// A competing preflight can start compaction during the contribution
 		// await above. No await separates this structural check from ownership
 		// or the save-only sibling branch below.
-		if (chatDeletionReserved(chatId)) return deletionPendingResponse();
+		if (chatDeletionReserved(chatId)) return deletionPendingResponse((key) => serverTranslate(locale, key));
 		if (compactionInFlight(chatId))
 			return Response.json({ error: serverTranslate(locale, "serverErrors.turnAlreadyRunning") }, { status: 409 });
 		if ((input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") && isTurnRunning(chatId))

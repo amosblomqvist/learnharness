@@ -83,7 +83,16 @@
 				"question-prev-row": "Question · previous row",
 				"question-pick-row": "Question · pick row",
 				"question-pick-number": "Question · select row by number",
-				"question-submit": "Question · submit"
+				"question-submit": "Question · submit",
+				"toggle-right-panel": "Toggle right panel",
+				"close-right-panel-tab": "Close right panel tab",
+				"focus-panel-left": "Focus the panel to the left",
+				"focus-panel-right": "Focus the panel to the right",
+				"open-session-structure": "Open Session Structure",
+				"scroll-up": "Scroll up",
+				"scroll-down": "Scroll down",
+				"scroll-half-up": "Scroll up half a page",
+				"scroll-half-down": "Scroll down half a page"
 			},
 			"unbound": "Unbound",
 			"pressKeys": "Press keys…",
@@ -1711,6 +1720,10 @@
 		"rich-code-blocks": {
 			"name": "Rich code blocks",
 			"description": "Static chemical structures, musical notation and technical diagrams from SMILES, ABC and TikZ code blocks."
+		},
+		"session-notes": {
+			"name": "Session Notes",
+			"description": "Edit Markdown notes alongside a saved teaching or practice session."
 		}
 	},
 	"thinkingBlock": {
@@ -2765,7 +2778,11 @@
 		"jobsRunning": "Background jobs are still running in this session — try again when they finish",
 		"noSuchSession": "No such session",
 		"extractionWindingDown": "The session's extraction is still winding down — try again in a moment",
-		"recordRemovalFailed": "Could not remove the selected session record."
+		"recordRemovalFailed": "Could not remove the selected session record",
+		"deletionPending": "This session is being deleted — try again when deletion finishes.",
+		"bindingUnavailable": "This session's saved record binding is unavailable — you can delete the session without removing its traces",
+		"coverageClearFailed": "Could not clear the selected record coverage. The sessions were kept and no plugin purge hook ran.",
+		"purgeTracesFailed": "Could not remove all selected record traces. The sessions were kept; some traces may already have been removed. Try again."
 	},
 	"sourceOrganizationErrors": {
 		"sourceNotFound": "Source no longer exists.",

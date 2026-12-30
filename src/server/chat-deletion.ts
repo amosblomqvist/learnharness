@@ -3,6 +3,7 @@ import { abortExtraction, abortGraphChatExtraction, clearExtractionError, isChat
 import { isJobLive } from "../agent/subagents/aborts.ts";
 import type { SavedChatRecord } from "../core/contracts.ts";
 import { deleteChatTraces, type ChatDeleteMode, type ChatDeletionStats } from "../core/graph-deletion.ts";
+import { translateEn, type Translate } from "../core/i18n.ts";
 import { hasNoBoundRecord, isNativeSessionKind } from "../core/session-kinds.ts";
 import { cleanupChatCoverage, type CoverageCleanup } from "./chat-coverage-cleanup.ts";
 import { deletionPending, reserveChatDeletion, type ChatDeletionReservation } from "./chat-deletion-reservation.ts";
@@ -39,35 +40,35 @@ export class ChatDeletionError extends Error {
 		public readonly chatId?: string, public readonly jobIds?: string[], public readonly report?: DeletionReport) { super(message); }
 }
 
-export function runningWorkBlocker(chatId: string): ChatDeletionError | null {
-	if (isTurnRunning(chatId)) return new ChatDeletionError("A turn is running in this session — try again when it finishes", 409, "turn_in_flight", chatId, []);
+export function runningWorkBlocker(chatId: string, translate: Translate = translateEn): ChatDeletionError | null {
+	if (isTurnRunning(chatId)) return new ChatDeletionError(translate("sessionDeletionErrors.turnInFlight"), 409, "turn_in_flight", chatId, []);
 	// A legacy terminal result waiting for delivery is not running computation.
 	const runningJobs = stores.jobStore.listJobs(chatId).filter(job => job.status === "running" && (!job.result || isJobLive(job.id)));
-	return runningJobs.length ? new ChatDeletionError("Background jobs are still running in this session — try again when they finish", 409,
+	return runningJobs.length ? new ChatDeletionError(translate("sessionDeletionErrors.jobsRunning"), 409,
 		"jobs_running", chatId, runningJobs.map(job => job.id)) : null;
 }
 
-export function extractionWindingDown(chatId: string): ChatDeletionError {
-	return new ChatDeletionError("The session's extraction is still winding down — try again in a moment", 503, "extraction_winding_down", chatId);
+export function extractionWindingDown(chatId: string, translate: Translate = translateEn): ChatDeletionError {
+	return new ChatDeletionError(translate("sessionDeletionErrors.extractionWindingDown"), 503, "extraction_winding_down", chatId);
 }
 
-async function windDown(chatIds: readonly string[]): Promise<void> {
+async function windDown(chatIds: readonly string[], translate: Translate = translateEn): Promise<void> {
 	for (const id of chatIds) if (isChatExtractionRunning(id)) abortExtraction(id);
 	const deadline = Date.now() + WIND_DOWN_TIMEOUT_MS;
 	for (let active = chatIds.find(isChatExtractionRunning); active !== undefined; active = chatIds.find(isChatExtractionRunning)) {
-		if (Date.now() > deadline) throw extractionWindingDown(active);
+		if (Date.now() > deadline) throw extractionWindingDown(active, translate);
 		await new Promise(resolve => setTimeout(resolve, WIND_DOWN_POLL_MS));
 	}
 }
 
-export function requireDeletionReservation(chatIds: readonly string[]): ChatDeletionReservation {
+export function requireDeletionReservation(chatIds: readonly string[], translate: Translate = translateEn): ChatDeletionReservation {
 	const reservation = reserveChatDeletion(chatIds);
-	if (!reservation) throw new ChatDeletionError(deletionPending.error, 409, deletionPending.code);
+	if (!reservation) throw new ChatDeletionError(translate("sessionDeletionErrors.deletionPending"), 409, deletionPending.code);
 	return reservation;
 }
 
-const notFound = (id: string) => new ChatDeletionError("No such session", 404, "not_found", id);
-const bindingUnavailable = (id: string) => new ChatDeletionError("This session's saved record binding is unavailable — you can delete the session without removing its traces", 409, "record-kind-unavailable", id);
+const notFound = (id: string, translate: Translate = translateEn) => new ChatDeletionError(translate("sessionDeletionErrors.noSuchSession"), 404, "not_found", id);
+const bindingUnavailable = (id: string, translate: Translate = translateEn) => new ChatDeletionError(translate("sessionDeletionErrors.bindingUnavailable"), 409, "record-kind-unavailable", id);
 
 type PluginTarget = Extract<ChatRecordTarget, { status: "plugin" }>;
 interface DeletePlan { chat: SavedChatRecord; target: ChatRecordTarget | null; entry: ChatDeletionEntry }
@@ -96,15 +97,16 @@ export async function deleteReservedChats<T>(
 	chatIds: readonly string[], mode: ChatDeleteMode,
 	beforeEffects: (pluginPurge: boolean) => (() => void) | undefined,
 	finish: (plans: readonly DeletePlan[], reservation: ChatDeletionReservation, report: DeletionReport) => T,
+	translate: Translate = translateEn,
 ): Promise<T> {
-	const reservation = requireDeletionReservation(chatIds);
+	const reservation = requireDeletionReservation(chatIds, translate);
 	const report = deletionReport(chatIds);
 	let releaseScope: (() => void) | undefined;
 	try {
 		const chats = chatIds.map(id => {
 			const chat = stores.chatStore.getChat(id);
-			if (!chat) throw notFound(id);
-			const work = runningWorkBlocker(id);
+			if (!chat) throw notFound(id, translate);
+			const work = runningWorkBlocker(id, translate);
 			if (work) throw work;
 			return chat;
 		});
@@ -115,7 +117,7 @@ export async function deleteReservedChats<T>(
 		const host = needsHost ? await sessionKindHost() : null;
 		const plans: DeletePlan[] = chats.map((chat, index) => {
 			const target = mode === "purge" ? chatRecordTarget(chat, classifyChatSessionKind(chat, host), host) : null;
-			if (target?.status === "unavailable") throw bindingUnavailable(chat.id);
+			if (target?.status === "unavailable") throw bindingUnavailable(chat.id, translate);
 			if (target?.status === "plugin" && !target.definition.purge) throw new ChatDeletionError(`${target.label} cannot remove a session's traces`, 409, "purge-unsupported", chat.id);
 			const entry = report.chats[index]!;
 			if (target?.status === "plugin") entry.purge = "not_attempted";
@@ -123,7 +125,7 @@ export async function deleteReservedChats<T>(
 			plan.chat = requireCurrent(reservation, plan, needsHost ? undefined : chat);
 			return plan;
 		});
-		await windDown(chatIds);
+		await windDown(chatIds, translate);
 		const purges = plans.filter((plan): plan is PluginPurgePlan => plan.target?.status === "plugin");
 		const recordIds = [...new Set(purges.map(plan => plan.target.recordKindId))].sort();
 		const signal = AbortSignal.any(purges.flatMap(({ target }) => [target.signal, target.sessionSignal, target.registrationSignal]));
@@ -137,9 +139,9 @@ export async function deleteReservedChats<T>(
 			releaseScope = beforeEffects(purges.length > 0);
 			for (const plan of plans) {
 				plan.chat = requireCurrent(reservation, plan);
-				const work = runningWorkBlocker(plan.chat.id);
+				const work = runningWorkBlocker(plan.chat.id, translate);
 				if (work) throw work;
-				if (isChatExtractionRunning(plan.chat.id)) throw extractionWindingDown(plan.chat.id);
+				if (isChatExtractionRunning(plan.chat.id)) throw extractionWindingDown(plan.chat.id, translate);
 			}
 			try {
 				// Fail closed for the whole set before the first invalidation.
@@ -161,7 +163,7 @@ export async function deleteReservedChats<T>(
 				}
 			} catch (error) {
 				console.error("[deletion] could not invalidate plugin record coverage:", error);
-				throw new ChatDeletionError("Could not clear the selected record coverage. The sessions were kept and no plugin purge hook ran.", 500, "purge_failed", undefined, undefined, report);
+				throw new ChatDeletionError(translate("sessionDeletionErrors.coverageClearFailed"), 500, "purge_failed", undefined, undefined, report);
 			}
 			try {
 				for (const plan of purges) {
@@ -181,14 +183,14 @@ export async function deleteReservedChats<T>(
 				if (purges.length) for (const plan of plans) plan.chat = requirePurge(plan);
 			} catch (error) {
 				console.error("[deletion] plugin record purge could not finish:", error);
-				throw new ChatDeletionError("Could not remove all selected record traces. The sessions were kept; some traces may already have been removed. Try again.",
+				throw new ChatDeletionError(translate("sessionDeletionErrors.purgeTracesFailed"),
 					500, "purge_failed", undefined, undefined, report);
 			}
 			try { return finish(plans, reservation, report); }
-			catch (error) { throw deletionIoFailure(error, report); }
+			catch (error) { throw deletionIoFailure(error, report, translate); }
 		});
 	} catch (error) {
-		if (error instanceof DOMException && error.name === "AbortError") throw bindingUnavailable(chatIds[0] ?? "");
+		if (error instanceof DOMException && error.name === "AbortError") throw bindingUnavailable(chatIds[0] ?? "", translate);
 		throw error;
 	} finally {
 		releaseScope?.();
@@ -196,9 +198,9 @@ export async function deleteReservedChats<T>(
 	}
 }
 
-export function deletionIoFailure(error: unknown, report: DeletionReport): ChatDeletionError {
+export function deletionIoFailure(error: unknown, report: DeletionReport, translate: Translate = translateEn): ChatDeletionError {
 	console.error("[deletion] host deletion could not finish:", error);
-	return new ChatDeletionError("Could not finish source deletion. Some entries may already have been removed; refresh or retry.", 500,
+	return new ChatDeletionError(translate("sourceDeletionErrors.sourceDeleteFallback"), 500,
 		"deletion_failed", undefined, undefined, report);
 }
 
@@ -211,7 +213,7 @@ export function markGraphDeletion<T>(report: DeletionReport, mutate: () => T): T
 
 /** The sync block ends with the actual chat unlink. Track completed unlinks
  * even if a later chat or the organization write fails. */
-export function deleteReservedChatRecord(chat: SavedChatRecord, reservation: ChatDeletionReservation, entry: ChatDeletionEntry): number {
+export function deleteReservedChatRecord(chat: SavedChatRecord, reservation: ChatDeletionReservation, entry: ChatDeletionEntry, translate: Translate = translateEn): number {
 	const requireActive = () => reservation.requireActive(chat.id);
 	requireActive();
 	if (entry.coverage.status === "not_attempted") {
@@ -224,7 +226,7 @@ export function deleteReservedChatRecord(chat: SavedChatRecord, reservation: Cha
 	const jobsRemoved = stores.jobStore.deleteJobsForChat(chat.id);
 	if (!stores.chatStore.deleteChat(chat.id)) {
 		entry.source = "delete_failed";
-		throw new Error("Could not remove the selected session record");
+		throw new Error(translate("sessionDeletionErrors.recordRemovalFailed"));
 	}
 	entry.source = "deleted";
 	// Retire local ownership only after a real unlink. Native CLI history is not application data.
@@ -240,15 +242,15 @@ export type ChatDeleteOutcome =
 	| { ok: false; status: number; code: string; error: string; jobIds?: string[]; report?: DeletionReport }
 	| { ok: true; mode: ChatDeleteMode; stats: ChatDeletionStats; jobsRemoved: number; graphRevision: number; report: DeletionReport };
 
-export async function deleteChatSession(chatId: string, mode: ChatDeleteMode): Promise<ChatDeleteOutcome> {
+export async function deleteChatSession(chatId: string, mode: ChatDeleteMode, translate: Translate = translateEn): Promise<ChatDeleteOutcome> {
 	try {
 		return await deleteReservedChats([chatId], mode, () => undefined, ([plan], reservation, report) => {
 			const stats = markGraphDeletion(report, () => deleteChatTraces(stores, chatId, hasNoBoundRecord(plan!.chat) ? "preserve" : mode));
-			const jobsRemoved = deleteReservedChatRecord(plan!.chat, reservation, plan!.entry);
+			const jobsRemoved = deleteReservedChatRecord(plan!.chat, reservation, plan!.entry, translate);
 			return { ok: true, mode, stats, jobsRemoved, graphRevision: graphRevision(), report };
-		});
+		}, translate);
 	} catch (error) {
-		const outcome = error instanceof ChatDeletionError ? error : deletionIoFailure(error, deletionReport([chatId]));
+		const outcome = error instanceof ChatDeletionError ? error : deletionIoFailure(error, deletionReport([chatId]), translate);
 		return { ok: false, status: outcome.status, code: outcome.code, error: outcome.message,
 			...(outcome.jobIds ? { jobIds: outcome.jobIds } : {}), ...(outcome.report ? { report: outcome.report } : {}) };
 	}

@@ -11,7 +11,7 @@
  *   3. every RU value is a real translation (not an EN copy);
  *   4. the live throw-site anchors (the four acp-agent.ts constants,
  *      AntigravityError.NotInstalled, the two installation.ts throws, and
- *      the six model-selection.ts throws) stay byte-identical to the EN
+ *      the seven model-selection.ts throws) stay byte-identical to the EN
  *      anchors — extracted from the sources, not a hardcoded list;
  *   5. identity recognition: antigravityRuntimeErrorT() re-translates every
  *      known EN form (byte-identical under the EN seam, localized under the
@@ -98,10 +98,11 @@ test("the live throw-site anchors stay byte-identical (extracted from the source
 	assert.ok(identity.includes(ANTIGRAVITY_RUNTIME_EN["antigravityRuntime.runtimeIdentityUnconfirmed"]), "the installation identity throw drifted");
 	assert.ok(installationSrc.includes("Antigravity ACP requires agy v${ANTIGRAVITY_MINIMUM_VERSION} or later."), "the version template drifted");
 	assert.equal(ANTIGRAVITY_RUNTIME_EN["antigravityRuntime.minimumVersionRequired"], `Antigravity ACP requires agy v${ANTIGRAVITY_MINIMUM_VERSION} or later.`, "the rendered minimum-version form drifted");
-	// The six model-selection.ts throws (the model/permission/thinking guards).
+	// The seven model-selection.ts throws (the model/permission/thinking guards;
+	// rebase: upstream added a second model-confirmation site).
 	const selectionSrc = fs.readFileSync("src/agent/antigravity/model-selection.ts", "utf8");
 	const selectionThrows = [...selectionSrc.matchAll(/throw new Error\("([^"]+)"\)/g)].map((m) => m[1]!);
-	assert.equal(selectionThrows.length, 6, "the model-selection.ts throw extraction is stale");
+	assert.equal(selectionThrows.length, 7, "the model-selection.ts throw extraction is stale");
 	const mirrored = new Set(Object.values(ANTIGRAVITY_RUNTIME_EN));
 	for (const text of selectionThrows) {
 		assert.ok(mirrored.has(text), `the model-selection throw "${text}" is not in the EN mirror`);

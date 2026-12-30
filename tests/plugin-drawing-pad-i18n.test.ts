@@ -121,7 +121,7 @@ const DP_KEYS: readonly [string, string, string][] = [
 	["errors.noViewContext", "This LearnHarness build does not expose the session view context required by Drawing Pad.", "Эта сборка LearnHarness не предоставляет контекст представления сессии, необходимый плагину «Холст»."],
 	["errors.sheetReset", "The captured drawing sheet was reset. Review the current input and submit again.", "Захваченный лист для рисования был сброшен. Проверьте текущий ввод и отправьте ответ повторно."],
 	["errors.kindChanged", "Drawing session kind changed.", "Изменился тип сессии рисования."],
-	["errors.requiresSessionView", "Drawing Pad requires a session view.", "Плагину «Холст» требуется представление сессии."],
+	["errors.requiresSessionView", "Drawing Pad requires a session view.", "Плагину «Холст» требуется открытая сессия."], // Google batch: «представление» → «открытая сессия» (калька).
 	["errors.expectedShowQuestion", "Expected a showQuestion setting.", "Ожидается параметр showQuestion."],
 	["errors.invalidQuestionSetting", "Invalid Drawing Pad question setting.", "Некорректный параметр вопроса плагина «Холст»."],
 	["capture.readCanvas", "Could not read the drawing canvas.", "Не удалось прочитать данные области рисования."],

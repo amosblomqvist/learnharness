@@ -79,7 +79,7 @@ export async function deleteSources(raw: unknown, translate: Translate = transla
 	const chats = request.deleteSessions ? selectedChats(initial) : [];
 	const ids = chats.map(s => s.id);
 	try {
-		const reservation = requireDeletionReservation(ids);
+		const reservation = requireDeletionReservation(ids, translate);
 		try {
 			const extractionBusy = () => new SourceDeletionError(translate("sourceDeletionErrors.extractionRunning"), 409, "extraction_running");
 			// Check live selected claims before a host wait. No cancellation:
@@ -102,7 +102,7 @@ export async function deleteSources(raw: unknown, translate: Translate = transla
 						throw new SourceDeletionError(translate("sourceDeletionErrors.recordBindingUnavailable"), 409, "record-kind-unavailable");
 					}
 				}
-				const blocker = runningWorkBlocker(id);
+				const blocker = runningWorkBlocker(id, translate);
 				if (blocker) throw blocker;
 				return chat;
 			});
@@ -122,10 +122,10 @@ export async function deleteSources(raw: unknown, translate: Translate = transla
 					deleteSourcesTraces(stores, traceIds, "purge", preserveIds);
 					stores.graphStore.deleteSources(new Set(targets.filter(s => s.kind === "notes").map(s => s.id)));
 				});
-				for (const [i, chat] of saved.entries()) deleteReservedChatRecord(chat, reservation, report.chats[i]!);
+				for (const [i, chat] of saved.entries()) deleteReservedChatRecord(chat, reservation, report.chats[i]!, translate);
 				if (JSON.stringify(proposed.organization) !== JSON.stringify(directory.organization)) stores.sourceOrganizationStore.write(proposed.organization);
 				return { ...sourceDirectory.read(), graphRevision: graphRevision(), ...(request.deleteSessions ? { report } : {}) };
-			} catch (error) { throw request.deleteSessions ? deletionIoFailure(error, report) : error; }
+			} catch (error) { throw request.deleteSessions ? deletionIoFailure(error, report, translate) : error; }
 		} finally { reservation.release(); }
 	} catch (error) { return sourceDeletionError(error, initial, translate); }
 }
@@ -182,10 +182,10 @@ export async function deleteFolderWithSessions(folderId: string, mode: ChatDelet
 			const next = withoutTree(sourceDirectory.read(), expected);
 			const preserveIds = new Set(plans.filter(({ chat }) => hasNoBoundRecord(chat)).map(({ chat }) => chat.id));
 			markGraphDeletion(report, () => deleteSourcesTraces(stores, new Set(expected.chatIds), mode, preserveIds));
-			for (const { chat, entry } of plans) deleteReservedChatRecord(chat, reservation, entry);
+			for (const { chat, entry } of plans) deleteReservedChatRecord(chat, reservation, entry, translate);
 			stores.sourceOrganizationStore.write(next.organization);
 			return { ...sourceDirectory.read(), graphRevision: graphRevision(), deletedChatIds: expected.chatIds, report };
-		});
+		}, translate);
 	} catch (error) {
 		// Preserve the native folder purge refusal when the directory still
 		// lists the reviewed source but its record cannot be fetched safely.

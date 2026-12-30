@@ -28,9 +28,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 	const { id } = await ctx.params;
 	const initial = getChat(id);
 	if (!initial) return Response.json({ error: serverTranslate(locale, "serverErrors.unknownChat") }, { status: 404 });
-	if (chatDeletionReserved(id)) return deletionPendingResponse();
+	if (chatDeletionReserved(id)) return deletionPendingResponse((key) => serverTranslate(locale, key));
 	const session = await resolveChatSessionKind(initial);
-	if (chatDeletionReserved(id)) return deletionPendingResponse();
+	if (chatDeletionReserved(id)) return deletionPendingResponse((key) => serverTranslate(locale, key));
 	if (session.status === "unavailable") return sessionKindUnavailableResponse(session);
 	const bindingCurrent = (current: typeof initial | null) => !chatDeletionReserved(id) && sessionKindStillCurrent(session, initial, current);
 	await reconcilePluginQuestionCompatibility(stores.chatStore, id, bindingCurrent);
@@ -51,7 +51,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 	// targets additionally require exact saved-occurrence authority below.
 	const chat = getChat(id);
 	if (!chat) return Response.json({ error: serverTranslate(locale, "serverErrors.unknownChat") }, { status: 404 });
-	if (chatDeletionReserved(id)) return deletionPendingResponse();
+	if (chatDeletionReserved(id)) return deletionPendingResponse((key) => serverTranslate(locale, key));
 	if (session.status === "plugin" && !bindingCurrent(chat)) return sessionKindUnavailableResponse(session);
 
 	let appends;

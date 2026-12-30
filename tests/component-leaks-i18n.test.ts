@@ -166,7 +166,7 @@ const PRE_I18N_EN: readonly [string, string][] = [
 	["thinkingBlock.streaming", "Thinking..."],
 	["practiceCards.skippedDash", " — skipped"],
 	["practiceCards.answeredIdontKnow", "Answered “I don't know”."],
-	["practiceCards.didntKnowBadge", "didn't know"],
+	["practiceCards.didntKnowBadge", "Didn't know"], // rebase: upstream #1540 recapitalized the badge literal; the EN mirror follows.
 	["practiceCards.correctBadge", "correct"],
 	["practiceCards.incorrectBadge", "incorrect"],
 	["practiceCards.multiSelectSuffix", " · select all that apply"],
@@ -242,10 +242,11 @@ test("the wired sources no longer hardcode the raw literals", () => {
 	}
 	assert.ok(contextCard.includes("graphPlanOverlay.propositionCount.") && contextCard.includes("graphPlanOverlay.chainCount."), "graph-context-card does not use the plural keys");
 
-	// worker-result-presentation: the defaults resolved through the catalog now.
+	// worker-result-presentation: rebase — upstream dropped the view/hide-brief
+	// default sites from the component entirely; the catalog keys stay ORPHANED
+	// (parity kept, cleanup deferred), so pin the raw literals' absence only.
 	const presentation = src("components/artifacts/worker-result-presentation.tsx");
-	assert.ok(!presentation.includes('viewLabel = "view brief"') && !presentation.includes('hideLabel = "hide brief"'), "worker-result-presentation still defaults to raw literals");
-	assert.ok(presentation.includes('"workerResults.viewBrief"') && presentation.includes('"workerResults.hideBrief"'), "worker-result-presentation does not ride the catalog");
+	assert.ok(!presentation.includes('"view brief"') && !presentation.includes('"hide brief"'), "worker-result-presentation still hardcodes the brief literals");
 
 	// plugin-worker-result: all four statuses map to explicit catalog keys.
 	const workerResult = src("components/plugin-worker-result.tsx");

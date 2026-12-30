@@ -1,8 +1,10 @@
 /** Settings-route i18n drift guards (i18n wave, increment 13).
  *  THE guarantees:
  *   1. the two inc-13 top-level blocks exist in BOTH catalogs with strict key
- *      parity and the exact locked sizes (pluginManagerErrors 55,
- *      pluginHostErrors 98 — extended 54→67 by inc-15, 67→98 by inc-17);
+ *      parity and the exact locked sizes (pluginManagerErrors 60,
+ *      pluginHostErrors 102 — extended 54→67 by inc-15, 67→98 by inc-17;
+ *      the rebase added five upstream manifest-validation keys
+ *      55→60 and four upstream host-error keys 98→102);
  *   2. EVERY key of both blocks is referenced by its wired source file — an
  *      orphan key (added-but-unwired or renamed-away-from-source) fails here;
  *   3. every RU value inside those blocks is a real translation (not an EN
@@ -38,7 +40,7 @@ import ru from "../messages/ru.json";
 type Catalog = Record<string, unknown>;
 
 const INC13_BLOCKS = ["pluginManagerErrors", "pluginHostErrors"] as const;
-const BLOCK_SIZES: Readonly<Record<(typeof INC13_BLOCKS)[number], number>> = { pluginManagerErrors: 55, pluginHostErrors: 98 }; // inc-15 extended pluginHostErrors 54→67 (deferred family closed); inc-17 extended 67→98 (post-rebase plugin-update families).
+const BLOCK_SIZES: Readonly<Record<(typeof INC13_BLOCKS)[number], number>> = { pluginManagerErrors: 60, pluginHostErrors: 102 }; // inc-15 extended pluginHostErrors 54→67 (deferred family closed); inc-17 extended 67→98 (post-rebase plugin-update families); rebase added 5 upstream manifest-validation keys 55→60 and 4 upstream host-error keys 98→102.
 /** Source files that may reference each key of each block — a key counts as WIRED
  *  when ANY listed source references it (inc-17: taskRecoveryFailed lives in plugins.ts). */
 const BLOCK_SOURCE: Readonly<Record<(typeof INC13_BLOCKS)[number], readonly string[]>> = {
@@ -126,8 +128,10 @@ const LOCKED_RU: readonly [string, string][] = [
 	["pluginHostErrors.invalidNativeToolName", "Недопустимое имя родного инструмента плагина (первый символ \u2014 буква или подчёркивание, далее \u2014 буквы, цифры, _ или -, максимум 64 символа)"],
 	["pluginHostErrors.invalidNativeToolDefinition", "Недопустимое определение родного инструмента плагина: {name}"],
 	["pluginHostErrors.invalidNativeToolSchema", "Недопустимая схема родного инструмента плагина ({name}): {detail}"],
-	// Verbatim role tokens (G4 Q1: prober/teacher/practice stay English)
-	["pluginHostErrors.contributionsTargets", "Для вклада плагина требуются явные непустые целевые значения prober/teacher/practice"],
+	// Verbatim role tokens (G4 Q1: prober/teacher/practice stay English);
+	// rebase: upstream added the "free" slot to the literal — the locked RU
+	// gained the same verbatim suffix (Google batch re-check).
+	["pluginHostErrors.contributionsTargets", "Для вклада плагина требуются явные непустые целевые значения prober/teacher/practice/free"],
 	// (Core) parenthetical + reserved-ID sentence (G3 item 1)
 	["pluginHostErrors.conflictSkipped", "Пакет сообщества {id} пропущен: этот идентификатор зарезервирован для основного плагина (Core). Его файлы не были изменены."],
 	// Long community-mode save failure (G3 item 2)

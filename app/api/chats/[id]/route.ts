@@ -1,4 +1,4 @@
-import { chatRecordTarget, classifyChatSessionKind, compactionInFlight, deleteChatSession, getChat, getPluginHost, isTurnRunning, sessionCoverageOf, sessionCost, sessionKindStatus, stores, turnFailure, type ChatDeleteMode, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, pluginProblemAvailabilityOf, projectChatClientMessages, projectNativePoseMessages, sideChats } from "@/src/server";
+import { chatRecordTarget, classifyChatSessionKind, compactionInFlight, deleteChatSession, getChat, getPluginHost, isTurnRunning, sessionCoverageOf, sessionCost, sessionKindStatus, serverLocale, serverTranslateFor, stores, turnFailure, type ChatDeleteMode, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, pluginProblemAvailabilityOf, projectChatClientMessages, projectNativePoseMessages, sideChats } from "@/src/server";
 import { pendingPluginQuestionOf, activeProblemOf } from "@/src/core";
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -104,7 +104,7 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
 			{ status: 400 },
 		);
 	}
-	const outcome = await deleteChatSession(id, mode as ChatDeleteMode);
+	const outcome = await deleteChatSession(id, mode as ChatDeleteMode, serverTranslateFor(serverLocale()));
 	if (!outcome.ok) {
 		return Response.json(
 			{

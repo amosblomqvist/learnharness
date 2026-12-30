@@ -101,6 +101,7 @@ function toolTraceKey(event: KeyboardEvent<HTMLDetailsElement>, hasReadImage: bo
 }
 
 function ToolCallTrace({ part: p, tool, arg }: { part: ToolCallPart; tool: string; arg: string }) {
+	const t = useT();
 	const [open, setOpen] = useState(false);
 	const failed = p.state === "output-error" || typeof p.errorText === "string";
 	const readContent = tool === "read" && !failed && p.state === "output-available" ? storedReadContent(p) : undefined;

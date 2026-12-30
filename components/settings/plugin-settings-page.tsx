@@ -53,6 +53,7 @@ export function PluginSettingsPage({ plugin, records, onRecordsChange }: {
 	onRecordsChange?: (next: RecordsSettings) => void;
 }) {
 	const { info, settings } = plugin;
+	const t = useT();
 	const name = pluginDisplayName(info, t);
 	const hostRows = (info.recordKinds?.length ?? 0) > 0;
 	return <SettingsSection title={name} testid={`section-plugin-${info.id}`}>

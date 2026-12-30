@@ -111,7 +111,6 @@ test("the busy refusal localizes under the injected locale and defaults to byte-
 		appendNode: () => {}, readNodes: () => [],
 		appendChain: () => {}, readChains: () => [],
 		appendCheckpoint: () => {}, readCheckpoints: () => [],
-		appendCoverage: () => {}, readCoverage: () => [],
 		upsertSource: () => {}, readSources: () => [],
 		deleteSources: () => 0, appendSourceUsage: () => {},
 		readPositions: () => ({}), writePositions: () => {}, rewriteLedgers: () => {},
@@ -119,7 +118,7 @@ test("the busy refusal localizes under the injected locale and defaults to byte-
 	const runBusy = async (errorTranslate?: () => Translate): Promise<NotesImportError> => {
 		let release!: () => void;
 		const gate = new Promise<void>((resolve) => { release = resolve; });
-		const pipeline = createExtractionPipeline({ chatStore, graphStore, prepareStages: () => gate, errorTranslate });
+		const pipeline = createExtractionPipeline({ chatStore, graphStore, coverage: { read: () => [], append: () => {}, rewrite: () => {} }, prepareStages: () => gate, errorTranslate });
 		// The first call suspends on the gate (holding the lock); its later
 		// refusal (no engines configured) is irrelevant to this guard.
 		const first = pipeline.importNotes(input).catch(() => undefined);

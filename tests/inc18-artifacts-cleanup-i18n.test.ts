@@ -94,13 +94,15 @@ test("plugin-worker-card and tool-call-card wire taskDetails/running through t()
 	const pwc = readSrc("components/artifacts/plugin-worker-card.tsx");
 	assert.ok(pwc.includes('import { useT } from "@/components/i18n";'), "worker-card useT import missing");
 	assert.ok(/export function PluginWorkerCard[\s\S]*?const t = useT\(\);/.test(pwc), "PluginWorkerCard lacks useT() hook");
-	assert.ok(pwc.includes("<summary className=\"cursor-pointer\">{t(\"artifacts.taskDetails\")}</summary>"), "taskDetails summary not wired");
+	// Rebase: upstream wrapped the disclosure in TranscriptSummary (chevron child).
+	assert.ok(pwc.includes('<TranscriptSummary>{t("artifacts.taskDetails")} <TranscriptChevron /></TranscriptSummary>'), "taskDetails summary not wired");
 	assert.ok(!/>Task details</.test(pwc), "raw 'Task details' JSX text survived");
 
 	const tcc = readSrc("components/artifacts/tool-call-card.tsx");
 	assert.ok(tcc.includes('import { useT } from "@/components/i18n";'), "tool-call-card useT import missing");
 	assert.ok(/export function ToolCallCard[\s\S]*?const t = useT\(\);/.test(tcc), "ToolCallCard lacks useT() hook");
-	assert.ok(tcc.includes("<div className=\"text-muted-foreground italic\">{t(\"artifacts.running\")}</div>"), "running chip not wired");
+	// Rebase: upstream swapped the chip class to the transcript-quiet token.
+	assert.ok(tcc.includes('<div className="text-(--lh-transcript-quiet) italic">{t("artifacts.running")}</div>'), "running chip not wired");
 	assert.ok(!/>running\u2026</.test(tcc), "raw running ellipsis JSX text survived");
 });
 

@@ -5,6 +5,7 @@ import { CheckIcon, CircleHelpIcon, SettingsIcon, XIcon } from "lucide-react";
 import { JobsContext, SavedDispatchReturnsContext, type DispatchOutcome } from "@/components/jobs-context";
 import { ChatActionsContext } from "@/components/chat";
 import { isModelsRefusal, isProviderKeyRefusal, type DispatchJobStatus, type JobKind } from "@/src/core";
+import { useT } from "@/components/i18n";
 import { BrailleSpinner } from "@/components/braille-spinner";
 import { TranscriptNote } from "@/components/transcript-entry";
 

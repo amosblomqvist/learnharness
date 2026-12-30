@@ -46,6 +46,8 @@ const SIDE_THREAD_EN: Record<string, string> = {
 	floatConversation: "Float side conversation",
 	pinToSide: "Pin to side",
 	unpinToFloat: "Unpin to float",
+	unpinLabel: "Unpin {title}",
+	unpin: "Unpin",
 	closeConversation: "Close side conversation",
 	close: "Close",
 	stopped: "Stopped",
@@ -112,6 +114,10 @@ test("every sideThread.* key is rendered and every rendered key exists in both c
 		"components/side-thread.tsx",
 		"components/use-side-thread.ts",
 		"components/right-panel.tsx",
+		// Upstream moved the tab-close title to right-panel-tabs (the
+		// HostCloseButton closeLabel refactor dropped side-thread.tsx's
+		// title= sideThread.close site); the key still renders here.
+		"components/right-panel-tabs.tsx",
 		"components/plugin-knowledge-picker.tsx",
 	];
 	const keyRe = /(?:\bt|translate)\("([A-Za-z0-9_.]+)"/g;

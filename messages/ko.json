@@ -70,7 +70,6 @@
 			"customEndpoint": "사용자 지정 엔드포인트",
 			"unableToLoadCustom": "사용자 지정 구성을 불러오지 못했습니다.",
 			"notSet": "설정 안 됨",
-			"envMarker": " · 환경 변수",
 			"keyLink": "키 발급 ↗",
 			"addProvider": "+ 프로바이더 추가",
 			"deepgramApiKeyLink": "Deepgram API",
@@ -625,9 +624,6 @@
 	"setupDialog": {
 		"needed": "필수",
 		"closeAria": "설정 닫기",
-		"intro": "AI 프로바이더를 선택하고 API 키를 붙여 넣으세요. 다음 단계에서 모델을 선택합니다.",
-		"pickProvider": "프로바이더 선택…",
-		"providerAria": "프로바이더",
 		"pickersIntro": "각 티어에 사용할 모델을 선택하세요. 대화를 시작하려면 세 가지 모두 필요합니다.",
 		"rosterStrong": "진단(Prober), 교사(Teacher)",
 		"rosterCheap": "리서처, 데모 빌더, 추출기, 감사자",
@@ -641,7 +637,10 @@
 		"folder": {
 			"label": "폴더 삭제",
 			"heading": "폴더를 삭제할까요?",
-			"body": "이 폴더와 그 안의 {what}를 영구히 삭제합니다. 세션의 메시지, 백그라운드 작업, 추출 기록이 함께 사라집니다. 그래프에 추가된 내용은 아래 항목을 선택하지 않으면 남습니다.{notes} 되돌릴 수 없습니다."
+			"body": "이 폴더와 그 안의 {what}를 영구히 삭제합니다 — {records}.{graphNote}{notes} 되돌릴 수 없습니다.",
+			"records": "세션의 메시지, 백그라운드 작업, 추출 기록이 함께 사라집니다",
+			"recordsNoRecords": "세션의 메시지와 백그라운드 작업이 함께 사라집니다",
+			"graphNote": "아래 항목을 선택하지 않으면 그래프에 추가된 내용은 그대로 유지됩니다."
 		},
 		"session": {
 			"label": "세션 삭제",

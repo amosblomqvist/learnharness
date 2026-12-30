@@ -6,7 +6,9 @@
  *   2. md-bidi.ts semantic constants (skip rules, majority/tie/auto logic);
  *   3. Arabic + Russian content directions (scripts their suite never renders);
  *   4. CSS logical-property / KaTeX-isolate / quiz-row-mirror shapes;
- *   5. conflict resolutions: answered-card keeps <bdi> AND t(); question-option-
+ *   5. conflict resolutions: answered-card keeps the upstream dismissal
+ *      delegation AND our dir=auto layers (the skipped-question prompt surface
+ *      carries the block-level isolation); question-option-
  *      presentation keeps #1404's numberHint removal AND wires useRtlRowMark to
  *      BOTH row kinds;
  *   6. dir="auto" on learner inputs;
@@ -79,7 +81,7 @@ test("Arabic and Russian content get correct directions (scripts their suite nev
 test("globals.css keeps logical list padding, KaTeX isolation and quiz-row mirroring", () => {
 	const css = readSrc("app/globals.css");
 	const norm = css.replace(/\s+/g, " ");
-	assert.ok(/\.lh-prose :where\(ul, ol\) \{ padding-inline-start: 1\.5rem; \}/.test(norm), "top-level list logical padding drifted");
+	assert.ok(/\.lh-prose :where\(ul, ol, \[data-lh-md-list\]\) \{ --lh-md-list-inset: 1\.5rem; padding-inline-start: var\(--lh-md-list-inset\); \}/.test(norm), "top-level list logical padding drifted");
 	assert.ok(/\.lh-prose :where\(li ul, li ol\) \{ padding-left: 0; padding-inline-start: 1\.5rem; \}/.test(norm), "nested-list override drifted");
 	assert.ok(/\.lh-prose \.katex \{ unicode-bidi: isolate; direction: ltr; \}/.test(norm), "inline katex isolation drifted");
 	assert.ok(/\.lh-prose \.katex-display \{ direction: ltr; \}/.test(norm), "display katex direction drifted");
@@ -87,13 +89,17 @@ test("globals.css keeps logical list padding, KaTeX isolation and quiz-row mirro
 	assert.ok(/\.qc-opt-row\[data-rtl\] > \.qc-opt-label \{ flex: 1 1 0%; \}/.test(norm), "quiz-row label flex drifted");
 });
 
-test("answered-card conflict resolution keeps BOTH layers: their <bdi> isolation AND our t() call", () => {
+test("answered-card conflict resolution keeps BOTH layers: upstream dismissal delegation AND our dir=auto layers", () => {
 	const src = readSrc("components/answered-card.tsx");
-	assert.ok(src.includes("<bdi className=\"font-medium\">{answer.questionText}</bdi>{t(\"practiceCards.skippedDash\")}"),
-		"dismissed branch must compose bdi isolation with the catalog lookup");
-	assert.ok(!/<span className="font-medium">\{answer\.questionText\}<\/span> — skipped/.test(src), "pre-port literal shape survived");
-	assert.ok(src.includes("<span dir=\"auto\">“<PathText text={answer.other} />”</span>"), "answered-other dir=auto missing");
+	assert.ok(src.includes("props.answer.dismissed ? <DismissedNativeQuestionCard {...props} /> : <AnsweredQuestion {...props} />"),
+		"dismissed delegation to the upstream card drifted");
+	assert.ok(!src.includes("practiceCards.skippedDash"), "inline dismissed branch survived the upstream extraction");
+	assert.ok(src.includes("<span dir=\"auto\" className=\"whitespace-pre-wrap\">“<PathText text={answer.other} />”</span>"), "answered-other dir=auto missing");
 	assert.ok(src.includes("{answer.text && <div dir=\"auto\" className=\"lh-prose mt-2 whitespace-pre-wrap\">"), "learner-answer dir=auto missing");
+	// The upstream extraction moved the skipped question into DismissedQuestionCard →
+	// QuestionTranscriptPrompt; the block-level dir=auto isolation lives there now.
+	const prompt = readSrc("components/question-transcript-presentation.tsx");
+	assert.ok(prompt.includes("<div ref={questionRef} dir=\"auto\" className=\"mb-3 font-medium\">"), "question prompt surface lost dir=auto");
 });
 
 test("question-option-presentation resolution keeps #1404 removal AND wires useRtlRowMark to both rows", () => {

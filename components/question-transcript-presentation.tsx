@@ -18,10 +18,10 @@ export function QuestionTranscriptPrompt({ question, details, questionRef, detai
 	detailsRef?: Ref<HTMLDivElement>;
 }) {
 	return <>
-		<div ref={questionRef} className="mb-3 font-medium">
+		<div ref={questionRef} dir="auto" className="mb-3 font-medium">
 			<ToolContentResponse>{question}</ToolContentResponse>
 		</div>
-		{details && <div ref={detailsRef} className="mb-3 text-sm text-muted-foreground">
+		{details && <div ref={detailsRef} dir="auto" className="mb-3 text-sm text-muted-foreground">
 			<ToolContentResponse>{details}</ToolContentResponse>
 		</div>}
 	</>;

@@ -29,7 +29,15 @@ export const SESSION_DELETION = {
 	"jobsRunning": ["Background jobs are still running in this session — try again when they finish", "В этой сессии всё ещё выполняются фоновые задачи — повторите попытку, когда они завершатся"] as Pair,
 	"noSuchSession": ["No such session", "Сессия не найдена"] as Pair,
 	"extractionWindingDown": ["The session's extraction is still winding down — try again in a moment", "Извлечение для этой сессии ещё завершается — повторите попытку через мгновение"] as Pair,
-	"recordRemovalFailed": ["Could not remove the selected session record.", "Не удалось удалить запись выбранной сессии."] as Pair,
+	"recordRemovalFailed": ["Could not remove the selected session record", "Не удалось удалить запись выбранной сессии"] as Pair,
+	// Rebase (#1745 extraction into chat-deletion.ts): upstream dropped the
+	// trailing period on recordRemovalFailed; the RU family follows. The four
+	// entries below are NEW upstream literals (RU drafted from anchors — Google
+	// batch re-check).
+	"deletionPending": ["This session is being deleted — try again when deletion finishes.", "Эта сессия удаляется — повторите попытку, когда удаление завершится."] as Pair,
+	"bindingUnavailable": ["This session's saved record binding is unavailable — you can delete the session without removing its traces", "Сохранённая привязка записи этой сессии недоступна — можно удалить сессию, не удаляя её следы"] as Pair,
+	"coverageClearFailed": ["Could not clear the selected record coverage. The sessions were kept and no plugin purge hook ran.", "Не удалось очистить охват записей выбранных сессий. Сессии сохранены, хук очистки плагина не запускался."] as Pair,
+	"purgeTracesFailed": ["Could not remove all selected record traces. The sessions were kept; some traces may already have been removed. Try again.", "Не удалось удалить все следы выбранных записей. Сессии сохранены; некоторые следы, возможно, уже удалены. Повторите попытку."] as Pair,
 };
 
 // Exact-key literal (no Record annotation): strict index access stays defined.

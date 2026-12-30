@@ -57,7 +57,7 @@ const { writeSettings } = await import("../src/store/settings.ts");
 type Catalog = Record<string, unknown>;
 const BLOCKS = ["sourceDeletionErrors", "sessionDeletionErrors", "sourceOrganizationErrors", "dictationTokenErrors", "subscriptionClientErrors", "fileAccessErrors", "credentialStorageErrors", "customProviderErrors"] as const;
 // Top-level key counts (fileAccessErrors holds two nested plural groups → leaf total differs).
-const LOCKED_SIZES: Readonly<Record<(typeof BLOCKS)[number], number>> = { sourceDeletionErrors: 16, sessionDeletionErrors: 5, sourceOrganizationErrors: 11, dictationTokenErrors: 7, subscriptionClientErrors: 5, fileAccessErrors: 8, credentialStorageErrors: 3, customProviderErrors: 13 };
+const LOCKED_SIZES: Readonly<Record<(typeof BLOCKS)[number], number>> = { sourceDeletionErrors: 20, sessionDeletionErrors: 9, sourceOrganizationErrors: 11, dictationTokenErrors: 7, subscriptionClientErrors: 5, fileAccessErrors: 8, credentialStorageErrors: 3, customProviderErrors: 13 }; // rebase: sourceDeletionErrors 16→20 (four upstream keys), sessionDeletionErrors 5→9 (four new chat-deletion.ts literals).
 
 test("every locked EN/RU value is byte-exact in its catalog", () => {
 	const tables: Readonly<Record<string, Pair>> = { ...SOURCE_DELETION, ...SESSION_DELETION, ...SOURCE_ORGANIZATION, ...DICTATION_TOKEN, ...SUBSCRIPTION_CLIENT, ...FILE_ACCESS_FLAT, ...FILE_ACCESS_COMPOSITES, ...CREDENTIAL_STORAGE, ...CUSTOM_PROVIDER };
@@ -299,6 +299,9 @@ test("source wiring A: deferred literals are ABSENT (table-derived), occurrence 
 		for (const pair of pairs) assert.ok(!text.includes(pair[0]), `${file} still hardcodes ${pair[0]}`);
 	};
 	expectAbsent("src/server/chats.ts", src("src/server/chats.ts"), [SESSION_DELETION.noSuchSession, SESSION_DELETION.turnInFlight, SESSION_DELETION.jobsRunning, SESSION_DELETION.extractionWindingDown, SESSION_DELETION.recordRemovalFailed]);
+	// Rebase: #1745 moved the session-deletion flow from chats.ts into
+	// chat-deletion.ts — the wired literals live there now.
+	expectAbsent("src/server/chat-deletion.ts", src("src/server/chat-deletion.ts"), [SESSION_DELETION.noSuchSession, SESSION_DELETION.turnInFlight, SESSION_DELETION.jobsRunning, SESSION_DELETION.extractionWindingDown, SESSION_DELETION.recordRemovalFailed]);
 	expectAbsent("src/server/source-deletion.ts", src("src/server/source-deletion.ts"), [SOURCE_DELETION.invalidRequest, SOURCE_DELETION.idsMustBeArrays, SOURCE_DELETION.deletionExplicit, SOURCE_DELETION.selectAtLeastOne, SOURCE_DELETION.scopeRequired, SOURCE_DELETION.folderNotFound, SOURCE_DELETION.folderScopeChanged, SOURCE_DELETION.folderDeleteFallback, SOURCE_DELETION.sourceDeleteFallback]);
 	const coreOrg = src("src/core/source-organization.ts");
 	expectAbsent("src/core/source-organization.ts", coreOrg, [SOURCE_ORGANIZATION.corruptRecord, SOURCE_ORGANIZATION.emptyName, SOURCE_ORGANIZATION.parentFolderGone, SOURCE_ORGANIZATION.sourceNotFound, SOURCE_ORGANIZATION.folderGone, SOURCE_ORGANIZATION.moveIntoSelfDenied, SOURCE_ORGANIZATION.onlyEmptyFolders]);
@@ -323,8 +326,11 @@ test("source wiring A: deferred literals are ABSENT (table-derived), occurrence 
 	assert.ok(!fsShared.includes('"Access denied: no accessible allowed folders'), "fs-shared still hardcodes noAccessibleFolders");
 
 	// Occurrence counts locked at the wiring-time values (verified by lh-inc16-counts.mjs).
-	assert.equal(countOf(src("src/server/chats.ts"), /translate\("sessionDeletionErrors\./g), 8);
-	assert.equal(countOf(src("src/server/source-deletion.ts"), /translate\("sourceDeletionErrors\./g), 13);
+	// Rebase: the sessionDeletionErrors wiring moved from chats.ts (8 sites)
+	// to chat-deletion.ts (9 sites — the five moved keys plus the four new
+	// #1745 literals; deletionIoFailure reuses sourceDeletionErrors).
+	assert.equal(countOf(src("src/server/chat-deletion.ts"), /translate\("sessionDeletionErrors\./g), 9);
+	assert.equal(countOf(src("src/server/source-deletion.ts"), /translate\("sourceDeletionErrors\./g), 17);
 	assert.equal(countOf(coreOrg, /translate\("sourceOrganizationErrors\./g), 7);
 	assert.equal(countOf(serverOrg, /translate\("sourceOrganizationErrors\./g), 5);
 	assert.equal(countOf(stt, /\bt\("|translate\("/g), 6);
@@ -370,10 +376,11 @@ test("source wiring B: documented-EN classes stay PRESENT, control-flow shapes p
 	assert.ok(src("components/dictation-engines.ts").includes('clientTranslate("dictationTokenErrors.tokenRouteStatus"'), "the client token-route fallback lost its translation");
 
 	// Control-flow SHAPES (inc-15 lesson: tsc cannot catch dropped conditions/throws).
-	const chats = src("src/server/chats.ts");
-	// Pin the RUNTIME guards (the type-declaration union member also carries code: "not_found").
-	assert.equal(countOf(chats, /error: translate\("sessionDeletionErrors\.noSuchSession"\)/g), 2, "both getChat guards lost their not_found outcome shape");
-	assert.equal(countOf(chats, /throw new Error\(translate\("sessionDeletionErrors\.recordRemovalFailed"\)\)/g), 1, "deleteIdleChatRecord lost its throw shape");
+	// Pin the RUNTIME guards — rebase: the getChat guards moved with the
+	// #1745 extraction into chat-deletion.ts (the notFound helper is the
+	// single shape; both former chats.ts sites route through it).
+	assert.equal(countOf(src("src/server/chat-deletion.ts"), /new ChatDeletionError\(translate\("sessionDeletionErrors\.noSuchSession"\), 404, "not_found", id\)/g), 1, "the not_found outcome shape drifted");
+	assert.equal(countOf(src("src/server/chat-deletion.ts"), /throw new Error\(translate\("sessionDeletionErrors\.recordRemovalFailed"\)\)/g), 1, "deleteReservedChatRecord lost its throw shape");
 	assert.equal(countOf(src("src/store/settings.ts"), /ok: false, error: translate\("fileAccessErrors\.fileAccessBlocked"\)/g), 5, "settings store lost an ok-flag branch");
 	assert.equal(countOf(cpHttp, /error instanceof CustomBodyLimitError \? translate\("customProviderErrors\.bodyExceedsLimit"\)/g), 1, "the body-limit catch arm drifted");
 	assert.equal(countOf(cpHttp, /error instanceof SyntaxError \? "Invalid JSON body\."/g), 1, "the SyntaxError catch arm drifted");
@@ -385,7 +392,7 @@ test("source wiring B: documented-EN classes stay PRESENT, control-flow shapes p
 	assert.equal(countOf(sd, /untitledQuoted/g), 1, "blockedIn lost the untitled quote leaf");
 
 	// Orphan scan: no bare translate expression statements anywhere in the wired server files.
-	for (const f of ["src/server/chats.ts", "src/server/source-deletion.ts", "src/server/source-organization.ts", "src/server/custom-provider-http.ts", "src/store/settings.ts", "src/core/source-organization.ts"]) {
+	for (const f of ["src/server/chats.ts", "src/server/chat-deletion.ts", "src/server/source-deletion.ts", "src/server/source-organization.ts", "src/server/custom-provider-http.ts", "src/store/settings.ts", "src/core/source-organization.ts"]) {
 		for (const line of src(f).split("\n")) {
 			const trimmed = line.trim();
 			if (/^(translate|serverTranslate)\(.*\);?$/.test(trimmed)) assert.fail(`orphan expression-statement line in ${f}: ${trimmed}`);
