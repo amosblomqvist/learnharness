@@ -143,7 +143,11 @@ export async function requestExtract(chatId: string): Promise<RequestExtractResu
  * one trailing read. In particular, a POST reconciliation must use a read
  * started AFTER the POST, not share a pre-POST snapshot. A slow read still
  * publishes its result even when another poll or activity refresh is due. */
-function useCoverageLoader(chatId: string, apply: (next: SessionCoverage | null) => void) {
+function useCoverageLoader(
+	chatId: string,
+	apply: (next: SessionCoverage | null, readGeneration: number) => void,
+	generation?: { current: number },
+) {
 	type Read = Promise<void>;
 	const sessionRef = useRef<{ active: Read | null; queued: Read | null } | null>(null);
 	useEffect(() => {
@@ -157,8 +161,9 @@ function useCoverageLoader(chatId: string, apply: (next: SessionCoverage | null)
 		const read = async () => {
 			if (sessionRef.current !== session) return;
 			session.queued = null;
+			const readGeneration = generation?.current ?? 0;
 			const next = await fetchCoverage(chatId);
-			if (sessionRef.current === session) apply(next);
+			if (sessionRef.current === session) apply(next, readGeneration);
 		};
 		if (session.queued) return session.queued;
 		const start = () => {
@@ -171,7 +176,7 @@ function useCoverageLoader(chatId: string, apply: (next: SessionCoverage | null)
 		if (!session.active) return start();
 		session.queued = session.active.then(start);
 		return session.queued;
-	}, [chatId, apply]);
+	}, [chatId, apply, generation]);
 }
 
 // ─── The sidebar context menu's coverage block ──────────────────────────────
@@ -375,15 +380,23 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 	// The dock's debounced activity refresh also observes fast runs and
 	// preflight failures that never appear as a running row in a feed read.
 	const feed = useActivity().feed;
-	const applyCoverage = useCallback((next: SessionCoverage | null) => {
-		if (next !== null) setCoverage(next);
+	const setupGeneration = useRef(0);
+	const applyCoverage = useCallback((next: SessionCoverage | null, readGeneration: number) => {
+		if (next === null) return;
+		setCoverage(readGeneration === setupGeneration.current ? next : { ...next, setupHint: undefined });
 	}, []);
-	const load = useCoverageLoader(chatId, applyCoverage);
+	const load = useCoverageLoader(chatId, applyCoverage, setupGeneration);
 
 	const refreshRecord = useCallback(() => setNonce((n) => n + 1), []);
 	useSettingsSaved((section) => {
 		if (section === "graph" || section === "records") refreshRecord();
-		else if (section === "models" || section === "agent" || section === "keys") void load();
+		else if (section === "models" || section === "agent" || section === "keys") {
+			// Setup was saved, but the result is unknown until a fresh read.
+			// Keep the numbers and run history, even if that read fails.
+			setupGeneration.current++;
+			setCoverage((current) => current?.setupHint ? { ...current, setupHint: undefined } : current);
+			void load();
+		}
 	});
 	useServerEvent("plugins-changed", refreshRecord);
 	useServerResync(refreshRecord);

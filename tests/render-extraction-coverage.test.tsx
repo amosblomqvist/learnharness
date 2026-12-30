@@ -503,6 +503,8 @@ describe("CoverageRing — the top bar's icon-only button", () => {
 		let graphEnabled = true;
 		let graphReads = 0;
 		let coverageReads = 0;
+		let holdReads = false;
+		const pending: ((res: Response) => void)[] = [];
 		const globals = {
 			window: dom.window,
 			document: dom.document,
@@ -520,6 +522,7 @@ describe("CoverageRing — the top bar's icon-only button", () => {
 				if (url === "/api/activity") return Response.json({ jobs: [], extractions: [] });
 				if (url === "/api/chats/chat_setup") {
 					coverageReads++;
+					if (holdReads) return new Promise<Response>(resolve => pending.push(resolve));
 					return Response.json({ coverage: snapshot });
 				}
 				throw new Error(`Unexpected fetch: ${url}`);
@@ -533,8 +536,13 @@ describe("CoverageRing — the top bar's icon-only button", () => {
 		const restoreDom = installModalDom(dom);
 		const find = (testid: string) => dom.document.querySelector<HTMLButtonElement>(`[data-testid="${testid}"]`);
 		const marker = () => find("coverage-ring-setup");
+		const render = (refreshKey = 0) => root.render(<InteractionLayersProvider><ServerEventsProvider connect={connect}><ActivityProvider><CoverageRing chatId="chat_setup" refreshKey={refreshKey} /></ActivityProvider></ServerEventsProvider></InteractionLayersProvider>);
+		const reply = async (res: Response) => {
+			assert.equal(pending.length, 1, "coverage reads remain serialized");
+			await act(async () => pending.shift()!(res));
+		};
 		try {
-			await act(async () => root.render(<InteractionLayersProvider><ServerEventsProvider connect={connect}><ActivityProvider><CoverageRing chatId="chat_setup" /></ActivityProvider></ServerEventsProvider></InteractionLayersProvider>));
+			await act(async () => render());
 			assert.equal(marker()?.textContent, "!");
 			assert.equal(marker()?.getAttribute("aria-hidden"), "true");
 			assert.ok(marker()?.classList.contains("text-muted-foreground"));
@@ -542,13 +550,26 @@ describe("CoverageRing — the top bar's icon-only button", () => {
 			await act(async () => find("coverage-ring")!.click());
 			assert.equal(find("coverage-ring-setup-hint")?.textContent, noModel);
 
-			snapshot = { ...full, setupHint: noKey };
+			snapshot = { ...full, setupHint: noKey, lastError: "A previous extraction failed" };
 			await act(async () => notifySettingsSaved("models"));
 			assert.equal(find("coverage-ring-setup-hint")?.textContent, noKey);
+			holdReads = true;
+			await act(async () => render(1)); // A coverage read began before the save.
+			assert.equal(pending.length, 1);
+			await act(async () => notifySettingsSaved("keys"));
+			assert.equal(marker(), null, "invalidate the prior hint immediately on save");
+			assert.equal(find("coverage-ring-error")?.textContent, snapshot.lastError);
+			assert.match(find("coverage-ring-popover")?.textContent ?? "", /Uncovered500 tokens/);
+			await reply(Response.json({ coverage: snapshot }));
+			assert.equal(marker(), null, "pre-save response cannot restore the old hint");
+			await reply(new Response(null, { status: 503 }));
+			assert.equal(marker(), null, "failed trailing refresh leaves hint hidden");
+			assert.equal(find("coverage-ring-error")?.textContent, snapshot.lastError);
+			holdReads = false;
 			const readBeforeUnrelatedKey = coverageReads;
 			await act(async () => notifySettingsSaved("keys"));
 			assert.equal(coverageReads, readBeforeUnrelatedKey + 1);
-			assert.equal(find("coverage-ring-setup-hint")?.textContent, noKey);
+			assert.equal(find("coverage-ring-setup-hint")?.textContent, noKey, "a later valid read can restore a still-missing key");
 			snapshot = { ...full, setupHint: undefined };
 			await act(async () => notifySettingsSaved("keys"));
 			assert.equal(marker(), null);
@@ -575,6 +596,7 @@ describe("CoverageRing — the top bar's icon-only button", () => {
 			assert.equal(marker(), null, "record unavailable");
 		} finally {
 			await act(async () => root.unmount());
+			for (const resolve of pending) resolve(new Response(null, { status: 503 }));
 			restoreDom();
 			for (const [k, desc] of saved) {
 				if (desc) Object.defineProperty(globalThis, k, desc);

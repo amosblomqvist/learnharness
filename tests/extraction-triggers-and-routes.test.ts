@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFauxCore, createProvider, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
+import { CUSTOM_PROVIDER } from "../src/core/auth-keys.ts";
+import { providerKeyMissing } from "../src/core/settings.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import type { EmissionStats } from "../src/core/graph.ts";
 import type { SessionCoverage } from "../src/server/chats.ts";
@@ -14,8 +16,9 @@ import type { SessionCoverage } from "../src/server/chats.ts";
 // provider; the subscription catalog test uses fake desktop IPC.
 const root = mkdtempSync(join(tmpdir(), "lh-extraction-routes-"));
 process.env.LH_DATA_DIR = join(root, "data");
-process.env.LH_AUTH_FILE = join(root, "auth.json");
-writeFileSync(process.env.LH_AUTH_FILE, "{}");
+const authFile = join(root, "auth.json");
+process.env.LH_AUTH_FILE = authFile;
+writeFileSync(authFile, "{}");
 delete process.env.OPENAI_API_KEY;
 const realFetch = globalThis.fetch;
 globalThis.fetch = async () => { throw new Error("Unexpected network in extraction route tests"); };
@@ -36,6 +39,8 @@ const { sourceDirectory } = await import("../src/server/source-organization.ts")
 const { awaitCompaction, compactionInFlight, kickCompaction } = await import("../src/server/compaction.ts");
 const { piModels } = await import("../src/agent/models.ts");
 const { chatGPTModels } = await import("../src/agent/chatgpt-bridge.ts");
+const { authorizeFixture } = await import("./helpers/custom-provider-auth.ts");
+const { persistCustomAuth } = await import("../src/server/custom-provider-auth.ts");
 
 function assistant(id: string, text: string): LhMessage {
 	return {
@@ -122,6 +127,12 @@ it("a full Graph ring follows local model/key setup without extraction, even aft
 	assert.equal((await readCoverage(id))?.setupHint, keyless, "a refused Extract does not dismiss the notice");
 
 	try {
+		writeFileSync(authFile, "{invalid");
+		try {
+			assert.equal((await readCoverage(id))?.setupHint, undefined, "unreadable authorization is not known key absence");
+		} finally { writeFileSync(authFile, "{}"); }
+		assert.equal((await readCoverage(id))?.setupHint, keyless, "a readable empty key store confirms the missing key");
+
 		const bindKey = (name: string) => keysRoute.PUT(new Request(`http://localhost/api/keys/${name}`, {
 			method: "PUT", body: JSON.stringify({ value: "synthetic-test-key-not-a-credential" }),
 		}), { params: Promise.resolve({ id: name }) });
@@ -141,6 +152,23 @@ it("a full Graph ring follows local model/key setup without extraction, even aft
 		await keysRoute.DELETE(new Request("http://localhost/api/keys/OPENAI_API_KEY", { method: "DELETE" }), openAIKeyParams);
 		await keysRoute.DELETE(new Request("http://localhost/api/keys/ANTHROPIC_API_KEY", { method: "DELETE" }), { params: Promise.resolve({ id: "ANTHROPIC_API_KEY" }) });
 	}
+});
+
+it("only claims a custom API key is missing for a matching API-key binding", async () => {
+	const id = chat([assistant("full", "A concept worth extracting. ".repeat(240))]);
+	const endpoint = { baseUrl: "http://fixture.invalid/v1", authMode: "apiKey" as const, models: [{ id: "fixture" }] };
+	const settings = { version: 1, graph: { extractionChunkTokens: 500 }, models: { cheap: { model: { provider: CUSTOM_PROVIDER.id, id: "fixture" } } } };
+	try {
+		const bound = authorizeFixture(endpoint, "synthetic-test-key-not-a-credential");
+		stores.settingsStore.writeSettings({ ...settings, customProvider: bound });
+		assert.equal((await readCoverage(id))?.setupHint, undefined, "bound key is present");
+		stores.settingsStore.writeSettings({ ...settings, customProvider: { ...bound, baseUrl: "http://other-fixture.invalid/v1" } });
+		assert.equal((await readCoverage(id))?.setupHint, undefined, "binding mismatch is not proof of key absence");
+		stores.settingsStore.writeSettings({ ...settings, customProvider: authorizeFixture(endpoint) });
+		assert.equal((await readCoverage(id))?.setupHint, providerKeyMissing(CUSTOM_PROVIDER.id, ["cheap"]).error);
+		stores.settingsStore.writeSettings({ ...settings, customProvider: authorizeFixture({ ...endpoint, authMode: "keyless" }) });
+		assert.equal((await readCoverage(id))?.setupHint, undefined, "an explicitly keyless endpoint does not need a key");
+	} finally { persistCustomAuth(undefined, undefined); }
 });
 
 it("exposes no setup hint below budget, while starting, on deletion, or with Graph off or unavailable", async () => {

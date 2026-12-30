@@ -52,15 +52,15 @@ import {
 	maskKey,
 	validateKeyShape,
 } from "../core/auth-keys.ts";
-import { authStore } from "../store/auth.ts";
+import { authStore, readStoredAuthPresence } from "../store/auth.ts";
 import { isSubscriptionProvider, subscriptionConnected } from "../agent/subscription-connections.ts";
 import { customProviderAvailable, installCustomProviderSource } from "./custom-provider.ts";
 import { claudeCodeAvailable } from "./claude-code-config.ts";
 import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
 import { antigravityAvailable } from "./antigravity-config.ts";
 import { ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
-import { CUSTOM_AUTH_BINDING } from "../core/custom-provider-auth.ts";
-import { customAuthState, customKeyAuthorized } from "./custom-provider-auth.ts";
+import { CUSTOM_AUTH_BINDING, customBindingMatches } from "../core/custom-provider-auth.ts";
+import { customAuthState } from "./custom-provider-auth.ts";
 import { readSettings } from "../store/settings.ts";
 
 // Shared HMR-stable provenance lets external CLIs exclude file-only injections
@@ -207,9 +207,13 @@ export function readProviderKeyMissing(provider: string): boolean {
 		const config = readSettings()?.customProvider;
 		if (config?.authMode !== "apiKey") return false;
 		const auth = customAuthState(true, config);
-		return auth.readable && !customKeyAuthorized(config, auth);
+		return auth.readable && customBindingMatches(config, auth.binding) && !auth.key;
 	}
-	return ordinaryProviderKeyMissing(provider);
+	const info = AUTH_PROVIDER_KEYS.find((p) => p.id === provider);
+	if (!info) return false;
+	const ids = info.legacyEnvVar === undefined ? [info.envVar] : [info.envVar, info.legacyEnvVar];
+	if (!envKeysIgnored() && ids.some(id => process.env[id] !== undefined)) return false;
+	return readStoredAuthPresence(ids) === false;
 }
 
 /** The key-presence truth for one model provider (provider-key interlude,
