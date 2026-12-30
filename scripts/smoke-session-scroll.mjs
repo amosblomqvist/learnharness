@@ -353,8 +353,8 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 		});
 		for (const [scenario, description] of [
 			["send", "sending after a tall reply keeps the transcript from jumping up"],
-			["resize", "erased-thinking submit stays put and releases spare space on a height-only resize"],
-			["short", "erased-thinking submit stays put and a settled short reply leaves no extra space"],
+			["resize", "tall-dock submit stays put and releases spare space on a height-only resize"],
+			["short", "tall-dock submit stays put and a settled short reply leaves no extra space"],
 			["stop", "stopping a short reply leaves no extra space"],
 			["reading", "settling after a small scroll up preserves the reading position"],
 		]) {
@@ -412,6 +412,16 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 							selection.removeAllRanges(); selection.addRange(range);
 						});
 						await page.keyboard.press("Backspace");
+						// Shrinking an expanded input reclaims the unused tail space immediately.
+						await page.waitForFunction((spacer, prior) => Math.abs(document.querySelector(spacer).offsetHeight - prior) <= 4, {}, spacerSelector, reserveBefore);
+						// Manually expand the dock before submitting to exercise the tall-dock exit floor.
+						const handle = await page.$eval('[data-testid="question-thinking-resize-handle"]', el => el.getBoundingClientRect().toJSON());
+						await page.mouse.move(handle.left + handle.width / 2, handle.top + handle.height / 2);
+						await page.mouse.down();
+						await page.mouse.move(handle.left + handle.width / 2, handle.top - 220, { steps: 6 });
+						await page.mouse.up();
+						await page.waitForFunction((spacer, prior) => document.querySelector(spacer).offsetHeight > prior + 100, {}, spacerSelector, reserveBefore);
+						await page.focus(selector);
 					}
 					await page.keyboard.type("Synthetic input.");
 					assert.equal(await page.$eval(selector, el => el.textContent.trim()), "Synthetic input.");

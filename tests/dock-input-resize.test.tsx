@@ -15,6 +15,7 @@ import {
 import { PracticeDock } from "../components/practice-dock.tsx";
 import { QuestionDock } from "../components/question-dock.tsx";
 import { Composer } from "../components/composer.tsx";
+import { shouldAcceptDockReserve } from "../components/chat.tsx";
 import type { RestoreClearedThinking } from "../components/plugin-submission-adapters.ts";
 
 let cleanup: (() => Promise<void>) | undefined;
@@ -463,5 +464,22 @@ describe("Composer auto-expand and manual resize", () => {
 		assert.equal(input.textContent, "");
 		assert.equal(input.style.minHeight, "");
 		assert.equal(input.style.maxHeight, COMPOSER_AUTO_MAX_CSS);
+	});
+});
+
+describe("DockOverlay reserve policy on expanded shrink vs fold", () => {
+	it("reclaims unused spacer height when an expanded dock shrinks, while keeping fold immunity when collapsed", () => {
+		// Growing while open updates reserve.
+		assert.equal(shouldAcceptDockReserve(840, 360, true, true), true);
+		// Shrinking while expanded (dragged back down, reset, or erased text) reclaims the dead gap.
+		assert.equal(shouldAcceptDockReserve(360, 840, true, true), true);
+		// Folding into the collapsed bar must NOT shrink the reserve (prevents scroll-clamp oscillation).
+		assert.equal(shouldAcceptDockReserve(160, 360, true, false), false);
+		// Growing while collapsed (initial reveal bar measurement) is still accepted.
+		assert.equal(shouldAcceptDockReserve(200, 100, true, false), true);
+		// Composer mode shrinks freely.
+		assert.equal(shouldAcceptDockReserve(180, 680, false, true), true);
+		// Sub-pixel jitter is ignored.
+		assert.equal(shouldAcceptDockReserve(360.4, 360, true, true), false);
 	});
 });

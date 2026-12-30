@@ -2776,6 +2776,21 @@ export function shouldStampGeometryMute(nextH: number, prevH: number, pending: b
 	return pending && nextH > prevH + 1;
 }
 
+/**
+ * Reserve-update policy for DockOverlay:
+ * - While a question/problem dock is FOLDED (collapsed bar), never shrink the
+ *   reserved tail: shrinking flow space would clamp scrollTop back to the
+ *   bottom and immediately re-expand the bar (oscillation).
+ * - While the dock is EXPANDED (or in composer mode), shrinking the input via
+ *   manual resize, reset, or erasing text reclaims the unused tail space so
+ *   scrolling down leaves no blank gap above the dock.
+ */
+export function shouldAcceptDockReserve(nextH: number, prevH: number, pending: boolean, expanded: boolean): boolean {
+	if (Math.abs(nextH - prevH) <= 0.5) return false;
+	if (nextH < prevH && pending && !expanded) return false;
+	return true;
+}
+
 /** Reports the transcript's scroll element once StickToBottom attaches it
  *  (its ref lands after first render, like SessionMessageNavigation's). */
 function TranscriptElementReporter({ onElement }: { onElement: (element: HTMLElement | null) => void }) {
@@ -3129,9 +3144,12 @@ export function DockOverlay({
 	if (!widthMorphRef.current) widthMorphRef.current = createDockWidthMorph();
 	useIsoLayoutEffect(() => () => widthMorphRef.current?.dispose(), []);
 
-	// While a question or problem owns the dock, its reserve only grows.
-	// On exit the composer can give back the extra space, but not below
-	// the viewport's current lower edge: that would clamp scrollTop up.
+	// While a question or problem dock is folded (collapsed), its reserve never
+	// shrinks so fold-induced layout changes cannot clamp scrollTop back to the
+	// bottom and re-expand the bar. While expanded (or in composer mode),
+	// shrinking the input reclaims the unused tail space so scrolling down
+	// leaves no blank gap above the dock. On exit to composer, preserve the
+	// current viewport floor so scrollTop never jumps up.
 	const reserveRef = useRef(0);
 	const previousOwner = useRef(ownsDock);
 	const measuringExit = useRef(false);
@@ -3142,7 +3160,10 @@ export function DockOverlay({
 	const offer = useCallback((blockH: number) => {
 		const next = blockH + GRADIENT_H;
 		const prev = reserveRef.current;
-		if (next <= prev + 0.5 && pendingRef.current) return;
+		if (!shouldAcceptDockReserve(next, prev, pendingRef.current, expandedRef.current)) {
+			measuringExit.current = false;
+			return;
+		}
 		const scroll = measuringExit.current && next < prev ? scrollRef.current : null;
 		const exitFloor = scroll && scroll.scrollTop > 0 ? Math.ceil(scroll.scrollTop + scroll.clientHeight) : undefined;
 		measuringExit.current = false;
