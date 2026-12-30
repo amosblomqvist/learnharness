@@ -12,7 +12,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { resolveSearchEngineFor, tavilyProvider, braveProvider, exaProvider, firecrawlProvider, deepseekSearchProvider, ollamaProvider, openAISearchProvider, type KeylessState } from "../src/server/search.ts";
+import { resolveSearchEngineFor, resolveSearchFor, tavilyProvider, braveProvider, exaProvider, firecrawlProvider, deepseekSearchProvider, ollamaProvider, openAISearchProvider, type OpenAISearchState } from "../src/server/search.ts";
 import { SEARCH_ENGINES, isSearchEngineId, type SearchEngineId } from "../src/core/search.ts";
 
 describe("resolveSearchEngineFor (the auto-detect decision)", () => {
@@ -480,38 +480,38 @@ describe("DeepSeek standalone search", () => {
 });
 
 describe("OpenAI Search: resolution", () => {
-	const ready: { "openai-search": KeylessState } = { "openai-search": { readiness: "ready" } };
-	const blocked: { "openai-search": KeylessState } = { "openai-search": { readiness: "blocked", reason: "ChatGPT background use is off" } };
+	const ready: OpenAISearchState = { readiness: "ready" };
+	const blocked: OpenAISearchState = { readiness: "blocked", reason: "ChatGPT background use is off" };
+	const unsupported: OpenAISearchState = { readiness: "unsupported", reason: "the researcher model does not use an OpenAI API key or a ChatGPT connection" };
 
 	it("is never chosen automatically, with or without keys", () => {
-		const keyless = resolveSearchEngineFor(undefined, {}, ready);
+		const keyless = resolveSearchFor(undefined, {}, ready);
 		assert.equal(keyless.available, false);
 		assert.equal(keyless.engine, null);
 		assert.match(keyless.reason, /or choose OpenAI Search$/);
-		assert.equal(resolveSearchEngineFor(undefined, { ollama: "fake-ollama", "openai-search": "not-a-key" }, ready).engine, "ollama");
-		assert.equal(resolveSearchEngineFor(undefined, { "openai-search": "not-a-key" }, ready).available, false);
-		assert.doesNotMatch(resolveSearchEngineFor(undefined, {}, blocked).reason, /OpenAI Search$/);
+		assert.equal(resolveSearchFor(undefined, { ollama: "fake-ollama" }, ready).engine, "ollama");
+		assert.doesNotMatch(resolveSearchFor(undefined, {}, blocked).reason, /OpenAI Search$/);
 	});
 
 	it("runs when chosen and ready, even beside keyed engines", () => {
-		const chosen = resolveSearchEngineFor("openai-search", { tavily: "fake-tavily" }, ready);
+		const chosen = resolveSearchFor("openai-search", { tavily: "fake-tavily" }, ready);
 		assert.deepEqual(chosen, { available: true, engine: "openai-search", reason: "search engine: openai-search (chosen)", key: null, keyless: { "openai-search": "ready" } });
 	});
 
 	it("chosen but not ready is unavailable with the cause and never falls back to a keyed engine", () => {
-		for (const state of [blocked, undefined]) {
-			const result = resolveSearchEngineFor("openai-search", { tavily: "fake-tavily" }, state);
+		for (const state of [blocked, unsupported]) {
+			const result = resolveSearchFor("openai-search", { tavily: "fake-tavily" }, state);
 			assert.equal(result.available, false);
 			assert.equal(result.engine, null);
 		}
-		assert.equal(resolveSearchEngineFor("openai-search", {}, blocked).reason, 'search engine is set to "openai-search" but ChatGPT background use is off');
-		assert.equal(resolveSearchEngineFor("openai-search", {}).reason, 'search engine is set to "openai-search" but it cannot run with the current settings');
+		assert.equal(resolveSearchFor("openai-search", {}, blocked).reason, 'search engine is set to "openai-search" but ChatGPT background use is off');
+		assert.equal(resolveSearchFor("openai-search", {}, unsupported).reason, 'search engine is set to "openai-search" but the researcher model does not use an OpenAI API key or a ChatGPT connection');
 	});
 
 	it("reports readiness whichever engine is active", () => {
-		assert.equal(resolveSearchEngineFor(undefined, { tavily: "fake-tavily" }, ready).keyless["openai-search"], "ready");
-		assert.equal(resolveSearchEngineFor("brave", {}, blocked).keyless["openai-search"], "blocked");
-		assert.equal(resolveSearchEngineFor(undefined, {}).keyless["openai-search"], "unsupported");
+		assert.equal(resolveSearchFor(undefined, { tavily: "fake-tavily" }, ready).keyless["openai-search"], "ready");
+		assert.equal(resolveSearchFor("brave", {}, blocked).keyless["openai-search"], "blocked");
+		assert.equal(resolveSearchFor(undefined, {}, unsupported).keyless["openai-search"], "unsupported");
 	});
 });
 

@@ -418,16 +418,48 @@ function engineKeys(): Partial<Record<SearchEngineId, string>> {
 	return keys;
 }
 
-/** A keyless engine as the current settings could run it, with the cause
+/** Resolve the search state PURELY from the given pins (testable): the
+ *  explicit engine (if pinned) wins but must be keyed; absent pin → first
+ *  keyed engine in preference order. Never throws. */
+export function resolveSearchEngineFor(
+	pinned: SearchEngineId | undefined,
+	/** Per-engine live keys (absent engine = absent property is fine). */
+	keys: Partial<Record<SearchEngineId, string | undefined>>,
+): Omit<SearchStatus, "keyless"> & { key: string | null } {
+	const pinnedKey = pinned ? keys[pinned] ?? null : null;
+	if (pinned) {
+		if (!pinnedKey) {
+			return {
+				available: false,
+				engine: null,
+				reason: `search engine is set to "${pinned}" but its API key is missing — set the ${SEARCH_ENGINES.find((e) => e.id === pinned)?.envVar} key`,
+				key: null,
+			};
+		}
+		return { available: true, engine: pinned, reason: `search engine: ${pinned} (chosen)`, key: pinnedKey };
+	}
+	for (const { id } of SEARCH_ENGINES) {
+		const key = keys[id] ?? null;
+		if (key) return { available: true, engine: id, reason: `search engine: ${id} (auto)`, key };
+	}
+	return {
+		available: false,
+		engine: null,
+		reason: "no search engine configured — set a search API key for Tavily, Brave, Exa, Firecrawl, Ollama, or DeepSeek Search",
+		key: null,
+	};
+}
+
+/** Whether the current settings could run OpenAI Search, with the cause
  *  when they could not. */
-export type KeylessState =
+export type OpenAISearchState =
 	| { readiness: "ready" }
 	| { readiness: Exclude<EngineReadiness, "ready">; reason: string };
 
 /** Read fresh from the researcher's resolved model and the two gates a
  *  research job on that model already has to pass: its key or connection,
  *  and, for a ChatGPT plan, background consent. */
-function openAISearchState(): KeylessState {
+function openAISearchState(): OpenAISearchState {
 	const spec = effectiveSettings().agent.models.researcher;
 	if (spec?.provider !== "openai" && spec?.provider !== "chatgpt") return { readiness: "unsupported", reason: "the researcher model does not use an OpenAI API key or a ChatGPT connection" };
 	const chatgpt = spec.provider === "chatgpt";
@@ -436,66 +468,32 @@ function openAISearchState(): KeylessState {
 	return { readiness: "ready" };
 }
 
-/** The keyless engines: how each reads its state and builds its adapter.
- *  A new one is registered here and nowhere else. */
-const KEYLESS: Partial<Record<SearchEngineId, { state(): KeylessState; provider(): SearchProvider }>> = {
-	"openai-search": { state: openAISearchState, provider: openAISearchProvider },
-};
-
-/** Every keyless engine's state, read fresh (the resolver's input). */
-function keylessStates(): Partial<Record<SearchEngineId, KeylessState>> {
-	const states: Partial<Record<SearchEngineId, KeylessState>> = {};
-	for (const { id } of SEARCH_ENGINES) {
-		const state = KEYLESS[id]?.state();
-		if (state) states[id] = state;
-	}
-	return states;
-}
-
-/** Resolve the search state PURELY from the given pins (testable): the
- *  explicit engine (if pinned) wins but must be usable; absent pin → first
- *  keyed engine in preference order. Never throws. */
-export function resolveSearchEngineFor(
+/** resolveSearchEngineFor plus OpenAI Search, which has no key: it runs only
+ *  when pinned and ready, and never falls back to a keyed engine. */
+export function resolveSearchFor(
 	pinned: SearchEngineId | undefined,
-	/** Per-engine live keys (absent engine = absent property is fine). */
 	keys: Partial<Record<SearchEngineId, string | undefined>>,
-	/** Per-engine keyless states (absent engine = unsupported). */
-	keyless: Partial<Record<SearchEngineId, KeylessState>> = {},
+	openAI: OpenAISearchState,
 ): SearchStatus & { key: string | null } {
-	const readiness: SearchStatus["keyless"] = {};
-	for (const { id, envVar } of SEARCH_ENGINES) {
-		if (!envVar) readiness[id] = keyless[id]?.readiness ?? "unsupported";
+	const keyless = { "openai-search": openAI.readiness };
+	if (pinned === "openai-search") {
+		return openAI.readiness === "ready"
+			? { available: true, engine: pinned, reason: `search engine: ${pinned} (chosen)`, key: null, keyless }
+			: { available: false, engine: null, reason: `search engine is set to "${pinned}" but ${openAI.reason}`, key: null, keyless };
 	}
-	const unavailable = (reason: string) => ({ available: false, engine: null, reason, key: null, keyless: readiness });
-	const live = (engine: SearchEngineId, how: "chosen" | "auto", key: string | null) =>
-		({ available: true, engine, reason: `search engine: ${engine} (${how})`, key, keyless: readiness });
-	const pin = SEARCH_ENGINES.find((e) => e.id === pinned);
-	if (pin && !pin.envVar) {
-		const state = keyless[pin.id] ?? { readiness: "unsupported" as const, reason: "it cannot run with the current settings" };
-		return state.readiness === "ready" ? live(pin.id, "chosen", null) : unavailable(`search engine is set to "${pin.id}" but ${state.reason}`);
-	}
-	if (pin) {
-		const key = keys[pin.id];
-		return key
-			? live(pin.id, "chosen", key)
-			: unavailable(`search engine is set to "${pin.id}" but its API key is missing — set the ${pin.envVar} key`);
-	}
-	for (const { id, envVar } of SEARCH_ENGINES) {
-		const key = envVar && keys[id];
-		if (key) return live(id, "auto", key);
-	}
-	const choosable = SEARCH_ENGINES.filter(({ id }) => readiness[id] === "ready").map(({ label }) => label);
-	return unavailable(`no search engine configured — set a search API key for Tavily, Brave, Exa, Firecrawl, Ollama, or DeepSeek Search${choosable.length ? `, or choose ${choosable.join(" or ")}` : ""}`);
+	const resolved = resolveSearchEngineFor(pinned, keys);
+	const choosable = !pinned && !resolved.available && openAI.readiness === "ready";
+	return { ...resolved, reason: choosable ? `${resolved.reason}, or choose OpenAI Search` : resolved.reason, keyless };
 }
 
 /** The live search state (the honest availability signal): reads the
  *  settings record's pin + the auth store fresh each call, so a key saved
  *  mid-session activates on the next check (no restart). */
 export function searchStatus(): SearchStatus {
-	const { available, engine, reason, keyless } = resolveSearchEngineFor(
+	const { available, engine, reason, keyless } = resolveSearchFor(
 		effectiveSettings().agent.search?.engine,
 		engineKeys(),
-		keylessStates(),
+		openAISearchState(),
 	);
 	return { available, engine, reason, keyless };
 }
@@ -509,8 +507,8 @@ export function searchAvailable(): boolean {
  *  the tool layer (Teacher stream) calls this once per search, so key
  *  rotations take effect immediately. */
 export function searchProvider(): SearchProvider | null {
-	const resolved = resolveSearchEngineFor(effectiveSettings().agent.search?.engine, engineKeys(), keylessStates());
-	if (resolved.engine && KEYLESS[resolved.engine]) return KEYLESS[resolved.engine]!.provider();
+	const resolved = resolveSearchFor(effectiveSettings().agent.search?.engine, engineKeys(), openAISearchState());
+	if (resolved.engine === "openai-search") return openAISearchProvider();
 	if (!resolved.available || !resolved.key) return null;
 	switch (resolved.engine) {
 		case "tavily":
