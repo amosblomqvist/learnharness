@@ -527,6 +527,7 @@ function QuestionDockForm({
 
 	const canSubmit = nativeCanSubmit || hasPendingInput?.(qd) === true;
 	const currentQuestion = useRef(qd); currentQuestion.current = qd;
+	const needsPick = !canSubmit && qd.mode !== "text" && !sel.otherSelected && (thinking.trim().length > 0 || clipboard.images.length > 0);
 	const mounted = useRef(true);
 	useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 	const formValues = useRef({ sel, other, confIdx }); formValues.current = { sel, other, confIdx };
@@ -1174,7 +1175,7 @@ function QuestionDockForm({
 					)}
 					<div className="flex items-center justify-between gap-2 p-1">
 						<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">
-								{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
+								{compactionRunning ? "compacting session…" : needsPick ? "Pick an option to submit" : "↵ submits · ⇧↵ newline"}
 						</span>
 						<Button
 							type="submit"
