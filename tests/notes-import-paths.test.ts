@@ -14,6 +14,7 @@ const { createExtractionPipeline, NotesImportError, extractionStatuses } = await
 const { DELETE: deleteSources } = await import("../app/api/graph/sources/route.ts");
 const { POST: abortActivity } = await import("../app/api/activity/abort/route.ts");
 const { providerKeyMissing } = await import("../src/core/settings.ts");
+const { validNotesPath } = await import("../lib/notes-import-limits.ts");
 const original = extraction.importNotes;
 after(() => { extraction.importNotes = original; });
 function sourceId(filePath: string) {
@@ -64,11 +65,20 @@ it("Chromium full relative multipart filenames and ordinary basename requests bo
 	assert.deepEqual(called, ["Folder/Sub/notes.txt", "loose.md"]);
 });
 
+it("whitespace-only segments are rejected while ordinary spaced names remain valid", () => {
+	for (const path of [" /notes.md", "a/\u00a0/b.md", "a/\t/b.md", "a/ \u3000 /b.md", "a/  /notes.md"]) {
+		assert.equal(validNotesPath(path, path.split("/").at(-1)!), false, JSON.stringify(path));
+	}
+	for (const path of ["Folder/Week 1/notes.md", "a/b\u00a0c/notes.md", "loose notes.md"]) {
+		assert.equal(validNotesPath(path, path.split("/").at(-1)!), true, JSON.stringify(path));
+	}
+});
+
 it("all unsafe/mismatched paths are refused before the pipeline or organizational writes", async () => {
 	let calls = 0;
 	extraction.importNotes = async () => { calls++; return { nodes: 0, chains: 0 }; };
 	const before = stores.sourceOrganizationStore.read();
-	for (const paths of [["../notes.md"], ["/notes.md"], ["C:/notes.md"], ["a\\notes.md"], ["a//notes.md"], ["a/./notes.md"], ["a/\u0001notes.md"], ["wrong.md"], ["notes.md", "extra.md"], [42], ["a/" + "x".repeat(1024) + "/notes.md"]]) {
+	for (const paths of [["../notes.md"], ["/notes.md"], ["C:/notes.md"], ["a\\notes.md"], ["a//notes.md"], ["a/./notes.md"], ["a/\u0001notes.md"], [" /notes.md"], ["a/\u00a0/b.md"], ["a/\t/b.md"], ["a/ \u3000 /notes.md"], ["wrong.md"], ["notes.md", "extra.md"], [42], ["a/" + "x".repeat(1024) + "/notes.md"]]) {
 		assert.equal((await POST(request(["notes.md"], paths))).status, 400, String(paths));
 	}
 	assert.equal(calls, 0); assert.deepEqual(stores.sourceOrganizationStore.read(), before);
