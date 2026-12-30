@@ -10,6 +10,7 @@ import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completio
 import { configureProviderSource, piModels } from "../agent/models.ts";
 import { readSettings } from "../store/settings.ts";
 import { CustomBodyLimitError, readBoundedJson } from "./custom-provider-body.ts";
+import { addLocalDetails } from "./custom-provider-local.ts";
 import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { customBindingMatches } from "../core/custom-provider-auth.ts";
 import { customAuthState, customKeyAuthorized } from "./custom-provider-auth.ts";
@@ -153,7 +154,8 @@ export type DiscoverResult =
 	| { ok: true; models: CustomModel[] }
 	| { ok: false; error: string; status?: number; fatal?: boolean };
 
-/** Probe GET {baseUrl}/models for model ids. Scheme validated (http/https
+/** Probe GET {baseUrl}/models for model ids, then ask a recognized local server
+ *  for the details that list leaves out (see addLocalDetails). Scheme validated (http/https
  *  only); keyless endpoints answer without a bearer. Non-2xx or unparseable
  *  body → honest error, never a silent empty list. */
 export async function discoverModels(baseUrl: string, apiKey?: string): Promise<DiscoverResult> {
@@ -176,6 +178,7 @@ export async function discoverModels(baseUrl: string, apiKey?: string): Promise<
 		const body = await readBoundedJson(res, 8 * 1024 * 1024);
 		const list = extractModels(body);
 		if (list === null) return { ok: false, error: "Endpoint response was not a model list" };
+		await addLocalDetails(base, key, modelRows(body) ?? [], list);
 		return { ok: true, models: list };
 	} catch (err) {
 		return { ok: false, error: err instanceof CustomBodyLimitError ? err.message : controller.signal.aborted ? "Endpoint timed out" : "Discovery request failed", fatal: err instanceof CustomBodyLimitError };
