@@ -66,12 +66,36 @@ function createJob(init: CreateJobInit): JobRecord {
 	return record;
 }
 
+const JOB_KINDS = new Set(["research", "demo", "visual", "pdf", "plugin"]);
+const JOB_STATUSES = new Set(["running", "done", "error"]);
+
+/** A record missing any required field (or carrying a wrong-typed one) is
+ *  corrupt: skip it so it cannot hide healthy siblings or be returned. */
+function isJobRecord(value: unknown, id: string): value is JobRecord {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const r = value as Record<string, unknown>;
+	return r.id === id &&
+		typeof r.chatId === "string" &&
+		typeof r.toolCallId === "string" &&
+		typeof r.kind === "string" && JOB_KINDS.has(r.kind) &&
+		typeof r.status === "string" && JOB_STATUSES.has(r.status) &&
+		typeof r.activity === "string" &&
+		typeof r.createdAt === "string" &&
+		typeof r.updatedAt === "string";
+}
+
 function getJob(id: string): JobRecord | null {
+	let parsed: unknown;
 	try {
-		return JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ jobFile(id), "utf-8")) as JobRecord;
+		parsed = JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ jobFile(id), "utf-8"));
 	} catch {
 		return null;
 	}
+	if (!isJobRecord(parsed, id)) {
+		console.error(`[job ${id}] malformed job record — refusing to read it`);
+		return null;
+	}
+	return parsed;
 }
 
 /** Merge a partial patch into the record (identity fields are immutable).
