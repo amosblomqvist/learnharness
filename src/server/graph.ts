@@ -104,6 +104,14 @@ export type NodeDeleteOutcome =
  *     existingIds guard) — no dangling edges, no resurrection.
  */
 export function deleteGraphNode(nodeId: string): NodeDeleteOutcome {
+	// Existence first (like chat/folder deletion): a missing node is an
+	// honest 404 even while an extraction runs.
+	const exists = nodeId.startsWith("arg_")
+		? stores.graphStore.readChains().some((line) => line.id === nodeId)
+		: stores.graphStore.readNodes().some((line) => line.id === nodeId);
+	if (!exists) {
+		return { ok: false, status: 404, code: "not_found", error: "No such node" };
+	}
 	if (extractionStatuses().length > 0) {
 		return {
 			ok: false,
@@ -112,8 +120,8 @@ export function deleteGraphNode(nodeId: string): NodeDeleteOutcome {
 			error: "An extraction is running — try again when it finishes",
 		};
 	}
-	// THE SYNC BLOCK — no awaits below (the doc above): the gate and the
-	// rewrite are one atomic stretch of the event loop.
+	// THE SYNC BLOCK — no awaits below (the doc above): the existence check,
+	// gate and rewrite are one atomic stretch of the event loop.
 	const stats = deleteNodeTraces(stores.graphStore, nodeId);
 	if (stats === null) {
 		return { ok: false, status: 404, code: "not_found", error: "No such node" };
