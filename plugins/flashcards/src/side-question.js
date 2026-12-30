@@ -11,7 +11,7 @@ function createConversation({ ctx, signal, card, editCard, rephraseCard, openEdi
   const listeners = new Set();
   let id = null, draft = '', view = { messages: [], answering: false };
   let request = null, sending = false, stopRequested = false, askError = '', loadError = '', refreshing = null, refreshAgain = false;
-  let generating = null, cardRequests = {}, created = null, rephrased = null, opening = false;
+  let generating = null, cardRequests = {}, created = null, rephrased = null, opening = false, autoIntent = null;
   const changed = () => { for (const listener of listeners) listener(); };
   const halt = () => ctx.call('stop-side-question', { conversationId: id });
   // Resolves only once the view is as new as this call.
@@ -59,12 +59,13 @@ function createConversation({ ctx, signal, card, editCard, rephraseCard, openEdi
   async function generate(operation, onResult) {
     if (generating) return;
     generating = operation; askError = ''; changed();
+    const intent = autoIntent = { enabled: true };
     // An unanswered request may have been accepted; repeating it starts no second one.
     const messageCount = view.messages.length, requests = cardRequests, requestId = requests[operation] ??= uuid();
     try {
       const { error, ...result } = await ctx.call(operation, { conversationId: id, propositionId: card.propositionId, cueId: card.cueId, requestId });
       delete requests[operation];
-      if (error) askError = error; else onResult({ ...result, messageCount });
+      if (error) askError = error; else onResult({ ...result, messageCount }, () => intent.enabled);
     } catch (cause) { askError = message(cause); }
     finally { generating = null; changed(); }
   }
@@ -76,20 +77,20 @@ function createConversation({ ctx, signal, card, editCard, rephraseCard, openEdi
     finally { opening = false; changed(); }
   }
   // One card and one suggestion per clarification: a further answer offers new ones.
-  function actions(wantsResult) {
+  function actions() {
     const answered = !sending && !view.answering && view.messages.at(-1)?.role === 'assistant';
     const offered = (operation, result) => generating === operation || (answered && result?.messageCount !== view.messages.length);
     // Nothing changes until the learner saves, so a dismissed suggestion stays available.
-    const compare = (result = rephrased) => openDialog(() => openEditor((until, closed) => rephraseCard(card, result.card, until, saved => { if (rephrased === result) rephrased = null; onRephrased(card, saved); changed(); }, closed), () => wantsResult() && rephrased === result));
-    const edit = (result = created) => openDialog(() => openEditor((until, closed) => editCard({ propositionId: result.propositionId, cueId: result.cueId }, until, undefined, closed), wantsResult));
+    const compare = (result = rephrased, allowed = () => true) => openDialog(() => openEditor((until, closed, canOpen) => rephraseCard(card, result.card, until, saved => { if (rephrased === result) rephrased = null; onRephrased(card, saved); changed(); }, closed, canOpen), () => allowed() && rephrased === result));
+    const edit = (result = created, allowed = () => true) => openDialog(() => openEditor((until, closed) => editCard({ propositionId: result.propositionId, cueId: result.cueId }, until, undefined, closed, allowed), allowed));
     const list = [];
     const offersRephrase = offered('rephrase-side-question-card', rephrased), offersCreate = offered('create-side-question-card', created);
     if (offersRephrase) list.push({ key: 'rephrase', label: generating === 'rephrase-side-question-card' ? 'Rephrasing flashcard…' : 'Rephrase flashcard',
       title: 'Suggest a clearer wording of this card from this side question',
-      onSelect: () => generate('rephrase-side-question-card', result => { rephrased = result; void compare(result); }) });
+      onSelect: () => generate('rephrase-side-question-card', (result, allowed) => { rephrased = result; void compare(result, allowed); }) });
     if (rephrased) list.push({ key: offersRephrase ? 'compare' : 'rephrase', label: 'Show rephrased flashcard', title: 'Compare it with this card', onSelect: () => compare() });
     if (offersCreate) list.push({ key: 'create', label: generating === 'create-side-question-card' ? 'Creating flashcard…' : 'Create flashcard',
-      title: 'Generate a flashcard from this side question', onSelect: () => generate('create-side-question-card', result => { created = result; void edit(result); }) });
+      title: 'Generate a flashcard from this side question', onSelect: () => generate('create-side-question-card', (result, allowed) => { created = result; void edit(result, allowed); }) });
     if (created) list.push({ key: offersCreate ? 'edit' : 'create', label: 'Edit new flashcard', title: 'Added to the same target as this card',
       onSelect: () => edit() });
     return list.map(action => ({ ...action, disabled: !!generating || opening }));
@@ -100,9 +101,10 @@ function createConversation({ ctx, signal, card, editCard, rephraseCard, openEdi
     get started() { return !!id; },
     subscribe(listener, until) { listeners.add(listener); until.addEventListener('abort', () => listeners.delete(listener), { once: true }); },
     refresh,
-    props: wantsResult => ({
+    watchResult(enabled) { if (autoIntent) autoIntent.enabled = enabled; },
+    props: () => ({
       messages: view.messages, partial: view.partial, answering: sending || view.answering, error: askError || loadError || view.error, draft,
-      onDraftChange: text => { draft = text; changed(); }, onAsk: ask, onStop: stop, actions: actions(wantsResult),
+      onDraftChange: text => { draft = text; changed(); }, onAsk: ask, onStop: stop, actions: actions(),
     }),
   };
 }
@@ -112,16 +114,14 @@ function createConversation({ ctx, signal, card, editCard, rephraseCard, openEdi
 export function createSideQuestions({ ctx, signal, button, editCard, rephraseCard, onRephrased }) {
   const conversations = new Map();
   const editors = createReviewEditors(signal);
-  let presentation;
-  const openEditor = (open, allowed, until = presentation) => editors(open, until, allowed);
+  const openEditor = (open, allowed, until) => editors.open(open, allowed, until);
 
   function openWindow(anchor, conversation, cardSignal) {
     const scope = new AbortController();
-    let dismissed = false;
     const close = () => scope.abort();
-    const wantsResult = () => !dismissed;
     cardSignal.addEventListener('abort', close, { once: true, signal: scope.signal });
-    const props = () => ({ ...conversation.props(wantsResult), onClose: () => { dismissed = true; close(); } });
+    const props = () => ({ ...conversation.props(), onClose: () => { conversation.watchResult(false); close(); } });
+    conversation.watchResult(true);
     const handle = ctx.ui.openSideQuestion(anchor, props(), { signal: scope.signal, dockable: true });
     conversation.subscribe(() => handle.update(props()), scope.signal);
     const offNotification = ctx.onNotification(event => { if (event.topic === 'agents-changed') void conversation.refresh(); });
@@ -132,7 +132,7 @@ export function createSideQuestions({ ctx, signal, button, editCard, rephraseCar
   }
 
   return {
-    mountPresentation(until) { presentation = until; },
+    mountPresentation: editors.mount,
     openEditor,
     /** The app's side-question icon in the card's corner. Mount it only once the
      * answer is visible, so asking never replaces recall. */

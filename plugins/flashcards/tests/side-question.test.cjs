@@ -491,3 +491,62 @@ test('practice offers the same side questions after reveal', async t => {
   assert.ok(h.conversation.messages[0].content.includes('Question 1?'));
   await h.click('Next'); assert.equal(h.panel.disposed, true); assert.equal(h.find('Ask'), undefined);
 });
+
+for (const dismiss of [false, true]) test(`reopening the pending conversation ${dismiss ? 'then dismissing' : 're-arms'} its automatic result`, async t => {
+  const h = await setup(t);
+  h.controller.open({ propositionIds: ['manual:1'] }); await flush();
+  await h.click('Reveal answer'); await h.click('Ask'); await h.ask('Why?');
+  h.agents.reply(h.conversation.id, 'Because.'); await flush(); await h.act();
+  if (!dismiss) h.panel.close();
+  const realNow = Date.now; t.after(() => { Date.now = realNow; });
+  h.overrides['next-review'] = input => { delete h.overrides['next-review']; Date.now = () => realNow() + 61000; return h.call('next-review', input); };
+  await h.click('Again'); await h.click('Reveal answer'); await h.click('Open side conversation');
+  if (dismiss) h.panel.close();
+  h.workers.finish({ question: 'New?', answer: 'Yes.' }); await flush();
+  assert.equal(h.edited.length, dismiss ? 0 : 1);
+  assert.equal(h.disk().propositions['manual:1'].cues.length, 2);
+});
+
+test('a late rephrase refreshes the same newly scheduled unrevealed cue without rating it', async t => {
+  const h = await setup(t);
+  h.controller.open({ propositionIds: ['manual:1'] }); await flush();
+  await h.click('Reveal answer'); await h.click('Ask'); await h.ask('Why?');
+  h.agents.reply(h.conversation.id, 'Because.'); await flush(); await h.act('Rephrase flashcard');
+  const realNow = Date.now; t.after(() => { Date.now = realNow; });
+  h.overrides['next-review'] = input => { delete h.overrides['next-review']; Date.now = () => realNow() + 61000; return h.call('next-review', input); };
+  await h.click('Again');
+  assert.ok(h.find('Reveal answer')); assert.equal(h.disk().reviews.length, 1);
+  h.workers.finish({ question: 'Clearer?', answer: 'New answer.' }); await flush();
+  const [ids, suggestion, , onSaved] = h.compared[0];
+  const version = h.disk().propositions['manual:1'].version;
+  await h.call('save-cue', { propositionId: ids.propositionId, cueId: ids.cueId, ...suggestion, version });
+  onSaved(suggestion); await flush();
+  assert.ok(h.find('Reveal answer'));
+  let current = h.document.querySelector('.fc-review-card').textContent;
+  assert.ok(current.includes('Clearer?') && !current.includes('New answer.'), current);
+  assert.equal(h.disk().reviews.length, 1, 'rephrasing does not grade the second recall');
+  await h.click('Reveal answer');
+  current = h.document.querySelector('.fc-review-card').textContent;
+  assert.ok(current.includes('Clearer?') && current.includes('New answer.'), current);
+  await h.click('Good');
+  assert.equal(h.disk().reviews.length, 2, 'the refreshed ticket can be rated');
+});
+
+test('practice applies a late rephrase to matching unrevealed cue before the answer is requested', async t => {
+  const h = await setup(t);
+  const a = { propositionId: 'manual:1', propositionName: 'Target 1', cueId: 'c1', question: 'Question 1?', answer: 'Old.' };
+  const b = { propositionId: 'manual:2', propositionName: 'Target 2', cueId: 'c2', question: 'Question 2?', answer: 'Other.' };
+  h.controller.openPractice([a, b, a]); await flush();
+  await h.click('Reveal answer'); await h.click('Ask'); await h.ask('Why?');
+  h.agents.reply(h.conversation.id, 'Because.'); await flush(); await h.act('Rephrase flashcard');
+  await h.click('Next'); await h.click('Reveal answer'); await h.click('Next');
+  h.workers.finish({ question: 'Clearer?', answer: 'New answer.' }); await flush();
+  const [, suggestion, , onSaved] = h.compared[0];
+  onSaved(suggestion); await flush();
+  let current = h.document.querySelector('.fc-review-card').textContent;
+  assert.ok(current.includes('Clearer?') && !current.includes('New answer.'), current);
+  await h.click('Reveal answer');
+  current = h.document.querySelector('.fc-review-card').textContent;
+  assert.ok(current.includes('Clearer?') && current.includes('New answer.'), current);
+  assert.equal(a.question, 'Question 1?', 'caller practice snapshot is immutable');
+});

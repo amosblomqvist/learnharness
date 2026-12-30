@@ -184,13 +184,13 @@ export function activate(ctx) {
     if (!cue) throw new Error('This flashcard no longer exists.');
     return { proposition, cue };
   }
-  async function editCueById(ids, signal, onSaved, onClosed) {
+  async function editCueById(ids, signal, onSaved, onClosed, canOpen = () => true) {
     const saved = await savedCue(ids, signal);
-    if (saved) return editCue(saved.proposition, saved.cue, signal, onSaved, onClosed);
+    if (saved && canOpen()) return editCue(saved.proposition, saved.cue, signal, onSaved, onClosed);
   }
-  async function rephraseCue(ids, rephrased, signal, onSaved, onClosed) {
+  async function rephraseCue(ids, rephrased, signal, onSaved, onClosed, canOpen = () => true) {
     const saved = await savedCue(ids, signal);
-    if (!saved) return;
+    if (!saved || !canOpen()) return;
     const { proposition, cue } = saved;
     return dialog('Rephrase flashcard', signal, controls => {
       const { root, signal: ds } = controls, current = el('div', 'fc-review-card fc-cue-card'), answer = el('div', 'fc-answer');

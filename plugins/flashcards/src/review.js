@@ -51,11 +51,11 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
     active?.close();
     if (owner.signal.aborted) return;
     const session = lifetime(owner.signal);
-    let updateRevealed = () => {};
+    let updateCurrent = () => {};
     const sameCue = (a, b) => a.propositionId === b.propositionId && a.cueId === b.cueId;
     const onRephrased = (ids, saved) => {
       for (const cue of cards ?? []) if (sameCue(cue, ids)) Object.assign(cue, saved);
-      updateRevealed(ids, saved);
+      updateCurrent(ids, saved);
     };
     const sideQuestions = createSideQuestions({ ctx, signal: session.signal, button, editCard, rephraseCard, onRephrased });
     // Progress belongs to the logical session, not a replayable presentation.
@@ -116,15 +116,23 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
         error.setAttribute("role", "alert");
         card.append(answer); footer.append(actions, error);
         if (count !== undefined) bottom.append(el("p", "fc-review-remaining", count));
-        // An edited or rephrased card replaces the revealed one in place, still unrated.
+        // A result may finish after this exact cue comes back, before reveal.
+        let shownAnswer;
+        const show = saved => {
+          if (cs.aborted) return;
+          Object.assign(ticket, saved);
+          shownQuestion.update({ text: saved.question }); shownAnswer?.update({ text: saved.answer });
+        };
+        updateCurrent = (ids, saved) => {
+          if (cs.aborted || !sameCue(ticket, ids)) return;
+          if (!practice && !revealed) {
+            // An edit invalidates an unrevealed scheduled ticket; start a fresh
+            // ticket without grading so the new wording is what recall tests.
+            void nextReview();
+          } else show(saved);
+        };
         const reveal = text => {
-          const shownAnswer = markdown(answer, text, cs);
-          const show = saved => {
-            if (cs.aborted) return;
-            Object.assign(ticket, saved);
-            shownQuestion.update({ text: saved.question }); shownAnswer.update({ text: saved.answer });
-          };
-          updateRevealed = (ids, saved) => { if (!cs.aborted && sameCue(ticket, ids)) show(saved); };
+          shownAnswer = markdown(answer, text, cs);
           sideQuestions.mountAction(card, ticket, cs);
           return show;
         };
