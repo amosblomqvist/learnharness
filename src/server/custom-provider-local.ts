@@ -81,11 +81,30 @@ const ollama: Lookup = async (ask, models, add) => {
 	});
 };
 
+const lmStudio: Lookup = async (ask, models, add) => {
+	const rows = list((await ask("/api/v1/models")).models).map(record);
+	for (const model of models) {
+		// `/v1/models` lists a model's key, or the id of a loaded copy.
+		const loaded = (row: Record<string, unknown>) => list(row.loaded_instances).map(record);
+		const row = rows.find((row) => row.key === model.id) ?? rows.find((row) => loaded(row).some((copy) => copy.id === model.id));
+		if (!row) continue;
+		const copies = loaded(row);
+		const exact = copies.filter((copy) => copy.id === model.id);
+		const sizes = (exact.length ? exact : copies).flatMap((copy) => tokens(record(copy.config).context_length) ?? []);
+		add(model, {
+			...fromOptions(list(record(record(row.capabilities).reasoning).allowed_options), "on", "off"),
+			// The model's maximum is deliberately not read: LM Studio often loads it with less.
+			context: sizes.length ? Math.min(...sizes) : undefined,
+		});
+	}
+};
+
 /** The lookup for the server that wrote a `/models` list. Ollama puts the
  *  uploader's name in `owned_by`, and "library" for its own models. */
 function lookupFor(rows: readonly unknown[]): Lookup | undefined {
 	const owners = new Set(rows.map((row) => record(row).owned_by));
 	if (owners.has("llamacpp")) return llamaCpp;
+	if (owners.has("organization_owner")) return lmStudio;
 	if (owners.has("library")) return ollama;
 	return undefined;
 }
