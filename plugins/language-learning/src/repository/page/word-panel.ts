@@ -606,18 +606,21 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
   };
 }
 
-/** The pronunciation rows: the pronunciation, its notation and the meaning it goes with. */
+/** The pronunciation rows: the pronunciation, its notation and the meaning it goes with. A narrow panel stacks each row,
+ * and a table drawn that way can lose its rows and headings to a screen reader, so every part names its role. */
 export function pronunciationTable(document: Document, language: string, rows: readonly PronunciationShown[], old: boolean): HTMLElement {
-  const table = el(document, "table", "lr-words-pron");
+  const as = <T extends HTMLElement>(node: T, role: string): T => { node.setAttribute("role", role); return node; };
+  const table = as(el(document, "table", "lr-words-pron"), "table");
   if (old) table.dataset.old = "true";
-  const head = el(document, "tr");
-  for (const title of PRONUNCIATION_COLUMNS) head.append(el(document, "th", undefined, title));
-  const thead = el(document, "thead");
+  const head = as(el(document, "tr"), "row");
+  for (const title of PRONUNCIATION_COLUMNS) { const th = as(el(document, "th", undefined, title), "columnheader"); th.setAttribute("scope", "col"); head.append(th); }
+  const thead = as(el(document, "thead"), "rowgroup");
   thead.append(head);
-  const body = el(document, "tbody");
+  const body = as(el(document, "tbody"), "rowgroup");
   for (const row of rows) {
-    const tr = el(document, "tr");
+    const tr = as(el(document, "tr"), "row");
     tr.append(inLanguage(el(document, "td", "lr-words-pron__value", row.pronunciation), language), el(document, "td", undefined, row.notation), el(document, "td", "lr-words-pron__meaning", row.meaning));
+    for (const cell of tr.children) cell.setAttribute("role", "cell");
     body.append(tr);
   }
   table.append(thead, body);
