@@ -1456,10 +1456,11 @@ export function activate(ctx) {
 	await checkSplit('Split after reload');
 	if (process.env.LH_SPLIT_SCREENSHOT) await page.screenshot({ path: process.env.LH_SPLIT_SCREENSHOT });
 	// Four panels, where there is only room for two: the last three are one.
-	const proof = n => `Proof ${n} — long reference title`, openBesideReading = async () => { await click('[aria-label="Saved reading draft"]'); await click('[aria-label="Panel proof"]'); await settleMotion(); };
-	await openBesideReading(); await dragTab(proof(1), (await splitLayout())[0].left + 30, 500, 'area');
-	await openBesideReading(); await dragTab(proof(2), (await splitLayout())[1].left + 30, 500, 'area');
-	for (let n = 3; n <= 5; n++) await openBesideReading();
+	const proof = n => `Proof ${n} — long reference title`, openBeside = async input => { await click(`[aria-label="${input}"]`); await click('[aria-label="Panel proof"]'); await settleMotion(); };
+	await openBeside('Saved reading draft'); await dragTab(proof(1), (await splitLayout())[0].left + 30, 500, 'area');
+	await openBeside('Saved reading draft'); await dragTab(proof(2), (await splitLayout())[1].left + 30, 500, 'area');
+	// Each new tab hides the one before it in that panel.
+	for (const input of ['Saved reading draft', 'Proof draft 3', 'Proof draft 4']) await openBeside(input);
 	const tail = ['Saved reading', proof(3), proof(4), proof(5)];
 	assert.deepEqual(await tabsByPanel(), [[proof(1)], [proof(2)], ['Saved notes'], tail]);
 	const beside = 1600 - (await bounds()).body.width;
@@ -1469,12 +1470,15 @@ export function activate(ctx) {
 	for (const from of ['menu', 'button']) {
 		await roomForTwo();
 		assert.deepEqual(await tabsByPanel(), [[proof(1)], [proof(2), 'Saved notes', ...tail]], 'the panels without room are joined');
+		const trigger = await page.$(joinedMore);
 		if (from === 'menu') { await click(joinedMore); await visible(menuItem); await page.focus(menuItem); }
 		else await page.focus(joinedMore);
 		assert.ok(await page.evaluate(selector => document.activeElement?.matches(selector), from === 'menu' ? menuItem : joinedMore));
 		await wide();
 		assert.deepEqual(await tabsByPanel(), [[proof(1)], [proof(2)], ['Saved notes'], tail]);
 		assert.equal(await page.$('[data-testid="right-panel-more-menu"]'), null);
+		// The last panel may have a More of its own now, but not this one.
+		assert.equal(await trigger.evaluate(button => button.isConnected), false, 'the More of the joined panels is gone');
 		assert.equal(await page.evaluate(() => { const entry = document.activeElement?.closest('[data-right-panel-entry]'); return entry && !entry.hidden ? document.getElementById(entry.getAttribute('aria-labelledby'))?.textContent : document.activeElement?.outerHTML.slice(0, 200); }), proof(5), `focus on the More ${from} goes to the shown content`);
 	}
 	await roomForTwo();
