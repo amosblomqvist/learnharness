@@ -15,10 +15,13 @@ export function createDockGestureGate() {
 	let wheel: Input | null = null;
 	let lastWheel = -Infinity;
 	let armed: { input: Input; action: Action; owner: object; at: number } | null = null;
-	let committed: Input | null = null;
+	let committed: { input: Input; action: Action } | null = null;
 	return {
-		wheel(now: number): Input {
-			if (!wheel || now - lastWheel >= DOCK_WHEEL_IDLE_MS) wheel = { source: "wheel" };
+		wheel(now: number, direction: Action): Input {
+			// Only the continuing direction of a committed burst is consumed.
+			// Turning the wheel back must not require waiting for a quiet gap.
+			const reversed = committed?.input === wheel && committed.action !== direction;
+			if (!wheel || now - lastWheel >= DOCK_WHEEL_IDLE_MS || reversed) wheel = { source: "wheel" };
 			lastWheel = now;
 			return wheel;
 		},
@@ -32,15 +35,15 @@ export function createDockGestureGate() {
 		/** A native approach records its gesture but can never perform the
 		 * transition. A second gesture must actually start at the edge. */
 		visit(input: Input, action: Action, owner: object, atEdge: boolean, now: number) {
-			if (committed === input) return false;
+			if (committed?.input === input) return false;
 			const repeat = atEdge && armed !== null && armed.input !== input
 				&& armed.input.source === input.source && armed.action === action
 				&& armed.owner === owner && now - armed.at < DOCK_REPEAT_WINDOW_MS;
-			if (repeat) { armed = null; committed = input; return true; }
+			if (repeat) { armed = null; committed = { input, action }; return true; }
 			armed = { input, action, owner, at: now };
 			return false;
 		},
-		consumed: (input: Input) => committed === input,
+		consumed: (input: Input) => committed?.input === input,
 		disarm() { armed = null; },
 		reset() { armed = null; committed = wheel = null; lastWheel = -Infinity; },
 	};

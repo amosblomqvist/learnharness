@@ -3282,6 +3282,9 @@ export function DockOverlay({
 			opening: boolean; expectedTop: number;
 			committed: boolean; cancelled: boolean; revealRequested: boolean;
 		} | null = null;
+		// Keep the edge stationary while geometry changes. Direct navigation
+		// can release the transcript, but never forward a dock-edge gesture.
+		const ownsTransitionEdge = (boundary: HTMLElement) => !!transfer && (boundary === overlay || !transfer.cancelled);
 		let transferFrame = 0;
 		const maxScrollTop = () => Math.max(0, el.scrollHeight - el.clientHeight);
 		// Native clamping of our previous write is expected. An actual
@@ -3456,8 +3459,8 @@ export function DockOverlay({
 				if (boundary === el && event.deltaY > 0 && distance() > 0 && canReveal()) returnIntent.wheel(true, now);
 				return true;
 			}
-			const input = gate.wheel(now);
 			const up = event.deltaY < 0;
+			const input = gate.wheel(now, up ? "fold" : "open");
 			if (gate.consumed(input)) { consumeWheel(event); return true; }
 			const inside = canScrollInside(target, boundary, event.deltaY);
 			const owner = dockScrollOwner(target, boundary) ?? boundary;
@@ -3472,9 +3475,8 @@ export function DockOverlay({
 			if (boundary !== overlay) innerWheel.reset();
 			if (inside) { gate.disarm(); return false; }
 			if (!pendingRef.current) return false;
+			if (ownsTransitionEdge(boundary)) { consumeWheel(event); return true; }
 			if (!up) {
-				if (transfer?.opening) { consumeWheel(event); return true; }
-				cancelTransferForNavigation();
 				if (!canReveal()) { gate.disarm(); return false; }
 				const native = returnIntent.wheel(!physicallyAtEnd() || !!transfer || !event.cancelable, now);
 				if (native || transfer) {
@@ -3487,10 +3489,8 @@ export function DockOverlay({
 				return true;
 			}
 			returnIntent.reset();
-			if (transfer?.opening) cancelTransferForNavigation();
 			const atDock = boundary === overlay && expandedRef.current;
 			if (!event.cancelable || transfer || (!canPull() && !atDock)) {
-				if (transfer && !transfer.opening && !transfer.cancelled) { consumeWheel(event); return true; }
 				gate.disarm();
 				nativeScrollAt = now;
 				return !event.cancelable && boundary === overlay;
@@ -3551,6 +3551,10 @@ export function DockOverlay({
 				return;
 			}
 			if (!pendingRef.current) return;
+			if (ownsTransitionEdge(boundary)) {
+				if (event.cancelable) { event.preventDefault(); touchHeld = true; }
+				return;
+			}
 			if (up && expandedRef.current && (canPull() || boundary === overlay) && !transfer) {
 				if (!event.cancelable) return;
 				event.preventDefault(); touchHeld = true;

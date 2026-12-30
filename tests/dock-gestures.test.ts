@@ -5,21 +5,33 @@ import { createDockGestureGate, createDockInnerWheel, createDockReturnIntent, DO
 for (const action of ["fold", "open"] as const) {
 	test(`${action}: one wheel burst cannot toggle, no matter how many deltas reach the edge`, () => {
 		const gate = createDockGestureGate(), region = {};
-		assert.equal(gate.visit(gate.wheel(0), action, region, true, 0), false);
+		assert.equal(gate.visit(gate.wheel(0, action), action, region, true, 0), false);
 		for (const time of [12, 35, 101, 202, 300]) {
-			assert.equal(gate.visit(gate.wheel(time), action, region, true, time), false);
+			assert.equal(gate.visit(gate.wheel(time, action), action, region, true, time), false);
 		}
-		const second = gate.wheel(300 + DOCK_WHEEL_IDLE_MS);
+		const second = gate.wheel(300 + DOCK_WHEEL_IDLE_MS, action);
 		assert.equal(gate.visit(second, action, region, true, 500), true);
-		assert.equal(gate.consumed(gate.wheel(510)), true);
+		assert.equal(gate.consumed(gate.wheel(510, action)), true);
 		assert.equal(gate.visit(second, action, region, true, 510), false);
+	});
+	test(`${action}: reversing a committed wheel burst releases its direction without waiting for idle`, () => {
+		const gate = createDockGestureGate(), region = {}, reverse = action === "fold" ? "open" : "fold";
+		gate.visit(gate.wheel(0, action), action, region, true, 0);
+		assert.equal(gate.visit(gate.wheel(250, action), action, region, true, 250), true);
+		assert.equal(gate.consumed(gate.wheel(300, action)), true);
+		for (const now of [350, 400, 450, 500, 550]) {
+			const input = gate.wheel(now, reverse);
+			assert.equal(gate.consumed(input), false);
+			assert.equal(gate.visit(input, reverse, region, true, now), false);
+		}
+		assert.equal(gate.visit(gate.wheel(750, reverse), reverse, region, true, 750), true);
 	});
 	test(`${action}: native arrival counts as the first, but not the committing gesture`, () => {
 		const gate = createDockGestureGate(), region = {};
-		assert.equal(gate.visit(gate.wheel(10), action, region, false, 10), false);
+		assert.equal(gate.visit(gate.wheel(10, action), action, region, false, 10), false);
 		gate.keepWheelAlive(170); // diagonal tail of the same approach
-		assert.equal(gate.visit(gate.wheel(260), action, region, true, 260), false);
-		assert.equal(gate.visit(gate.wheel(500), action, region, true, 500), true);
+		assert.equal(gate.visit(gate.wheel(260, action), action, region, true, 260), false);
+		assert.equal(gate.visit(gate.wheel(500, action), action, region, true, 500), true);
 	});
 	test(`${action}: each touch contact counts once even across long pauses`, () => {
 		const gate = createDockGestureGate(), region = {}, finger = gate.touch();
@@ -31,7 +43,7 @@ for (const action of ["fold", "open"] as const) {
 
 test("unrelated direction, surface, input source, explicit cancellation or stale arm cannot toggle", () => {
 	const region = {}, other = {}, gate = createDockGestureGate();
-	const vote = (now: number, owner = region, action: "fold" | "open" = "fold") => gate.visit(gate.wheel(now), action, owner, true, now);
+	const vote = (now: number, owner = region, action: "fold" | "open" = "fold") => gate.visit(gate.wheel(now, action), action, owner, true, now);
 	assert.equal(vote(0), false);
 	assert.equal(vote(250, other), false);
 	assert.equal(vote(500, other, "open"), false);

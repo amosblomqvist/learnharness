@@ -426,6 +426,122 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					assert.ok(await page.evaluate(() => window.scrollSmokeOpeningPointer), "a local pointerdown arrived during the opening morph");
 					assert.ok((await geometry()).toEnd <= 2, "opening preserves the bottom anchor");
 
+					// Keep the opening morph observable while a reverse wheel burst
+					// begins. Reversal at the dock padding must not forward scroll
+					// to the transcript during the transition. Once the animation
+					// settles, that same stream must be eligible to arm a close.
+					await fold("close before reverse-wheel opening");
+					await delay(450);
+					const reviewShell = "[data-attachment-composer]";
+					await page.$eval(reviewShell, node => {
+						const animate = node.animate.bind(node);
+						node.animate = (frames, options) => animate(frames, { ...options, duration: 700 });
+					});
+					await wheelTranscriptPadding(page, 8, "first opening gesture before reversal");
+					await quiet();
+					assert.ok(await page.$(bar));
+					await page.evaluate(({ overlay, bar, region, reviewShell, columnSelector }) => {
+						// Start at the first animated frame, not after a Puppeteer
+						// round trip that could accidentally become a new wheel burst.
+						window.scrollSmokeReverse = new Promise((resolve, reject) => {
+							const deadline = performance.now() + 3000;
+							const samples = [];
+							let post = 0;
+							const step = () => {
+								const dock = document.querySelector(overlay);
+								const animate = !!dock?.querySelector(reviewShell)?.getAnimations().some(animation => animation.playState === "running");
+								if (!samples.length && (document.querySelector(bar) || !document.querySelector(region) || !animate)) {
+									if (performance.now() > deadline) { reject(new Error("No opening animation")); return; }
+									requestAnimationFrame(step);
+									return;
+								}
+								// Use dock padding: forwarding would synchronously move
+								// the transcript, unlike a dispatch on a scrollable child.
+								const scroll = document.querySelector(columnSelector).parentElement.parentElement;
+								const before = scroll.scrollTop;
+								const event = new WheelEvent("wheel", { deltaY: -120, bubbles: true, cancelable: true });
+								dock.dispatchEvent(event);
+								samples.push({ animate, prevented: event.defaultPrevented, movement: scroll.scrollTop - before, folded: !!document.querySelector(bar) });
+								if ((!animate && ++post >= 3) || performance.now() > deadline) { resolve(samples); return; }
+								setTimeout(step, 50);
+							};
+							requestAnimationFrame(step);
+						});
+					}, { overlay, bar, region, reviewShell, columnSelector });
+					await wheelTranscriptPadding(page, 8, "commit opening before reversal");
+					const reversedWheel = await page.evaluate(() => window.scrollSmokeReverse);
+					assert.ok(reversedWheel.some(sample => sample.animate) && reversedWheel.filter(sample => !sample.animate).length >= 3, JSON.stringify(reversedWheel));
+					assert.ok(reversedWheel.filter(sample => sample.animate).every(sample => sample.prevented && Math.abs(sample.movement) <= 2), "reverse wheel cannot escape an opening dock: " + JSON.stringify(reversedWheel));
+					assert.ok(reversedWheel.every(sample => !sample.folded), "one continuous reversed burst never folds the dock again");
+					await quiet();
+					assert.ok((await geometry()).toEnd <= 2, "opening anchor survives the reversed burst");
+					await page.$eval(overlay, node => node.dispatchEvent(new WheelEvent("wheel", { deltaY: -8, bubbles: true, cancelable: true })));
+					await page.waitForSelector(bar, { visible: true });
+					await delay(850);
+
+					// A new upward touch contact starting on either edge during
+					// an opening transition must be explicitly
+					// consumed. Synthetic TouchEvents prove cancellation (unlike
+					// relying on a particular browser's inertial native behavior).
+					await wheelTranscriptPadding(page, 8, "first opening gesture before fresh touch");
+					await quiet();
+					assert.ok(await page.$(bar));
+					await page.evaluate(({ overlay, bar, region, reviewShell, columnSelector }) => {
+						window.scrollSmokeOpeningTouch = new Promise((resolve, reject) => {
+							const deadline = performance.now() + 3000;
+							const wait = () => {
+								const dock = document.querySelector(overlay);
+								const target = document.querySelector(region);
+								const animate = dock?.querySelector(reviewShell)?.getAnimations().some(animation => animation.playState === "running");
+								if (!target || document.querySelector(bar) || !animate) {
+									if (performance.now() > deadline) { reject(new Error("No opening animation for touch")); return; }
+									requestAnimationFrame(wait);
+									return;
+								}
+								target.scrollTop = 0;
+								const scroll = document.querySelector(columnSelector).parentElement.parentElement;
+								const contact = (surface, identifier) => {
+									const r = surface.getBoundingClientRect();
+									const y = Math.max(0, r.top) + 20;
+									const touch = clientY => new Touch({ identifier, target: surface, clientX: r.x + 18, clientY });
+									const send = (type, clientY) => {
+										const changed = [touch(clientY)];
+										const active = type === "touchend" ? [] : changed;
+										const event = new TouchEvent(type, { bubbles: true, cancelable: true, touches: active, targetTouches: active, changedTouches: changed });
+										surface.dispatchEvent(event);
+										return event.defaultPrevented;
+									};
+									const before = scroll.scrollTop;
+									send("touchstart", y);
+									const prevented = send("touchmove", y + 70);
+									const movement = scroll.scrollTop - before;
+									send("touchend", y + 70);
+									return { prevented, movement };
+								};
+								resolve({
+									inner: contact(target, 99),
+									transcript: contact(document.querySelector(columnSelector), 100),
+								});
+							};
+							requestAnimationFrame(wait);
+						});
+					}, { overlay, bar, region, reviewShell, columnSelector });
+					const openingMargin = await wheelTranscriptPadding(page, 8, "commit opening before fresh touch");
+					const freshTouch = await page.evaluate(() => window.scrollSmokeOpeningTouch);
+					assert.ok(Object.values(freshTouch).every(sample => sample.prevented && Math.abs(sample.movement) <= 2), "fresh touch cannot escape either edge of the opening dock: " + JSON.stringify(freshTouch));
+					// Also exercise a real new CDP touch contact on transcript
+					// padding during this same stretched opening, the repro
+					// where native scrolling displaced the transcript.
+					assert.ok(await page.$eval(reviewShell, node => node.getAnimations().some(animation => animation.playState === "running")), "opening still animating");
+					assert.ok(await page.$eval(columnSelector, (node, point) => document.elementFromPoint(point.x, point.y) === node, openingMargin), "fresh touch starts on transcript padding");
+					const openingFinger = await page.touchscreen.touchStart(openingMargin.x, openingMargin.y);
+					await openingFinger.move(openingMargin.x, openingMargin.y + 45);
+					await openingFinger.move(openingMargin.x, openingMargin.y + 150);
+					await openingFinger.end();
+					await delay(850);
+					assert.ok((await geometry()).toEnd <= 2 && !await page.$(bar));
+					await page.$eval(reviewShell, node => { delete node.animate; });
+
 					// Native inner scrolling gets its own entire burst, including
 					// packets after the scrollbar reaches the edge. That arrival is
 					// gesture one; the next deliberate gesture may fold the dock.
