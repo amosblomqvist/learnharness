@@ -56,6 +56,7 @@ function RecordSwitcher({ records, current, onPick }: { records: readonly HomeRe
 	const [open, setOpen] = useState(false);
 	const triggerRef = useRef<HTMLButtonElement>(null);
 	const interactions = useInteractionLayers();
+	const t = useT();
 	useEffect(() => {
 		if (!open) return;
 		const dismissOutside = (event: PointerEvent) => {
@@ -74,7 +75,7 @@ function RecordSwitcher({ records, current, onPick }: { records: readonly HomeRe
 			data-testid="home-record-switcher"
 			aria-controls={open ? "home-record-options" : undefined}
 			aria-expanded={open}
-			aria-label={`Shown record: ${current.label}`}
+			aria-label={`${t("home.shownRecordAria")}: ${current.label}`}
 			onClick={() => setOpen((value) => !value)}
 			className={`${RECORD_TRIGGER} lh-no-drag bg-background/80 text-muted-foreground transition-colors hover:text-foreground`}
 		>
@@ -88,7 +89,7 @@ function RecordSwitcher({ records, current, onPick }: { records: readonly HomeRe
 			onClose={(reason) => { setOpen(false); if (reason === "escape") triggerRef.current?.focus(); return "closed"; }}
 			menuClass="flex w-56 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
 		>
-			<div id="home-record-options" role="group" aria-label="Shown record" className="contents">
+			<div id="home-record-options" role="group" aria-label={t("home.shownRecordAria")} className="contents">
 			{records.map((record) => (
 				<button
 					key={record.id}

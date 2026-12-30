@@ -189,6 +189,6 @@ export function FloatingWindowHeader({ title, startDrag, icon, actions, close, c
 		{icon}
 		<span className="min-w-0 flex-1 truncate font-ui text-xs text-muted-foreground">{title}</span>
 		{actions}
-		<HostCloseButton data-floating-window-close="" aria-label={closeLabel} title="Close" onClick={close} />
+		<HostCloseButton data-floating-window-close="" aria-label={closeLabel} title={closeLabel} onClick={close} />
 	</div>;
 }

@@ -683,7 +683,9 @@
 			},
 			"unsupportedControl": "Unsupported ChatGPT control.",
 			"untrustedRequest": "Untrusted desktop request.",
-			"privateServerRequired": "ChatGPT sign-in requires the desktop app's private server connection. Browser-only and externally launched development servers keep API-key connections."
+			"privateServerRequired": "ChatGPT sign-in requires the desktop app's private server connection. Browser-only and externally launched development servers keep API-key connections.",
+			"signInUnverified": "Sign-in could not be verified.",
+			"returnToApp": "Return to LearnHarness to view the sign-in result. You may close this tab."
 		},
 		"subscriptions": {
 			"copilotPolicyNotice": "Pi's native Copilot sign-in may enable additional models whose policy is not yet configured. Models explicitly disabled by policy are not enabled. Organization restrictions still apply.",
@@ -1163,7 +1165,8 @@
 			"teach": "What do you want to learn?",
 			"practice": "What do you want to practice?",
 			"free": "Ask anything…"
-		}
+		},
+		"shownRecordAria": "Shown record"
 	},
 	"newSession": {
 		"titleTeach": "New session",
@@ -1221,7 +1224,11 @@
 			"problemWaiting": "Problem waiting",
 			"working": "Working…"
 		},
-		"untitledSession": "Untitled session"
+		"untitledSession": "Untitled session",
+		"folderSearchAria": "Search folders",
+		"folderSearchPlaceholder": "Search folders…",
+		"noFoldersMatch": "No folders match.",
+		"topLevel": "Top level"
 	},
 	"sourceDirectory": {
 		"readFailed": "Could not read folders.",
@@ -1547,7 +1554,8 @@
 			"few": "Plan · {count} nodes",
 			"many": "Plan · {count} nodes",
 			"other": "Plan · {count} nodes"
-		}
+		},
+		"probing": "Probing"
 	},
 	"extractionCoverage": {
 		"title": "Extraction coverage",
@@ -1907,7 +1915,8 @@
 		"submitThinking": "Submit thinking",
 		"compactionTokSuffix": " · {n}k tok",
 		"malformedRetryContinuation": " Retry it or send a message to continue.",
-		"malformedRetryTitle": "Requests a replacement from the model."
+		"malformedRetryTitle": "Requests a replacement from the model.",
+		"actionsMenuAria": "Transcript actions"
 	},
 	"findAttachDictation": {
 		"sessionFind": "Session Find",
@@ -2883,5 +2892,20 @@
 	},
 	"pluginKnowledgePicker": {
 		"readFailed": "Could not read knowledge graph."
+	},
+	"sessionStructure": {
+		"title": "Session structure",
+		"options": {
+			"headings": "Headings",
+			"subheadings": "Subheadings",
+			"learner": "Your messages",
+			"prose": "Agent prose",
+			"questions": "Questions",
+			"demos": "Demos"
+		},
+		"empty": "No entries to show.",
+		"showAria": "Show in session structure",
+		"chip": "Structure",
+		"openHint": "Open session structure"
 	}
 }

@@ -37,6 +37,10 @@ const PUBLIC_ERROR_EN = {
 	failed: "ChatGPT sign-in failed. Try again; no API-key fallback was used.",
 };
 const REVOCATION_WARNING_EN = "Account disconnected locally. Remote revocation could not be confirmed.";
+/** The OAuth callback page's two plain-text bodies (byte-verbatim EN mirrors;
+ *  the injected translate resolves the learner's locale when present). */
+const SIGN_IN_UNVERIFIED_EN = "Sign-in could not be verified.";
+const RETURN_TO_APP_EN = "Return to LearnHarness to view the sign-in result. You may close this tab.";
 // The historical EN-only projection; unchanged behaviour for every caller
 // that injects no translate (tests, web default, dev shell).
 const publicError = (err) => PUBLIC_ERROR_EN[err?.code] || PUBLIC_ERROR_EN.failed;
@@ -46,6 +50,8 @@ const publicError = (err) => PUBLIC_ERROR_EN[err?.code] || PUBLIC_ERROR_EN.faile
 const chatGPTErrorKey = (code) =>
 	code === "unsupportedControl" ? "settings.chatgpt.unsupportedControl"
 	: code === "revocation" ? "settings.chatgpt.revocationWarning"
+	: code === "signInUnverified" ? "settings.chatgpt.signInUnverified"
+	: code === "returnToApp" ? "settings.chatgpt.returnToApp"
 	: `settings.chatgpt.errors.${code}`;
 /** Build the code→text translator the injecting hosts share. `lookup` returns
  *  the learner catalog's value for a key, or undefined when the key is absent:
@@ -342,9 +348,9 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 				if (req.method !== "GET" || callback.origin !== new URL(redirectUri).origin || callback.pathname !== "/auth/callback" || req.headers.host !== new URL(redirectUri).host || consumed) { res.writeHead(404).end(); return; }
 				const params = callback.searchParams;
 				// Reject duplicate parameters and unsolicited callbacks without consuming a valid pending attempt.
-				if (["state", "code", "client_id", "error"].some((key) => params.getAll(key).length > 1) || params.get("state") !== expectedState) { res.writeHead(400).end("Sign-in could not be verified."); return; }
+				if (["state", "code", "client_id", "error"].some((key) => params.getAll(key).length > 1) || params.get("state") !== expectedState) { res.writeHead(400).end(translate ? translate("signInUnverified") : SIGN_IN_UNVERIFIED_EN); return; }
 				consumed = true;
-				res.writeHead(200, { "content-type": "text/plain; charset=utf-8" }).end("Return to LearnHarness to view the sign-in result. You may close this tab.");
+				res.writeHead(200, { "content-type": "text/plain; charset=utf-8" }).end(translate ? translate("returnToApp") : RETURN_TO_APP_EN);
 				cleanup();
 				try {
 					if (params.has("error")) throw fail(params.get("error") === "access_denied" ? "cancelled" : "identity");
@@ -604,4 +610,4 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 	return { status, login, cancelLogin, lease, models, select, consent, disconnect, logout, close, pause, resume, stamp };
 }
 
-module.exports = { createChatGPT, fileStore, publicError, allowedAuthEndpoint, SCOPES, validateState, PUBLIC_ERROR_EN, REVOCATION_WARNING_EN, chatGPTErrorKey, makeChatGPTTranslate };
+module.exports = { createChatGPT, fileStore, publicError, allowedAuthEndpoint, SCOPES, validateState, PUBLIC_ERROR_EN, REVOCATION_WARNING_EN, SIGN_IN_UNVERIFIED_EN, RETURN_TO_APP_EN, chatGPTErrorKey, makeChatGPTTranslate };

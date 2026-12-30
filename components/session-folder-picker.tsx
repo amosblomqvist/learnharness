@@ -8,6 +8,7 @@ import { MenuShell } from "@/components/menu-shell";
 import { composingQuestionKey } from "@/components/plugin-question-keys";
 import { SearchMenuList } from "@/components/settings/search-menu-list";
 import { SIDEBAR_TREE_INDENT } from "@/components/sidebar-folders";
+import { useT } from "@/components/i18n";
 
 export function SessionFolderPicker({ organization, sessionId, anchorRef, onPick, onClose }: {
 	organization: SourceOrganization;
@@ -17,9 +18,10 @@ export function SessionFolderPicker({ organization, sessionId, anchorRef, onPick
 	onClose: (returnFocus: boolean) => void;
 }) {
 	const interactions = useInteractionLayers();
+	const t = useT();
 	const currentFolderId = placementOf(organization, sessionId)?.folderId ?? null;
 	const options: { id: string | null; name: string; depth: number; parentPath: string }[] = [
-		{ id: null, name: "Top level", depth: 0, parentPath: "" },
+		{ id: null, name: t("sidebar.topLevel"), depth: 0, parentPath: "" },
 	];
 	const parents: string[] = [];
 	const tree = buildSessionTree([], organization, { query: "" });
@@ -70,9 +72,9 @@ export function SessionFolderPicker({ organization, sessionId, anchorRef, onPick
 				searchTestid="move-folder-search"
 				listTestid="move-folder-list"
 				optionTestid={(item) => `move-folder-option-${item.id ?? "top"}`}
-				ariaLabel="Search folders"
-				placeholder="Search folders…"
-				empty="No folders match."
+				ariaLabel={t("sidebar.folderSearchAria")}
+				placeholder={t("sidebar.folderSearchPlaceholder")}
+				empty={t("sidebar.noFoldersMatch")}
 				renderItem={(item, searching) => (
 					<span className="flex w-full min-w-0 items-center gap-2" style={{ paddingLeft: searching ? 0 : item.depth * SIDEBAR_TREE_INDENT }}>
 						{item.id !== null && <FolderIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />}
