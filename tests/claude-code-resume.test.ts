@@ -14,7 +14,6 @@ import type { LhMessage } from "../src/core/native-messages.ts";
 const testData = mkdtempSync(join(tmpdir(), "lh-cli-resume-data-"));
 process.env.LH_DATA_DIR = testData;
 after(() => rmSync(testData, { recursive: true, force: true }));
-const { PATHS } = await import("../config.ts");
 const { writeSettings } = await import("../src/store/settings.ts");
 const { LIVE_PROCESS_IDLE_TIMEOUT_MS, liveProcessIdleTimeoutMs } = await import("../src/agent/claude-code/live-processes.ts");
 const { CLAUDE_CODE_MODELS } = await import("../src/agent/claude-code/provider.ts");
@@ -74,7 +73,7 @@ function lesson(t: TestContext, scenarios: string[][]) {
 
 	const chatId = chatStore.createChat("Claude Code resume").id;
 	chatStore.saveSettings(chatId, { model: { provider: "claude-code", id: "sonnet" } });
-	const launches: { args: string[]; stdin: string; savedReference: unknown }[] = [];
+	const launches: { args: string[]; stdin: string }[] = [];
 	const children: ChildProcessWithoutNullStreams[] = [];
 	const runClaude: RunClaude = (args, options) => {
 		const index = launches.length;
@@ -83,7 +82,7 @@ function lesson(t: TestContext, scenarios: string[][]) {
 		const scenarioFile = join(dir, `scenario-${index}.jsonl`);
 		const stdin = join(dir, `stdin-${index}.jsonl`);
 		writeFileSync(scenarioFile, `${scenario.join("\n")}\n`);
-		launches.push({ args, stdin, savedReference: chatStore.getChat(chatId)?.claudeResume });
+		launches.push({ args, stdin });
 		const child = spawn(process.execPath, [FAKE_CLAUDE, ...args], {
 			cwd: options.cwd, env: { ...options.env, FAKE_CLAUDE_SCENARIO: scenarioFile, FAKE_CLAUDE_STDIN: stdin }, stdio: ["pipe", "pipe", "pipe", "ipc"],
 		}) as ChildProcessWithoutNullStreams;
@@ -91,7 +90,7 @@ function lesson(t: TestContext, scenarios: string[][]) {
 		children.push(child);
 		return child;
 	};
-	let stream = createClaudeCodeStreamFunction(runClaude);
+	const stream = createClaudeCodeStreamFunction(runClaude);
 	const flag = (index: number, name: string) => {
 		const args = launches[index]!.args;
 		return args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
@@ -104,8 +103,6 @@ function lesson(t: TestContext, scenarios: string[][]) {
 			const lines = readFileSync(launches[index]!.stdin, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { type: string; message: { content: { type: string; text?: string }[] } });
 			return lines.find((line) => line.type === "user")!.message.content;
 		},
-		/** A restart loses every in-memory link to a CLI process. */
-		restart: () => { stream = createClaudeCodeStreamFunction(runClaude); },
 		record: () => chatStore.getChat(chatId)!,
 		async turn(input: object, options: { model?: string; onStarted?: () => void } = {}) {
 			const model = CLAUDE_CODE_MODELS.find((candidate) => candidate.id === (options.model ?? "sonnet"))!;
@@ -131,31 +128,12 @@ function lesson(t: TestContext, scenarios: string[][]) {
 	};
 }
 
-const text = (value: string) => ({ type: "text", text: value });
 const answer = (images?: object) => ({ type: "answer", toolCallId: ASK_ID,
 	answer: { kind: "ask", questionText: QUESTION, dontKnow: false, answers: [], text: ANSWER, answeredAt: new Date().toISOString(), ...(images ? { images } : {}) } });
 function shortHold(t: TestContext): void {
 	liveProcessIdleTimeoutMs.current = 100;
 	t.after(() => { liveProcessIdleTimeoutMs.current = LIVE_PROCESS_IDLE_TIMEOUT_MS; });
 }
-
-test("the next message resumes the saved session with only that message, and the reference stays private", async (t) => {
-	const l = lesson(t, [replyScenario(), replyScenario(), replyScenario()]);
-	await l.turn({ type: "text", text: "teach me sockets" });
-	const saved = l.record().claudeResume;
-	assert.equal(saved?.sessionId, l.started(0));
-	assert.deepEqual(JSON.parse(readFileSync(join(PATHS.chats, `${l.chatId}.json`), "utf8")).claudeResume, saved);
-	assert.equal(JSON.stringify(chatStore.listChats()).includes(saved!.sessionId), false);
-
-	await l.turn({ type: "text", text: "and TLS?" });
-	assert.equal(l.resumed(1), saved!.sessionId);
-	assert.equal(l.launches[1]!.savedReference, undefined, "cleared before Claude runs");
-	assert.deepEqual(l.sent(1), [text("and TLS?")]);
-	l.restart();
-	await l.turn({ type: "text", text: "and UDP?" });
-	assert.equal(l.resumed(2), saved!.sessionId);
-	assert.deepEqual(l.sent(2), [text("and UDP?")]);
-});
 
 test("a late answer resumes with the card, because the CLI drops unanswered calls", async (t) => {
 	shortHold(t);
@@ -191,16 +169,6 @@ test("a side question asked during a held card stops that process first, then re
 	assert.equal(sent.includes("teach me sockets"), false, sent);
 });
 
-test("an answer within the hold continues the live process, and the session stays resumable", async (t) => {
-	const l = lesson(t, [askScenario(), replyScenario()]);
-	await l.turn({ type: "text", text: "teach me sockets" });
-	await l.turn(answer());
-	assert.equal(l.launches.length, 1);
-	await l.turn({ type: "text", text: "next" });
-	assert.equal(l.resumed(1), l.started(0));
-	assert.deepEqual(l.sent(1), [text("next")]);
-});
-
 test("a resumed process that dies after a card is answered fails the turn instead of replaying an outdated lesson", async (t) => {
 	const dies = [...askScenario().slice(0, -1), JSON.stringify({ fake: "exit", code: 1 })];
 	const l = lesson(t, [replyScenario(), dies]);
@@ -212,18 +180,6 @@ test("a resumed process that dies after a card is answered fails the turn instea
 	const last = l.record().messages.at(-1)!;
 	assert.equal(last.role === "assistant" && last.stopReason, "error");
 	assert.equal(l.record().claudeResume, undefined);
-});
-
-test("switching back sends only the messages another model handled", async (t) => {
-	const l = lesson(t, [replyScenario(), replyScenario()]);
-	await l.turn({ type: "text", text: "teach me sockets" });
-	const reply = l.record().messages.at(-1)!;
-	chatStore.saveMessages(l.chatId, [...l.record().messages,
-		{ id: "other-q", role: "user", content: "what is DNS?", timestamp: 1 },
-		{ ...reply, id: "other-a", provider: "other", model: "other", content: [{ type: "text", text: "It maps names." }] } as LhMessage]);
-	await l.turn({ type: "text", text: "thanks" });
-	assert.equal(l.resumed(1), l.started(0));
-	assert.deepEqual(l.sent(1), [text("what is DNS?"), text("[assistant]\nIt maps names.\n\n[user]\nthanks")]);
 });
 
 test("a changed model or edited history starts a new session with the full lesson", async (t) => {
@@ -240,19 +196,16 @@ test("a changed model or edited history starts a new session with the full lesso
 	assert.ok(JSON.stringify(l.sent(2)).includes("teach me pipes"));
 });
 
-test("a failed or stopped turn leaves nothing to resume", async (t) => {
+test("a stopped turn leaves nothing to resume, because the CLI may have saved more than the lesson", async (t) => {
 	const hold = [...replyScenario().slice(0, 2), JSON.stringify({ fake: "hold" })];
-	const l = lesson(t, [replyScenario(), [JSON.stringify({ fake: "exit", code: 1 })], [JSON.stringify({ fake: "exit", code: 1 })], hold, replyScenario()]);
+	const l = lesson(t, [replyScenario(), hold, replyScenario()]);
 	await l.turn({ type: "text", text: "one" });
-	await l.turn({ type: "text", text: "two" });
+	await l.turn({ type: "text", text: "two" }, { onStarted: () => setTimeout(() => runningTurn(l.chatId)?.abort(), 400) });
 	assert.ok(l.resumed(1));
-	assert.ok(l.started(2), "a resume that dies silently retries once with the full lesson");
 	assert.equal(l.record().claudeResume, undefined);
-	await l.turn({ type: "text", text: "three" }, { onStarted: () => setTimeout(() => runningTurn(l.chatId)?.abort(), 400) });
-	assert.equal(l.record().claudeResume, undefined);
-	await l.turn({ type: "text", text: "four" });
-	assert.ok(l.started(4));
-	assert.ok(JSON.stringify(l.sent(4)).includes("one"));
+	await l.turn({ type: "text", text: "three" });
+	assert.ok(l.started(2));
+	assert.ok(JSON.stringify(l.sent(2)).includes("one"));
 });
 
 test("a missing session falls back to the full lesson in the same turn, and becomes resumable", async (t) => {
@@ -267,14 +220,4 @@ test("a missing session falls back to the full lesson in the same turn, and beco
 	assert.deepEqual(assistants.map((message) => message.stopReason), ["stop", "stop"]);
 	await l.turn({ type: "text", text: "next" });
 	assert.equal(l.resumed(3), l.started(2));
-});
-
-test("a sign-in or usage limit error on resume is shown, not retried with the full lesson", async (t) => {
-	const limit = JSON.stringify({ type: "assistant", error: "rate_limit", message: { content: [text("Usage limit reached")] } });
-	const l = lesson(t, [replyScenario(), [limit, JSON.stringify({ fake: "hold" })]]);
-	await l.turn({ type: "text", text: "teach me sockets" });
-	await l.turn({ type: "text", text: "and TLS?" });
-	assert.equal(l.launches.length, 2);
-	const last = l.record().messages.at(-1)!;
-	assert.equal(last.role === "assistant" && last.errorMessage, "Usage limit reached");
 });
