@@ -6,9 +6,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { renderWithInteractionLayers as renderToStaticMarkup } from "./interaction-layer-render.tsx";
 import { parseHTML } from "linkedom";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
+import { useEnterSubmits } from "../components/enter-submits.ts";
+import { keyDom } from "./helpers/key-dom.ts";
 import { installModalDom } from "./modal-dom.ts";
 import { IMPORT_EXTENSIONS } from "../lib/notes-import-limits.ts";
-import { MAX_IMPORT_BYTES, NotesImportControl, NotesImportErrors, NotesImportNotices, parseNotesImportResults, postNotesImport, useNotesImport, type NotesImportResult } from "../components/notes-import.tsx";
+import { MAX_IMPORT_BYTES, NotesImportControl, NotesImportErrors, NotesImportFiles, NotesImportNotices, parseNotesImportResults, postNotesImport, useNotesImport, type NotesImportResult } from "../components/notes-import.tsx";
 
 const dom = parseHTML("<html><body></body></html>");
 Object.assign(globalThis, { window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement, Element: dom.window.Element, IS_REACT_ACT_ENVIRONMENT: true });
@@ -74,7 +76,7 @@ for (const outcome of ["completed", "failed", "partial", "aborted", "busy"] as c
 	globalThis.fetch = async () => Response.json({ results: [result] });
 	await mount(); await submit([file]);
 	assert.equal(current.importing, false); assert.equal(starts, 1); assert.equal(finishes, 1);
-	assert.deepEqual(Object.keys(current).sort(), ["errors", "importing", "notices", "onImportFiles"]);
+	assert.deepEqual(Object.keys(current).sort(), ["errors", "files", "importing", "notices", "onCancelFile", "onDismissFiles", "onImportFiles", "triggerRef"]);
 	const html = host!.innerHTML;
 	assert.doesNotMatch(html, /<button|<section|<ul|border|bg-card|rounded|shadow|Retry|Dismiss|Import complete/);
 	if (outcome === "completed") { assert.equal(html, ""); assert.deepEqual(current.errors, []); }
@@ -190,4 +192,147 @@ it("alerts/notices stay plain and escaped", () => {
 	assert.equal((html.match(/role="alert"/g) ?? []).length, 2); assert.doesNotMatch(html, /<section|<button|border|bg-/);
 	const notices = renderToStaticMarkup(<NotesImportNotices notices={["a.pdf: Scanned pages may have errors."]} />);
 	assert.match(notices, /role="status"/); assert.match(notices, /text-muted-foreground/); assert.doesNotMatch(notices, /text-red/);
+});
+
+it("file rows show ordered states, cancel waiting files, and close when idle", async () => {
+	const files = [
+		{ id: 2, path: "Folder/<script>.md", state: "waiting" },
+		{ id: 3, path: "running.md", state: "running" },
+		{ id: 4, path: "done.md", state: "done" },
+		{ id: 5, path: "failed.md", state: "failed" },
+		{ id: 6, path: "cancelled.md", state: "cancelled" },
+	] as const;
+	const cancelled: number[] = [];
+	let dismissed = 0;
+	const props = { files, onCancel: (id: number) => cancelled.push(id), onDismiss: () => { dismissed++; } };
+	assert.equal(renderToStaticMarkup(<NotesImportFiles {...props} files={[]} importing={false} />), "");
+	host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
+	await act(async () => { root!.render(<NotesImportFiles {...props} importing />); });
+	assert.match(host.textContent ?? "", /2 of 4 finished/);
+	assert.match(host.innerHTML, /&lt;script&gt;\.md/);
+	assert.equal(host.querySelector("script"), null);
+	assert.deepEqual(Array.from(host.querySelectorAll("li")).map((row) => row.textContent), [
+		"Folder/<script>.mdWaiting", "running.mdRunning", "done.mdDone", "failed.mdFailed", "cancelled.mdCancelled",
+	]);
+	const buttons = host.querySelectorAll<HTMLButtonElement>("button");
+	assert.deepEqual(Array.from(buttons).map((button) => button.getAttribute("aria-label")), ["Cancel Folder/<script>.md"]);
+	await act(async () => { buttons[0]!.click(); });
+	assert.deepEqual(cancelled, [2]);
+	await act(async () => { root!.render(<NotesImportFiles {...props} files={files.slice(2)} importing={false} />); });
+	const close = host.querySelector<HTMLButtonElement>("button")!;
+	assert.equal(close.getAttribute("aria-label"), "Close import list");
+	await act(async () => { close.click(); });
+	assert.equal(dismissed, 1);
+});
+
+it("queue keys stay local and restore only eligible focus as actions disappear", async (t) => {
+	// React checks the selection while dispatching a keydown on the focused textarea.
+	const selection = Object.getOwnPropertyDescriptor(dom.window, "getSelection");
+	Object.defineProperty(dom.window, "getSelection", { configurable: true, value: () => ({ anchorNode: null, anchorOffset: 0, focusNode: null, focusOffset: 0 }) });
+	t.after(() => {
+		if (selection) Object.defineProperty(dom.window, "getSelection", selection);
+		else Reflect.deleteProperty(dom.window, "getSelection");
+	});
+	const triggerRef = React.createRef<HTMLButtonElement>();
+	const waiting = [
+		{ id: 1, path: "A/same.md", state: "waiting" },
+		{ id: 2, path: "B/same.md", state: "waiting" },
+	] as const;
+	host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
+	const render = (files: Parameters<typeof NotesImportFiles>[0]["files"], importing: boolean, covered = false) => act(async () => {
+		root!.render(<InteractionLayersProvider>
+			<main data-lh-panel="main" tabIndex={-1} inert={covered || undefined}>
+				<button type="button" ref={triggerRef}>Extract files</button>
+				<textarea aria-label="Composer" />
+				<NotesImportFiles files={files} importing={importing} triggerRef={triggerRef} onCancel={() => {}} onDismiss={() => {}} />
+			</main>
+		</InteractionLayersProvider>);
+	});
+	const press = (node: Element, key: string) => {
+		const event = Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key });
+		node.dispatchEvent(event);
+		return event;
+	};
+	const action = (label: string) => host!.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+	await render(waiting, true);
+	const main = host.querySelector("main")!;
+	const composer = host.querySelector("textarea")!;
+	composer.focus();
+	assert.equal(press(composer, "ArrowDown").defaultPrevented, false);
+	assert.equal(document.activeElement, composer);
+	main.focus();
+	assert.equal(press(main, "ArrowDown").defaultPrevented, true);
+	assert.equal(document.activeElement, action("Cancel A/same.md"));
+	press(document.activeElement!, "End");
+	assert.equal(document.activeElement, action("Cancel B/same.md"));
+	press(document.activeElement!, "Home");
+
+	const successor = action("Cancel B/same.md");
+	const scroller = successor.closest("ul")!;
+	const rect = (top: number, bottom: number) => ({ top, bottom } as DOMRect);
+	scroller.getBoundingClientRect = () => rect(0, 100);
+	scroller.scrollTop = 20;
+	successor.getBoundingClientRect = () => rect(140, 164);
+	await render([{ ...waiting[0], state: "running" }, waiting[1]], true);
+	assert.equal(document.activeElement, successor, "promotion moves focus to the remaining action");
+	assert.equal(scroller.scrollTop, 84, "reveal the successor by scrolling only the queue");
+	await render([], false, true);
+	assert.notEqual(document.activeElement, triggerRef.current, "do not force focus behind a cover");
+});
+
+it("Enter respects focus origin and held queue presses cannot act on the return target", async () => {
+	const keys = keyDom(dom);
+	let submissions = 0, dismissals = 0;
+	function Harness() {
+		const triggerRef = React.useRef<HTMLButtonElement>(null);
+		const main = React.useRef<HTMLElement>(null);
+		const [dismissed, setDismissed] = React.useState(false);
+		useEnterSubmits(() => { submissions++; }, main);
+		return <main ref={main} data-lh-panel="main">
+			<button type="button" ref={triggerRef}>Extract files</button>
+			<NotesImportFiles files={dismissed ? [] : [{ id: 1, path: "done.md", state: "done" }]} importing={false}
+				triggerRef={triggerRef} onCancel={() => {}} onDismiss={() => { dismissals++; setDismissed(true); }} />
+		</main>;
+	}
+	host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
+	try {
+		await act(async () => { root!.render(<InteractionLayersProvider><Harness /></InteractionLayersProvider>); });
+		const close = host.querySelector<HTMLButtonElement>('[aria-label="Close import list"]')!;
+		const trigger = host.querySelector<HTMLButtonElement>("button")!;
+		const repeatedOnTrigger: string[] = [];
+		trigger.addEventListener("keydown", event => {
+			const key = event as KeyboardEvent;
+			if (key.repeat) repeatedOnTrigger.push(key.key);
+		});
+		close.focus();
+		keys.fire(close, "pointerdown");
+		assert.equal(keys.press(close, "Enter").defaultPrevented, true);
+		assert.equal(submissions, 1, "pointer/platform focus keeps Home's Enter action");
+		assert.equal(dismissals, 0);
+
+		trigger.focus();
+		keys.press(trigger, "ArrowDown");
+		assert.equal(document.activeElement, close);
+		assert.equal(keys.fire(close, "keydown", { key: "Escape" }).defaultPrevented, true);
+		assert.equal(document.activeElement, trigger);
+		assert.equal(keys.fire(trigger, "keydown", { key: "Escape", repeat: true }).defaultPrevented, true);
+		assert.deepEqual(repeatedOnTrigger, [], "held Escape never reaches the opener or Home's fallback");
+		keys.fire(trigger, "keyup", { key: "Escape" });
+		assert.equal(keys.press(trigger, "Escape").defaultPrevented, false, "a separate Escape is not claimed by the list");
+		assert.equal(dismissals, 0);
+
+		keys.press(trigger, "ArrowDown");
+		const enter = keys.fire(close, "keydown", { key: "Enter" });
+		assert.equal(enter.defaultPrevented, false, "a keyboard-walked action retains native Enter");
+		await act(async () => { keys.fire(close, "click"); }); // native default activation in the browser
+		assert.equal(dismissals, 1);
+		assert.equal(submissions, 1);
+		assert.equal(document.activeElement, trigger);
+		assert.equal(keys.fire(trigger, "keydown", { key: "Enter", repeat: true }).defaultPrevented, true);
+		assert.deepEqual(repeatedOnTrigger, [], "held Enter cannot activate the returned-to trigger");
+		keys.fire(trigger, "keyup", { key: "Enter" });
+	} finally {
+		await act(async () => { root?.unmount(); }); root = undefined;
+		keys.restore();
+	}
 });
