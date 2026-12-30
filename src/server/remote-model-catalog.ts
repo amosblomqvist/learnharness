@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -9,7 +10,7 @@ import { setModelCatalogOverlay } from "../agent/models.ts";
 import { AUTH_PROVIDER_KEYS } from "../core/auth-keys.ts";
 import type { ModelCatalogRefreshOutcome } from "../core/contracts/models.ts";
 import { writeFileAtomicSync } from "../store/atomic-write.ts";
-import { providerKeyPresent } from "./keys.ts";
+import { keyValue, providerKeyPresent } from "./keys.ts";
 import { readBoundedJson } from "./custom-provider-body.ts";
 
 const FILE = path.join(/* turbopackIgnore: true */ PATHS.data, "model-catalog.json");
@@ -175,32 +176,82 @@ function checkedModels(provider: string, rows: readonly unknown[]): Model<Api>[]
 	return [...models.values()];
 }
 
+// Radius returns the account's complete chat list, not an additive pi.dev
+// shard. Pin both routes and validate every row before accepting removals.
+const RADIUS_BASE = "https://radius.pi.dev/v1";
+interface RadiusCatalog { binding: string; models: Model<Api>[] }
+function radiusBinding(key: string): string {
+	return createHash("sha256").update(key).digest("hex");
+}
+
+function radiusModels(rows: unknown): Model<Api>[] {
+	if (!Array.isArray(rows) || rows.length > MAX_SHARD_ROWS) throw new Error("Invalid Radius catalog");
+	const seen = new Set<string>();
+	return rows.map((row) => {
+		const model = rowSchema.parse({ ...row, api: "pi-messages", baseUrl: RADIUS_BASE });
+		if (seen.has(model.id)) throw new Error("Duplicate Radius model");
+		seen.add(model.id);
+		return { ...model, provider: "radius", api: "pi-messages" };
+	});
+}
+
+async function fetchRadius(key: string, signal: AbortSignal): Promise<RadiusCatalog> {
+	const response = await fetch(new URL(`${RADIUS_BASE}/config`), {
+		cache: "no-store", credentials: "omit", redirect: "error", signal,
+		headers: { accept: "application/json", authorization: `Bearer ${key}` },
+	});
+	if (!response.ok) {
+		await response.body?.cancel();
+		throw new Error("Radius catalog request failed");
+	}
+	const config = await readBoundedJson(response, MAX_SHARD_BYTES);
+	if (!record(config) || config.baseUrl !== RADIUS_BASE) throw new Error("Invalid Radius route");
+	return { binding: radiusBinding(key), models: radiusModels(config.models) };
+}
+
 type Catalog = Map<string, readonly Model<Api>[]>;
-interface State { snapshot: Catalog; refreshing?: Promise<ModelCatalogRefreshOutcome> }
+interface Snapshot { providers: Catalog; radius?: RadiusCatalog }
+interface State extends Snapshot { refreshing?: Promise<ModelCatalogRefreshOutcome> }
 const STATE_KEY = Symbol.for("lh.remote-model-catalog");
 const catalogGlobal = globalThis as typeof globalThis & { [STATE_KEY]?: State };
 
-function restoreSnapshot(): Catalog {
+function restoreSnapshot(): Snapshot {
 	try {
-		if (fs.statSync(FILE).size > MAX_SNAPSHOT_BYTES) return new Map();
+		if (fs.statSync(FILE).size > MAX_SNAPSHOT_BYTES) return { providers: new Map() };
 		const saved: unknown = JSON.parse(fs.readFileSync(FILE, "utf-8"));
 		if (record(saved) && saved.version === 1 && record(saved.providers)) {
-			return new Map([...builtins.keys()].flatMap((provider) => {
+			const providers = new Map([...builtins.keys()].flatMap((provider) => {
 				const rows = saved.providers as Record<string, unknown>;
 				const models = Array.isArray(rows[provider]) ? checkedModels(provider, catalogRows(rows[provider])) : [];
 				return models.length ? [[provider, models] as const] : [];
 			}));
+			const radius = saved.radius;
+			if (record(radius) && typeof radius.binding === "string") {
+				return { providers, radius: { binding: radius.binding, models: radiusModels(radius.models) } };
+			}
+			return { providers };
 		}
 	} catch { /* Missing/unreadable snapshot: the bundled catalog is still usable. */ }
-	return new Map();
+	return { providers: new Map() };
 }
 
 /** Local file only. Next's server startup restores without checking pi.dev. */
 export function initializeModelCatalog(): void {
 	if (catalogGlobal[STATE_KEY]) return;
-	const snapshot = restoreSnapshot();
-	catalogGlobal[STATE_KEY] = { snapshot };
-	setModelCatalogOverlay(snapshot);
+	const state = restoreSnapshot();
+	catalogGlobal[STATE_KEY] = state;
+	publish(state);
+}
+
+function publish({ providers, radius }: Snapshot): void {
+	setModelCatalogOverlay({
+		additions: providers,
+		radius: () => {
+			if (!radius) return undefined;
+			const key = keyValue("RADIUS_API_KEY");
+			return key && radiusBinding(key) === radius.binding ? radius.models : undefined;
+		},
+	});
 }
 
 async function fetchShard(provider: string, signal: AbortSignal): Promise<Model<Api>[]> {
@@ -220,13 +271,18 @@ async function fetchShard(provider: string, signal: AbortSignal): Promise<Model<
 
 async function refresh(state: State): Promise<ModelCatalogRefreshOutcome> {
 	const configured = AUTH_PROVIDER_KEYS.filter(({ id }) => builtins.has(id) && providerKeyPresent(id));
-	if (!configured.length) return "no-providers";
+	const radiusKey = keyValue("RADIUS_API_KEY");
+	if (!configured.length && !radiusKey) return "no-providers";
 	const controller = new AbortController();
 	const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
 	try {
-		const shards = await Promise.all(configured.map(async ({ id }) => [id, await fetchShard(id, signal)] as const));
+		const [shards, radius] = await Promise.all([
+			Promise.all(configured.map(async ({ id }) => [id, await fetchShard(id, signal)] as const)),
+			radiusKey ? fetchRadius(radiusKey, signal) : undefined,
+		]);
+		if (radiusKey !== keyValue("RADIUS_API_KEY")) throw new Error("Radius account changed");
 		signal.throwIfAborted();
-		const snapshot: Catalog = new Map(state.snapshot);
+		const snapshot: Catalog = new Map(state.providers);
 		for (const [provider, models] of shards) {
 			if (!models.length) continue;
 			// Keep previously imported IDs if a later feed omits them: saved
@@ -239,14 +295,17 @@ async function refresh(state: State): Promise<ModelCatalogRefreshOutcome> {
 			if (merged.size > MAX_SHARD_ROWS) throw new Error("Model catalog exceeds the row limit");
 			snapshot.set(provider, [...merged.values()]);
 		}
-		const encode = (value: Catalog) => JSON.stringify({ version: 1, providers: Object.fromEntries(value) });
-		const text = encode(snapshot);
-		if (text === encode(state.snapshot)) return "unchanged";
+		const encode = (value: Snapshot) => JSON.stringify({
+			version: 1, providers: Object.fromEntries(value.providers), radius: value.radius,
+		});
+		const text = encode({ providers: snapshot, radius });
+		if (text === encode(state)) return "unchanged";
 		if (Buffer.byteLength(text) > MAX_SNAPSHOT_BYTES) throw new Error("Model catalog exceeds the snapshot limit");
 		fs.mkdirSync(PATHS.data, { recursive: true });
 		writeFileAtomicSync(FILE, text);
-		state.snapshot = snapshot;
-		setModelCatalogOverlay(snapshot);
+		state.providers = snapshot;
+		state.radius = radius;
+		publish(state);
 		return "updated";
 	} finally { controller.abort(); }
 }
