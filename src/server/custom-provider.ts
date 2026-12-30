@@ -325,9 +325,12 @@ function extractModels(body: unknown): CustomModel[] | null {
 			const canTurnOff = detectCanTurnOff(row, efforts);
 			if (model.reasoning && canTurnOff !== undefined) model.canTurnOff = canTurnOff;
 			const limit = isRecord(row.limit) ? row.limit : {};
+			const metaContext = isRecord(row.meta) ? firstPositive(row.meta, META_CONTEXT_KEYS) : undefined;
 			const context =
+				// Older llama.cpp routers put the training maximum in context_length.
+				(row.owned_by === "llamacpp" ? metaContext : undefined) ??
 				firstPositive(row, CONTEXT_KEYS) ??
-				(isRecord(row.meta) ? firstPositive(row.meta, META_CONTEXT_KEYS) : undefined) ??
+				metaContext ??
 				firstPositive(limit, ["context"]) ??
 				firstPositive(row, ["max_model_len"]); // vLLM/oMLX, only when other context metadata is absent or invalid.
 			if (context) model.context = context;
