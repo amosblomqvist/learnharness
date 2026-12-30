@@ -134,10 +134,11 @@ export function triggerExtraction(
 		if (!record || canUseRecord?.(record) === false) return;
 		const covered = coverageOf(record.messages, deps.coverage.read(), chatId);
 		if (covered.uncoveredTokens < chunkTokens) return;
-		void extraction.runExtraction(chatId, canUseRecord, sessionSignal, { reportSetupRefusal: true }).catch((err) => {
-			// Unconfigured or keyless extraction still skips, leaving work
-			// uncovered. The pipeline has already recorded the setup hint;
-			// these refusals are informational, not pipeline failures.
+		void extraction.runExtraction(chatId, canUseRecord, sessionSignal).catch((err) => {
+			// BYOK (owner, 2026-09-22) + key presence (provider-key interlude,
+			// 2026-09-25): an unconfigured OR keyless write channel SKIPS (the
+			// coverage ledger keeps the messages uncovered — the next trigger
+			// retries once slots/keys are set); only real failures log.
 			if (err instanceof ModelsNotConfiguredError) {
 				console.info(`[chat ${chatId}] extraction skipped — ${err.envelope.error} (missing: ${err.envelope.missing.join(", ")})`);
 				return;

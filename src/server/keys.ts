@@ -60,6 +60,8 @@ import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
 import { antigravityAvailable } from "./antigravity-config.ts";
 import { ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
 import { CUSTOM_AUTH_BINDING } from "../core/custom-provider-auth.ts";
+import { customAuthState, customKeyAuthorized } from "./custom-provider-auth.ts";
+import { readSettings } from "../store/settings.ts";
 
 // Shared HMR-stable provenance lets external CLIs exclude file-only injections
 // without importing this store-backed module into the agent layer.
@@ -166,7 +168,7 @@ export function resolveKeyStatuses(
 			present: live !== undefined,
 			// Custom keys may be one character: even a masked suffix can expose
 			// the entire credential. Preserve inventory, return no key characters.
-			masked: live !== undefined ? id === CUSTOM_PROVIDER.envVar ? "••••" : `${maskKey(live)} (${live.trim().length} chars)` : null,
+			masked: live !== undefined ? maskKey(id === CUSTOM_PROVIDER.envVar ? "" : live) : null,
 			source: isRealEnv ? "env" : live !== undefined ? "file" : "none",
 			shadowedByEnv: isRealEnv && fileValue !== undefined && envValue !== fileValue,
 		});
@@ -192,6 +194,24 @@ export function keyValue(id: string): string | undefined {
 	return process.env[id] ?? authStore.authVars()[id];
 }
 
+function ordinaryProviderKeyMissing(provider: string): boolean {
+	const info = AUTH_PROVIDER_KEYS.find((p) => p.id === provider);
+	return !!info && keyValue(info.envVar) === undefined && (info.legacyEnvVar === undefined || keyValue(info.legacyEnvVar) === undefined);
+}
+
+/** Display only: a missing local API key, not engine readiness. Cached
+ * subscription and CLI status say nothing about API keys. For custom endpoints
+ * use the local authorization binding without installing a catalog entry. */
+export function readProviderKeyMissing(provider: string): boolean {
+	if (provider === CUSTOM_PROVIDER.id) {
+		const config = readSettings()?.customProvider;
+		if (config?.authMode !== "apiKey") return false;
+		const auth = customAuthState(true, config);
+		return auth.readable && !customKeyAuthorized(config, auth);
+	}
+	return ordinaryProviderKeyMissing(provider);
+}
+
 /** The key-presence truth for one model provider (provider-key interlude,
  * 2026-09-25): would this provider's key be present at request time?
  * Reads through keyValue — the SAME env-first lookup pi-ai performs
@@ -206,8 +226,7 @@ export function providerKeyPresent(provider: string): boolean {
 	if (provider === CLAUDE_CODE_PROVIDER) return claudeCodeAvailable();
 	if (provider === ANTIGRAVITY_PROVIDER) return antigravityAvailable();
 	if (isSubscriptionProvider(provider)) return subscriptionConnected(provider);
-	const info = AUTH_PROVIDER_KEYS.find((p) => p.id === provider);
-	return !info || keyValue(info.envVar) !== undefined || (info.legacyEnvVar !== undefined && keyValue(info.legacyEnvVar) !== undefined);
+	return !ordinaryProviderKeyMissing(provider);
 }
 
 /**

@@ -11,14 +11,14 @@ import { useDictationActive } from "@/components/dictation-state";
 import { useDictationLanguage } from "@/components/dictation-preference";
 
 type LanguagePreference = ReturnType<typeof useDictationLanguage>;
+const LANGUAGE_LABEL = "Dictation language";
 
 export function DictationLanguageSetting() {
 	const preference = useDictationLanguage();
 	const active = useDictationActive();
 	const engine = preference.section?.engine;
 	const batch = engine === "openai" || engine === "groq" || engine === "custom";
-	return <SettingsRow label={batch ? "Language hint" : "Dictation language"} testid="row-dictation-language" dimmed={active}
-		hint={batch ? engine === "custom" ? "Base language only; support depends on your server." : "Base language only; no regional or script selection." : undefined}>
+	return <SettingsRow label={LANGUAGE_LABEL} testid="row-dictation-language" dimmed={active}>
 		<DictationLanguagePicker preference={preference} disabled={active} batch={batch} />
 	</SettingsRow>;
 }
@@ -37,7 +37,7 @@ function DictationLanguagePicker({ preference, disabled, batch }: {
 	// The original saved preference survives unless the learner picks a value.
 	const selected = batch && language !== undefined ? batchDictationLanguageHint(language) ?? "multi" : language;
 	const label = options.find((item) => item.code === selected)?.label ?? "—";
-	const controlLabel = batch ? "Dictation language hint" : "Dictation language";
+	const controlLabel = `${LANGUAGE_LABEL}: ${label}`;
 
 	useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
 	useEffect(() => {
@@ -61,12 +61,12 @@ function DictationLanguagePicker({ preference, disabled, batch }: {
 	};
 
 	return <>
-		<Hint label={error ?? `${controlLabel}: ${label}`} side="top">
+		<Hint label={error ?? controlLabel} side="top">
 			<SettingsMenuTrigger
 				ref={triggerRef}
 				value={label}
 				data-testid="dictation-language"
-				aria-label={`${controlLabel}: ${label}`}
+				aria-label={controlLabel}
 				aria-expanded={open && !disabled}
 				disabled={disabled || saving}
 				onClick={() => {

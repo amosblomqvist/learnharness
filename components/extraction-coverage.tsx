@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { SettingsIcon } from "lucide-react";
 import { useActivity } from "@/components/activity-dock";
 import { AnchoredPopover } from "./anchored-popover";
 import { useSettingsSaved } from "@/components/settings-signal";
@@ -9,7 +8,7 @@ import { useServerEvent, useServerResync } from "@/components/server-events";
 import { formatTokens } from "@/components/usage-format";
 import { Hint } from "@/components/ui/hint";
 import { timeAgo } from "@/components/sidebar";
-import { isModelsRefusal, isProviderKeyRefusal, resolveSettings } from "@/src/core";
+import { resolveSettings } from "@/src/core";
 
 /**
  * The extraction-coverage surfaces (extraction-UX redesign, owner-locked
@@ -42,6 +41,7 @@ export interface SessionCoverage {
 	running: boolean;
 	lastFoldedAt: string | null;
 	lastError?: string | null;
+	setupHint?: string;
 	/** Plugin session kinds only: the record the session extracts into. */
 	record?: { id: string | null; label: string | null; chunkTokens: number | null; available: boolean; extraction?: boolean };
 }
@@ -81,6 +81,8 @@ async function fetchCoverage(chatId: string): Promise<SessionCoverage | null> {
  *  failure → no ring. */
 export interface GraphRead {
 	enabled: boolean;
+	/** graph.rendering — also read by the sidebar logo's label (#1076). */
+	rendering: boolean;
 	chunkTokens: number;
 }
 
@@ -92,7 +94,7 @@ export async function fetchGraphRead(): Promise<GraphRead | null> {
 		if (!res.ok) return null;
 		const body = (await res.json()) as { settings?: Parameters<typeof resolveSettings>[0] };
 		const graph = resolveSettings(body.settings ?? null).graph;
-		return { enabled: graph.enabled, chunkTokens: graph.extractionChunkTokens };
+		return { enabled: graph.enabled, rendering: graph.rendering, chunkTokens: graph.extractionChunkTokens };
 	} catch {
 		return null;
 	}
@@ -290,7 +292,6 @@ export function CoverageMenuBody({
 	const busy = coverage.running || extracting;
 	const complete = coverage.uncoveredTokens === 0 && coverage.uncoveredCount === 0;
 	const visibleError = !busy ? (error ?? coverage.lastError ?? null) : null;
-	const setupHint = !error && extractionSetupHint(coverage);
 	return (
 		<div data-testid="ctx-coverage" className="flex flex-col gap-1 px-2.5 pt-1 pb-2">
 			{busy ? (
@@ -313,7 +314,7 @@ export function CoverageMenuBody({
 			{visibleError && (
 				<span
 					data-testid="ctx-coverage-error"
-					className={`text-[11px] leading-snug break-words ${setupHint ? "text-muted-foreground" : "text-destructive"}`}
+					className="text-[11px] leading-snug text-destructive break-words"
 				>
 					{visibleError}
 				</span>
@@ -331,12 +332,6 @@ export function CoverageMenuBody({
 	);
 }
 
-function extractionSetupHint(coverage: SessionCoverage): string | null {
-	const error = coverage.lastError ?? undefined;
-	if (coverage.running || (!isModelsRefusal(error) && !isProviderKeyRefusal(error))) return null;
-	return error ?? null;
-}
-
 // ─── The chat top bar's ring meter ──────────────────────────────────────────
 
 /** The donut's geometry (pure, exported for tests): the fill fraction
@@ -344,6 +339,10 @@ function extractionSetupHint(coverage: SessionCoverage): string | null {
 export function ringFill(uncoveredTokens: number, chunkTokens: number): number {
 	if (!(chunkTokens > 0)) return 0;
 	return Math.min(1, Math.max(0, uncoveredTokens / chunkTokens));
+}
+
+function fullRingSetupHint(coverage: SessionCoverage, fill: number): string | undefined {
+	return !coverage.running && fill === 1 ? coverage.setupHint : undefined;
 }
 
 /**
@@ -355,8 +354,8 @@ export function ringFill(uncoveredTokens: number, chunkTokens: number): number {
  *
  * Refresh chains: mount + `refreshKey` (the chat view bumps it at turn
  * settle, riding the existing refetch chains) + a 2s poll while running
- * (resets as the fold drains coverage) + the settings signal (the
- * threshold/kill-switch re-read live).
+ * (resets as the fold drains coverage) + the settings signal (threshold,
+ * kill-switch, and model/key setup re-read live).
  */
 export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refreshKey?: number }) {
 	return <SessionCoverageRing key={chatId} chatId={chatId} refreshKey={refreshKey} />;
@@ -384,6 +383,7 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 	const refreshRecord = useCallback(() => setNonce((n) => n + 1), []);
 	useSettingsSaved((section) => {
 		if (section === "graph" || section === "records") refreshRecord();
+		else if (section === "models" || section === "agent" || section === "keys") void load();
 	});
 	useServerEvent("plugins-changed", refreshRecord);
 	useServerResync(refreshRecord);
@@ -428,7 +428,7 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 	}
 
 	const fill = ringFill(coverage.uncoveredTokens, basis.chunkTokens);
-	const setupHint = extractionSetupHint(coverage);
+	const setupHint = fullRingSetupHint(coverage, fill);
 	const label = setupHint ? `Extraction coverage: ${setupHint}` : "How much of this session isn't mapped yet";
 	return (
 		<div ref={rootRef} className="lh-no-drag relative shrink-0">
@@ -445,7 +445,9 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 					{/* The donut: track + fill. The whole ring pulses while a run
 					    is in flight (motion = the working-state signal). */}
 					<CoverageRingGlyph fill={fill} running={coverage.running} />
-					{setupHint && <SettingsIcon aria-hidden="true" data-testid="coverage-ring-setup" className="pointer-events-none absolute size-2.5 text-muted-foreground" />}
+					{setupHint && (
+						<span aria-hidden data-testid="coverage-ring-setup" className="pointer-events-none absolute inset-0 grid place-items-center text-[10px] leading-none font-semibold text-muted-foreground">!</span>
+					)}
 				</button>
 			</Hint>
 			{open && (
@@ -490,6 +492,7 @@ export function CoverageRingGlyph({ fill, running }: { fill: number; running: bo
  *  covered/uncovered tokens, message coverage, the threshold, the last
  *  fold's age. */
 export function CoverageRingDetail({ coverage, chunkTokens }: { coverage: SessionCoverage; chunkTokens: number }) {
+	const setupHint = fullRingSetupHint(coverage, ringFill(coverage.uncoveredTokens, chunkTokens));
 	return (
 		<>
 			<div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
@@ -532,10 +535,15 @@ export function CoverageRingDetail({ coverage, chunkTokens }: { coverage: Sessio
 						<span className="text-card-foreground">extracting…</span>
 					</div>
 				)}
+				{setupHint && (
+					<div data-testid="coverage-ring-setup-hint" className="mt-1 border-t pt-1.5 text-[11px] leading-snug break-words">
+						{setupHint}
+					</div>
+				)}
 				{!coverage.running && coverage.lastError && (
 					<div
 						data-testid="coverage-ring-error"
-						className={`mt-1 border-t pt-1.5 text-[11px] leading-snug break-words ${extractionSetupHint(coverage) ? "text-muted-foreground" : "text-destructive"}`}
+						className="mt-1 border-t pt-1.5 text-[11px] leading-snug text-destructive break-words"
 					>
 						{coverage.lastError}
 					</div>
