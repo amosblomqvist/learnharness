@@ -85,7 +85,7 @@ import {
 import { PlanBlock, PlanPopup, SessionPlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { useSessionPlanOpening } from "./session-plan-opening";
-import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
+import { MermaidOverlay, SessionMermaidContext, type SessionImage, type TikzFocus } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
 import { ArrowRightIcon, ListTreeIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
 import type { PlanBlockData } from "@/src/core";
@@ -99,7 +99,7 @@ import { pluginQuestionNeedsReveal, pluginQuestionOccurrenceKey, type PluginSave
 import { questionRendererMatches } from "./plugin-question-slots";
 import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
-import { jumpToSessionTarget, resolveOverviewTarget, SessionMessageNavigation } from "@/components/session-navigation";
+import { jumpToSessionTarget, resolveOverviewTarget, scrollSessionTarget, SessionMessageNavigation } from "@/components/session-navigation";
 import type { OverviewDestination } from "./session-overview-model";
 import { SessionStructureTab, useSessionStructureFilters, useSessionStructurePanel } from "./session-structure-panel";
 import { SelectionToolbar } from "@/components/selection-toolbar";
@@ -454,6 +454,11 @@ export function Chat({
 	};
 	const textTarget = (): Extract<PluginSubmissionTarget, { type: "text" }> | undefined => surfaceTarget ? { type: "text", sessionId: chatId, sessionKind: shape, sessionKindId: kind, surfaceTarget, channels: ["content"] } : undefined;
 	const scrollContextRef = useRef<StickToBottomContext | null>(null);
+	const returnToThinkingStart = useCallback((block: HTMLElement) => {
+		const context = scrollContextRef.current;
+		const scroller = context?.scrollRef.current;
+		if (scroller?.contains(block)) scrollSessionTarget(block, scroller, context);
+	}, []);
 	const sourceTextParts = useMemo(() => firstSourceTextParts(messages), [messages]);
 	const newestTurnFrom = newestLearnerTurnFrom(messages);
 	const sideEntries = useMemo(() => sideEntryPoints(nativeMessages, messages), [nativeMessages, messages]);
@@ -1556,7 +1561,7 @@ export function Chat({
 	// Figure focus (2026-10-07): the figure card's fullscreen button — same
 	// overlay shell as mermaid, but carrying the raw svg + the card's invert
 	// state so the fullscreen view stays faithful to the toggled card.
-	const [figureFocus, setFigureFocus] = useState<{ svg: string; inverted: boolean } | { image: SessionImage } | null>(null);
+	const [figureFocus, setFigureFocus] = useState<{ svg: string; inverted: boolean } | { image: SessionImage } | { tikz: TikzFocus } | null>(null);
 
 	// Overlay mirrors for the layered-Esc gate (owner 2026-10-04): the
 	// lh:kbd-abort-turn handler reads these at EVENT time — declared here
@@ -2115,7 +2120,7 @@ export function Chat({
 				key: `thought:${first.stepKey ?? first.key}`, kind: "work", provisional: !segments.length, rail: true,
 				descriptor: segments[0] && describeEntry(segments[0].part, "thinking", "reasoning", working, "tutor"),
 				node: <Reasoning isStreaming={working}>
-					<ReasoningTrigger />
+					<ReasoningTrigger onPinnedCollapse={returnToThinkingStart} />
 					<ReasoningContent>{segments}</ReasoningContent>
 				</Reasoning>,
 			});
@@ -2192,7 +2197,8 @@ export function Chat({
 				key, actionRail: m.role === "assistant", entries: renderAssistantEntries(m, teach, status === "streaming" && mi === messages.length - 1, key),
 				wrap: (nodes, visible) => <Message from="assistant" className="lh-transcript-flow lh-transcript-assistant" data-transcript-row={visible ? "" : undefined}
 					data-older-transcript-row={visible ? older : undefined} data-transcript-anchor={visible ? undefined : ""}>
-					<MessageContent className={`lh-transcript-flow w-full${visible ? "" : " overflow-visible"}`} data-transcript-anchor={visible ? undefined : ""}>{nodes}</MessageContent>
+					{/* Clip, not hidden: a hidden row is a scroll container and would pin an open Thinking toggle in place. */}
+					<MessageContent className={`lh-transcript-flow w-full ${visible ? "overflow-clip" : "overflow-visible"}`} data-transcript-anchor={visible ? undefined : ""}>{nodes}</MessageContent>
 				</Message>,
 			};
 		}
@@ -2286,6 +2292,7 @@ export function Chat({
 				openMermaid: setMermaidFocus,
 				openFigure: (svg, inverted) => setFigureFocus({ svg, inverted }),
 				openImage: image => setFigureFocus({ image }),
+				openTikz: tikz => setFigureFocus({ tikz }),
 			}}
 		>
 		<JobsContext.Provider value={jobs}>
@@ -2429,7 +2436,8 @@ export function Chat({
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
 					<SessionMessageNavigation />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
-					<ConversationContent scrollClassName="relative" className="min-h-full gap-0 p-0" style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
+					{/* Keep the sticky Thinking heading above copy buttons but behind the dock. */}
+					<ConversationContent scrollClassName="relative isolate" className="min-h-full gap-0 p-0" style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
 						<div ref={transcriptColumnRef} data-session-find-root="" className={`${COLUMN} lh-transcript-flow flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col pt-4`}>
 							{renderTranscriptFlow([...transcriptRows.map(({ message, index }) => renderTranscriptMessage(message, index)), { key: "session-tail:", entries: transcriptTail }], transcriptPluginActions)}
 						</div>
@@ -2608,8 +2616,9 @@ export function Chat({
 				)}
 				{figureFocus !== null && (
 					<MermaidOverlay
+						key={"tikz" in figureFocus ? `tikz-${figureFocus.tikz.instance}` : undefined}
 						{...figureFocus}
-						onClose={() => setFigureFocus(null)}
+						onClose={() => setFigureFocus(current => current === figureFocus ? null : current)}
 					/>
 				)}
 				{planOpen && (surfaceTarget
