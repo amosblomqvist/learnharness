@@ -9,7 +9,10 @@ import puppeteer from "puppeteer-core";
 import katex from "katex";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const built = path.join(root, "dist");
+const built = path.resolve(process.env.LH_RICH_FIXTURE_DIST ?? path.join(root, "dist"));
+const baseline = process.env.LH_RICH_BASELINE_DIST && path.resolve(process.env.LH_RICH_BASELINE_DIST);
+const issue1689Only = process.argv.includes('--issue-1689-only');
+if (baseline) assert.ok(issue1689Only && baseline !== built, 'Compare two distinct bundles only in the #1689 fixture.');
 const requestedPort = process.env.LH_RICH_FIXTURE_PORT;
 const fixturePort = requestedPort === undefined ? 0 : Number(requestedPort);
 if (requestedPort !== undefined && (!/^[0-9]{1,5}$/.test(requestedPort) || fixturePort < 1 || fixturePort > 65535)) {
@@ -26,12 +29,14 @@ if (!chrome) throw new Error("Set CHROME_PATH to a local Chrome/Chromium executa
 const evidence = fs.mkdtempSync(path.join(os.tmpdir(), "lh-rich-browser-"));
 console.log(`Disposable browser evidence: ${evidence}`);
 const helper = await build({ absWorkingDir: root, stdin: { contents: 'export {sanitizeSvg} from "./src/svg.ts"; export {prepareInk} from "./src/appearance.ts";', resolveDir: root }, bundle: true, format: "esm", platform: "browser", write: false });
-const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/reference-katex/katex.css"><style>
+const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="./styles.css"><link rel="stylesheet" href="/reference-katex/katex.css"><style>
 html{color-scheme:dark;--foreground:#d8dee9;--lh-ink-code:#ff00ff}html.light{color-scheme:light}body{background:#141414;color:var(--foreground);font:16px system-ui;margin:24px}#cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}article{min-width:0}h2{font-size:15px}pre{white-space:pre-wrap}html.light body{background:#f7f7f7}
 </style></head><body><h1>Rich code blocks — disposable fixture</h1><p id="reference-math">Chat LaTeX size: ${katex.renderToString("N+mg+R+x_1", { output: "html", throwOnError: true })}</p><div id="cards"></div><script type="module">
-import {activate} from '/main.js';
-import {sanitizeSvg,prepareInk} from '/test-utils.js';
-window.sanitizeSvg=sanitizeSvg;window.prepareInk=prepareInk;
+import {activate} from './main.js';
+if (location.pathname === '/') {
+ const {sanitizeSvg,prepareInk}=await import('/test-utils.js');
+ window.sanitizeSvg=sanitizeSvg;window.prepareInk=prepareInk;
+}
 const renders=new Map(), mounts=new Map(), notifications=new Set(), reconnects=new Set();
 let settings={version:1,revision:0,chemicalStructures:false,musicalNotation:false,technicalDiagrams:false,inkColor:'black'};let registration, ownedCleanup;
 window.host={settings, schema:null, renders, mounts, calls:[],
@@ -58,10 +63,11 @@ const requests = [];
 const server = http.createServer((req, res) => {
   const pathname = decodeURIComponent(new URL(req.url, "http://localhost").pathname);
   requests.push(pathname);
-  if (pathname === "/") { res.setHeader("content-type", "text/html"); res.end(html); return; }
+  if (pathname === "/" || (baseline && pathname === '/baseline/')) { res.setHeader("content-type", "text/html"); res.end(html); return; }
   if (pathname === "/test-utils.js") { res.setHeader("content-type", "text/javascript"); res.end(helper.outputFiles[0].text); return; }
-  const directory = pathname.startsWith('/reference-katex/') ? katexAssets : built;
-  const assetPath = directory === katexAssets ? pathname.slice('/reference-katex'.length) : pathname;
+  const prefix = pathname.startsWith('/reference-katex/') ? '/reference-katex' : (baseline && pathname.startsWith('/baseline/')) ? '/baseline' : '';
+  const directory = prefix === '/reference-katex' ? katexAssets : prefix === '/baseline' ? baseline : built;
+  const assetPath = pathname.slice(prefix.length);
   const file = path.resolve(directory, "." + assetPath);
   if (!file.startsWith(directory + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404); res.end(); return; }
   const mime = { ".js": "text/javascript", ".css": "text/css", ".gz": "application/octet-stream", ".ttf": "font/ttf", ".woff2": "font/woff2", ".woff": "font/woff" };
@@ -77,9 +83,81 @@ assert.equal(address, "127.0.0.1");
 if (fixturePort !== 0) assert.equal(port, fixturePort);
 const base = `http://${address}:${port}`;
 console.log(`Disposable browser fixture: ${base}`);
+const issueSource = String.raw`\usepackage{tikz}
+\begin{document}
+\begin{tikzpicture}
+    \draw[fill=blue!15] (0,0) rectangle (3,1);
+    \node at (1.5,0.5) {Process A};
+    \node at (1.5,2) {Physical memory};
+    \node[text=red] at (1.5,1.4) {Red};
+    \draw[->,thick,blue!70!black]
+        (1.5,-0.5) -- (1.5,-1.5);
+\end{tikzpicture}
+\end{document}`;
+const darkThemeText = 'rgb(216, 222, 233)';
+const explicitRed = 'rgb(255, 0, 0)';
+const customLightText = 'rgb(18, 52, 86)';
+async function readReportedIssue(page) {
+  return page.evaluate(() => {
+    const svg = document.getElementById('Issue 1689').querySelector('svg');
+    const fill = node => getComputedStyle(node).fill;
+    const box = [...svg.querySelectorAll('path')].find(p => fill(p) === 'rgb(217, 217, 255)');
+    const labels = [...svg.querySelectorAll('text')];
+    const inside = labels.filter(t => ['Pro', 'cess', 'A'].includes(t.textContent));
+    const outside = labels.filter(t => ['Ph', 'ysical', 'memory'].includes(t.textContent));
+    const red = labels.filter(t => !inside.includes(t) && !outside.includes(t));
+    function matrixProof(matrix) {
+      return { hasIs2D: 'is2D' in matrix, finite: ['a','b','c','d','e','f'].every(k => Number.isFinite(matrix[k])) };
+    }
+    const matrix = box.getScreenCTM();
+    return {
+      inside: inside.map(fill), outside: outside.map(fill),
+      red: { text: red.map(t => t.textContent).join(''), fills: red.map(fill) },
+      ctm: matrixProof(matrix), inverse: matrixProof(matrix.inverse()),
+    };
+  });
+}
+function assertLabels(sample, inside, outside) {
+  assert.deepEqual(sample.inside, Array(3).fill(inside));
+  assert.deepEqual(sample.outside, Array(3).fill(outside));
+  assert.equal(sample.red.text, 'Red');
+  assert.ok(sample.red.fills.length && sample.red.fills.every(fill => fill === explicitRed));
+}
+function assertBundledTex(prefix) {
+  for (const asset of ['tex-worker.js', 'tex/tex.wasm.gz']) {
+    assert.ok(requests.includes(`${prefix}/assets/${asset}`), `No local request for ${prefix}/assets/${asset}`);
+  }
+}
+async function checkBaseline() {
+  const context = await browser.createBrowserContext();
+  try {
+    const page = await context.newPage();
+    await page.setViewport({ width: 1200, height: 1000 });
+    const errors = [], network = [];
+    page.on('pageerror', error => errors.push(String(error)));
+    page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+    page.on('request', request => network.push(request.url()));
+    await page.goto(base + '/baseline/'); await page.waitForFunction(() => window.ready);
+    await page.evaluate(() => host.enable('technicalDiagrams'));
+    const rendered = await page.evaluate(source => host.render('Issue 1689', 'tikz', source), issueSource);
+    assert.ok(rendered.svg, `Baseline TeX render failed: ${JSON.stringify(rendered)}`);
+    const dark = await readReportedIssue(page);
+    await page.evaluate(() => { host.setTextColor('#123456'); document.documentElement.classList.add('light'); });
+    const light = await readReportedIssue(page);
+    assert.deepEqual(errors, [], 'A browser or worker error is not the expected old contrast failure.');
+    assert.ok(network.every(url => url.startsWith(base + '/') || url.startsWith('data:')));
+    assertBundledTex('/baseline');
+    assert.deepEqual(dark.ctm, { hasIs2D: false, finite: true });
+    assert.deepEqual(dark.inverse, dark.ctm);
+    assertLabels(dark, darkThemeText, darkThemeText);
+    assertLabels(light, customLightText, customLightText);
+    console.log(`Issue #1689 baseline reproduced (not an exception): ${JSON.stringify({dark, light})}`);
+  } finally { await context.close(); }
+}
 let browser;
 async function runBrowserTests() {
   browser = await puppeteer.launch({ executablePath: chrome, headless: true, pipe: true, userDataDir: path.join(evidence, "profile"), args: ["--no-sandbox"] });
+  if (baseline) await checkBaseline();
   const page = await browser.newPage(); await page.setViewport({ width: 1200, height: 1000 });
   const errors = [], network = [], consoleErrors = [];
   page.on("pageerror", error => errors.push(String(error)));
@@ -189,16 +267,7 @@ async function runBrowserTests() {
   // Regression for #1689: neutral black TikZ text and stroke-less shapes over
   // opaque light fills stay dark in dark mode and follow theme Text in light mode.
   const lightFillCases = [
-    ['Issue 1689', String.raw`\usepackage{tikz}
-\begin{document}
-\begin{tikzpicture}
-    \draw[fill=blue!15] (0,0) rectangle (3,1);
-    \node at (1.5,0.5) {Process A};
-    \node at (1.5,2) {Physical memory};
-    \draw[->,thick,blue!70!black]
-        (1.5,-0.5) -- (1.5,-1.5);
-\end{tikzpicture}
-\end{document}`],
+    ['Issue 1689', issueSource],
     ['Light fill node', String.raw`\usepackage{tikz}\begin{document}\begin{tikzpicture}\node[fill=blue!15,draw] {Filled node};\end{tikzpicture}\end{document}`],
     ['Light fill fraction', String.raw`\usepackage{tikz}\begin{document}\begin{tikzpicture}\node[fill=blue!15,draw] {$\frac{a+b}{c}$};\end{tikzpicture}\end{document}`],
     ['Light fill translucent', String.raw`\usepackage{tikz}\begin{document}\begin{tikzpicture}\draw[fill=white,fill opacity=0.15] (0,0) rectangle (3,1);\node at (1.5,0.5) {Translucent};\end{tikzpicture}\end{document}`],
@@ -258,7 +327,13 @@ async function runBrowserTests() {
     };
   });
   const dark1689 = await readLightFill();
-  const darkThemeText = 'rgb(216, 222, 233)';
+  const reportedDark = await readReportedIssue(page);
+  assertLabels(reportedDark, 'rgb(0, 0, 0)', darkThemeText);
+  if (baseline) {
+    assert.deepEqual(reportedDark.ctm, { hasIs2D: false, finite: true });
+    assert.deepEqual(reportedDark.inverse, reportedDark.ctm);
+    assertBundledTex('');
+  }
   assert.ok(dark1689.inside.length === 3 && dark1689.outside.length === 3);
   for (const t of dark1689.inside) {
     assert.ok(t.contrast >= 4.5, `#1689 dark text "${t.text}" on blue!15 must have >= 4.5:1 contrast, got ${t.contrast.toFixed(2)}:1 (${t.fill})`);
@@ -288,6 +363,9 @@ async function runBrowserTests() {
   // Light mode and custom light text color match today's theme Text everywhere.
   await page.evaluate(() => { host.setTextColor('#123456'); document.documentElement.classList.add('light'); });
   const light1689 = await readLightFill();
+  const reportedLight = await readReportedIssue(page);
+  assertLabels(reportedLight, customLightText, customLightText);
+  if (baseline) console.log(`Issue #1689 candidate contrast: ${JSON.stringify({dark: reportedDark, light: reportedLight})}`);
   for (const t of [...light1689.inside, ...light1689.outside]) assert.equal(t.fill, 'rgb(18, 52, 86)', 'Light mode text follows theme Text.');
   assert.ok(light1689.nodeTexts.every(f => f === 'rgb(18, 52, 86)'));
   assert.ok(light1689.fracTexts.every(f => f === 'rgb(18, 52, 86)') && light1689.fracBars[0] === 'rgb(18, 52, 86)');
@@ -401,7 +479,7 @@ async function runBrowserTests() {
   assert.match(layoutProof.amplified.error, /2 MiB expanded/);
   assert.match(layoutProof.cyclic.error, /Cyclic/);
   await page.evaluate(ids => { for (const id of ids) { host.abort(id); document.getElementById(id)?.remove(); } }, lightFillCases.map(([id]) => id));
-  if (process.argv.includes('--issue-1689-only')) {
+  if (issue1689Only) {
     assert.deepEqual(errors, []); assert.deepEqual(consoleErrors, []);
     assert.ok(network.every(url => url.startsWith(base + '/') || url.startsWith('data:')));
     console.log('Issue #1689 light-fill contrast regression passed.');

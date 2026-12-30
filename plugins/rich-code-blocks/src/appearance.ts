@@ -78,13 +78,19 @@ const GEOMETRY_TAGS = new Set(["path", "rect", "circle", "ellipse", "polygon", "
 const NON_RENDERED = new Set(["defs", "clipPath", "mask", "pattern", "linearGradient", "radialGradient", "marker"]);
 
 type Point = { x: number; y: number };
+// Chromium's SVG getScreenCTM() and its inverse can be legacy SVGMatrix
+// objects: affine coefficients, but no DOMMatrix is2D property.
+type SVGScreenMatrix = Pick<DOMMatrixReadOnly, "a" | "b" | "c" | "d" | "e" | "f"> & {
+  readonly is2D?: boolean;
+  inverse(): SVGScreenMatrix;
+};
 type Bounds = { left: number; top: number; right: number; bottom: number };
 type Layer = Bounds & {
   // A <use> is an uncertain backdrop: its bounds can veto a match but cannot
   // establish what is painted by the referenced graphics.
   shape?: SVGGeometryElement;
-  matrix?: DOMMatrix;
-  inverse?: DOMMatrix;
+  matrix?: SVGScreenMatrix;
+  inverse?: SVGScreenMatrix;
   light: boolean;
   hitCost: number;
 };
@@ -119,12 +125,13 @@ function isLightFill(fill: string, parser: CSSStyleDeclaration): boolean {
   return (luminance + 0.05) / 0.05 >= 4.5;
 }
 
-function transform(matrix: DOMMatrix, x: number, y: number): Point {
+function transform(matrix: SVGScreenMatrix, x: number, y: number): Point {
   return { x: matrix.a * x + matrix.c * y + matrix.e, y: matrix.b * x + matrix.d * y + matrix.f };
 }
 
-function finiteMatrix(matrix: DOMMatrix): boolean {
-  return matrix.is2D && [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f].every(Number.isFinite);
+function finiteMatrix(matrix: SVGScreenMatrix): boolean {
+  return (!("is2D" in matrix) || matrix.is2D === true) &&
+    [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f].every(Number.isFinite);
 }
 
 /** Optional TikZ contrast pass. Only call with a detached rebuilt tree after
