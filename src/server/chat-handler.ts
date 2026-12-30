@@ -48,10 +48,10 @@ import { searchAvailable, searchProvider } from "./search.ts";
 import { prepareSubmissionImages, prepareSubmissionImageChannels, prepareProblemSubmissionImageChannels, submissionImagePolicyKey } from "./submission-images.ts";
 import { preparePluginProblemSubmission, requirePluginProblemTarget, type ProblemTypeResolver } from "./plugin-problems.ts";
 import { practiceResultOccurrence } from "../core/plugin-problems.ts";
-import { providerKeyPresent } from "./keys.ts";
+import { providerKeyPresent, readProviderKeyMissing } from "./keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
 import { ANTIGRAVITY_LEARNER_WRITE_FAILED, ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
-import { AcpLearnerWriteError, closeLiveAcpSession, verifyAcpResumePrefix } from "../agent/antigravity/acp-agent.ts";
+import { AcpLearnerWriteError, closeLiveAcpSession, verifyAcpResumePrefix, type AcpColdQuestion } from "../agent/antigravity/acp-agent.ts";
 import { markUnsynchronizedNativePose, nativePoseError, NativePoseSettlementError, settleNativeResume } from "./antigravity-pose.ts";
 import {
 	extractionEnabled,
@@ -200,6 +200,8 @@ export const extraction = createExtractionPipeline({
 	canRunChatExtraction: (chatId) => !chatDeletionReserved(chatId),
 	getChunkTokens: () => effectiveSettings().graph.extractionChunkTokens,
 	stageProvider: (role) => resolveStageProvider(role),
+	readProviderKeyMissing: (provider, tier) =>
+		readProviderKeyMissing(provider) ? providerKeyMissingEnvelope(provider, [tier]) : null,
 	prepareStages: () => {
 		const providers = [resolveStageProvider("extractor"), resolveStageProvider("auditor")];
 		// Do not contact a catalog when one stage has no configured model.
@@ -867,6 +869,7 @@ export async function handleChatInput(
 	});
 	let pendingSideBudgetError: Error | undefined;
 	const nativeAcp = nativeConversation;
+	let coldQuestion: AcpColdQuestion | undefined;
 	const selectedPracticeSession = sessionKind.status === "plugin" && sessionKind.binding.shape === "practice" && sessionKind.binding.lifecycle === "selected";
 	const nativeInputs = nativeAcp ? new NativeConfirmedInputs(guardedAutomatic ? record.messages : agentMessages) : undefined;
 	let nativeWorkRevoked = false;
@@ -913,6 +916,9 @@ export async function handleChatInput(
 			acpResume: {
 				resume: selectedPracticeSession ? undefined : stores.chatStore.getChat(chatId)?.antigravityResume,
 				invalidateResume: () => stores.chatStore.saveAntigravityResume(chatId),
+				...(sessionKind.status === "native" && shape === "teaching" ? {
+					onColdQuestion: (proof: AcpColdQuestion) => { coldQuestion = proof; },
+				} : {}),
 				historyHandoff: {
 					inputStart, tutoringReplay: true, requiredBatch,
 					onReplayRefused: () => requireForegroundTurn(chatId),
@@ -1290,14 +1296,14 @@ export async function handleChatInput(
 				try {
 					if (nativeAcp) {
 						const selection = { modelId: engine.model.id, thinkingLevel: engine.level ?? "off" } as const;
-						if (!selectedPracticeSession) settleNativeResume(stores.chatStore, chatId, selection, isAborted, stamped);
+						if (!selectedPracticeSession) settleNativeResume(stores.chatStore, chatId, selection, isAborted, stamped, { coldQuestion });
 						else {
 							// Selected ACKs were verified above; the old warm fingerprint
 							// does not bind them. Native poses still get the usual
 							// transport check, but nothing here publishes a warm hint.
 							const saved = stores.chatStore.getChat(chatId)?.messages ?? [];
 							const nativePose = nativePoseSources(saved).some(pose => stamped.some(message => message.id === pose.id));
-							if (nativePose) settleNativeResume(stores.chatStore, chatId, selection, isAborted, stamped, true);
+							if (nativePose) settleNativeResume(stores.chatStore, chatId, selection, isAborted, stamped, { discardReference: true });
 							else void closeLiveAcpSession(chatId);
 						}
 					}

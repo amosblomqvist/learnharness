@@ -1,8 +1,8 @@
 /**
  * Graph render settings: the shape, the defaults, the sanitizer, and the
- * slider mapping (log-scaled, default-centered) — shared by the client (components/graph-canvas.ts,
+ * default-centered slider mapping — shared by the client (components/graph-canvas.ts,
  * graph-view.tsx), the server store (src/store/render-settings.ts, which
- * persists them to data/render-settings.json), and the API route.
+ * persists them to graph/render-settings.json under the data root), and the API route.
  *
  * This module is pure: no DOM, no d3, no node APIs — safe everywhere.
  *
@@ -22,14 +22,10 @@
  * gate (see LABELS_FADE_RATIO in the renderer). Persisted values keep these
  * units across the renderer swap.
  *
- * SLIDER LADDERS (2026-09-17, user-directed): every NON-physics knob moves on
- * a hand-authored 11-stop ladder — the classic two-per-octave nice-number
- * series (x1.5 / x1.33 alternation: ...1, 1.5, 2, 3, 4, 6, 8, 12...) — with
- * the DEFAULT dead-center at position 50 (slider step 10, one stop per
- * detent). No more log-slider artifacts like 2.18137...977: a knob's possible
- * values ARE the ladder, the sanitizer snaps any incoming value to the
- * nearest entry, and out-of-range snaps to the end. Physics keeps the
- * fine-grained log sliders (user: "very fine tunable... good as they are").
+ * Non-physics sliders move on 11-stop ladders centered on their defaults.
+ * For edgeWidth, labelSize, and labelZoom, these stops constrain slider edits
+ * only; stored positive finite values do not snap. Other ladder settings
+ * still snap on load and save. Physics keeps its fine-grained log sliders.
  */
 
 import {
@@ -73,8 +69,8 @@ const clamp = (v: number, min: number, max: number) => Math.min(Math.max(v, min)
 
 /**
  * Coerce arbitrary JSON (server file, network body, localStorage leftovers)
- * into valid settings: missing keys fall back to defaults, out-of-range
- * values clamp, wrong types reset. Never throws.
+ * into valid settings: missing or invalid values fall back to defaults.
+ * Values snap or clamp where required by the setting. Never throws.
  */
 export function sanitizeRenderSettings(raw: unknown): GraphRenderSettings {
 	const r = (raw ?? {}) as Partial<GraphRenderSettings>;
@@ -82,19 +78,20 @@ export function sanitizeRenderSettings(raw: unknown): GraphRenderSettings {
 	// break low); non-numbers fall back to the default (dead-center anyway).
 	const ladd = (v: unknown, ladder: readonly number[], dflt: number) =>
 		typeof v === "number" && Number.isFinite(v) ? snapToLadder(v, ladder) : dflt;
+	const positive = (v: unknown, dflt: number) =>
+		typeof v === "number" && Number.isFinite(v) && v > 0 ? v : dflt;
 	// The size-unit pivot (2026-09-15): pre-"world" files stored sizes in
 	// "screen px at fit zoom" — a unit whose meaning depended on the
 	// graph's own extent (THE small-graph bug). Those values cannot be
-	// carried into world units honestly, so they reset to defaults; the
-	// reference default IS the old tuned look expressed in world units.
+	// carried into world units honestly, so they reset to defaults.
 	const legacySizes = r.sizeUnits !== "world";
 	return {
 		sizeUnits: "world",
 		nodeSize: legacySizes ? DEFAULT_RENDER_SETTINGS.nodeSize : ladd(r.nodeSize, NODE_SIZE_LADDER, DEFAULT_RENDER_SETTINGS.nodeSize),
-		edgeWidth: ladd(r.edgeWidth, EDGE_WIDTH_LADDER, DEFAULT_RENDER_SETTINGS.edgeWidth),
+		edgeWidth: positive(r.edgeWidth, DEFAULT_RENDER_SETTINGS.edgeWidth),
 		arrowLength: legacySizes ? DEFAULT_RENDER_SETTINGS.arrowLength : ladd(r.arrowLength, ARROW_LENGTH_LADDER, DEFAULT_RENDER_SETTINGS.arrowLength),
-		labelZoom: ladd(r.labelZoom, LABEL_ZOOM_LADDER, DEFAULT_RENDER_SETTINGS.labelZoom),
-		labelSize: legacySizes ? DEFAULT_RENDER_SETTINGS.labelSize : ladd(r.labelSize, LABEL_SIZE_LADDER, DEFAULT_RENDER_SETTINGS.labelSize),
+		labelZoom: positive(r.labelZoom, DEFAULT_RENDER_SETTINGS.labelZoom),
+		labelSize: legacySizes ? DEFAULT_RENDER_SETTINGS.labelSize : positive(r.labelSize, DEFAULT_RENDER_SETTINGS.labelSize),
 		clusterLabels:
 			typeof r.clusterLabels === "boolean" ? r.clusterLabels : DEFAULT_RENDER_SETTINGS.clusterLabels,
 		clusterLabelSize: ladd(
@@ -250,55 +247,44 @@ export function sanitizePhysicsTuning(input: Partial<PhysicsTuning> | null | und
 	};
 }
 
-// Sizes are WORLD UNITS (the 2026-09-15 pivot — see the ranges block
-// below for the full story): the world scale is canonical, identical
-// settings render identically at any graph size. The values are the
-// 2026-09-13 re-tune (2px at fit on the reference graph) ÷ its kFit 0.69.
-// The 2026-09-17 bake: the user's live-tuned values (tuned against the
-// real graph after the world-unit pivot), each dead-center on its ladder.
+// Each ladder default sits at the center of its slider. The sizeUnits
+// stamp distinguishes world sizes from the old screen-pixels-at-fit sizes.
 export const DEFAULT_RENDER_SETTINGS: GraphRenderSettings = {
 	sizeUnits: "world",
 	nodeSize: 2,
-	edgeWidth: 1,
+	edgeWidth: 0.4,
 	arrowLength: 2,
-	// New default 0.5 — displays as 1× on the slider (owner, 2026-10-07:
-	// "labels until zoom default one" — the owner speaks in display
-	// values, and the display is ratio/0.5). Labels once zoomed past fit.
-	labelZoom: 0.5,
-	labelSize: 3,
+	labelZoom: 0.25, // displays as 0.5× (camera ratio / 0.5)
+	labelSize: 2,
 	clusterLabels: true,
 	clusterLabelSize: 14,
 	regions: DEFAULT_REGION_TUNING,
 	physics: DEFAULT_PHYSICS_TUNING,
 };
 
+/** An independent copy of the factory display settings — what the panel's
+ *  Restore defaults action applies. The nested sections are cloned too, so
+ *  a later slider edit can never mutate the shared factory object. */
+export function defaultRenderSettings(): GraphRenderSettings {
+	return {
+		...DEFAULT_RENDER_SETTINGS,
+		regions: { ...DEFAULT_RENDER_SETTINGS.regions },
+		physics: { ...DEFAULT_RENDER_SETTINGS.physics },
+	};
+}
+
 // ─── The slider ladders (2026-09-17) ─────────────────────────────────────────
 //
-// Non-physics knobs move on hand-authored 11-stop ladders — the classic
-// two-per-octave nice-number series (x1.5 / x1.33 alternation: quarter and
-// half steps at the low end, integers above) — with the DEFAULT dead-center
-// at index 5 / slider position 50. The slider steps by 10: one stop per
-// detent, 21 positions → 11 values, all integers or clean fractions. The
-// sanitizer snaps ANY incoming value to the nearest entry, so stored files
-// can never hold (or render) 2.18137...977-style artifacts.
-
-// Each ladder is authored around its DEFAULT at index 5: five stops down,
-// five up, following the x1.5 / x4-3 alternation where it lands clean
-// (powers of two at the floors where the series would go fractional).
+// The 0–100 track steps by 10: five stops below the default at index 5
+// (position 50), and five above.
 export const NODE_SIZE_LADDER = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12] as const;
-export const EDGE_WIDTH_LADDER = [0.1, 0.2, 0.4, 0.6, 0.8, 1, 1.5, 2, 3, 4, 6] as const;
+export const EDGE_WIDTH_LADDER = [0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.6, 0.8, 1, 1.5, 2] as const;
 export const ARROW_LENGTH_LADDER = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12] as const;
-export const LABEL_SIZE_LADDER = [0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16] as const;
+export const LABEL_SIZE_LADDER = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12] as const;
 // Screen px at any zoom (drawn at size / k). 14 = the old REGION_LABEL_SIZE.
 export const CLUSTER_LABEL_SIZE_LADDER = [7, 8, 9, 10, 12, 14, 16, 18, 20, 24, 28] as const;
-// Camera-ratio gates; the DISPLAY ladder reads 1.5×, 2×, 3×, 4×, 6×, 8×,
-// 12×, 16×, 24×, 32×, 48× (labelZoomDisplay) with the user's tuned 8×
-// (ratio 4) dead-center — it used to sit at the very end of the axis.
-// Re-centered on the new default (owner, 2026-10-07): display 1× (ratio
-// 0.5) sits dead-center; the upper stops keep the old familiar run, the
-// lower stops go finer where the default now lives. Old stored values
-// snap to the nearest stop (4 → 3, 24 → 3, 0.75 → 0.75).
-export const LABEL_ZOOM_LADDER = [0.125, 0.175, 0.25, 0.35, 0.45, 0.5, 0.75, 1, 1.5, 2, 3] as const;
+// Camera-ratio gates: the displayed stops go from 0.1× to 3× (see labelZoomDisplay).
+export const LABEL_ZOOM_LADDER = [0.05, 0.075, 0.1, 0.125, 0.175, 0.25, 0.35, 0.5, 0.75, 1, 1.5] as const;
 
 // ─── Region + physics slider ranges ──────────────────────────────────────────
 //
@@ -384,11 +370,7 @@ export function fromSliderPosition(position: number, min: number, max: number): 
 	return min * Math.exp(p * logSpan);
 }
 
-/** Display units for labelZoom: ABSOLUTE since 2026-09-17 (ratio / 0.5 —
- *  anchored to the historical pre-bake default, so "8×" keeps its meaning
- *  now that 4 IS the default; the old default-relative form would have
- *  relabeled the user's tuned 8× as "1×"). */
+/** Display units stay anchored to camera ratio 0.5, not the current default. */
 export function labelZoomDisplay(labelZoom: number): string {
-	const v = Math.round((labelZoom / 0.5) * 100) / 100;
-	return `${v}×`;
+	return `${labelZoom / 0.5}×`;
 }
