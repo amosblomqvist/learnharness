@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { focusNeighbourPanel, panelContent, panelOf } from "../components/panel-focus";
 import { RightPanelRegion } from "../components/right-panel";
-import { panelCapacity, panelColumnWidths } from "../components/right-panel-state";
+import { fitPanels, panelCapacity, panelColumnWidths } from "../components/right-panel-state";
 import { tabDropAt } from "../components/right-panel-tab-drag";
 import { SurfaceRegion, usePageSurfaceBoundary } from "../components/plugin-surfaces";
 import { findCurrentSurfaceBoundary } from "../components/plugin-surface-targets";
@@ -23,9 +23,12 @@ function Page() {
 	return <div ref={frame} data-page-frame=""><div ref={body} data-page-main-body="" data-lh-panel="main"><input data-main-focus="" /><SurfaceRegion target={target} /></div><RightPanelRegion regionRef={region} /></div>;
 }
 
-/** Each panel is 300px wide from x = 1000, with a 60px header and 100px tabs. */
+/** One panel is 600px wide and ends at the right edge of the page. Headers are
+ * 60px high and tabs 100px wide. */
 async function fixture(storage = new Map<string, string>(), open: readonly Name[] = ["alpha", "beta", "gamma"]) {
 	const registrations = {} as Record<Name, PluginSidePanelRegistration>, mounts: Name[] = [];
+	if (!storage.has("lh:right-panel-width")) storage.set("lh:right-panel-width", "600");
+	const widths = () => { const panel = findCurrentSurfaceBoundary(document)?.rightPanel; return panel ? panelColumnWidths(panel.getSnapshot().columns.map(column => column.width), total) : []; };
 	const f = await mountPluginChrome({ activate(context) {
 		for (const id of names) registrations[id] = context.registerSidePanel({ id, title: id, mount(root) {
 			mounts.push(id);
@@ -40,10 +43,11 @@ async function fixture(storage = new Map<string, string>(), open: readonly Name[
 			const part = this.closest<HTMLElement>("[data-right-panel-in]");
 			if (!part) return rect(0, 0, this.hasAttribute("data-right-panel-wco-probe") ? 0 : 1000, 800);
 			const frames = [...document.querySelectorAll<HTMLElement>('[data-lh-panel="side"]')];
-			const left = 1000 + 300 * frames.findIndex(frame => frame.dataset.rightPanelIn === part.dataset.rightPanelIn);
+			const at = frames.findIndex(frame => frame.dataset.rightPanelIn === part.dataset.rightPanelIn), width = widths()[at]! - 1;
+			const left = total - widths().slice(at).reduce((sum, item) => sum + item, 0) + 1;
 			const slot = this.closest<HTMLElement>("[data-right-panel-tab-slot]");
 			if (slot) return rect(left + 40 + 100 * [...slot.parentElement!.children].indexOf(slot), 12, 100, 36);
-			return this.hasAttribute("data-right-panel-header") ? rect(left, 0, 300, 60) : rect(left, 0, 300, 800);
+			return this.hasAttribute("data-right-panel-header") ? rect(left, 0, width, 60) : rect(left, 0, width, 800);
 		};
 		return () => { if (previous) Object.defineProperty(dom.window, "localStorage", previous); else Reflect.deleteProperty(dom.window, "localStorage"); };
 	} });
@@ -51,6 +55,8 @@ async function fixture(storage = new Map<string, string>(), open: readonly Name[
 	const entry = (name: Name) => { const found = panel().getSnapshot().entries.find(item => item.title === name); assert.ok(found, name); return found; };
 	for (const name of open) await act(async () => { registrations[name].open(); });
 	return { ...f, panel, entry, mounts,
+		/** How wide each panel is shown. */
+		widths: () => widths().map(width => Math.round(width * 100) / 100),
 		open: (name: Name) => act(async () => { registrations[name].open(); }),
 		layout: () => rightPanelLayouts(document).get(["plugin-view", "fixture", "first"]),
 		/** Tabs by panel, the shown one marked. */
@@ -110,12 +116,12 @@ cases("the split, tab order and widths are restored, and one panel is stored as 
 		assert.equal("panels" in f.layout(), false);
 		assert.ok(f.layout().entries.every(entry => !("panel" in entry)));
 		await f.split("gamma", "beta", "left");
-		await act(async () => { f.panel().setWidths(new Map([[f.column("gamma"), 420]])); });
-		// A panel that empties and is used again keeps its width.
+		assert.deepEqual(f.widths(), [360, 360]);
+		// Closed panels leave their width to what opens next.
 		await act(async () => { f.entry("beta").close(); }); await act(async () => { f.entry("alpha").close(); }); await act(async () => { f.entry("gamma").close(); });
 		await f.open("gamma");
-		assert.equal(f.panel().getSnapshot().columns[0]!.width, 420);
-		assert.deepEqual(f.layout().panels?.map(panel => panel.width), [420]);
+		assert.deepEqual(f.widths(), [720]);
+		assert.equal(f.layout().width, 720);
 	} finally { await f.close(); }
 });
 
@@ -168,13 +174,13 @@ cases("dropping a tab goes between tabs, opens a panel on the near side, or join
 		const between = at("gamma", 1050, 30); assert.equal(between?.line, true);
 		await act(async () => between!.apply());
 		assert.deepEqual(f.shown(), ["*gamma alpha beta"]);
-		const right = at("gamma", 1290, 400); assert.deepEqual(right?.box, { left: 1150, top: 60, width: 150, height: 740 });
+		const right = at("gamma", 1590, 400); assert.deepEqual(right?.box, { left: 1301, top: 60, width: 299, height: 740 });
 		await act(async () => right!.apply());
 		assert.deepEqual(f.shown(), ["alpha *beta", "*gamma"]);
 		assert.equal(at("gamma", 1310, 400), null, "alone in that panel already");
 		assert.equal(at("gamma", 1290, 400), null, "and already right of this one");
 		await f.resize(800);
-		const join = at("alpha", 1590, 400); assert.deepEqual(join?.box, { left: 1300, top: 60, width: 300, height: 740 });
+		const join = at("alpha", 790, 400); assert.deepEqual(join?.box, { left: 561, top: 60, width: 239, height: 740 });
 		await act(async () => join!.apply());
 		assert.deepEqual(f.shown(), ["*beta", "gamma *alpha"]);
 	} finally { await f.close(); }
@@ -186,8 +192,8 @@ cases("a tab dropped right of joined panels joins the last one, and the others c
 		await f.split("gamma", "alpha", "right"); await f.split("beta", "gamma", "left"); await f.resize(800);
 		assert.deepEqual(f.shown(), ["*alpha", "*beta gamma"]);
 		assert.equal(f.panel().splitResult(f.entry("alpha").id, f.column("beta"), "right"), "full");
-		const drop = tabDropAt(f.panel().region, f.panel(), f.entry("alpha").id, 1590, 400);
-		assert.deepEqual(drop?.box, { left: 1300, top: 60, width: 300, height: 740 }, "previews joining");
+		const drop = tabDropAt(f.panel().region, f.panel(), f.entry("alpha").id, 790, 400);
+		assert.deepEqual(drop?.box, { left: 561, top: 60, width: 239, height: 740 }, "previews joining");
 		await act(async () => drop!.apply());
 		assert.deepEqual(f.shown(), ["*beta", "gamma *alpha"]);
 		await f.resize(600); await f.resize(1600);
@@ -317,10 +323,103 @@ cases("moving between panels stops at each one", async () => {
 	} finally { await f.close(); }
 });
 
+/** Where the preview is, as the edges of the new panel. */
+const previewed = (f: Awaited<ReturnType<typeof fixture>>, name: Name, by: Name, side: "left" | "right") => {
+	const frame = document.querySelector<HTMLElement>(`[data-lh-panel="side"][data-right-panel-in="${f.column(by)}"]`)!.getBoundingClientRect();
+	const { box } = tabDropAt(f.panel().region, f.panel(), f.entry(name).id, side === "left" ? frame.left + 5 : frame.right - 5, 400)!;
+	return [box.left, box.left + box.width];
+};
+const boxOf = (f: Awaited<ReturnType<typeof fixture>>, name: Name) => {
+	const { left, right } = document.querySelector<HTMLElement>(`[data-lh-panel="side"][data-right-panel-in="${f.column(name)}"]`)!.getBoundingClientRect();
+	return [left, right];
+};
+
+cases("splitting, moving and closing tabs keep the side panel as wide as it was", async () => {
+	const storage = new Map([["lh:right-panel-width", "1000"]]);
+	let f = await fixture(storage, names);
+	try {
+		assert.deepEqual(f.widths(), [1000]);
+		/** Splits, and checks that the new panel is where the preview was. */
+		const split = async (name: Name, by: Name, side: "left" | "right", widths: number[]) => {
+			const preview = previewed(f, name, by, side);
+			await f.split(name, by, side);
+			assert.deepEqual(boxOf(f, name), preview); assert.deepEqual(f.widths(), widths);
+		};
+		await split("gamma", "alpha", "right", [500, 500]);
+		await split("delta", "alpha", "left", [250, 250, 500]);
+		assert.deepEqual(f.shown(), ["*delta", "alpha *beta", "*gamma"]);
+		// The only tab of a panel: the panel beside it takes the space it leaves.
+		await split("delta", "gamma", "right", [500, 250, 250]);
+		assert.deepEqual(f.shown(), ["alpha *beta", "*gamma", "*delta"]);
+		await split("delta", "alpha", "left", [250, 250, 500]);
+		await f.move("gamma", "delta", null);
+		assert.deepEqual(f.shown(), ["delta *gamma", "alpha *beta"]); assert.deepEqual(f.widths(), [250, 750]);
+		await act(async () => { f.entry("delta").close(); }); await act(async () => { f.entry("gamma").close(); });
+		assert.deepEqual(f.shown(), ["alpha *beta"]); assert.deepEqual(f.widths(), [1000]);
+		await f.split("beta", "alpha", "left");
+	} finally { await f.close(); }
+	f = await fixture(storage, []);
+	try { assert.deepEqual(f.shown(), ["*beta", "*alpha"]); assert.deepEqual(f.widths(), [500, 500]); } finally { await f.close(); }
+});
+
+cases("a split without room for two minimums takes it from the other panels, then only what is missing from the main column", async () => {
+	const f = await fixture(new Map([["lh:right-panel-width", "352"]]), names);
+	try {
+		let preview = previewed(f, "delta", "alpha", "right");
+		await f.split("delta", "alpha", "right");
+		assert.deepEqual(f.widths(), [240, 240]); assert.deepEqual(boxOf(f, "delta"), preview);
+		await f.move("delta", "alpha", null);
+		assert.deepEqual(f.widths(), [480], "and it stays there");
+		await f.split("delta", "alpha", "right");
+		await act(async () => { f.panel().setWidths(new Map([[f.column("alpha"), 300], [f.column("delta"), 400]])); });
+		preview = previewed(f, "gamma", "alpha", "left");
+		await f.split("gamma", "alpha", "left");
+		assert.deepEqual(f.widths(), [240, 240, 240]); assert.deepEqual(boxOf(f, "gamma"), preview);
+		await act(async () => { f.panel().setWidths(new Map([[f.column("delta"), 500]])); });
+		await f.split("beta", "alpha", "left");
+		assert.deepEqual(f.widths(), [240, 240, 240, 260], "the last panel had 240 to spare");
+	} finally { await f.close(); }
+});
+
+cases("joining panels for lack of room moves the main column's edge no more than it must", async () => {
+	const f = await fixture(new Map([["lh:right-panel-width", "900"]]));
+	try {
+		await f.split("gamma", "alpha", "right"); await f.split("beta", "gamma", "left");
+		assert.deepEqual(f.widths(), [450, 225, 225].map((width, index) => index ? 240 : width - 30));
+		await f.resize(1039);
+		assert.deepEqual(f.shown(), ["*alpha", "*beta gamma"]);
+		assert.equal(Math.round(f.widths().reduce((sum, width) => sum + width, 0)), 719);
+		await act(async () => { f.panel().setWidths(new Map([[f.column("beta"), 360]])); });
+		await f.resize(1600);
+		assert.deepEqual(f.widths(), [420, 240, 240], "joined panels share what they are given, and keep their minimum");
+	} finally { await f.close(); }
+});
+
+cases("a panel whose tab isn't remembered leaves its width to the others when the page opens again", async () => {
+	const storage = new Map([["lh:right-panel-width", "800"]]);
+	let f = await fixture(storage, ["alpha"]);
+	try {
+		const root = document.createElement("div");
+		f.panel().region.querySelector("[data-right-panel-mounts]")!.append(root);
+		await act(async () => { f.panel().add({ id: "once", root, title: "once", opener: null, close() {} }); });
+		await act(async () => { f.panel().splitTab("once", f.column("alpha"), "right"); });
+		assert.deepEqual(f.widths(), [400, 400]);
+		await act(async () => { f.panel().setWidths(new Map([[f.column("alpha"), 300], [f.panel().getSnapshot().columns[1]!.id, 500]])); });
+		assert.deepEqual(f.widths(), [300, 500]);
+	} finally { await f.close(); }
+	f = await fixture(storage, []);
+	try { assert.deepEqual(f.widths(), [800]); } finally { await f.close(); }
+});
+
 it("panels keep 240px and the main column 320px, and share what is missing", () => {
 	assert.deepEqual([559, 799, 800, 1040, 1280].map(width => panelCapacity(width)), [1, 1, 2, 3, 4]);
 	assert.equal(panelCapacity(900, 400), 1, "the last panel makes room for the window's buttons");
 	assert.deepEqual(panelColumnWidths([300, 500], 1600), [300, 500]);
 	assert.deepEqual(panelColumnWidths([340, 540], 1000), [290, 390]);
 	assert.deepEqual(panelColumnWidths([100, 100, 100], 1040), [240, 240, 240]);
+	const fitted = (widths: number[], ...rest: [number?, number?, number[]?]) => fitPanels(widths.map((width, id) => ({ id, width })), ...rest).map(panel => panel.width);
+	assert.deepEqual(fitted([200, 200, 600], 3, 0, [0, 1]), [240, 240, 520]);
+	assert.deepEqual(fitted([100, 400, 600], 3, 0, [0, 1]), [240, 260, 600], "the panels split come first");
+	assert.deepEqual(fitted([320, 320], 2, 360, [0, 1]), [280, 360], "the last one keeps room for the window's buttons");
+	assert.deepEqual(fitted([300, 150, 150], 2), [300, 150, 150], "joined panels need one minimum");
 });

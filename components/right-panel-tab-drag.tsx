@@ -11,8 +11,8 @@ const THRESHOLD = 5;
 const within = (box: Box, x: number, y: number) => x >= box.left && x < box.left + box.width && y >= box.top && y < box.top + box.height;
 
 /** What dropping the tab there would do: on a panel's tabs it goes between them,
- * and on its content it opens a new panel on that side. Without room for one it
- * joins that panel. */
+ * and on its content it opens a new panel on that side, shown as wide as it will
+ * be. Without room for one it joins that panel. */
 export function tabDropAt(region: HTMLElement, state: RightPanelState, id: string, x: number, y: number): Drop | null {
 	const { columns } = state.getSnapshot();
 	for (const column of columns) {
@@ -31,9 +31,12 @@ export function tabDropAt(region: HTMLElement, state: RightPanelState, id: strin
 		}
 		const body = { left: whole.left, top: header.bottom, width: whole.width, height: whole.bottom - header.bottom };
 		const side = x < whole.left + whole.width / 2 ? "left" : "right";
-		const result = state.splitResult(id, column.id, side);
-		if (result === "opens") return { line: false, box: { ...body, left: side === "left" ? body.left : body.left + body.width / 2, width: body.width / 2 },
-			apply: () => state.splitTab(id, column.id, side) };
+		const result = state.splitResult(id, column.id, side), split = state.splitPreview(id, column.id, side);
+		if (split) {
+			// A panel's box leaves out the line on its left.
+			const edge = [...region.querySelectorAll('[data-lh-panel="side"]')].at(-1)!.getBoundingClientRect().right;
+			return { line: false, box: { ...body, left: edge - split.right - split.width + 1, width: split.width - 1 }, apply: () => state.splitTab(id, column.id, side) };
+		}
 		if (result === "same" || column.entries.some(entry => entry.id === id)) return null;
 		return { line: false, box: body, apply: () => state.moveTab(id, column.id, null) };
 	}

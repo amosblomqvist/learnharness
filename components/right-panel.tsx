@@ -12,7 +12,7 @@ import { useInteractionLayers } from "./interaction-layers";
 import { findCurrentSurfaceBoundary, findSurfaceBoundary } from "./plugin-surface-targets";
 import { rootRem } from "./question-layout";
 import { SIDEBAR_AUTOCLOSE, useSidebar } from "./sidebar";
-import { NATIVE_SIDE_PANEL, NATIVE_SIDE_PANEL_IDENTITY, panelCapacity, panelChromeMinimum, panelColumnWidths, panelExpansionTarget, panelMinimums, panelMinimumFrame, panelWidth, rightPanelState, type RightPanelState } from "./right-panel-state";
+import { NATIVE_SIDE_PANEL, NATIVE_SIDE_PANEL_IDENTITY, panelChromeMinimum, panelColumnWidths, panelExpansionTarget, panelMinimums, panelMinimumFrame, panelWidth, rightPanelState, type RightPanelState } from "./right-panel-state";
 import { rightPanelLayouts, type PanelIntent } from "./right-panel-layout";
 const INITIAL: ReturnType<RightPanelState["getSnapshot"]> = { entries: [], columns: [], active: null, visible: false };
 const NativePanelChrome = createContext(false);
@@ -59,7 +59,7 @@ export function RightPanelRegion({ regionRef: region, native, nativeThread, nati
 	}, [interaction, region]);
 	const open = snapshot.visible;
 	const { columns } = snapshot;
-	const wanted = columns.length ? columns.map(column => column.width ?? (column.id ? geometry.base : geometry.first)) : [snapshot.preferredWidth ?? geometry.first];
+	const wanted = columns.length ? columns.map(column => column.width) : [snapshot.preferredWidth ?? geometry.first];
 	const widths = geometry.total ? panelColumnWidths(wanted, geometry.total, geometry.chromeMinimum) : wanted;
 	const sum = (items: readonly number[]) => items.reduce((all, item) => all + item, 0);
 	useLayoutEffect(() => {
@@ -76,7 +76,7 @@ export function RightPanelRegion({ regionRef: region, native, nativeThread, nati
 			if (previousTotal && (previousTotal !== total || previousChrome !== chromeMinimum)) state.finishMotion();
 			previousTotal = total; previousChrome = chromeMinimum;
 			const base = 22 * rem, first = rightPanelLayouts(element.ownerDocument).legacyWidth ?? base;
-			state.setCapacity(panelCapacity(total, chromeMinimum));
+			state.setFrame({ total, base, first, chromeMinimum });
 			const minimumFrame = panelMinimumFrame(chromeMinimum);
 			state.setNarrow(desktop && total < minimumFrame, () => {
 				const outside = Math.max(0, window.innerWidth - body.clientWidth);

@@ -1420,8 +1420,13 @@ export function activate(ctx) {
 	const tabPoint = title => page.evaluate(title => { const r = [...document.querySelectorAll('[data-right-panel-tab]')].find(tab => tab.textContent === title).getBoundingClientRect(); return [r.left + 20, r.top + r.height / 2]; }, title);
 	const dragTab = async (title, x, y, preview) => {
 		await page.mouse.move(...await tabPoint(title)); await page.mouse.down(); await page.mouse.move(x, y, { steps: 8 });
-		if (preview) assert.equal(await page.$eval('[data-right-panel-drop]', drop => drop.dataset.rightPanelDrop), preview);
+		const drop = preview && await page.$eval('[data-right-panel-drop]', drop => { const { left, right } = drop.getBoundingClientRect(); return { kind: drop.dataset.rightPanelDrop, left, right }; });
+		if (preview) assert.equal(drop.kind, preview);
 		await page.mouse.up(); await delay(150);
+		if (preview === 'area') {
+			const panel = (await splitLayout()).find(item => item.tabs.includes(title));
+			assert.ok(Math.abs(panel.left - drop.left) < 2 && Math.abs(panel.right - drop.right) < 2, `the new panel is where the preview was ${JSON.stringify({ drop, panel })}`);
+		}
 		assert.equal(await page.$('[data-right-panel-tab-drag]'), null);
 		assert.equal(await page.evaluate(() => document.activeElement?.closest('[data-right-panel-tab]')?.textContent), title, 'a dragged tab keeps focus');
 	};
@@ -1437,10 +1442,14 @@ export function activate(ctx) {
 		}
 		return { width, panels };
 	};
-	const only = (await splitLayout())[0];
+	const [first] = await splitLayout();
+	await page.mouse.move(first.left, 500); await page.mouse.down(); await page.mouse.move(first.right - 900, 500, { steps: 6 }); await page.mouse.up(); await delay(150);
+	const [only] = await splitLayout(), wholeWidth = await check('One wide panel');
+	const sameWidth = (width, label) => assert.ok(Math.abs(width - wholeWidth) < 2, `${label}: the main column keeps its width`);
 	await dragTab('Saved reading', only.right - 30, 500, 'area');
 	assert.deepEqual(await tabsByPanel(), [['Saved notes'], ['Saved reading']]);
 	const two = await checkSplit('Split into two panels');
+	sameWidth(two.width, 'split');
 	const divider = two.panels[1].left;
 	await page.mouse.move(divider, 500); await page.mouse.down(); await page.mouse.move(divider - 60, 500, { steps: 6 }); await page.mouse.up(); await delay(150);
 	const resized = await checkSplit('Divider between panels');
@@ -1450,7 +1459,7 @@ export function activate(ctx) {
 	assert.deepEqual(await tabsByPanel(), [['Saved notes'], ['Saved reading', third]], 'a new tab opens in the panel used last');
 	await dragTab(third, resized.panels[0].left + 30, 500, 'area');
 	assert.deepEqual(await tabsByPanel(), [[third], ['Saved notes'], ['Saved reading']]);
-	await checkSplit('Split into three panels');
+	sameWidth((await checkSplit('Split into three panels')).width, 'second split');
 	await page.setViewport({ width: 1000, height: 900 }); await delay(300);
 	assert.ok((await tabsByPanel()).length < 3, 'panels without room join the one before');
 	await checkSplit('Three panels in a narrow window');
@@ -1460,12 +1469,13 @@ export function activate(ctx) {
 	const [, middle] = await splitLayout();
 	await dragTab('Saved reading', middle.right - 20, middle.top + 30, 'between');
 	assert.deepEqual(await tabsByPanel(), [[third], ['Saved notes', 'Saved reading']]);
+	sameWidth((await checkSplit('Merged panels')).width, 'merge');
 	assert.equal(await page.$eval('[aria-label="Saved reading draft"]', input => input.value), 'kept');
 	assert.equal(await page.evaluate(() => window.__splitFrameLoads), 1, 'moving a tab never reloads a frame in it');
 	await click(`[aria-label="Close ${third}"]`); await dragTab('Saved notes', (await splitLayout())[0].left + 30, 500, 'area');
 	await goto('/chat/chat_panel_teach'); await page.waitForFunction(() => document.querySelectorAll('[data-right-panel-entry]').length === 2);
 	assert.deepEqual(await tabsByPanel(), [['Saved notes'], ['Saved reading']], 'the split is remembered');
-	await checkSplit('Split after reload');
+	sameWidth((await checkSplit('Split after reload')).width, 'closing, splitting and reloading');
 	if (process.env.LH_SPLIT_SCREENSHOT) await page.screenshot({ path: process.env.LH_SPLIT_SCREENSHOT });
 	// Four panels, where there is only room for two: the last three are one.
 	const proof = n => `Proof ${n} — long reference title`, openBeside = async input => { await click(`[aria-label="${input}"]`); await click('[aria-label="Panel proof"]'); await settleMotion(); };

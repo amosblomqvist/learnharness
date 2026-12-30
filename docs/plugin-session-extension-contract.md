@@ -449,7 +449,9 @@ active survivor, in the same panel if it has one.
 
 The learner can drag tabs to reorder them, and onto either half of a panel's content to
 split the pane into panels side by side, each with its own tabs and shown entry. A new
-entry opens in the panel used last. Each panel keeps at least 240 CSS pixels beside a
+entry opens in the panel used last. The new panel gets half of the one split, and a panel
+that loses its last tab leaves its width to the one beside it, so the main column keeps
+its width unless the panels need more room for their minimums. Each panel keeps at least 240 CSS pixels beside a
 320-pixel main column; without room for all, the last ones show as tabs of the one before
 them until there is room again. An entry never needs to handle this: its content stays
 mounted at the same place in the document, so frames don't reload, and it is only resized
@@ -501,7 +503,7 @@ intent, while failed reads do not. Close/Unpin forgets the dock opening, not sav
 conversation history. Floating Side Questions are not restored by this layout preference.
 
 Width belongs to the learner, shared by tabs in a particular view. An actual resize
-remembers that view's preferred width; an unused view falls back to the previous global
+or split remembers that view's preferred width; an unused view falls back to the previous global
 browser width if valid, otherwise 22rem. The host temporarily clamps to available frame
 width; a narrower viewport/sidebar does not overwrite that preference. Native window
 controls can temporarily raise the minimum width so panel chrome remains reachable
