@@ -30,6 +30,7 @@ import {
 import { PATHS } from "../config.ts";
 import { learnerImageFromBytes } from "../src/agent/tools/learner-image.ts";
 import { checkPdfPage, cropFraction, loadPdfFigureSource, type PdfFigureImage, type PdfFigureSource } from "../src/agent/tools/pdf-figure.ts";
+import { setFileAccessPolicy } from "../src/agent/tools/file-access.ts";
 import { jobTools } from "../src/agent/tools/jobs.ts";
 import { createVisualTools, LEARNER_IMAGE_HREF, runVisualMaker } from "../src/agent/subagents/visual-maker.ts";
 import { headlessOverride, realHeadless, renderOpenPdfPage, type HeadlessApi, type PdfCrop } from "../src/agent/subagents/headless.ts";
@@ -41,6 +42,7 @@ import type { PiEngine } from "../src/agent/models.ts";
 import { chatStore } from "../src/store/chats.ts";
 import { jobStore } from "../src/store/jobs.ts";
 import { tinyPdf } from "./helpers/tiny-pdf.ts";
+import { useScratchHome } from "./helpers/scratch-home.ts";
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "lh-pdf-figures-"));
 const JOBS_DIR = path.join(PATHS.data, "jobs");
@@ -399,6 +401,39 @@ describe("visual with a PDF page: dispatch", () => {
 		assert.equal(created.length, 1);
 		assert.deepEqual((created[0] as JobRecord).input, expected);
 		assert.deepEqual(args, { ...expected, image: "" });
+	});
+
+	it("keeps usable dot and space filenames, even when the path matches the reported marker", { skip: process.platform === "win32" }, async (t) => {
+		const { tools, created, spawned } = fakeJobs();
+		const home = useScratchHome(t);
+		const paths = [["...", "..."], [" ", " /"]] as const;
+		for (const [filename, sourcePath] of paths) {
+			fs.writeFileSync(path.join(home, filename), tinyPdf([{}]));
+			const pdf = { path: sourcePath, page: 1 };
+			await tools.visual!.execute(`keep-${filename}`, { brief: "b", image: "", pdf });
+		}
+		const expected = paths.map(([, sourcePath]) => ({ brief: "b", pdf: { path: sourcePath, page: 1 } }));
+		assert.deepEqual(spawned, expected);
+		assert.deepEqual((created as JobRecord[]).map((job) => job.input), expected);
+	});
+
+	it("rejects an invalid PDF at the reported placeholder path", { skip: process.platform === "win32" }, async (t) => {
+		const { tools, created, spawned } = fakeJobs();
+		const home = useScratchHome(t);
+		fs.writeFileSync(path.join(home, " "), "");
+		await assert.rejects(tools.visual!.execute("invalid-marker", { brief: "b", image: "", pdf: { path: " /", page: 1 } }), /the file is empty/);
+		assert.deepEqual(created, []);
+		assert.deepEqual(spawned, []);
+	});
+
+	it("does not ignore file access when the PDF path looks like the placeholder", { skip: process.platform === "win32" }, async (t) => {
+		const { tools, created, spawned } = fakeJobs();
+		useScratchHome(t);
+		setFileAccessPolicy(() => ({ restricted: true, folders: [] }));
+		t.after(() => setFileAccessPolicy(() => ({ restricted: false, folders: [] })));
+		await assert.rejects(tools.visual!.execute("denied-marker", { brief: "b", image: "", pdf: { path: " /", page: 1 } }), /Access denied:/);
+		assert.deepEqual(created, []);
+		assert.deepEqual(spawned, []);
 	});
 
 	it("resolves relative paths against the learner's home, like read", async () => {

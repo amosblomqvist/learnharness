@@ -134,6 +134,13 @@ if (process.argv.includes("--browser-service")) {
 		app.setPath("userData", `${app.getPath("userData")}-dev`);
 	}
 
+	// Startup-only opt-out for suspected GPU/compositor faults (#191/#552).
+	// Electron requires this before app-ready. The separate browser-service
+	// instance above ignores the variable, preserving its demo GPU policy.
+	if (process.env.LH_DISABLE_GPU === "1") {
+		app.disableHardwareAcceleration();
+	}
+
 	// The whole normal boot — lock included — lives in this else: a helper is
 	// a SECOND instance of this very binary on purpose (the running app owns
 	// the lock), so it must never reach this check.
@@ -488,7 +495,7 @@ const ZOOM_LADDER = [0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
  * banner asks for an immediate restart via "lh:update-install"; we kill
  * the child server FIRST — deterministic ordering: the server lives
  * inside the .app bundle Squirrel is about to replace (extraResources),
- * and before-quit alone would race the swap. */
+ * and will-quit alone would race the swap. */
 const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 let autoUpdater = null; // electron-updater's, packaged builds only
 // Observational only: this snapshot NEVER gates a check, download or install.
@@ -707,8 +714,9 @@ async function main() {
 		if (process.platform !== "darwin") app.quit();
 	});
 
-	// The child must not outlive us — cover every quit path.
-	app.on("before-quit", killServer);
+	// Keep the server running while a window can still veto Quit (for example,
+	// via beforeunload in an embedded frame). Tear down after the windows close.
+	app.on("will-quit", killServer);
 	process.on("exit", killServer);
 	process.on("SIGHUP", killServer);
 

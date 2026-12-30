@@ -24,6 +24,7 @@ import type { AskToolInput, QuizToolInput } from "../src/core/question-core.ts";
 // measures — not real line wrapping, which the browser check covers.
 const dom = parseHTML("<html><body></body></html>");
 let measurements = 0;
+const observed = new Set<Element>();
 const style = (el: Element) => ({
 	paddingLeft: "16px", paddingRight: "16px", borderLeftWidth: "0px", borderRightWidth: "0px",
 	overflowX: el.matches("[data-test-inline-atom]") && el.closest("[data-question-measure-unwrapped]") ? "auto" : "visible",
@@ -33,7 +34,7 @@ Object.assign(globalThis, {
 	window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
 	IS_REACT_ACT_ENVIRONMENT: true,
 	getComputedStyle: (el: Element) => { measurements++; return style(el); },
-	ResizeObserver: class { observe() {} disconnect() {} },
+	ResizeObserver: class { observe(el: Element) { observed.add(el); } disconnect() {} },
 	requestAnimationFrame: (cb: () => void) => setTimeout(cb, 0),
 	cancelAnimationFrame: (id: number) => clearTimeout(id),
 });
@@ -276,7 +277,11 @@ test("an Other draft is never measured: typing, shrinking and growing decide fro
 		assert.equal(dock.getAttribute("data-question-layout"), "columns");
 		const options = host.querySelector<HTMLElement>("[data-question-options]")!;
 		const before = questionContentFingerprint({ question: host.querySelector<HTMLElement>("[data-question-part]")!, options });
-		const field = host.querySelector<HTMLElement>('[data-testid="other-option"] [role="textbox"]')!;
+		const other = host.querySelector<HTMLElement>('[data-testid="other-option"]')!;
+		const field = other.querySelector<HTMLElement>('[role="textbox"]')!;
+		assert.deepEqual([...options.querySelectorAll("[data-kbdrow]")].filter((row) => !observed.has(row)), [other],
+			"late content is watched on every row but Other, which grows with its draft");
+		assert.equal(observed.has(options), false, "nor on the list around it");
 		const measured = measurements;
 		await act(async () => {
 			field.textContent = "Synthetic draft with a long `code span` and more";
