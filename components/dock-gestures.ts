@@ -11,7 +11,7 @@ type Action = "fold" | "open";
 type WheelSample = { deltaY: number; deltaMode: number; momentum?: boolean };
 type Burst = {
 	input: Input; direction: Action; time: number; last: number; prev: number; peak: number;
-	trough: number | null; firstAt: number; isolated: boolean; momentum: boolean;
+	trough: number | null; firstAt: number; isolated: boolean; momentum: boolean; resumed: boolean;
 };
 
 // A WheelEvent has no portable contact ID. Recognize spaced notches and a
@@ -24,6 +24,14 @@ function beginsWheelInput(burst: Burst, direction: Action, sample: WheelSample, 
 	// Line/page steps are already quantized. In pixel mode, a pair of
 	// isolated equal steps is a useful detent signal, independent of OS scale.
 	if (sample.deltaMode !== 0 && gap >= 32) return true;
+	// A few unmarked pixels can be the lead-in to a stroke or quantized
+	// jitter at the end of one, not a second action. OS line/page steps
+	// and the explicit return from marked inertia keep their own rules.
+	if (sample.deltaMode === 0 && Math.min(size, burst.peak) < 4) return false;
+	// When the first packet after a real pause is weaker than the old
+	// stroke, its next packet can confirm a renewed, substantial push.
+	// A small rebound in an unmarked tail still has to stay native.
+	if (burst.resumed && gap < 64 && size >= Math.max(8, burst.peak * 2 / 3, burst.last * 1.5)) return true;
 	if (burst.isolated && size === burst.peak && now - burst.firstAt >= 56) return true;
 	// Sparse, steadily shrinking packets are still one flick. An unmarked
 	// device can deliver a new swipe's first (weak) sample in that tail;
@@ -57,13 +65,14 @@ export function createDockGestureGate() {
 			const size = Math.abs(sample.deltaY);
 			if (!wheel || beginsWheelInput(wheel, direction, sample, now)) {
 				wheel = { input: { source: "wheel" }, direction, time: now, last: size, prev: size,
-					peak: size, trough: null, firstAt: now, isolated: true, momentum: !!sample.momentum };
+					peak: size, trough: null, firstAt: now, isolated: true, momentum: !!sample.momentum, resumed: false };
 			} else {
 				// Tiny vertical drift is still owned and contained, but does not
 				// erase an otherwise isolated notch between two real wheel steps.
 				wheel.isolated &&= sample.deltaMode === 0 && size <= Math.min(2, wheel.peak / 8);
 				wheel.peak = Math.max(wheel.peak, size);
 				if (size <= wheel.peak / 2) wheel.trough = Math.min(wheel.trough ?? size, size);
+				wheel.resumed = now - wheel.time >= 100;
 				wheel.time = now;
 				wheel.prev = wheel.last;
 				wheel.last = size;

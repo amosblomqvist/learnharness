@@ -41,6 +41,15 @@ for (const action of ["fold", "open"] as const) {
 		assert.equal(vote(7), true, "renewed acceleration, without waiting to go quiet");
 	});
 
+	test(`${action}: a substantial second stroke can restart before the first faded to a trickle`, () => {
+		for (const sizes of [[40, 60, 40, 35, 80, 60], [20, 40, 35, 20, 40, 35], [60, 40, 25, 30, 45, 25]]) {
+			const gate = createDockGestureGate(), region = {};
+			const times = [0, 24, 49, 164, 188, 216];
+			const decisions = sizes.map((size, idx) => gate.visit(wheel(gate, action, times[idx], size), action, region, true));
+			assert.deepEqual(decisions, [false, false, false, false, true, false]);
+		}
+	});
+
 	test(`${action}: a tagged OS tail cannot vote, even after a gap or a spike`, () => {
 		const gate = createDockGestureGate(), region = {};
 		const first = wheel(gate, action, 0);
@@ -75,6 +84,13 @@ test("steady frame-spaced samples and an isolated bump in a tail are not another
 		[[0, 6], [12, 12], [24, 24], [36, 11], [48, 25], [60, 21], [72, 28], [84, 48]],
 		// A lone sharp drop followed by a quiet plateau is the same tail.
 		[[0, 100], [20, 4], [100, 4]],
+		// Rounding noise at either end of a single pixel-mode movement.
+		[[0, 100], [16, 20], [32, 1], [48, 2], [64, 3]],
+		[[0, 100], [20, 1], [85, 2]],
+		[[0, 1], [64, 100]],
+		// A quiet gap followed by a weak or gradual rebound is not proof.
+		[[0, 100], [16, 18], [32, 8], [147, 4], [171, 8], [199, 7]],
+		[[0, 60], [24, 57], [49, 51], [164, 39], [188, 50], [216, 45]],
 		[[0, 72], [70, 58], [143, 43], [216, 30], [310, 18], [380, 9]],
 		[[0, 6], [8, 18], [16, 40], [24, 27], [32, 17], [40, 9], [48, 4], [56, 2], [96, 5], [104, 2], [112, 1]],
 	] as const) {
