@@ -69,6 +69,9 @@ export interface SearchJob {
 	/** The model the job itself runs on, fixed for the job's lifetime. */
 	model?: { provider: string; id: string };
 	onUsage?: (usage: Usage) => void;
+	/** Throws once the job's saved session no longer authorizes its work.
+	 *  An engine that queues or awaits before sending checks it again. */
+	assertDispatch?: () => void;
 }
 
 /** How a keyless engine stands for the current settings: usable, held back

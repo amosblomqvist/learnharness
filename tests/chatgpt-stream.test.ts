@@ -11,6 +11,7 @@ import { chatGPTAbortController, chatGPTModels, refreshChatGPTModels } from "../
 import { CHATGPT_IMAGE_BYTE_BUDGET, chatGPTHistory, chatGPTPayload, chatGPTStreamError, trimChatGPTImagesToBudget } from "../src/agent/chatgpt-stream.ts";
 import { openAIWebSearch } from "../src/agent/openai-web-search.ts";
 import { createWebTools } from "../src/agent/tools/web.ts";
+import { acquireNativeWorkerRequest } from "../src/agent/worker-request-admission.ts";
 import { refreshConnectionCatalog } from "../src/server/model-catalog.ts";
 import { openAISearchProvider } from "../src/server/search.ts";
 
@@ -98,6 +99,20 @@ test("alias resolves only OAuth; native Responses body is stateless/namespaced, 
 	assert(replay.some((item: any) => item.encrypted_content === "scratch-encrypted-reasoning"));
 	assert(replay.some((item: any) => item.type === "function_call" && item.id === "fc_scratch" && item.namespace === "learnharness"));
 	assert(replay.some((item: any) => item.type === "function_call_output" && item.call_id === "call_scratch"));
+});
+
+test("a saved-session guard preserves the app ChatGPT OAuth transport", async () => {
+	requests = [];
+	responseEvents = [complete()];
+	let checks = 0;
+	const spec = { provider: "chatgpt", id: model.id };
+	const allowed = piEngineForSpec(spec, false, undefined, undefined, () => { checks++; });
+	await allowed.streamFn(allowed.model, context()).result();
+	assert.equal(checks, 1);
+	assert.deepEqual(requests.map(({ url, authorization }) => [url, authorization]), [["https://api.openai.com/v1/responses", "Bearer scratch-oauth-only"]]);
+	const revoked = piEngineForSpec(spec, false, undefined, undefined, () => { throw new DOMException("Session revoked", "AbortError"); });
+	await revoked.streamFn(revoked.model, context()).result();
+	assert.equal(requests.length, 1, "refusal does not use either ChatGPT or an ambient API key");
 });
 
 const omittedImage = "[Image omitted to stay within request size limit.]";
@@ -301,6 +316,32 @@ for (const { provider, authorization } of [{ provider: "chatgpt", authorization:
 		assert.equal(requests.length, 0);
 	});
 
+	for (const ended of ["while queued", "just before sending"] as const) {
+		test(`OpenAI Search on the ${provider} route sends nothing once the job's session ended ${ended}`, { timeout: 5_000 }, async () => {
+			requests = [];
+			responseEvents = [complete()];
+			let checks = 0, live = true;
+			const busy = new AbortController();
+			const permits = ended === "while queued" ? await Promise.all(Array.from({ length: 8 }, () => acquireNativeWorkerRequest(busy.signal))) : [];
+			try {
+				const search = openAIWebSearch("q", 3, undefined, {
+					model: { provider, id: model.id },
+					onUsage: (step) => assert.equal(step.input, 0, "an unsent search bills nothing"),
+					assertDispatch: () => {
+						if (!live) throw new DOMException("Session ended", "AbortError");
+						// Leaving the queue is the first check; the session ends after it.
+						if (++checks === 1 && ended === "just before sending") live = false;
+					},
+				});
+				if (ended === "while queued") live = false;
+				for (const release of permits) release();
+				await assert.rejects(search);
+				assert.equal(checks, ended === "while queued" ? 0 : 1);
+				assert.equal(requests.length, 0);
+			} finally { for (const release of permits) release(); }
+		});
+	}
+
 	for (const guard of ["Stop", "tool deadline"] as const) {
 		test(`web_search on the ${provider} route cancels a stalled OpenAI search on ${guard}`, { timeout: 5_000 }, async () => {
 			const secret = "fake-cancellation-reason";
@@ -308,6 +349,7 @@ for (const { provider, authorization } of [{ provider: "chatgpt", authorization:
 			const engine = openAISearchProvider();
 			const { web_search } = createWebTools(
 				() => guard === "tool deadline" ? { ...engine, timeoutMs: 200 } : engine,
+				undefined,
 				{ model: { provider, id: model.id }, onUsage: () => assert.fail("a cancelled search bills nothing") },
 			);
 			const reading = Promise.withResolvers<void>();

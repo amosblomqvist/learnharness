@@ -52,14 +52,16 @@ import {
 	maskKey,
 	validateKeyShape,
 } from "../core/auth-keys.ts";
-import { authStore } from "../store/auth.ts";
+import { authStore, readStoredAuthPresence } from "../store/auth.ts";
 import { isSubscriptionProvider, subscriptionConnected } from "../agent/subscription-connections.ts";
 import { customProviderAvailable, installCustomProviderSource } from "./custom-provider.ts";
 import { claudeCodeAvailable } from "./claude-code-config.ts";
 import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
 import { antigravityAvailable } from "./antigravity-config.ts";
 import { ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
-import { CUSTOM_AUTH_BINDING } from "../core/custom-provider-auth.ts";
+import { CUSTOM_AUTH_BINDING, customBindingMatches } from "../core/custom-provider-auth.ts";
+import { customAuthState } from "./custom-provider-auth.ts";
+import { readSettings } from "../store/settings.ts";
 
 // Shared HMR-stable provenance lets external CLIs exclude file-only injections
 // without importing this store-backed module into the agent layer.
@@ -166,7 +168,7 @@ export function resolveKeyStatuses(
 			present: live !== undefined,
 			// Custom keys may be one character: even a masked suffix can expose
 			// the entire credential. Preserve inventory, return no key characters.
-			masked: live !== undefined ? id === CUSTOM_PROVIDER.envVar ? "••••" : `${maskKey(live)} (${live.trim().length} chars)` : null,
+			masked: live !== undefined ? maskKey(id === CUSTOM_PROVIDER.envVar ? "" : live) : null,
 			source: isRealEnv ? "env" : live !== undefined ? "file" : "none",
 			shadowedByEnv: isRealEnv && fileValue !== undefined && envValue !== fileValue,
 		});
@@ -192,6 +194,28 @@ export function keyValue(id: string): string | undefined {
 	return process.env[id] ?? authStore.authVars()[id];
 }
 
+function ordinaryProviderKeyMissing(provider: string): boolean {
+	const info = AUTH_PROVIDER_KEYS.find((p) => p.id === provider);
+	return !!info && keyValue(info.envVar) === undefined && (info.legacyEnvVar === undefined || keyValue(info.legacyEnvVar) === undefined);
+}
+
+/** Display only: a missing local API key, not engine readiness. Cached
+ * subscription and CLI status say nothing about API keys. For custom endpoints
+ * use the local authorization binding without installing a catalog entry. */
+export function readProviderKeyMissing(provider: string): boolean {
+	if (provider === CUSTOM_PROVIDER.id) {
+		const config = readSettings()?.customProvider;
+		if (config?.authMode !== "apiKey") return false;
+		const auth = customAuthState(true, config);
+		return auth.readable && customBindingMatches(config, auth.binding) && !auth.key;
+	}
+	const info = AUTH_PROVIDER_KEYS.find((p) => p.id === provider);
+	if (!info) return false;
+	const ids = info.legacyEnvVar === undefined ? [info.envVar] : [info.envVar, info.legacyEnvVar];
+	if (!envKeysIgnored() && ids.some(id => process.env[id] !== undefined)) return false;
+	return readStoredAuthPresence(ids) === false;
+}
+
 /** The key-presence truth for one model provider (provider-key interlude,
  * 2026-09-25): would this provider's key be present at request time?
  * Reads through keyValue — the SAME env-first lookup pi-ai performs
@@ -206,8 +230,7 @@ export function providerKeyPresent(provider: string): boolean {
 	if (provider === CLAUDE_CODE_PROVIDER) return claudeCodeAvailable();
 	if (provider === ANTIGRAVITY_PROVIDER) return antigravityAvailable();
 	if (isSubscriptionProvider(provider)) return subscriptionConnected(provider);
-	const info = AUTH_PROVIDER_KEYS.find((p) => p.id === provider);
-	return !info || keyValue(info.envVar) !== undefined || (info.legacyEnvVar !== undefined && keyValue(info.legacyEnvVar) !== undefined);
+	return !ordinaryProviderKeyMissing(provider);
 }
 
 /**

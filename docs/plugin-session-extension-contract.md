@@ -82,6 +82,8 @@ after individual observer failure. Late registrations/canceled-owner callbacks d
 interface PluginSubmissionInterceptor {
   id: string;
   priority?: number;
+  /** Also run in free sessions. Default: false. Teaching and practice sessions always run it. */
+  freeSessions?: boolean;
   hasPendingInput?(target: PluginSubmissionTarget): boolean;
   intercept(input: PluginSubmission, context: PluginSubmissionContext):
     PluginSubmission | null | void | Promise<PluginSubmission | null | void>;
@@ -96,6 +98,13 @@ default 0; higher first, then plugin ID/interceptor ID. Capture the ordered hook
 per attempt; later hooks see earlier output. `undefined` passes through, same-type replacement
 transforms, `null` cancels without sending. Throws/rejection/invalid output fail closed.
 Validate/clone/freeze replacements before proceeding; late mutation cannot alter payloads.
+
+`freeSessions` is optional, default `false`, and must be a boolean when present. A target
+whose `sessionKind` shape is `"free"` captures only interceptors with `true`; the others get
+neither callback there, and unregistering or disabling them does not cancel an attempt.
+Teaching and practice shapes capture every interceptor. See
+[Free sessions and existing plugins](plugin-authoring.md#free-sessions-and-existing-plugins)
+for the types that now include `"free"` and the app version requirement.
 
 `hasPendingInput` is synchronous and side-effect-free. Call `refreshSubmissions()` when
 external state changes. True enables preparation, not final validity: builtin answers may
@@ -327,9 +336,13 @@ and after Unpin, using the same presets as `openSurface`. Floating and docked pa
 unchanged. `open()` synchronously captures the active page and `open(target)` requires
 the exact live page; a repeated call reuses the opening for that registration and page. Explicitly opening a
 pinned instance, including a restored pin, selects its tab and requests that the right
-panel show, subject to narrow-width suppression. Registered windows use the same context
-shape as registered panels, with a fresh mount container and signal
-on each entry. Scope requests/child UI to the signal and return cleanup. Moving the live
+panel show, subject to narrow-width suppression. With no saved placement for this window
+on the page, an explicit `open()` uses the learner's last Pin/Unpin choice for the plugin
+and window ID. It starts in its declared presentation if docking isn't available, without
+changing the choice. Only a successful learner Pin or Unpin changes the choice; it is kept
+in browser storage with the same lifetime as the Side Questions preference. Registered
+windows use the same context shape as registered panels, with a fresh mount container and
+signal on each entry. Scope requests/child UI to the signal and return cleanup. Moving the live
 content between float, cover and pinned presentations uses the same rules as ad hoc Pin.
 
 Only layout survives view departure and app restart. A floating instance returns at its
@@ -338,17 +351,20 @@ returns directly into its remembered tab; selected tab, MRU, Hide/Show intent an
 width are shared with ordinary panel entries. Unpin goes back to the original presentation;
 a full-page cover lives only for that page visit unless pinned. Restoring is not a request
 to take focus or keyboard ownership. Factories, implementations, content and drafts do not
-persist. The X or the opening handle's `dispose()` closes and forgets this page's opening.
+persist. The X or the opening handle's `dispose()` closes and forgets this page's opening,
+not the last Pin/Unpin choice. A closed window does not restore when you return to its page.
 Registration `close(target?)` does the same without selecting or revealing the tab, even
 if the window was restored passively. It uses the same exact target rules as `open` and
 is a no-op if the live page has no opening for this registration. Registration `dispose()`
-aborts that registration's mounts and forgets it on all pages. An expired page handle does
-not close a fresh mount on return, and an expired registration does not close a replacement.
+aborts that registration's mounts and forgets its openings on all pages without changing
+the last Pin/Unpin choice. An expired page handle does not close a fresh mount on return,
+and an expired registration does not close a replacement.
 
 The host reads historical right-panel preferences and still writes the same v1 format for
 panel-only layout. When new window placement is saved, the profile/origin uses v2 in the
-same preference. A downgraded older app cannot restore that preference and leaves its value
-untouched; returning to a version that understands v2 restores the saved layout.
+same preference. Versions before 0.9.3 cannot restore v2, and 0.9.3 and earlier cannot restore
+a layout saved with anything newer than they know; they leave the saved value untouched, and
+returning to a newer version restores it. Later versions use what they know and keep the rest.
 
 ## 9. Public right-panel contract
 
@@ -429,7 +445,22 @@ chrome overflows; the remaining controls can scroll horizontally. Plain browser 
 remain freely openable at narrow sizes. Switching tabs retains mounted content but hides
 and inactivates other entries. Closing/disposal removes only the exact entry; closing an
 inactive entry preserves selection, while closing the active entry selects the most recently
-active survivor. For ad hoc entries, user close invokes the latest `onClose` once;
+active survivor, in the same panel if it has one.
+
+The learner can drag tabs to reorder them, and onto the left or right of a panel's content
+to split the pane into panels side by side, each with its own tabs and shown entry. In the
+middle, a tab joins that panel, or if it is alone in its own, the two panels switch places.
+The places keep their widths then. A new entry opens in the panel used last. The new panel
+gets half of the one split, and a panel that loses its last tab leaves its width to the one
+beside it, so the main column keeps its width unless the panels need more room for their
+minimums. While none of a panel's tabs are available, the one beside it is shown in its
+place, with the space of both. Each panel keeps at least 240 CSS pixels beside a 320-pixel
+main column; without room for all, the last ones show as tabs of the one before them until
+there is room again. An entry never needs to handle this: its content stays mounted at the
+same place in the document, so frames don't reload, and it is only resized or hidden. More
+than one entry can therefore be visible at once.
+
+For ad hoc entries, user close invokes the latest `onClose` once;
 disposal, caller abort, plugin unload and owning-page departure do not synthesize it.
 Ad hoc entries do not reopen automatically; stale tokens cannot retarget.
 
@@ -450,7 +481,7 @@ DOM node is reused. On return, registered entries can reopen through a **fresh**
 factory and context. The host stores bounded layout intent for each view independently:
 Home, teaching draft, practice draft, session ID or plugin-owner/view-ID pair. It remembers
 opening identities (plugin owner/panel ID, not title), stable tab order, active/recent
-selection, explicit Hide/Show intent and preferred width. It does not store callbacks,
+selection, explicit Hide/Show intent, the split into panels and preferred widths. It does not store callbacks,
 DOM, tokens, panel contents, learner drafts or plugin state. Plugins reload their own
 state through their ordinary APIs. This private host layout preference can survive
 same-origin browser reloads or desktop app restarts on the same device profile when its
@@ -475,7 +506,7 @@ intent, while failed reads do not. Close/Unpin forgets the dock opening, not sav
 conversation history. Floating Side Questions are not restored by this layout preference.
 
 Width belongs to the learner, shared by tabs in a particular view. An actual resize
-remembers that view's preferred width; an unused view falls back to the previous global
+or split remembers that view's preferred width; an unused view falls back to the previous global
 browser width if valid, otherwise 22rem. The host temporarily clamps to available frame
 width; a narrower viewport/sidebar does not overwrite that preference. Native window
 controls can temporarily raise the minimum width so panel chrome remains reachable
@@ -486,9 +517,10 @@ physically fits; impossibly small frames cannot expose every hit target. No plug
 option, arbitrary tab-order manipulation or global live panel lifetime is provided.
 
 Opening a panel does not globally take focus or own Escape; the page remains interactive.
-Panel-focused keys cannot reach the main question/submit or field-cycle fallbacks. Tab and
-Shift+Tab do not traverse controls in the panel. A focused host input can still claim its
-own Shift+Tab thinking shortcut; nested documents own their own key events.
+Unclaimed Enter and digits from the panel reach the page's main action and visible question,
+so content must call `preventDefault()` on keys it handles. Tab does not cycle main-page fields
+from the panel, and Tab and Shift+Tab do not traverse its controls. A focused control can
+claim Shift+Tab; nested documents own their own key events.
 Ctrl+Tab/Ctrl+Shift+Tab switch entries only inside the panel when those chords reach the
 renderer; browser chrome can reserve them, so clicking a tab or using Left/Right/Home/End
 on focused tabs remains available. Eligible app/page-scoped plugin action shortcuts retain their existing

@@ -65,7 +65,7 @@ describe("web_search on the injected port (web.ts)", () => {
 				return [];
 			},
 		};
-		await createWebTools(() => provider, job).web_search!.execute!("c1", { query: "q" }, run.signal).catch(() => {});
+		await createWebTools(() => provider, undefined, job).web_search!.execute!("c1", { query: "q" }, run.signal).catch(() => {});
 		assert.deepEqual(seen, [job.model, job.onUsage, false, true], "aborting the run reaches a search in flight");
 	});
 
@@ -143,7 +143,7 @@ describe("web_search on the injected port (web.ts)", () => {
 });
 
 describe("researcher loop on a search engine that runs through its model", () => {
-	it("hands each search the loop's own model and folds the search's usage into the job's recorder", async () => {
+	it("hands each search the loop's own model and session check, and folds the search's usage into the job's recorder", async () => {
 		const faux = createFauxCore({});
 		faux.setResponses([
 			fauxAssistantMessage([fauxToolCall("web_search", { query: "q" }, { id: "search1" })], { stopReason: "toolUse" }),
@@ -151,22 +151,25 @@ describe("researcher loop on a search engine that runs through its model", () =>
 		]);
 		const model = faux.getModel();
 		const spent = { ...fauxAssistantMessage([]).usage, input: 4242 };
-		const models: unknown[] = [];
+		const models: unknown[] = [], checks: unknown[] = [];
+		const assertDispatch = () => {};
 		const provider: SearchProvider = {
 			id: "openai-search",
 			async search(_query, _count, _signal, job) {
 				models.push(job?.model);
+				checks.push(job?.assertDispatch);
 				job?.onUsage?.(spent);
 				return [];
 			},
 		};
 		const recorded: number[] = [];
 		await runResearcherAgent("question", {
-			engine: { model, streamFn: faux.streamSimple },
+			engine: { model, streamFn: faux.streamSimple, assertDispatch },
 			search: () => provider,
 			onUsage: (usage) => recorded.push(usage.input),
 		});
 		assert.deepEqual(models, [model]);
+		assert.deepEqual(checks, [assertDispatch]);
 		assert.ok(recorded.includes(4242), "the search call is recorded beside the loop's own steps");
 		assert.equal(recorded.length, 3, "two loop steps and one search");
 	});

@@ -11,6 +11,7 @@ import {
 	ListToolsRequestSchema,
 	McpError,
 	type CallToolResult,
+	type RequestId,
 	type Tool as McpTool,
 } from "@modelcontextprotocol/sdk/types.js";
 
@@ -22,7 +23,7 @@ const TOKEN_BYTES = 32;
 
 export type PendingToolCall = { id: string; name: string; arguments: JsonObject };
 
-type BridgeCallbacks = { onCall(): void; onError(error: Error): void; onCancel?(call: PendingToolCall): void };
+type BridgeCallbacks = { onCall(): void; onError(error: Error): void; onCancel?(call: PendingToolCall): void; canUseTool?(): boolean };
 
 export const MCP_IDENTITY_ERROR = "claude CLI compatibility error: MCP calls must include a unique claudecode/toolUseId";
 
@@ -129,13 +130,15 @@ class ToolCallQueue {
 
 // Low-level Server on purpose: McpServer.registerTool only takes zod schemas, and pi tools carry
 // JSON Schema that must reach the CLI unchanged.
-function createMcpServer(tools: Tool[], queue: ToolCallQueue, callbacks?: BridgeCallbacks): Server {
+function createMcpServer(tools: Tool[], queue: ToolCallQueue, callbacks?: BridgeCallbacks, toolRequests?: Set<RequestId>): Server {
 	const server = new Server({ name: BRIDGE_SERVER_NAME, version: "1.0.0" }, { capabilities: { tools: {} } });
 
 	server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: tools.map(toMcpTool) }));
 
 	const seenIds = new Set<string>();
 	server.setRequestHandler(CallToolRequestSchema, (request, extra) => {
+		toolRequests?.add(extra.requestId);
+		if (callbacks?.canUseTool?.() === false) throw new McpError(ErrorCode.InvalidRequest, "Tool request cancelled");
 		const id = request.params._meta?.["claudecode/toolUseId"];
 		if (typeof id !== "string" || !id.trim() || seenIds.has(id)) {
 			const error = new McpError(ErrorCode.InvalidParams, MCP_IDENTITY_ERROR);
@@ -163,7 +166,7 @@ function isAuthorized(header: string | undefined, expected: Buffer): boolean {
 	return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
-function createHttpServer(transport: StreamableHTTPServerTransport, authorization: string): http.Server {
+function createHttpServer(transport: StreamableHTTPServerTransport, authorization: string, canUseTool?: () => boolean): http.Server {
 	const expected = Buffer.from(authorization);
 
 	return http.createServer((req, res) => {
@@ -173,7 +176,7 @@ function createHttpServer(transport: StreamableHTTPServerTransport, authorizatio
 		}
 
 		transport.handleRequest(req, res).catch((error: unknown) => {
-			console.error("claude-code tool bridge request failed", error);
+			if (canUseTool?.() !== false) console.error("claude-code tool bridge request failed", error);
 
 			if (!res.headersSent) res.writeHead(500);
 			res.end();
@@ -210,11 +213,22 @@ export async function createToolBridge(tools: Tool[], callbacks?: BridgeCallback
 	const authorization = `Bearer ${randomBytes(TOKEN_BYTES).toString("hex")}`;
 
 	const queue = new ToolCallQueue();
-	const mcpServer = createMcpServer(tools, queue, callbacks);
+	const canUseTool = callbacks?.canUseTool;
+	const toolRequests = canUseTool ? new Set<RequestId>() : undefined;
+	const mcpServer = createMcpServer(tools, queue, callbacks, toolRequests);
 	const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: () => randomUUID() });
+	if (canUseTool) {
+		const send = transport.send.bind(transport);
+		// MCP awaits the tool promise before sending its response. Guard that
+		// response too, since delivering it lets the live CLI resume inference.
+		transport.send = async (message, options) => {
+			if ("id" in message && message.id !== undefined && !("method" in message) && toolRequests?.delete(message.id) && !canUseTool()) return;
+			return send(message, options);
+		};
+	}
 	await mcpServer.connect(transport);
 
-	const httpServer = createHttpServer(transport, authorization);
+	const httpServer = createHttpServer(transport, authorization, canUseTool);
 	let port: number;
 	try {
 		({ port } = await listen(httpServer));

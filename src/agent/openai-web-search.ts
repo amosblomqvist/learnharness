@@ -2,7 +2,7 @@ import { normalizeContext, type StreamFunction } from "@earendil-works/pi-ai";
 import type { SearchJob } from "../core/search.ts";
 import { chatGPTModel } from "./chatgpt-bridge.ts";
 import { chatGPTStream } from "./chatgpt-stream.ts";
-import { piModels } from "./models.ts";
+import { piEngineForSpec, piModels } from "./models.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 import { workerRequestStream } from "./worker-request-admission.ts";
 
@@ -11,22 +11,27 @@ import { workerRequestStream } from "./worker-request-admission.ts";
  *  route, an OpenAI API key or a ChatGPT plan, and never on the other.
  *  Resolves to the response's output items: the search calls and the cited
  *  answer. A stopped or blank search is refused before the billed call. */
-export async function openAIWebSearch(query: string, count: number, signal?: AbortSignal, { model: job, onUsage }: SearchJob = {}): Promise<unknown[]> {
+export async function openAIWebSearch(query: string, count: number, signal?: AbortSignal, { model: job, onUsage, assertDispatch }: SearchJob = {}): Promise<unknown[]> {
 	if (signal?.aborted) throw searchAborted();
 	if (!query.trim()) throw new Error("OpenAI search query cannot be blank");
 	const models = piModels();
 	const chatgpt = job?.provider === "chatgpt";
 	const model = chatgpt ? chatGPTModel(job.id) : job?.provider === "openai" ? models.getModel(job.provider, job.id) : undefined;
 	if (!model) throw new Error("OpenAI search needs a researcher model on an OpenAI API key or ChatGPT connection");
-	const route = chatgpt ? chatGPTStream(() => true, undefined, ["web_search"]) : models.streamSimple.bind(models);
 	// The lowest effort the model can search at. A model that cannot turn
 	// reasoning off would otherwise run at the provider's default; "low",
 	// not "minimal", because hosted search is refused at minimal effort.
 	const reasoning = model.reasoning && model.thinkingLevelMap?.off === null ? "low" as const : undefined;
-	const stream: StreamFunction = (target, context, options) => route(target, context, { ...options, reasoning });
+	// Both routes check the job's session again right before the request is
+	// sent. The ChatGPT route is built here because only the code creating
+	// that stream may allow a hosted tool.
+	const chatGPTRoute = chatGPTStream(() => true, { captured() {}, beforeDispatch: () => assertDispatch?.(), noDispatch() {} }, ["web_search"]);
+	const stream: StreamFunction = chatgpt
+		? (target, context, options) => chatGPTRoute(target, context, { ...options, reasoning })
+		: piEngineForSpec({ provider: model.provider, id: model.id, thinkingLevel: reasoning ?? "off" }, true, undefined, undefined, assertDispatch).streamFn;
 	const prompt = `Search the web for: ${query}\n\nList the ${count} most relevant results, one per line: one sentence on what the page says, followed by its citation.`;
 	let output: unknown;
-	const message = await workerRequestStream(stream)(model, normalizeContext({ messages: [{ role: "user", content: prompt, timestamp: Date.now() }] }), {
+	const message = await workerRequestStream(stream, undefined, assertDispatch)(model, normalizeContext({ messages: [{ role: "user", content: prompt, timestamp: Date.now() }] }), {
 		signal,
 		onPayload: (payload) => {
 			const body = payload as { include?: string[] };
