@@ -376,6 +376,24 @@ describe("grep (pi port)", () => {
 		const out = await runText(grepTool, { pattern: "zzzz", path: FIXTURE });
 		assert.equal(out, "No matches found");
 	});
+
+	it("decodes UTF-16LE/BE BOM text but still skips BOM-less NUL binaries", async () => {
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "lh-fs-utf16-"));
+		try {
+			const text = "first line\nneedle line\n";
+			const le = Buffer.from(text, "utf16le");
+			const be = Buffer.from(le).swap16();
+			await fs.writeFile(path.join(root, "le.txt"), Buffer.concat([Buffer.from([0xff, 0xfe]), le]));
+			await fs.writeFile(path.join(root, "be.txt"), Buffer.concat([Buffer.from([0xfe, 0xff]), be]));
+			await fs.writeFile(path.join(root, "no-bom.bin"), Buffer.from("first line\nneedle\u0000line\n"));
+			const out = await runText(grepTool, { pattern: "needle", path: root });
+			assert.match(out, /le\.txt:2: needle line/);
+			assert.match(out, /be\.txt:2: needle line/);
+			assert.doesNotMatch(out, /no-bom\.bin/);
+		} finally {
+			await fs.rm(root, { recursive: true, force: true });
+		}
+	});
 });
 
 describe("read (home-anchored re-port)", () => {
