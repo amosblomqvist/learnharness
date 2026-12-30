@@ -774,3 +774,13 @@ test("failed speech aborts unavailable plugin dismissal and releases its latch",
 	assert.match(document.body.textContent ?? "", /Deepgram connection lost/);
 	await act(async () => { dismiss().click(); }); assert.equal(f.state.dismissed, 1);
 });
+
+test("the question and the plugin's editor scroll together, above a thinking field that stays in place", async () => {
+	await fixture({ thinking: true, submitControl: true });
+	const areas = document.querySelectorAll("[data-dock-scroll-area]"), area = areas[0]!;
+	assert.equal(areas.length, 1);
+	assert.ok(area.textContent!.includes(saved.input.question));
+	assert.ok(area.contains(document.getElementById("plugin-editor")));
+	for (const pinned of ['[data-testid="thinking-field"]', 'button[type="submit"]', "#submit-control"])
+		assert.equal(area.contains(document.querySelector(pinned)!), false, pinned);
+});
