@@ -10,7 +10,7 @@ import type { Element, ElementContent, Root, RootContent, Text } from "hast";
  *
  * Runs in Streamdown's rehype list, after sanitize/harden and BEFORE
  * rehype-katex (the math plugin is appended after the list), so inline math
- * is still a `code.math-inline` element here; KaTeX renders it in place,
+ * is still a `code.language-math` element here; KaTeX renders it in place,
  * inside the wrapper. Inline = any `code` not inside `pre`.
  *
  * A link or emphasis holding only such a span counts as the span itself.
@@ -80,7 +80,8 @@ function glueChildren(parent: Root | Element) {
 		// and punctuation still wrap together as inline content inside it.
 		const hasMath = group.some(child => {
 			const classes = inlineCode(child)?.properties.className;
-			return Array.isArray(classes) && classes.includes("math-inline");
+			// The sanitizer keeps language-* classes and strips math-inline.
+			return Array.isArray(classes) && classes.includes("language-math");
 		});
 		const contents: ElementContent[] = hasMath
 			? [{ type: "element", tagName: "span", properties: { className: ["lh-nobreak-flow"] }, children: group }]
