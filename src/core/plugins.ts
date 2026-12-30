@@ -545,7 +545,7 @@ export interface PluginRegisteredPageWindow {
 	/** Stable, plugin-local ID. Never encode drafts or content. */
 	id: string;
 	title: string;
-	/** Presentation before Pin and after Unpin. Defaults to floating. */
+	/** Default undocked presentation, also used after Unpin. Defaults to floating. */
 	presentation?: "floating" | "surface";
 	/** Cover background before Pin and after Unpin when presentation is surface.
 	 * Defaults to dimmed. Does not affect floating windows or pinned tabs. */
@@ -559,15 +559,17 @@ export interface PluginRegisteredPageWindow {
 export interface PluginPageWindowRegistration {
 	/** Open once per registration and live page. An explicit open selects the
 	 * tab of a pinned opening, including a restored pin, and requests that the
-	 * right panel show, subject to narrow-width suppression. Omit the target
-	 * to capture the current page synchronously. An expired explicit target
-	 * throws. The handle closes and forgets this opening only. */
+	 * right panel show, subject to narrow-width suppression. Without a saved
+	 * page placement, use the last Pin/Unpin choice if docking is available.
+	 * Omit the target to capture the current page synchronously. An expired
+	 * explicit target throws. The handle closes this opening, not the choice. */
 	open(target?: import("./plugin-ui.ts").PluginSurfaceTarget): { dispose(): void };
 	/** Close and forget this registration's opening on the live page without
-	 * selecting or revealing its tab. No opening on that page is a no-op.
-	 * Omit the target to capture the current page; an expired explicit target throws. */
+	 * selecting or revealing its tab, or changing the Pin/Unpin choice.
+	 * No opening on that page is a no-op. Omit the target to capture the current
+	 * page; an expired explicit target throws. */
 	close(target?: import("./plugin-ui.ts").PluginSurfaceTarget): void;
-	/** Unregister, abort live mounts and forget this window on all pages. */
+	/** Unregister, abort live mounts and forget the openings on all pages. */
 	dispose(): void;
 }
 export type PluginActionContext =

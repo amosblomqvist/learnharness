@@ -4,20 +4,21 @@ Download LearnHarness from [learnharness.ai](https://learnharness.ai) or [GitHub
 
 ## Connect models
 
-Open **Settings → Providers** and configure a connection:
+Open **Set up your providers** above the composer, or go to **Settings → Providers**. Both show the same connection options:
 
-- **Provider API keys:** use your own account and pay that provider's rates.
-- **Subscription connections:** ChatGPT, GitHub Copilot, and Grok use their respective sign-in flows and account limits. They do not silently fall back to API-key billing.
-- **[Claude Code](claude-code.md):** use a separately installed and authenticated CLI. Its own configuration controls routing and billing; this is not a subscription-only guarantee.
-- **[Custom endpoint](custom-providers.md):** connect one OpenAI-compatible server, including a local model server. LearnHarness does not install or download models.
+- **Subscriptions:** ChatGPT, GitHub Copilot, and Grok use their respective sign-in flows and account limits. They do not fall back to API-key billing.
+- **External CLI:** install and sign in to [Claude Code](claude-code.md) or [Antigravity](antigravity-acp.md) separately, then turn on the connection. For Claude Code, LearnHarness checks the version, not whether you are signed in; the CLI controls routing and billing.
+- **Model API keys:** use **+ Add a provider** to add a key billed by that provider, or pick **[Custom endpoint](custom-providers.md)** to connect an OpenAI-compatible server. LearnHarness does not install or download models.
 
-Choose **Strong**, **Cheap**, and **Vision** models in Settings. There are no factory model selections. New sessions start with Strong; background roles use their assigned slots or role overrides. A model selected inside an existing session belongs to that session and does not change background-role choices.
+For a direct Anthropic connection with an [organization-scoped API key](https://platform.claude.com/docs/en/manage-claude/api-keys#select-a-workspace), set `ANTHROPIC_WORKSPACE_ID` in the LearnHarness server environment to the workspace ID shown in Claude Console. An existing `ANTHROPIC_WORKSPACE_ID` entry in `auth.json` also works if the environment doesn't set it. For a workspace-scoped key, leave it unset unless it matches that key's workspace. LearnHarness adds the workspace header only to direct Anthropic API-key requests, not to gateways or sign-in traffic.
+
+The setup dialog stays on Providers while you configure a connection. Once models are available, press **Next**, choose **Strong**, **Cheap**, and **Vision**, then press **Save models**. If all three are already saved, **Done** closes provider setup. You can also choose these models in Settings. There are no factory model selections. New sessions start with Strong; background roles use their assigned slots or role overrides. A model selected inside an existing session belongs to that session and does not change background-role choices.
 
 If a model search has no matches, use **Refresh** under the no-match message to explicitly check Pi for new models from supported, configured API-key providers. The same refresh is available under **Settings → Agent → Model catalog**. It does not run automatically.
 
 In the desktop setup dialog, a connected ChatGPT account can still have an unavailable model catalog. If setup reports that error, use **Retry** to reload the catalog once the connection recovers.
 
-For optional web search, add a key in **Settings → Providers → Search**. Under **Settings → Agent → Search engine**, Automatic uses the first configured service in this order: Tavily → Brave → Exa → Firecrawl → hosted Ollama → DeepSeek Search. Select a specific engine to use only that service. Research can still fetch known URLs without a search key.
+For optional web search, use **Settings → Providers → Search → + Add a search provider**. Click a saved key's masked field to replace or delete it. Keys supplied through the environment are read-only here. Under **Settings → Agent → Search engine**, Automatic uses the first configured service in this order: Tavily → Brave → Exa → Firecrawl → hosted Ollama → DeepSeek Search. Select a specific engine to use only that service. Research can still fetch known URLs without a search key.
 
 To use DeepSeek Search, enter a [DeepSeek API key](https://platform.deepseek.com/api_keys) in its Search row, even if you already configured a DeepSeek model. Queries go to DeepSeek, which [charges your account for each successful search with results](https://api-docs.deepseek.com/guides/search/#billing). The app's model usage totals do not include these search fees. Dictation has its own engine selection below.
 
@@ -30,6 +31,8 @@ Use the thinking fields to explain your reasoning, uncertainty, or reaction—no
 Choose **Practice** for problems rather than a lesson. Start from selected graph material or describe material directly. Submit your thinking as you work; the model's committed solution is revealed when the problem concludes. Use **Next problem** when ready to continue.
 
 Sessions are saved locally, including earlier messages when context is compacted. The [keyboard guide](keyboard.md) covers submission, focus, question controls, and cancellation.
+
+To file a session without dragging, right-click it in the sidebar and choose **Move to folder…**. This option appears when you have at least one folder. Search for a folder by name or choose one from the list. Choose **Top level** to move the session out of all folders. This changes where the session is listed, not its contents.
 
 To save a readable transcript, right-click a teaching or practice session in the sidebar and choose **Export as Markdown**. The export includes recorded learner answers, thinking (including reading notes and practice working), offered and selected question options (and any written Other answer), self-reported confidence when available, and the correct options, explanations, or reference answers revealed after submission. Session and message times use the server's local time zone (your machine in the desktop app), with a numeric UTC offset and seconds precision. It does not include model reasoning, image attachments, or separate side-question conversations. Option letters and chosen or correct markers stay inline with ordinary text. They appear above labels that begin with a blank line, a pipe (`|`), or a Markdown block such as a code block, a table, or a footnote definition. They also appear above a label if adding the markers inline would turn its text into a table. Older sessions may not have all these fields. Review the transcript for private information before sharing it.
 
@@ -45,7 +48,9 @@ Choose an engine under **Settings → Providers → Dictation**. Existing Deepgr
 | OpenAI | Add an OpenAI API key or reuse your existing OpenAI model key. Audio is sent to OpenAI. |
 | Groq | Add a Groq API key or reuse your existing Groq model key. Choose a Whisper model. Audio is sent to Groq. |
 
-Use the microphone or **Mod+D** to start and stop. Review the text before sending. **Esc cancellation discards the pending transcript**; stop normally to keep it. Deepgram's language selector offers its supported regional choices and **Multilingual** recognition. OpenAI, Groq and custom servers receive a generic language hint (for example English rather than British English); **Automatic** sends no hint, and support depends on the model or server. Switching engines retains your saved language choice. Parakeet selects its language automatically. Engines other than Deepgram transcribe the recording after you stop, with a ten-minute recording limit. The selected engine is checked before capture starts. No recording silently falls back to another engine. If transcription fails during a send, the send stops and the error and existing draft remain; already finalized Deepgram words are kept.
+Use the microphone or **Mod+D** to start and stop. Review the text before sending. **Esc cancellation discards the pending transcript**; stop normally to keep it. For Deepgram, **Dictation language** offers its supported regional choices and **Multilingual** recognition. OpenAI, Groq and custom servers receive a generic language hint (for example English rather than British English); **Automatic** sends no hint, and support depends on the model or server. Switching engines retains your saved language choice. Parakeet selects its language automatically. Engines other than Deepgram transcribe the recording after you stop, with a ten-minute recording limit. The selected engine is checked before capture starts. No recording silently falls back to another engine. If the engine isn't ready, **Set up dictation** opens with the same controls as **Settings → Providers → Dictation**. Choices are saved as you make them. Once the engine is ready, press **Done**, then press Dictate again to record. A Parakeet download continues if you close setup. Other failures show a short notice above the input until you dismiss it or try again. If transcription fails during a send, the send stops and the error and existing draft remain; already finalized Deepgram words are kept.
+
+For custom transcription servers, LearnHarness removes one leading Qwen3-ASR metadata prefix such as `language Russian<asr_text>`, using Qwen's exact language names (or `None` for silence). The rest of the transcript is left unchanged. This works with model aliases, but a custom server returning text that literally starts with the same exact prefix will also have it removed.
 
 ## Use local files in a session
 
@@ -63,7 +68,7 @@ For lessons, attach material to a session instead. Use the graph's **Extract fil
 
 In **Chains**, use a folder row's **New subfolder** button to name a child folder. Press Enter to create it or Escape to cancel. Drag sources or folders into the hierarchy to reorganize them. These folders are shared with the session sidebar; they do not move your original files or duplicate graph nodes.
 
-- Files are limited to **25 MiB each**. Imports queue independently, with up to three files in flight.
+- Files are limited to **25 MiB each**. Up to three are sent at once. Cancel a **Waiting** file in the import list to skip it before upload. **Running** means the file has been sent. Once its extraction appears under **Background agents**, stop it there. Stopping does not undo work already saved: a stopped or partly imported file shows **Failed** with details, and is not retried automatically. You can close the finished list without losing its errors or notices.
 - Within the accepted extensions, PDFs are recognized by their `%PDF-` header and converted locally, without OCR. Image-only pages are skipped and counted; scanner text can be inaccurate. Check the import's notices.
 - Other files are read as UTF-8. A zero byte in the first 8 KiB causes rejection before source registration or model calls. This catches many binary files renamed to `.txt`, but is not complete binary detection; UTF-16 text is not decoded correctly and is often rejected. Save text as UTF-8.
 - Imported text then goes through model-based proposition/chain extraction. Local PDF conversion does not make the whole import offline.
@@ -88,3 +93,18 @@ API-key files sit beside `data`, not inside it. They are plaintext with restrict
 Click the context/cost row beneath the composer for Session stats. Dollar figures estimate known API costs; subscription, CLI, and custom-endpoint usage are not treated as free. See [context, caching, and costs](compaction-accounting.md) for the details.
 
 Packaged apps support updates under **Settings → General**. Development builds do not run the updater. Report problems through [GitHub Issues](https://github.com/amosblomqvist/learnharness/issues), with reproduction steps and the app/OS version rather than private learning records or keys.
+
+## Linux display problems
+
+If the desktop window flickers, shows blank or shifted bands, or stops redrawing, try launching with hardware acceleration off. This may help with GPU or compositor problems, but it is not a confirmed fix. Quit LearnHarness completely before each attempt: a second launch just focuses the existing window.
+
+From a terminal, run one of these commands. For AppImage, replace the example path with the path to your downloaded file.
+
+```sh
+LH_DISABLE_GPU=1 "/path/to/LearnHarness.AppImage"
+LH_DISABLE_GPU=1 learnharness  # .deb install
+```
+
+Without setting `LH_DISABLE_GPU`, you can also pass Chromium's `--disable-gpu` after the executable name (for example, `learnharness --disable-gpu`). In a Wayland session with XWayland available, separately try `--ozone-platform=x11` to use XWayland instead of native Wayland. Either launcher accepts these switches.
+
+Turning off hardware acceleration can make the graph and scrolling slower. `LH_DISABLE_GPU=1` also works for desktop launches on macOS and Windows; it does not change any saved settings.

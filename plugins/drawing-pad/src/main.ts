@@ -173,11 +173,19 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     disabled: context => !editingPad(context),
     run(context) { editingPad(context)?.togglePenEraser(); },
   };
+  const penEraserActions: PluginAction[] = ([
+    ["pen", "Pen"], ["eraser", "Eraser"],
+  ] as const).map(([id, name]) => ({
+    id, name,
+    shortcut: { scope: { views: ["drawing-pad"] } },
+    disabled: context => !editingPad(context),
+    run(context) { editingPad(context)?.selectTool(id); },
+  }));
   const handAction: PluginAction = {
     id: "hand", name: "Hand",
     shortcut: { scope: { sessions: ["teaching", "practice"] }, defaultBinding: "mod+shift+h" },
     disabled: context => !editingPad(context),
-    run(context) { editingPad(context)?.selectHand(); },
+    run(context) { editingPad(context)?.selectTool("hand"); },
   };
   // One-key shortcuts, so they are limited to the pad itself.
   const zoomActions: PluginAction[] = ([
@@ -310,6 +318,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     cleanups.push(ctx.registerAction(action));
     cleanups.push(ctx.registerAction(undoAction));
     cleanups.push(ctx.registerAction(toggleToolsAction));
+    for (const action of penEraserActions) cleanups.push(ctx.registerAction(action));
     cleanups.push(ctx.registerAction(handAction));
     for (const zoomAction of zoomActions) cleanups.push(ctx.registerAction(zoomAction));
     cleanups.push(ctx.placeAction({ id: "session-draw", actionId: "draw", location: "top-bar", sessions: ["teaching", "practice"], iconOnly: true }));
