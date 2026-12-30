@@ -117,12 +117,13 @@ export const DOCK_HEIGHT_REGION = "[data-dock-height-region], [data-dock-scroll-
  * and when the outer viewport is already capped. */
 export function syncDockHeight(elements: DockHeightElements, expanded: boolean) {
 	const { column, block, viewport, body, shell, content } = elements;
-	// QuestionDock keeps a laid-out form in an invisible h-0 wrapper;
-	// PracticeDock removes its form. Neither hidden form is a height input.
+	// Hidden forms are not height inputs. Only the Practice host field opts
+	// into sharing the column's measured height with its problem statement.
 	const question = expanded ? content.querySelector<HTMLElement>(DOCK_HEIGHT_REGION) : null;
+	const thinking = question ? content.querySelector<HTMLElement>("[data-dock-thinking-height]") : null;
 	const height = (el: HTMLElement) => el.getBoundingClientRect().height;
 	const shellStyle = getComputedStyle(shell);
-	const budget = dockHeightBudget({
+	const measure = (): DockHeightMeasurements => ({
 		columnHeight: column.clientHeight,
 		outsideHeight: Math.max(height(block) - height(viewport), 0),
 		beforeShellHeight: Math.max(height(body) - height(shell), 0),
@@ -133,6 +134,25 @@ export function syncDockHeight(elements: DockHeightElements, expanded: boolean) 
 		questionMinContentHeight: question ? minContentHeight(question) : 0,
 		...(question ? { questionNaturalHeight: naturalRegionHeight(question, height(question)) } : {}),
 	});
+	const measured = measure();
+	let budget = dockHeightBudget(measured);
+	if (thinking && measured.questionHeight !== null) {
+		// Use the same natural geometry as the problem cap: leave room for a
+		// short statement or about three reading lines, the submit row, and
+		// any other live chrome. Remove both variable heights before budgeting.
+		const fixed = measured.beforeShellHeight + measured.shellBorderHeight + measured.contentHeight
+			- measured.questionHeight - height(thinking);
+		const problem = Math.min(measured.questionNaturalHeight ?? measured.questionHeight,
+			measured.questionPaddingHeight + (measured.questionMinContentHeight ?? 0));
+		const cap = Math.floor(Math.max(0, Math.min(measured.columnHeight / 2, budget.viewportMaxHeight - fixed - problem)));
+		const maxHeight = `${cap}px`;
+		if (block.style.getPropertyValue("--dock-thinking-max-h") !== maxHeight) {
+			block.style.setProperty("--dock-thinking-max-h", maxHeight);
+			// Account for the new field height before picking the scroll mode.
+			// If even its CSS minimum won't fit, the whole dock still scrolls.
+			budget = dockHeightBudget(measure());
+		}
+	} else block.style.removeProperty("--dock-thinking-max-h");
 	if (budget.questionMaxHeight === null) block.style.removeProperty("--dock-max-h");
 	else block.style.setProperty("--dock-max-h", budget.scrollWholeContent ? "none" : `${budget.questionMaxHeight}px`);
 	viewport.style.maxHeight = `${budget.viewportMaxHeight}px`;
@@ -180,6 +200,7 @@ export function useDockHeight({
 		if (enabled) syncDockHeight({ column, block, viewport, body, shell, content }, expanded);
 		else {
 			block.style.removeProperty("--dock-max-h");
+			block.style.removeProperty("--dock-thinking-max-h");
 			viewport.style.removeProperty("max-height");
 			viewport.style.removeProperty("overflow-y");
 			shell.style.removeProperty("max-height");

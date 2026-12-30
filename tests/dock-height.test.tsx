@@ -229,6 +229,48 @@ describe("measured question/practice DOM and observer lifecycle", () => {
 			assert.equal(part(host, "block").style.getPropertyValue("--dock-max-h"), "406px");
 		});
 	});
+	it("re-budgets overflowing Practice thinking before choosing which region scrolls", async () => {
+		const oldStyle = globalThis.getComputedStyle;
+		globalThis.getComputedStyle = el => ({ ...oldStyle(el), lineHeight: "24px" });
+		try {
+			await withFixture(async (host, render) => {
+				await render({ practice: true });
+				const block = part(host, "block");
+				const viewport = part(host, "viewport");
+				const content = part(host, "content");
+				const thinking = host.querySelector<HTMLElement>('[data-testid="practice-thinking-field"] [role="textbox"]')!;
+				// Simulate the height of a long draft under the current CSS max
+				// and 64px min. Keep dimensions live when the observer writes a cap.
+				const thinkingHeight = () => Math.max(64, Number.parseFloat(block.style.getPropertyValue("--dock-thinking-max-h")) || 0);
+				let chrome = 120;
+				Object.defineProperty(thinking, "getBoundingClientRect", { value: () => ({ height: thinkingHeight() }) });
+				Object.defineProperty(content, "getBoundingClientRect", { value: () => ({ height: sizes.question! + chrome + thinkingHeight() }) });
+				const measureAt = async (column: number) => {
+					sizes.column = column;
+					await act(async () => observers.at(-1)!.callback());
+				};
+
+				await measureAt(960);
+				assert.ok(thinkingHeight() > 256, "a tall window lets the long answer grow past the old cap");
+				assert.equal(viewport.style.overflowY, "visible");
+
+				await measureAt(510);
+				assert.equal(viewport.style.overflowY, "visible", "shrinking the column must not leave the whole dock scrolling on a stale field height");
+				assert.ok(thinkingHeight() < 256);
+				assert.ok(Number.parseFloat(block.style.getPropertyValue("--dock-max-h")) >= 84, "the long problem still has three lines plus padding");
+
+				const beforeChrome = thinkingHeight();
+				chrome += 40; // e.g. a pasted image preview above the editor
+				await measureAt(510);
+				assert.ok(thinkingHeight() < beforeChrome);
+				assert.equal(viewport.style.overflowY, "visible");
+
+				await measureAt(300);
+				assert.equal(viewport.style.overflowY, "auto", "the whole dock scrolls when even the editor minimum and the readable problem cannot both fit");
+				assert.equal(block.style.getPropertyValue("--dock-max-h"), "none");
+			});
+		} finally { globalThis.getComputedStyle = oldStyle; }
+	});
 	it("intentionally uncaps the question for a short window, then restores the measured cap on growth", async () => {
 		await withFixture(async (host, render) => {
 			sizes.column = 292;
