@@ -287,6 +287,49 @@ describe("buildOpenAiCompatibleProvider / syncCustomProvider", () => {
 		piModels().deleteProvider(CUSTOM_PROVIDER.id);
 		assert.equal(piModels().getProvider(CUSTOM_PROVIDER.id), undefined, "provider removed");
 	});
+
+	// Related to #227: Groq Qwen rejected `developer` (Pi #10741). Pi made
+	// `system` the default for non-OpenAI Chat Completions (Pi #12134);
+	// LearnHarness picked up that change with Pi 1.7.0 (#1027).
+	it("sends a reasoning model's instructions as system, not developer", async () => {
+		const models = piModels();
+		const systemPrompt = "Extract notes.";
+		const context = normalizeContext({ systemPrompt, messages: [{ role: "user", content: "Κεφάλαιο 3", timestamp: 1 }] });
+		const assertSystemInstruction = async (model: NonNullable<ReturnType<typeof models.getModel>>) => {
+			const label = `${model.provider}/${model.id}`;
+			let payload: unknown;
+			let fetchAttempted = false;
+			const reply = await models.streamSimple(model, context, {
+				reasoning: "high",
+				apiKey: "test",
+				maxRetries: 0,
+				fetch: async () => {
+					fetchAttempted = true;
+					throw new Error("CLOSED: unexpected inference fetch");
+				},
+				onPayload: (value) => {
+					payload = value;
+					throw new Error("CLOSED: payload captured");
+				},
+			}).result();
+			assert.equal(fetchAttempted, false, `${label}: payload capture must stop before transport`);
+			assert.match(reply.errorMessage ?? "", /CLOSED: payload captured/, label);
+			const instruction = (payload as { messages?: { role: string; content: unknown }[] } | undefined)?.messages?.[0];
+			assert.equal(instruction?.role, "system", label);
+			assert.equal(instruction?.content, systemPrompt, label);
+		};
+		models.setProvider(buildOpenAiCompatibleProvider({ baseUrl: "http://localhost:8080/v1", models: [{ id: "qwen3", reasoning: true }] }));
+		try {
+			const custom = models.getModel(CUSTOM_PROVIDER.id, "qwen3")!;
+			assert.equal(custom.reasoning, true);
+			await assertSystemInstruction(custom);
+		} finally {
+			models.deleteProvider(CUSTOM_PROVIDER.id);
+		}
+		const groq = models.getModel("groq", "qwen/qwen3.8-27b");
+		assert.ok(groq?.reasoning, "the Groq Qwen model from Pi #10741 is a reasoning model");
+		await assertSystemInstruction(groq);
+	});
 });
 
 // ─── discovery (stubbed fetch) ───────────────────────────────────────────────
