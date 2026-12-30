@@ -4,7 +4,8 @@ import { mouseFocusedControl } from "./enter-submits";
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, CornerDownLeft, MessageCircleQuestion, Mic, Square } from "lucide-react";
 import { actionForBinding, collectCitations, eventBinding, focusKeepsKey, isAntigravitySideContinuationUnavailable, SIDE_QUOTE_MAX_CHARS, SIDE_QUESTION_MAX_CHARS, type TextSelector, type TutorCitation } from "@/src/core";
-import { rmsToMeter, type Dictation, type DictationPhase } from "./dictation";
+import { rmsToMeter, type Dictation } from "./dictation";
+import { DictationNotice } from "./dictation-notice";
 import { CitationActionsContext } from "./citation-chip";
 import { MessageResponse } from "./ai-elements/message";
 import { BrailleSpinner } from "./braille-spinner";
@@ -37,7 +38,9 @@ export function sideThreadPlaceholder(state: SideThreadState): string {
 	return state.pendingPassage ? "Ask about this passage…" : state.messages.length ? "Ask a follow-up…" : "Ask a side question…";
 }
 export interface SideThreadHandlers {
-	dictation?: { phase: DictationPhase; active: boolean; blocked: boolean; error: string | null; levelRef?: { current: number }; toggle: () => void; finish: () => Promise<void>; controlRef?: Dictation["controlRef"] };
+	dictation?: Pick<Dictation, "phase" | "active" | "error" | "setupRequest" | "clearError" | "toggle" | "finish" | "controlRef"> & {
+		blocked: boolean; levelRef?: Dictation["levelRef"];
+	};
 	readDraft?: () => string;
 	draft?: string;
 	onDraftChange?: (text: string) => void;
@@ -113,7 +116,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 	};
 	const last = state.messages.at(-1);
 	return (
-		<div className="flex min-h-0 flex-1 flex-col gap-3" data-testid="side-thread" onKeyDown={(event) => {
+		<div className="flex min-h-0 flex-1 flex-col gap-3" data-testid="side-thread" data-dictation-scope="" onKeyDown={(event) => {
 				if (!isInteractionScopeEligible(event.currentTarget, controller)) return;
 				if (dictation && !focusKeepsKey(event.nativeEvent) && actionForBinding(eventBinding(event.nativeEvent)) === "toggle-dictation") {
 					event.preventDefault(); event.stopPropagation(); dictation.toggle();
@@ -153,7 +156,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 					Go to current step <ArrowRight aria-hidden="true" className="size-3.5" />
 				</button>}
 				{state.pendingPassage && <Passage text={state.pendingPassage.text} chatId={chatId} sourceMessageId={state.pendingPassage.sourceMessageId} selector={state.pendingPassage.selector} />}
-				{dictation?.error && <p role="alert" className="font-ui text-xs text-destructive">{dictation.error}</p>}
+				{dictation && <DictationNotice {...dictation} />}
 				{readOnlyReason != null && <p className="font-ui text-xs text-muted-foreground">This session is read-only. {readOnlyReason}</p>}
 				<div className="flex items-end gap-1.5">
 					<div data-testid="side-composer-surface" className="relative min-w-0 flex-1 rounded-[10px] border bg-card focus-within:border-primary/50">
@@ -168,7 +171,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 						{dictation.phase === "recording" && <SideInputMeter levelRef={dictation.levelRef} />}
 						<button ref={dictation.controlRef} type="button" data-testid="side-dictation-toggle"
 						aria-label={dictation.active ? "Stop side dictation" : "Start side dictation"} aria-pressed={dictation.active}
-						title={dictation.error ?? (dictation.active ? "Stop side dictation" : "Dictate side question")}
+						title={dictation.active ? "Stop side dictation" : "Dictate side question"}
 						disabled={dictation.blocked || dictation.phase === "stopping"} onClick={event => { if (isInteractionScopeEligible(event.currentTarget, controller)) dictation.toggle(); }}
 						className={`flex size-7 items-center justify-center rounded-md transition-colors disabled:opacity-40 ${dictation.active ? "bg-error/15 text-error" : "text-muted-foreground hover:bg-accent hover:text-foreground"}`}>
 						<Mic aria-hidden="true" className="size-3.5" />
