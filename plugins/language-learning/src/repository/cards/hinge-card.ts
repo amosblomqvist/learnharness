@@ -73,20 +73,57 @@ export function readHingeDraft(submission: PluginProblemSubmissionState, current
   return current;
 }
 
-/** An opening quote or bracket, or an opening ¿ or ¡: the token after it takes no space. */
-const OPENING = /^[\p{Ps}\p{Pi}¿¡]/u;
+/** A bracket or quote that opens by its form, or an opening ¿ or ¡. */
+const OPENS = /[\p{Ps}\p{Pi}¿¡]/u;
+/** What closes each quote. Some marks open in one language and close in another (“Hola”, „Hallo“; «Hola», »Hallo«), and "
+ * does both, so a quote is read by the one that is open before it. */
+const CLOSED_BY: Record<string, string> = { "“": "”", "„": "“”\"", "”": "”", "\"": "\"", "‘": "’", "‚": "‘’", "«": "»", "»": "«", "‹": "›", "›": "‹" };
 
-/** Which tokens of the text take a space before them, sentence by sentence. None in a script written without spaces
- * (the rule joinWords uses). In other scripts a word takes one, and so does an opening quote, bracket, ¿ or ¡, except at the
- * start of the text and right after an opening quote or bracket; other punctuation never does. */
-export function spacesBefore(text: readonly (readonly HingeToken[])[], language: string): boolean[][] {
+/** How a token follows the one before it: with a space, and on the same line whatever the width. */
+type TokenLayout = { space: boolean; joined: boolean };
+
+/** Lays out the text's tokens, sentence by sentence. A mark stays with the word it belongs to: an opening quote, bracket, ¿
+ * or ¡, or a dash or … that starts a sentence, with the word after it; any other with the word before it.
+ *
+ * No token takes a space in a script written without spaces (the rule joinWords uses). In other scripts a word takes one, and
+ * so does a mark that belongs to the word after it, except at the start of the text and right after an opening mark. */
+export function tokenLayout(text: readonly (readonly HingeToken[])[], language: string): TokenLayout[][] {
   const spaced = spacedScript(language);
-  let previous: HingeToken | null = null;
-  return text.map(sentence => sentence.map(token => {
-    const space = spaced && previous !== null && !OPENING.test(previous.w) && (isWordToken(token) || OPENING.test(token.w));
-    previous = token;
-    return space;
+  const marks = text.flat().filter(token => !isWordToken(token)).flatMap(token => [...token.w]);
+  const open: string[] = [];
+  let read = 0;
+  /** Whether the text's next mark opens. A mark that closes by its form opens when none is open and its partner follows. */
+  const opens = (): boolean => {
+    const mark = marks[read++]!;
+    const at = open.findLastIndex(quote => CLOSED_BY[quote]!.includes(mark));
+    if (at >= 0) { open.length = at; return false; }
+    if (!OPENS.test(mark) && !(CLOSED_BY[mark] && marks.slice(read).some(later => CLOSED_BY[mark]!.includes(later)))) return false;
+    if (CLOSED_BY[mark]) open.push(mark);
+    return true;
+  };
+  let previous: { opens: boolean; leads: boolean } | null = null;
+  return text.map(sentence => sentence.map((token, t) => {
+    const word = isWordToken(token);
+    const sides = word ? [] : [...token.w].map(opens);
+    const leads = !word && t === 0 && /^[\p{Pd}…]/u.test(token.w);
+    const forward = word || leads || sides[0] === true;
+    const layout = {
+      space: spaced && previous !== null && !previous.opens && forward,
+      joined: previous !== null && (forward ? t > 0 && (previous.opens || previous.leads) : true),
+    };
+    previous = { opens: sides.at(-1) === true, leads };
+    return layout;
   }));
+}
+
+/** Adds tokens to their line, each joined one in the group of the token before it; lines break only between groups. */
+function tokenGroups(document: Document): (line: HTMLElement, node: HTMLElement, layout: TokenLayout) => void {
+  let group: HTMLElement | undefined;
+  return (line, node, { space, joined }) => {
+    if (space) node.setAttribute("data-space", "before");
+    if (!group || !joined) line.append(group = element(document, "span", "lh-hinge__group"));
+    group.append(node);
+  };
 }
 
 /** Each form's saved words and their meanings, joined when it fits several. */
@@ -125,14 +162,14 @@ function hingeText(document: Document, payload: HingePayload, problemId: string,
   const words: { button: HTMLButtonElement; token: HingeToken }[] = [];
   const tokenButtons = new Map<string, { button: HTMLButtonElement; token: HingeToken }>();
   const places = new Map<HTMLButtonElement, { sentence: number; token: number }>();
-  const spaces = spacesBefore(payload.text, payload.language);
+  const layout = tokenLayout(payload.text, payload.language);
+  const add = tokenGroups(document);
   for (const [s, sentence] of payload.text.entries()) {
     const line = element(document, "span", "lh-hinge__sentence");
     sentence.forEach((token, t) => {
-      const spaced = <T extends HTMLElement>(node: T): T => { if (spaces[s]![t]) node.setAttribute("data-space", "before"); return node; };
-      if (!isWordToken(token)) { line.append(spaced(element(document, "span", "lh-hinge__punct", token.w))); return; }
+      if (!isWordToken(token)) { add(line, element(document, "span", "lh-hinge__punct", token.w), layout[s]![t]!); return; }
       const button = readOnly ? null : element(document, "button", "lh-hinge__word");
-      const word = spaced(button ?? element(document, "span", "lh-hinge__word"));
+      const word = button ?? element(document, "span", "lh-hinge__word");
       word.append(element(document, "span", "lh-hinge__pron", token.pronunciation ?? " "), element(document, "span", "lh-hinge__w", token.w));
       if (button) {
         button.type = "button";
@@ -144,7 +181,7 @@ function hingeText(document: Document, payload: HingePayload, problemId: string,
         tokenButtons.set(`${s + 1}:${t}`, entry);
         places.set(button, { sentence: s + 1, token: t });
       }
-      line.append(word);
+      add(line, word, layout[s]![t]!);
     });
     text.append(line);
   }
@@ -499,11 +536,12 @@ function mountHingeWord(body: HTMLElement, props: Parameters<NonNullable<PluginS
   const sentence = element(document, "p", "lh-hinge__shown lh-prose");
   sentence.setAttribute("data-spaced", String(spacedScript(payload.language)));
   inLanguageRow(sentence, payload.language, tokens.map(token => token.w).join(" "));
-  const spaces = spacesBefore([tokens], payload.language)[0] ?? [];
+  // Read in the whole text, where a quote may open sentences earlier; here the sentence starts the line.
+  const layout = tokenLayout(payload.text, payload.language)[question.sentence - 1] ?? [];
+  const add = tokenGroups(document);
   const nodes = tokens.map((token, t) => {
     const node = element(document, "span", "lh-hinge__tok", token.w);
-    if (spaces[t]) node.setAttribute("data-space", "before");
-    sentence.append(node);
+    add(sentence, node, t === 0 ? { space: false, joined: false } : layout[t]!);
     return node;
   });
   const wordLine = inLanguage(element(document, "p", "lh-hinge__wordline lh-prose"), payload.language);

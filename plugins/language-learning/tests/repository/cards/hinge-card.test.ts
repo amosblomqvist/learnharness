@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { readFileSync } from "node:fs";
-import { addTap, currentQuestion, hingeRenderer, hingeState, mountHingeEditor, mountHingeSubmitted, onHingeAnswered, readHingeDraft, spacesBefore } from "../../../src/repository/cards/hinge-card.ts";
+import { addTap, currentQuestion, hingeRenderer, hingeState, mountHingeEditor, mountHingeSubmitted, onHingeAnswered, readHingeDraft, tokenLayout } from "../../../src/repository/cards/hinge-card.ts";
 import { shuffleOptions } from "../../../src/option-order.ts";
 import type { HingePayload } from "../../../src/repository/questions/hinge-reading.ts";
 import { mountDisclosure, newDocument, trackFocus } from "../words-dom.ts";
@@ -30,6 +30,15 @@ it("the state: no pick is empty, a pick or \"I don't know\" on the open question
     { question: 2, choice: "The menu", tapped: ["参观", "菜单"] }, "the host's value is adopted, and no tap is lost");
   assert.deepEqual(readHingeDraft({ status: "empty" }, { question: 1, tapped: ["参观"] }), { question: 1, tapped: ["参观"] });
 });
+
+/** The text one line per sentence, its tokens parted by spaces. */
+const tokens = (line: string) => line.split(" ").map(w => ({ w, ...(/\p{L}/u.test(w) ? { meaning: `${w} (tutor)` } : {}) }));
+const spacesBefore = (text: { w: string }[][], language: string) => tokenLayout(text, language).map(line => line.map(token => token.space));
+/** The text as the card shows it: | where a line may break, a space where one is shown. */
+const shown = (language: string, ...lines: string[]) => {
+  const text = lines.map(tokens);
+  return tokenLayout(text, language).flatMap((line, s) => line.map(({ space, joined }, t) => `${joined || s + t === 0 ? "" : "|"}${space ? " " : ""}${text[s]![t]!.w}`)).join("");
+};
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 
@@ -116,6 +125,51 @@ it("the text has no space before punctuation, and none between the words of a sc
   assert.ok(css.includes(".lh-hinge__text [data-space=\"before\"] { margin-inline-start: 0.3em; }"), "a space only where the text has one");
   assert.ok(css.includes(".lh-hinge__text[data-spaced=\"false\"] .lh-hinge__word { padding-inline: 0; border-inline-width: 0; }"), "words of a script written without spaces sit next to each other");
   assert.ok(css.includes(".lh-hinge__text[data-pronunciation=\"hidden\"] .lh-hinge__pron { width: 0; }"), "hidden pronunciation does not widen a word");
+});
+
+it("a mark stays with its word: closing marks with the word before, opening ones with the word after, and a quote that opens in one language and closes in another is read by the quote before it", () => {
+  assert.equal(shown("es", "Ana vio un perro , y sonrió .", "¿ Qué tal ?", "¡ Bien !"), "Ana| vio| un| perro,| y| sonrió.| ¿Qué| tal?| ¡Bien!");
+  assert.equal(shown("es", "Dijo : « Hola ( amigo ) » ."), "Dijo:| «Hola| (amigo)».");
+  assert.equal(shown("es", "Dijo \" hola \" y \" adiós \" ."), "Dijo| \"hola\"| y| \"adiós\".", "straight quotes");
+  assert.equal(shown("es", "¿ \" Hola \" ?"), "¿\"Hola\"?", "two marks before a word");
+  assert.equal(shown("en", "She said “ hello ” twice ."), "She| said| “hello”| twice.");
+  assert.equal(shown("de", "Er sagt „ Hallo “ und geht ."), "Er| sagt| „Hallo“| und| geht.", "“ closes in German");
+  assert.equal(shown("de", "Er sagt » Hallo « und geht ."), "Er| sagt| »Hallo«| und| geht.", "» opens in German");
+  assert.equal(shown("sv", "Hon sa ” hej ” och gick ."), "Hon| sa| ”hej”| och| gick.", "” does both in Swedish");
+  assert.equal(shown("it", "Un po ' di pane ."), "Un| po'| di| pane.", "an apostrophe at a word's end");
+  assert.equal(shown("en", "It is 5 \" wide ."), "It| is| 5\"| wide.", "a mark with no partner stays with the word before");
+  assert.equal(shown("zh", "他 说 “ 你好 ” ， 走 了 。", "《 书 》"), "他|说|“你好”，|走|了。|《书》");
+  assert.equal(shown("ar", "هل كتاب ؟"), "هل| كتاب؟");
+});
+
+it("a mark at the edge of a sentence stays with its word too: a dash with the line it opens, a closing quote with the sentence before", () => {
+  assert.equal(shown("es", "Entró .", "— Hola ."), "Entró.| — Hola.");
+  assert.equal(shown("es", "“ Hola .", "Adiós .", "” Se fue ."), "“Hola.| Adiós.”| Se| fue.");
+});
+
+it("the card groups each word with its marks and still gives a tap only the word; an answered word keeps its marks", async () => {
+  const quoted = { ...german, text: ["Anna geht „ die Straße “ entlang .", "Sie sieht einen Hund .", "Der Bahnhof ist groß ."].map(tokens) } as HingePayload;
+  const { container, word, click, pick, states, handle, setAnswered } = mount({ payload: quoted, spans: [{ sentence: 1, tokens: [3, 4] }, ...GERMAN_SPANS.slice(1)], problemId: "quoted" });
+  await flush();
+  const groups = () => [...container.querySelectorAll(".lh-hinge__group")].map(group => [...group.querySelectorAll(".lh-hinge__w, .lh-hinge__punct")].map(node => node.textContent).join(""));
+  const expected = ["Anna", "geht", "„die", "Straße“", "entlang.", "Sie", "sieht", "einen", "Hund.", "Der", "Bahnhof", "ist", "groß."];
+  assert.deepEqual(groups(), expected);
+  const button = word("Hund");
+  assert.equal(button.getAttribute("aria-label"), "Hund");
+  assert.equal(button.querySelector(".lh-hinge__w")!.textContent, "Hund");
+  assert.equal(button.querySelector(".lh-hinge__punct"), null, "the full stop is beside the button, not in it");
+  click(button);
+  click([...container.querySelectorAll(".lh-hinge__punct")].at(-1)!);
+  pick("Along the street");
+  assert.deepEqual((states.at(-1) as { value: { tapped: string[] } }).value.tapped, ["Hund"]);
+  setAnswered(["1"]);
+  handle.update({ active: false, submission: { status: "empty" } });
+  handle.update({ active: true, submission: { status: "empty" } });
+  await flush();
+  assert.equal(container.querySelectorAll(".lh-hinge__word[data-lit=true]").length, 2);
+  assert.deepEqual(groups(), expected, "the lit word keeps its place among its marks");
+  const css = readFileSync(new URL("../../../src/repository/styles.css", import.meta.url), "utf8");
+  assert.match(css, /\.lh-hinge__group \{ display: inline-flex;(?![^}]*wrap)[^}]*max-width: 100%; \}/, "a group does not wrap inside");
 });
 
 it("enters the native options at the pick, then Tabs out of the list without stopping on I don't know",  async () => {
