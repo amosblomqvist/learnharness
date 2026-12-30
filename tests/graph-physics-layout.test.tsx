@@ -43,6 +43,15 @@ it("opening and restoring defaults leave the layout still; a drag and a manual p
 		drawnSettings = next;
 		setSettings.call(this, next);
 	});
+	// Observe the tuning at the real simulation build, not just the saved preferences.
+	type PhysicsBuild = { buildSim(): void; physicsTuning: GraphRenderSettings["physics"] };
+	const builds: GraphRenderSettings["physics"][] = [];
+	const renderer = GraphCanvasRenderer.prototype as unknown as PhysicsBuild;
+	const buildSim = renderer.buildSim;
+	t.mock.method(renderer, "buildSim", function (this: PhysicsBuild) {
+		builds.push({ ...this.physicsTuning });
+		buildSim.call(this);
+	});
 	let data: CanvasData | undefined;
 	const setData = GraphCanvasRenderer.prototype.setData;
 	t.mock.method(GraphCanvasRenderer.prototype, "setData", function (this: GraphCanvasRenderer, next: CanvasData) {
@@ -140,8 +149,7 @@ it("opening and restoring defaults leave the layout still; a drag and a manual p
 		assert.deepEqual(commits, []);
 		assert.deepEqual(preferences, []);
 
-		const canvas = dom.document.querySelector("canvas")!;
-		const pointer = (kind: string, clientX: number, clientY: number) => canvas.dispatchEvent(Object.assign(
+		const pointer = (kind: string, clientX: number, clientY: number) => dom.document.querySelector("canvas")!.dispatchEvent(Object.assign(
 			new dom.window.Event(kind, { bubbles: true, cancelable: true }), { button: 0, pointerId: 1, clientX, clientY },
 		));
 		await act(async () => { pointer("pointerdown", positions.a.x, positions.a.y); });
@@ -191,18 +199,21 @@ it("opening and restoring defaults leave the layout still; a drag and a manual p
 		assert.notDeepEqual(dragged, positions, "a subsequent real drag still moves the layout");
 		assert.deepEqual(commits, [dragged], "the drag still saves its final positions");
 
-		await openSettings();
-		const depth = dom.document.querySelector<HTMLButtonElement>('button[aria-label="Depth anchor"]')!;
-		assert.ok(depth, "physics control is available");
-		await act(async () => depth.click());
-		const menu = dom.document.getElementById(depth.getAttribute("aria-controls")!)!;
-		const edit = menu.querySelector<HTMLButtonElement>(`[role="menuitemradio"][value="${customized.physics.depthMode}"]`)!;
-		await act(async () => {
-			edit.dispatchEvent(new dom.window.Event("pointerdown", { bubbles: true }));
-			edit.click();
-		});
-		assert.equal(depth.isConnected, true, "clicking the portaled menu leaves graph settings open");
-		await drain();
+		const setNonDefaultDepth = async () => {
+			await openSettings();
+			const depth = dom.document.querySelector<HTMLButtonElement>('button[aria-label="Depth anchor"]')!;
+			assert.ok(depth, "physics control is available");
+			await act(async () => depth.click());
+			const menu = dom.document.getElementById(depth.getAttribute("aria-controls")!)!;
+			const edit = menu.querySelector<HTMLButtonElement>(`[role="menuitemradio"][value="${customized.physics.depthMode}"]`)!;
+			await act(async () => {
+				edit.dispatchEvent(new dom.window.Event("pointerdown", { bubbles: true }));
+				edit.click();
+			});
+			assert.equal(depth.isConnected, true, "clicking the portaled menu leaves graph settings open");
+			await drain();
+		};
+		await setNonDefaultDepth();
 		assert.notDeepEqual(currentPositions(), dragged, "a deliberate physics edit still moves the graph");
 		assert.deepEqual(commits, [dragged, currentPositions()], "only the drag and edited layout are saved");
 
@@ -211,13 +222,59 @@ it("opening and restoring defaults leave the layout still; a drag and a manual p
 			await act(async () => { window.dispatchEvent(new dom.window.Event("lh:graph-revision")); });
 			await drain();
 		};
+		const recreate = async (positions: Record<string, Position>) => {
+			await refresh({ ...graph, nodes: [], propositions: [], edges: [], logicalEdges: [], positions: {} });
+			assert.equal(dom.document.querySelector("canvas"), null);
+			await refresh({ ...graph, positions });
+			assert.ok(dom.document.querySelector("canvas"));
+			assert.deepEqual(currentPositions(), positions, "recreated canvas loads the resting coordinates unchanged");
+		};
 		const resting = commits[1]!;
-		await refresh({ ...graph, nodes: [], propositions: [], edges: [], logicalEdges: [], positions: {} });
-		assert.equal(dom.document.querySelector("canvas"), null);
-		await refresh({ ...graph, positions: resting });
-		assert.ok(dom.document.querySelector("canvas"));
-		assert.deepEqual(currentPositions(), resting, "recreated canvas loads the new resting positions unchanged");
+		await recreate(resting);
 		assert.deepEqual(commits, [dragged, resting], "renderer recreation is not another physics edit");
+
+		// Play the same drag with no reset, continued after a mid-drag reset,
+		// and with a reset after settle has scheduled (but not sent) its PUT.
+		const replayDrag = async (resetAt: "none" | "moving" | "pending") => {
+			await setNonDefaultDepth();
+			await recreate(positions);
+			assert.deepEqual(builds.at(-1), { ...defaults.physics, depthMode: customized.physics.depthMode });
+			const buildCount = builds.length;
+			const commitCount = commits.length;
+			await act(async () => {
+				pointer("pointerdown", positions.a.x, positions.a.y);
+				pointer("pointermove", positions.a.x + 15, positions.a.y + 10);
+				stepFrames(2);
+			});
+			assert.notDeepEqual(currentPositions(), positions, "the drag has started before the reset");
+			if (resetAt === "moving") await restoreDefaults();
+			await act(async () => {
+				pointer("pointermove", positions.a.x + 45, positions.a.y + 20);
+				stepFrames(2);
+				pointer("pointerup", positions.a.x + 45, positions.a.y + 20);
+				stepFrames(500);
+			});
+			assert.equal(frames.size, 0, "at rest, with the position commit still pending");
+			assert.equal(commits.length, commitCount, "commit debounce has not elapsed");
+			if (resetAt === "pending") await restoreDefaults();
+			await drain();
+			const final = currentPositions();
+			assert.equal(builds.length, buildCount, "the reset never rebuilds an existing drag or settle");
+			assert.deepEqual(commits.slice(commitCount), [final], "exactly the pre-existing drag saves its positions");
+			return final;
+		};
+		const control = await replayDrag("none");
+		assert.deepEqual(await replayDrag("moving"), control, "continuing the drag produces the same saved layout after reset");
+		assert.deepEqual(await replayDrag("pending"), control, "reset preserves the already-pending positions commit");
+
+		const buildCount = builds.length;
+		const start = currentPositions().a!;
+		await act(async () => { pointer("pointerdown", start.x, start.y); });
+		assert.equal(builds.length, buildCount, "only real movement consumes the pending tuning");
+		await act(async () => { pointer("pointermove", start.x + 45, start.y + 20); });
+		assert.deepEqual(builds.slice(buildCount), [defaults.physics], "the next real drag builds with the factory physics");
+		await act(async () => { pointer("pointerup", start.x + 45, start.y + 20); });
+		await drain();
 	} finally {
 		await act(async () => root.unmount());
 		t.mock.restoreAll();
