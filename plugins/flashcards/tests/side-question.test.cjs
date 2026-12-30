@@ -427,3 +427,17 @@ for (const dismiss of [false, true]) test(`reopening the pending conversation ${
   assert.equal(h.edited.length, dismiss ? 0 : 1);
   assert.equal(h.disk().propositions['manual:1'].cues.length, 2);
 });
+
+test('side-question generation uses the managed Antigravity timeout, not raw inference options', async t => {
+  const h = await clarified(t);
+  h.catalog.slots.cheap = { model: { provider: 'antigravity', id: 'gemini-helium' }, thinkingLevel: 'high' };
+  h.catalog.models.push({ provider: 'antigravity', id: 'gemini-helium', name: 'Gemini Helium', supportedLevels: ['low', 'medium', 'high'], contextWindow: 100000, maxTokens: 8192 });
+  await h.act();
+  const task = h.workers.tasks[0];
+  assert.equal(task.model.provider, 'antigravity');
+  assert.equal(task.model.id, 'gemini-helium');
+  assert.equal(task.timeoutMs, 120000);
+  assert.equal(Object.hasOwn(task, 'options'), false, 'managed ACP tasks reject raw inference options');
+  h.workers.finish({ question: 'New?', answer: 'Yes.' }); await flush();
+  assert.equal(h.edited.length, 1);
+});

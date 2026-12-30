@@ -16,7 +16,7 @@ const resultSchema = {
   },
 };
 const cardSchema = resultSchema.properties.propositions.items.properties.cards.items;
-const workerOptions = { timeoutMs: 120000, maxRetries: 0 };
+const workerTiming = model => model.provider === 'antigravity' ? { timeoutMs: 120000 } : { options: { timeoutMs: 120000, maxRetries: 0 } };
 const estimate = (input) => Math.ceil(Buffer.byteLength(instructions + JSON.stringify(resultSchema) + promptFor(input), 'utf8') / 3) + 256;
 const fingerprint = (input) => createHash('sha256').update(JSON.stringify(input)).digest('hex');
 const activeBatch = (s) => s.batches.findLast(b => ['running', 'cancelling'].includes(b.status));
@@ -619,7 +619,7 @@ function activate(ctx) {
         cards: [reviewed, ...active.filter(c => c !== reviewed)].map(({ question, answer }) => ({ question, answer })),
         conversation: messages.map(({ role, text, stopped }) => ({ role: role === 'user' ? 'learner' : 'assistant', text, ...(stopped ? { stopped } : {}) })),
       };
-      task = ctx.workers.start('generate-side-question-card-v1', { requestId, input, prompt: sideQuestionPromptFor(input), model, purpose: 'user', options: workerOptions });
+      task = ctx.workers.start('generate-side-question-card-v1', { requestId, input, prompt: sideQuestionPromptFor(input), model, purpose: 'user', ...workerTiming(model) });
     }
     await ctx.workers.wait(task.id, ctx.signal); alive();
     const { status, result, error } = ctx.workers.get(task.id);
