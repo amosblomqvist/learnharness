@@ -179,6 +179,29 @@ describe("braveProvider (wire shape per Brave's dashboard docs, verified 2026-09
 	});
 });
 
+describe("Tavily and Brave hit validation", () => {
+	it("drops unsafe URLs and normalizes snippets identically through the shared sanitizer", async () => {
+		const rows = [
+			{ title: "File", url: "file:///etc/passwd", snippet: "secret" },
+			{ title: "Script", url: "javascript:alert(1)", snippet: "xss" },
+			{ title: "Valid", url: "https://example.com/ok", snippet: "  line1\r\n\tline2   " },
+			{ url: "https://example.com/untitled", snippet: "y".repeat(600) },
+		];
+		const tavily = tavilyProvider("key", stubFetch({
+			results: rows.map(({ title, url, snippet }) => ({ title, url, content: snippet })),
+		}, () => {}));
+		const brave = braveProvider("key", stubFetch({
+			web: { results: rows.map(({ title, url, snippet }) => ({ title, url, description: snippet })) },
+		}, () => {}));
+		const expected = [
+			{ title: "Valid", url: "https://example.com/ok", snippet: "line1 line2" },
+			{ title: "https://example.com/untitled", url: "https://example.com/untitled", snippet: "y".repeat(500) },
+		];
+		assert.deepEqual(await tavily.search("q", 5), expected);
+		assert.deepEqual(await brave.search("q", 5), expected);
+	});
+});
+
 describe("exaProvider", () => {
 	it("sends the documented request and maps bounded highlights to search hits", async () => {
 		const provider = exaProvider("exa-secret-test-key", stubFetch({ results: [
