@@ -289,9 +289,13 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await place("top", -240);
 				const pinned = await geometry();
 				assert.ok(Math.abs(pinned.top) < 2 && pinned.buttonHit, `the toggle pins at the transcript edge: ${JSON.stringify(pinned)}`);
+				const contentId = await page.$eval(trigger, button => button.getAttribute("aria-controls"));
+				assert.ok(contentId, "the open toggle controls the Thinking text");
 				await page.mouse.click(pinned.x, pinned.y);
 				await page.waitForSelector(`${trigger}[aria-expanded="false"]`);
-				await page.waitForFunction(selector => !document.getElementById(document.querySelector(selector).getAttribute("aria-controls"))?.getClientRects().length, {}, trigger);
+				// Radix removes aria-controls on close, before the CSS exit finishes.
+				await page.waitForFunction(id => !document.getElementById(id)?.getClientRects().length, {}, contentId);
+				await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 				const returned = await geometry();
 				assert.ok(returned.top >= 0 && returned.top < 32 && returned.buttonHit, `collapse leaves the block start reachable: ${JSON.stringify(returned)}`);
 				assert.deepEqual([returned.pageX, returned.pageY], [pinned.pageX, pinned.pageY], "collapse doesn't scroll the page");
