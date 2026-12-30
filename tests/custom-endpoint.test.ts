@@ -551,6 +551,7 @@ describe("discoverModels", () => {
 			["deepseek", { effort: { supported_levels: ["low", "high", "max"], default_level: "high" } }, ["off", "low", "high", "max"]],
 			["9router", { capabilities: { reasoning: true }, thinking_levels: ["auto", "none", "minimal", "high"] }, ["off", "minimal", "high"]],
 			["vercel", { reasoning_options: [{ type: "toggle" }, { type: "effort", values: ["low", "medium"] }] }, ["off", "low", "medium"]],
+			["always-thinks", { reasoning: { supported_efforts: ["high", "low"], mandatory: true } }, ["low", "high"]],
 			["no-list", { capabilities: { reasoning: true } }, ["off", "minimal", "low", "medium", "high"]],
 			// A reasoning object can say "does not think", and a list can hold only "none".
 			["does-not-think", { reasoning: { thinks: false } }, ["off"]],
@@ -562,6 +563,26 @@ describe("discoverModels", () => {
 		const { models } = sanitizeUserSettings({ customProvider: { models: r.models } })!.customProvider!;
 		const built = new Map(buildOpenAiCompatibleProvider({ baseUrl: "http://h/v1", models: models! }).getModels().map((m) => [m.id, m]));
 		for (const [id, , levels] of cases) assert.deepEqual(getSupportedThinkingLevels(built.get(id)!), levels, id);
+	});
+
+	it("Off sends none only where the endpoint accepts it", async () => {
+		stubFetch(() => ({ status: 200, body: { data: [
+			{ id: "accepts", reasoning: { supported_efforts: ["none", "low"] } },
+			{ id: "none-only", reasoning: { supported_efforts: ["none"] } },
+			{ id: "silent", reasoning: { supported_efforts: ["low"] } },
+		] } }));
+		const r = await discoverModels("http://h/v1");
+		assert.ok(r.ok);
+		const provider = buildOpenAiCompatibleProvider({ baseUrl: "http://h/v1", models: r.models });
+		const context = normalizeContext({ systemPrompt: "Offline", messages: [{ role: "user", content: "hi", timestamp: 1 }] });
+		const sent: Record<string, unknown> = {};
+		for (const model of provider.getModels()) {
+			await provider.streamSimple(model, context, { apiKey: "x", onPayload: (value) => {
+				sent[model.id] = (value as { reasoning_effort?: string }).reasoning_effort;
+				throw new Error("captured before any request");
+			} }).result();
+		}
+		assert.deepEqual(sent, { accepts: "none", "none-only": "none", silent: undefined });
 	});
 
 	it("guards the scheme before any fetch", async () => {

@@ -58,12 +58,15 @@ export function customProviderAvailable(): boolean {
 	return piModels().getProvider(CUSTOM_PROVIDER.id) !== undefined;
 }
 
-/** Pi's level map for an endpoint's own list: each listed level is sent under
- *  its own name, and null hides the rest. Pi offers xhigh and max only when a
- *  map names them. */
-function levelMap(levels: NonNullable<CustomModel["thinkingLevels"]>): ThinkingLevelMap {
-	const map: ThinkingLevelMap = { minimal: null, low: null, medium: null, high: null, xhigh: null, max: null };
-	for (const level of levels) map[level] = level;
+/** Pi's level map for what an endpoint accepts. Each listed level is sent under
+ *  its own name, and null hides a level. Pi offers xhigh and max only when a
+ *  map names them. Without a list, Pi's standard levels stay. */
+function levelMap(levels: CustomModel["thinkingLevels"], canTurnOff: boolean | undefined): ThinkingLevelMap {
+	const map: ThinkingLevelMap = levels ? { minimal: null, low: null, medium: null, high: null, xhigh: null, max: null } : {};
+	for (const level of levels ?? []) map[level] = level;
+	if (canTurnOff) map.off = "none";
+	// Keep Off when it is the only choice, because the picker needs one.
+	else if (canTurnOff === false && levels?.length !== 0) map.off = null;
 	return map;
 }
 
@@ -86,9 +89,9 @@ function toPiModel(
 		baseUrl,
 		// Pin wins; else detected from the endpoint's metadata (see
 		// detectReasoning). true makes pi-ai send reasoning_effort on the wire;
-		// no thinkingLevelMap → the default off/minimal/low/medium/high set.
+		// an empty thinkingLevelMap → the default off/minimal/low/medium/high set.
 		reasoning: pin?.reasoning ?? Boolean(model.reasoning),
-		...(model.thinkingLevels ? { thinkingLevelMap: levelMap(model.thinkingLevels) } : {}),
+		thinkingLevelMap: levelMap(model.thinkingLevels, model.canTurnOff),
 		input: model.image ? ["text", "image"] : ["text"],
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		contextWindow: pin?.context ?? model.context ?? CUSTOM_MODEL_DEFAULT_CONTEXT_WINDOW,
@@ -228,6 +231,18 @@ function detectEfforts(row: Record<string, unknown>): unknown[] | undefined {
 	return undefined;
 }
 
+/** Whether a /models row says effort "none" turns thinking off. Undefined when
+ *  it does not say, because some servers reject "none". */
+function detectCanTurnOff(row: Record<string, unknown>, efforts: readonly unknown[] | undefined): boolean | undefined {
+	if (efforts?.includes("none")) return true;
+	const reasoning = isRecord(row.reasoning) ? row.reasoning : {};
+	if (typeof reasoning.mandatory === "boolean") return !reasoning.mandatory; // OpenRouter
+	if (typeof reasoning.off === "boolean") return reasoning.off; // Splash
+	// DeepSeek documents that it accepts "none" but leaves it out of this list.
+	if (isRecord(row.effort) && Array.isArray(row.effort.supported_levels)) return true;
+	return undefined;
+}
+
 /** Does a /models row advertise reasoning? Metadata only — no name guessing,
  *  because a false positive sends reasoning_effort an endpoint will reject.
  *  Trusted signals: an explicit boolean (reasoning / supports_reasoning /
@@ -287,6 +302,8 @@ function extractModels(body: unknown): CustomModel[] | null {
 			const efforts = detectEfforts(row);
 			if (efforts || detectReasoning(row)) model.reasoning = true;
 			if (efforts) model.thinkingLevels = parseThinkingLevels(efforts).filter((level) => level !== "off");
+			const canTurnOff = detectCanTurnOff(row, efforts);
+			if (model.reasoning && canTurnOff !== undefined) model.canTurnOff = canTurnOff;
 			const limit = isRecord(row.limit) ? row.limit : {};
 			const context =
 				firstPositive(row, CONTEXT_KEYS) ??

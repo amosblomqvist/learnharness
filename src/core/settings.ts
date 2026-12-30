@@ -261,6 +261,9 @@ export interface CustomModel {
 	 *  Empty means it published a list Pi has no level for, so only Off is
 	 *  offered. Absent means it listed none, so Pi's standard set applies. */
 	thinkingLevels?: ThinkingLevel[];
+	/** Whether the endpoint accepts effort "none" to turn thinking off. False
+	 *  means the model always thinks. Absent means the endpoint did not say. */
+	canTurnOff?: boolean;
 }
 
 /** A user pin for one custom model: it beats what the endpoint publishes
@@ -800,6 +803,7 @@ function sanitizeCustomProvider(raw: Record<string, unknown>): CustomProviderSet
 			const maxTokens = positiveInt(rec.maxTokens);
 			if (maxTokens) model.maxTokens = maxTokens;
 			if (Array.isArray(rec.thinkingLevels)) model.thinkingLevels = parseThinkingLevels(rec.thinkingLevels).filter((level) => level !== "off");
+			if (typeof rec.canTurnOff === "boolean") model.canTurnOff = rec.canTurnOff;
 			byId.set(id, model);
 		}
 		out.models = [...byId.values()];

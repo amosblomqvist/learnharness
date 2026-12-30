@@ -33,7 +33,13 @@ Positive integer token pins are accepted, including small output limits; blank r
 
 When a server lists a model's effort levels in `/models`, LearnHarness offers those levels and sends the chosen one under the same name. It reads the formats used by OpenRouter, DeepSeek, Splash, 9Router, Vercel, Requesty, Hugging Face, NanoGPT, OpenCode Zen, Synthetic, Venice and Kilo. A server that reports reasoning without a list gets Pi's standard levels: minimal, low, medium and high. Reconnect an existing endpoint to load its levels.
 
-Reasoning support declares a capability; it does not enable execution. The normal Pi effort picker remains available, but **Off may not disable a backend's default thinking**. There is no model-name inference, Ollama preset, thinking-map/compatibility editor, or nonstandard-header editor.
+**Off** depends on what the server reports:
+
+- When it accepts `none`, Off sends `none` and the model stops thinking.
+- When the model always thinks, the picker hides Off.
+- When it does not say, Off sends no effort and the server's default applies, which **may still be thinking**.
+
+Reasoning support declares a capability; it does not enable execution. There is no model-name inference, Ollama preset, thinking-map/compatibility editor, or nonstandard-header editor.
 
 ## Images
 
