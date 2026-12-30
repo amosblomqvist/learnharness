@@ -1,51 +1,54 @@
-/** Analog intent and physical distance from the bottom are different:
- * wheel notches can be 100–120 CSS pixels, whereas a finger moves the screen
- * directly. Keep the existing position fallback for non-gesture navigation. */
+/** Keyboard/scrollbar navigation keeps its physical position threshold. */
 export const DOCK_COLLAPSE_DIST = 96;
-export const DOCK_WHEEL_RESISTANCE = 240;
-export const DOCK_TOUCH_RESISTANCE = 144;
-export const DOCK_WHEEL_IDLE_MS = 200;
-export const MAX_DOCK_PULL_PX = 24;
 export const DOCK_FOLD_DURATION = 320;
 
-export function createDockResistance(preview: (offset: number) => void) {
-	let distance = 0;
-	let origin: "wheel" | "touch" | null = null;
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	const reset = (snapBack = true) => {
-		clearTimeout(timer);
-		timer = undefined;
-		if (origin !== null && snapBack) preview(0);
-		distance = 0;
-		origin = null;
-	};
+// Browsers expose a stream of WheelEvents, not a portable wheel-end event.
+// A touch contact, in contrast, has an explicit start and end.
+export const DOCK_WHEEL_IDLE_MS = 200;
+export const DOCK_REPEAT_WINDOW_MS = 3000;
+type Input = { source: "wheel" | "touch" };
+type Action = "fold" | "open";
+
+/** The first physical gesture only arms the edge. Distance and the number
+ * of samples in a burst/contact have no bearing on the decision. */
+export function createDockGestureGate() {
+	let wheel: Input | null = null;
+	let lastWheel = -Infinity;
+	let armed: { input: Input; action: Action; owner: object; at: number } | null = null;
+	let committed: Input | null = null;
 	return {
-		/** A committed pull keeps its visual offset until the fold begins. */
-		pull(pixels: number, source: "wheel" | "touch"): number | null {
-			if (origin !== source) reset();
-			if (!(pixels > 0) || !Number.isFinite(pixels)) { reset(); return null; }
-			origin = source;
-			distance += pixels;
-			const threshold = source === "wheel" ? DOCK_WHEEL_RESISTANCE : DOCK_TOUCH_RESISTANCE;
-			const progress = Math.min(1, distance / threshold);
-			preview(MAX_DOCK_PULL_PX * (1 - (1 - progress) ** 2));
-			if (progress === 1) {
-				const excess = distance - threshold;
-				reset(false);
-				return excess;
-			}
-			clearTimeout(timer);
-			if (source === "wheel") timer = setTimeout(reset, DOCK_WHEEL_IDLE_MS);
-			return null;
+		wheel(now: number): Input {
+			if (!wheel || now - lastWheel >= DOCK_WHEEL_IDLE_MS) wheel = { source: "wheel" };
+			lastWheel = now;
+			return wheel;
 		},
-		active: () => origin !== null,
-		reset: () => reset(),
+		keepWheelAlive(now: number) {
+			if (wheel && now - lastWheel < DOCK_WHEEL_IDLE_MS) lastWheel = now;
+		},
+		touch(): Input {
+			wheel = null;
+			return { source: "touch" };
+		},
+		/** A native approach records its gesture but can never perform the
+		 * transition. A second gesture must actually start at the edge. */
+		visit(input: Input, action: Action, owner: object, atEdge: boolean, now: number) {
+			if (committed === input) return false;
+			const repeat = atEdge && armed !== null && armed.input !== input
+				&& armed.input.source === input.source && armed.action === action
+				&& armed.owner === owner && now - armed.at < DOCK_REPEAT_WINDOW_MS;
+			if (repeat) { armed = null; committed = input; return true; }
+			armed = { input, action, owner, at: now };
+			return false;
+		},
+		consumed: (input: Input) => committed === input,
+		disarm() { armed = null; },
+		reset() { armed = null; committed = wheel = null; lastWheel = -Infinity; },
 	};
 }
 
 /** An internally scrolling dock owns the rest of the same directional wheel
  * burst, including inertia after it reaches an edge. A fresh burst at the
- * edge may pull the dock, but cannot reuse any inner-scroll pixels. */
+ * edge may operate the dock, but cannot reuse any inner-scroll pixels. */
 export function createDockInnerWheel() {
 	let direction = 0;
 	let last = -Infinity;
@@ -69,7 +72,7 @@ export function createDockInnerWheel() {
 
 /** A physical return burst that began away from the latest input owns its
  * native scrolling and momentum. Only a fresh gesture at the actual end
- * may spend the reveal resistance. Scrollbar/keyboard/click reset it. */
+ * may request a reveal. Scrollbar/keyboard/click reset it. */
 export function createDockReturnIntent() {
 	let lastWheel = -Infinity;
 	let nativeAt = -Infinity;

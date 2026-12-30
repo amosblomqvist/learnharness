@@ -155,12 +155,8 @@ export function PluginQuestionDockContent({ viewReader, widthPreference, snapsho
 		{!expanded && <QuestionDockBar toolName="explain" question={snapshot.input.question} toolLabel={snapshot.label} variant={reveal ? "reveal" : "collapsed"} onExpand={() => { void finishDictation().then(onExpand, () => {}); }} />}
 		<div className={expanded ? "dock-variant" : "invisible h-0 overflow-hidden"}>
 			<div data-plugin-mount="" className="space-y-3 px-4 py-3">
-				<div data-dock-pull-clip="">
-					<div data-dock-pull-region="" className="space-y-3">
-						<div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{snapshot.input.type === "predict" ? "Prediction" : snapshot.label}</div>
-						<PluginQuestionPresentation snapshot={snapshot} chatId={chatId} registration={mountRegistration} failed={() => { setFailed(true); lease.current?.dispose(); }} />
-					</div>
-				</div>
+				<div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{snapshot.input.type === "predict" ? "Prediction" : snapshot.label}</div>
+				<PluginQuestionPresentation snapshot={snapshot} chatId={chatId} registration={mountRegistration} failed={() => { setFailed(true); lease.current?.dispose(); }} />
 				{reconciliation === "syncing" && <p role="status" className="text-sm text-muted-foreground">Preparing question…</p>}
 				{showUnavailable && <p role="status" className="text-sm text-muted-foreground">Question unavailable</p>}
 				<div ref={editor} data-lh-flash-box="" className={unavailable || failed ? "hidden" : "min-w-0"} />

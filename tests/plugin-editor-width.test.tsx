@@ -100,9 +100,6 @@ for (const kind of ["question", "practice"] as const) test(`${kind}: opt-in expa
 		await f.resize(1600);
 		const editor = f.editor();
 		assert.ok(editor, "the opt-in uses the normal editor mount");
-		const pull = f.document.querySelector("[data-dock-pull-region]");
-		assert.ok(pull?.parentElement?.hasAttribute("data-dock-pull-clip"), "host-owned reading group is clipped");
-		assert.equal(pull!.contains(editor), false, "plugin editor must remain stationary during the pull");
 		assert.equal(f.width(), null);
 		assert.equal(f.calls.hints, 0);
 		await f.appearance(true);

@@ -45,8 +45,8 @@ import { useEnterSubmits } from "@/components/enter-submits";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { dockStateKey } from "@/components/dock-state-key";
 import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, updateOpeningPromptAfterImageRemoval, OPENING_IMAGES_LOST, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
-import { canScrollInside, DOCK_FADE_PX, dockEventTarget, dockTouchGesture, dockWheelPixels, forwardDockWheel, isDockScrollKey, useDockHeight, verticalDockWheel } from "@/components/dock-height";
-import { createDockInnerWheel, createDockResistance, createDockReturnIntent, DOCK_COLLAPSE_DIST, DOCK_FOLD_DURATION } from "@/components/dock-resistance";
+import { canScrollInside, DOCK_FADE_PX, dockEventTarget, dockTouchGesture, dockScrollOwner, forwardDockWheel, isDockScrollKey, useDockHeight, verticalDockWheel } from "@/components/dock-height";
+import { createDockGestureGate, createDockInnerWheel, createDockReturnIntent, DOCK_COLLAPSE_DIST, DOCK_FOLD_DURATION, DOCK_WHEEL_IDLE_MS } from "@/components/dock-gestures";
 import { createDockMorph, createDockWidthMorph } from "@/components/dock-morph";
 import { useAppearance } from "@/components/settings/appearance";
 import { dockContainerMax, layoutFontKey, questionCardGeometry, rootRem, type QuestionLayout } from "@/components/question-layout";
@@ -183,7 +183,7 @@ const DOCK = "lh-chat-dock mx-auto w-full max-w-[46rem] px-4";
 const MARGIN_GAP = 16;
 const MARGIN_MIN_W = 220;
 // Scrollbar/keyboard navigation still uses the established position threshold;
-// wheel/touch departure at the bottom now spends it on the dock itself.
+// wheel/touch requests instead use distinct gestures at the edge.
 const EXPAND_DIST = 16;
 
 /**
@@ -2680,8 +2680,8 @@ export function Chat({
  * browser to clamp scrollTop to a new, smaller maximum; this moves upward,
  * not toward the end. Only a return toward the end reopens the form.
  *
- * Collapse: a deliberate upward gesture passes resistance and folds to a slim bar;
- * click it (or scroll back to the bottom) to re-expand. The question form
+ * A second distinct upward scroll at the edge folds to a slim bar; a second
+ * downward scroll back at the bottom reopens it. Clicking is direct. The form
  * stays MOUNTED while collapsed (hidden, not unmounted) so a half-made
  * selection survives.
  */
@@ -3273,27 +3273,14 @@ export function DockOverlay({
 		const canPull = () => pendingRef.current && expandedRef.current && (distance() <= DOCK_COLLAPSE_DIST || atBottomRef.current);
 		const physicallyAtEnd = () => distance() <= 2;
 		const canReveal = () => !expandedRef.current && pendingRef.current && (!requiresRevealRef.current || revealedRef.current);
-		let pullOffset = 0;
-		const paintPull = (offset: number) => {
-			pullOffset = offset;
-			overlay.toggleAttribute("data-dock-pulling", offset > 0);
-			if (offset > 0) overlay.style.setProperty("--lh-dock-pull-translate", `0 ${offset}px`);
-			else overlay.style.removeProperty("--lh-dock-pull-translate");
-		};
-		const resistance = createDockResistance(paintPull);
+		const gate = createDockGestureGate();
 		const innerWheel = createDockInnerWheel();
 		const returnIntent = createDockReturnIntent();
-		const paintOpenPull = (offset: number) => {
-			overlay.toggleAttribute("data-dock-opening-pull", offset > 0);
-			if (offset > 0) overlay.style.setProperty("--lh-dock-open-pull-translate", `0 -${offset / 2}px`);
-			else overlay.style.removeProperty("--lh-dock-open-pull-translate");
-		};
-		const openResistance = createDockResistance(paintOpenPull);
 		// The spacer follows the actual animated geometry. The committing
 		// gesture is consumed; no wheel/touch surplus is saved or replayed.
 		let transfer: {
-			opening: boolean; expectedTop: number; startHeight: number;
-			offset: number; committed: boolean; cancelled: boolean; revealRequested: boolean;
+			opening: boolean; expectedTop: number;
+			committed: boolean; cancelled: boolean; revealRequested: boolean;
 		} | null = null;
 		let transferFrame = 0;
 		const maxScrollTop = () => Math.max(0, el.scrollHeight - el.clientHeight);
@@ -3308,8 +3295,6 @@ export function DockOverlay({
 			if (transfer?.opening && !transfer.revealRequested) expandIntentRef.current = false;
 			transfer = null;
 			if (foldingGeometryRef.current === mode) foldingGeometryRef.current = null;
-			if (!resistance.active()) paintPull(0);
-			if (!openResistance.active()) paintOpenPull(0);
 		};
 		const cancelTransferForNavigation = () => {
 			// Geometry must finish even when a reversal or explicit navigation
@@ -3335,7 +3320,6 @@ export function DockOverlay({
 					el.scrollTop = maxScrollTop();
 					current.expectedTop = el.scrollTop;
 				}
-				paintOpenPull(0);
 				if (!animating) {
 					foldingGeometryRef.current = null;
 					offer(root.getBoundingClientRect().height);
@@ -3357,17 +3341,9 @@ export function DockOverlay({
 			const actualHeight = overlay.getBoundingClientRect().height;
 			if (foldingGeometryRef.current === mode) {
 				onReserveFrame(actualHeight);
-				// Blend the held offset into the closing motion, instead of
-				// first snapping the upper presentation back and then folding.
-				if (animating && !expandedRef.current && !resistance.active()) {
-					const extent = Math.max(0, current.startHeight - actualHeight) * 0.25;
-					paintPull(Math.max(0, current.offset - extent));
-				} else {
-					if (!resistance.active()) paintPull(0);
-					if (!animating) {
-						foldingGeometryRef.current = null;
-						offer(root.getBoundingClientRect().height);
-					}
+				if (!animating) {
+					foldingGeometryRef.current = null;
+					offer(root.getBoundingClientRect().height);
 				}
 			}
 			if (!animating) {
@@ -3377,51 +3353,48 @@ export function DockOverlay({
 			transferFrame = requestAnimationFrame(finishTransfer);
 		};
 		const fold = () => {
-			resistance.reset();
 			foldingGeometryRef.current = mode;
-			transfer = { opening: false, expectedTop: el.scrollTop, startHeight: overlay.getBoundingClientRect().height,
-				offset: pullOffset, committed: false, cancelled: false, revealRequested: false };
+			transfer = { opening: false, expectedTop: el.scrollTop,
+				committed: false, cancelled: false, revealRequested: false };
 			clearTimeout(intentTimerRef.current);
 			expandIntentRef.current = false;
 			stopScroll();
 			setExpanded(false);
 			if (!transferFrame) transferFrame = requestAnimationFrame(finishTransfer);
 		};
-		const pullUp = (pixels: number, source: "wheel" | "touch") => {
-			if (transfer && !transfer.opening && !transfer.cancelled) return;
-			if (resistance.pull(pixels, source) !== null) fold();
-		};
-		const canOpenPull = () => canReveal() && physicallyAtEnd() && !transfer;
 		const unfold = () => {
-			openResistance.reset();
 			foldingGeometryRef.current = mode;
-			transfer = { opening: true, expectedTop: el.scrollTop, startHeight: overlay.getBoundingClientRect().height,
-				offset: 0, committed: false, cancelled: false, revealRequested: false };
+			transfer = { opening: true, expectedTop: el.scrollTop,
+				committed: false, cancelled: false, revealRequested: false };
 			clearTimeout(intentTimerRef.current);
 			expandIntentRef.current = true;
 			setRevealed(true);
 			setExpanded(true);
 			if (!transferFrame) transferFrame = requestAnimationFrame(finishTransfer);
 		};
-		const pullDown = (pixels: number, source: "wheel" | "touch") => {
-			if (canOpenPull() && openResistance.pull(pixels, source) !== null) unfold();
-		};
 		const touchGesture = dockTouchGesture();
+		let contact: ReturnType<typeof gate.touch> | null = null;
 		let touchHeld = false;
+		let touchInner = false;
+		let touchMoved = false;
+		let touchDirection = 0;
 		const endTouch = () => {
+			if (!touchMoved) gate.disarm(); // a tap is not the first half of a scroll
 			touchGesture.reset();
-			touchHeld = false;
-			resistance.reset();
-			openResistance.reset();
+			contact = null;
+			touchHeld = touchInner = touchMoved = false;
+			touchDirection = 0;
 			returnIntent.endTouch(performance.now());
 		};
-		const resetInputGesture = () => { endTouch(); innerWheel.reset(); returnIntent.reset(); };
+		const resetInputGesture = () => { endTouch(); gate.reset(); innerWheel.reset(); returnIntent.reset(); nativeScrollAt = -Infinity; };
 		const resetGesture = () => { resetInputGesture(); cancelTransferForNavigation(); };
-		const onDockPointerDown = () => {
+		const onPointerDown = (event: PointerEvent) => {
+			// A second physical touch starts with pointerdown *before* touchstart.
+			// Do not lose the completed first swipe; a tap/cancel resets on exit.
+			if (event.pointerType === "touch") return;
 			resetInputGesture();
-			// Focusing the newly revealed input or an option does not navigate
-			// the transcript. A real external scroll still cancels bottom-follow.
-			if (!transfer?.opening) cancelTransferForNavigation();
+			// Focusing the newly revealed input does not navigate the transcript.
+			if (event.currentTarget !== overlay || !transfer?.opening) cancelTransferForNavigation();
 		};
 		resetDockGestureRef.current = () => {
 			resetGesture();
@@ -3434,181 +3407,166 @@ export function DockOverlay({
 				&& (!requiresRevealRef.current || revealedRef.current)) expandAndRevealRef.current();
 		};
 		let lastTop = el.scrollTop;
+		// Native wheel/touch scroll and its inertial scroll events are not
+		// scrollbar/keyboard navigation. Keep the position fallback separate.
+		let nativeScrollAt = -Infinity;
 		const onScroll = () => {
 			const returning = el.scrollTop > lastTop;
 			const leaving = el.scrollTop < lastTop;
-			// A small native diagonal wheel sample can finish the subpixel
-			// bottom alignment during a held opening pull. It is not a new
-			// scrollbar/keyboard navigation intent and cannot bypass resistance.
-			const roundingDuringOpenPull = openResistance.active() && returning && el.scrollTop - lastTop <= 2 && physicallyAtEnd();
 			lastTop = el.scrollTop;
 			if (!pendingRef.current) return;
-			const nativeReturn = !expandedRef.current && returning && returnIntent.scroll(performance.now());
+			const now = performance.now();
+			const analog = now - nativeScrollAt < DOCK_WHEEL_IDLE_MS || contact !== null && touchMoved;
+			if (analog && (returning || leaving)) nativeScrollAt = now;
+			const nativeReturn = !expandedRef.current && returning && returnIntent.scroll(now);
 			if (transfer && !transfer.cancelled) {
 				if (!departed(transfer)) return;
 				transfer.cancelled = true;
 			}
-			// Actual scrollbar and keyboard navigation retain the established
-			// position fallback. Resizing/streaming alone is not a departure.
 			if (Date.now() - geometryAtRef.current < 400 || Date.now() - growthAtRef.current < 400) return;
-			// Follow-mode's own downward catch-up can run while the learner
-			// pulls. It is not a reversal of their actual upward gesture.
-			if (leaving) { resistance.reset(); openResistance.reset(); }
+			if (analog || nativeReturn) return;
+			if (leaving) gate.disarm();
 			if (expandedRef.current) {
 				if (distance() > DOCK_COLLAPSE_DIST && !expandIntentRef.current && !atBottomRef.current) setExpanded(false);
-			} else if (returning && !nativeReturn && !roundingDuringOpenPull) reopenAtEdge();
+			} else if (returning) reopenAtEdge();
 		};
-		const resistWheel = (event: WheelEvent, boundary: HTMLElement) => {
-			const vertical = verticalDockWheel(event);
-			const inside = vertical && canScrollInside(dockEventTarget(event), boundary, event.deltaY);
-			if (boundary === overlay && vertical && innerWheel.owns(event.deltaY, inside, performance.now())) {
-				resistance.reset();
-				openResistance.reset();
-				// While the inner region can move, retain native scrolling.
-				// At its edge the same burst (possibly uncancelable inertia)
-				// still belongs to that region, never the sibling transcript.
-				if (!inside && event.cancelable) event.preventDefault();
-				return true;
-			}
-			// Small horizontal/diagonal samples can be part of the same
-			// trackpad burst. Leave them native without discarding its inner
-			// ownership; a modifier, a plugin claim or leaving this dock is
-			// instead a distinct interaction.
-			if (boundary !== overlay || event.ctrlKey || event.shiftKey || event.defaultPrevented) innerWheel.reset();
-			else if (!vertical && event.deltaMode === 0 && Math.max(Math.abs(event.deltaX), Math.abs(event.deltaY)) <= 4) {
-				innerWheel.keepAlive(performance.now());
-			}
-			if (!vertical || inside) {
-				resistance.reset();
-				if (inside) openResistance.reset();
-				if (event.ctrlKey || event.shiftKey || event.defaultPrevented) { openResistance.reset(); returnIntent.reset(); }
-				// Any unclaimed downward diagonal that can natively move the
-				// transcript is an analog return, not a position-fallback reveal.
-				// At the actual end it cannot arrive, so do not latch a new owner
-				// or steal the next intentional pull. A held pull stays separate.
-				else if (!vertical && boundary === el && event.deltaY > 0 && distance() > 0 && !expandedRef.current && pendingRef.current && !openResistance.active()) {
-					returnIntent.wheel(true, performance.now());
-				} else if (!vertical && event.deltaMode === 0 && Math.max(Math.abs(event.deltaX), Math.abs(event.deltaY)) <= 4) returnIntent.keepAlive(performance.now());
-				return false;
-			}
-			if (event.deltaY >= 0) {
-				resistance.reset();
-				if (transfer?.opening) {
-					// The committed reveal already owns the bottom anchor.
-					// Consume continuation during the morph without replay.
-					if (event.cancelable) {
-						event.preventDefault();
-						if (event.target === el) event.stopImmediatePropagation();
-						else event.stopPropagation();
-					}
-					return true;
-				}
-				cancelTransferForNavigation();
-				if (!expandedRef.current && pendingRef.current) {
-					const nativeReturn = returnIntent.wheel(!physicallyAtEnd() || !!transfer || !event.cancelable, performance.now());
-					if (!nativeReturn && canOpenPull() && event.cancelable) {
-						event.preventDefault();
-						if (event.target === el) event.stopImmediatePropagation();
-						else event.stopPropagation();
-						pullDown(dockWheelPixels(event, el.clientHeight), "wheel");
-						return true;
-					}
-				}
-				openResistance.reset();
-				return !event.cancelable && boundary === overlay;
-			}
-			openResistance.reset();
-			returnIntent.reset();
-			if (transfer?.opening) {
-				cancelTransferForNavigation();
-				// The opening geometry still belongs to this transition;
-				// a fresh upward pull must earn its own full resistance.
-			}
-			const dockOwnsUpwardIntent = boundary === overlay && pendingRef.current && expandedRef.current;
-			if (!event.cancelable || ((!transfer || transfer.cancelled) && !canPull() && !dockOwnsUpwardIntent)) {
-				resistance.reset();
-				// A noncancelable event cannot acquire a pull and must never
-				// be converted into a second, manual transcript scroll.
-				return !event.cancelable && boundary === overlay;
-			}
+		const consumeWheel = (event: WheelEvent) => {
+			if (!event.cancelable) return;
 			event.preventDefault();
-			// The stick-to-bottom listener ignores defaultPrevented and escapes
-			// on any upward wheel. Don't let a consumed pull unlock following.
+			// The stick-to-bottom listener ignores defaultPrevented. A held
+			// edge gesture must not unlock following or scroll the background.
 			if (event.target === el) event.stopImmediatePropagation();
 			else event.stopPropagation();
-			pullUp(-dockWheelPixels(event, el.clientHeight), "wheel");
+		};
+		const onWheel = (event: WheelEvent, boundary: HTMLElement) => {
+			const now = performance.now();
+			if (event.ctrlKey || event.shiftKey || event.altKey || event.metaKey || event.defaultPrevented) {
+				gate.disarm(); innerWheel.reset(); returnIntent.reset();
+				return true;
+			}
+			const target = dockEventTarget(event);
+			const vertical = verticalDockWheel(event);
+			if (!vertical) {
+				// Tiny diagonal/stationary samples can extend an existing burst
+				// but never start one or count as a deliberate edge gesture.
+				if (event.deltaMode === 0 && Math.max(Math.abs(event.deltaX), Math.abs(event.deltaY)) <= 4) {
+					gate.keepWheelAlive(now); innerWheel.keepAlive(now); returnIntent.keepAlive(now);
+				}
+				if (boundary === el && event.deltaY !== 0) nativeScrollAt = now;
+				if (boundary === el && event.deltaY > 0 && distance() > 0 && canReveal()) returnIntent.wheel(true, now);
+				return true;
+			}
+			const input = gate.wheel(now);
+			const up = event.deltaY < 0;
+			if (gate.consumed(input)) { consumeWheel(event); return true; }
+			const inside = canScrollInside(target, boundary, event.deltaY);
+			const owner = dockScrollOwner(target, boundary) ?? boundary;
+			if (boundary === overlay && innerWheel.owns(event.deltaY, inside, now)) {
+				// Native arrival (including a final packet that lands precisely
+				// on top) is gesture one. Contain its momentum at that edge.
+				if (up && pendingRef.current && expandedRef.current) gate.visit(input, "fold", owner, false, now);
+				else gate.disarm();
+				if (!inside) consumeWheel(event);
+				return true;
+			}
+			if (boundary !== overlay) innerWheel.reset();
+			if (inside) { gate.disarm(); return false; }
+			if (!pendingRef.current) return false;
+			if (!up) {
+				if (transfer?.opening) { consumeWheel(event); return true; }
+				cancelTransferForNavigation();
+				if (!canReveal()) { gate.disarm(); return false; }
+				const native = returnIntent.wheel(!physicallyAtEnd() || !!transfer || !event.cancelable, now);
+				if (native || transfer) {
+					nativeScrollAt = now;
+					gate.visit(input, "open", owner, false, now);
+					return !event.cancelable && boundary === overlay;
+				}
+				consumeWheel(event);
+				if (gate.visit(input, "open", owner, true, now)) unfold();
+				return true;
+			}
+			returnIntent.reset();
+			if (transfer?.opening) cancelTransferForNavigation();
+			const atDock = boundary === overlay && expandedRef.current;
+			if (!event.cancelable || transfer || (!canPull() && !atDock)) {
+				if (transfer && !transfer.opening && !transfer.cancelled) { consumeWheel(event); return true; }
+				gate.disarm();
+				nativeScrollAt = now;
+				return !event.cancelable && boundary === overlay;
+			}
+			consumeWheel(event);
+			if (gate.visit(input, "fold", owner, true, now)) fold();
 			return true;
 		};
-		// Listen on the transcript's content before the scrollport: nested
-		// controls can consume the event first, but the follower must not.
-		const onTranscriptWheel = (event: WheelEvent) => { resistWheel(event, el); };
+		// Nested controls see their wheel first; consumed edge gestures do
+		// not bubble to the transcript's stick-to-bottom handler.
+		const onTranscriptWheel = (event: WheelEvent) => { onWheel(event, el); };
 		const onBareScrollportWheel = (event: WheelEvent) => {
-			if (event.target === el) resistWheel(event, el);
+			if (event.target === el) onWheel(event, el);
 		};
 		const onDockWheel = (event: WheelEvent) => {
-			if (!resistWheel(event, overlay)) forwardDockWheel(event, root, el);
+			if (!onWheel(event, overlay)) forwardDockWheel(event, root, el);
 		};
 		const onKey = (event: KeyboardEvent) => {
-			resistance.reset();
-			openResistance.reset();
-			returnIntent.reset();
+			resetInputGesture();
 			if (isDockScrollKey(event, "up") && !canScrollInside(dockEventTarget(event), el, -1)) {
 				cancelTransferForNavigation();
-				if (canPull() && event.cancelable) {
-					event.preventDefault();
-					fold(); // A discrete navigation key needs no analog resistance.
-				}
+				if (canPull() && event.cancelable) { event.preventDefault(); fold(); }
 			} else if (isDockScrollKey(event) && !canScrollInside(dockEventTarget(event), el, 1)) {
 				cancelTransferForNavigation();
 				reopenAtEdge();
 			}
 		};
 		const onTouchStart = (event: TouchEvent) => {
-			endTouch();
-			returnIntent.startTouch(expandedRef.current || !physicallyAtEnd() || !!transfer);
+			if (event.touches.length !== 1 || event.defaultPrevented) { resetInputGesture(); return; }
+			contact = gate.touch();
+			touchHeld = touchInner = touchMoved = false;
+			touchDirection = 0;
+			returnIntent.startTouch(!physicallyAtEnd() || !!transfer);
 			touchGesture.start(event);
 		};
 		const moveTouch = (event: TouchEvent, boundary: HTMLElement) => {
 			const motion = touchGesture.move(event);
-			if (!motion) { endTouch(); return; }
-			if (!motion.vertical) { resistance.reset(); return; }
+			if (!motion || !contact) { resetInputGesture(); return; }
 			const delta = motion.deltaY;
-			if (delta === 0) {
-				if (touchHeld) {
-					if (event.cancelable) event.preventDefault();
-					else endTouch();
-				}
+			if (!motion.vertical || !delta) {
+				if (touchHeld && event.cancelable) event.preventDefault();
 				return;
 			}
-			if (!touchHeld && canScrollInside(dockEventTarget(event), boundary, delta)) { endTouch(); return; }
-			if (!touchHeld && delta > 0 && !expandedRef.current) {
-				if (returnIntent.touch(!physicallyAtEnd() || !!transfer || !event.cancelable, performance.now()) || !canOpenPull()) return;
-			} else if (!touchHeld && !(delta < 0 && canPull())) return;
-			// Once a native pan has started, later moves may be uncancelable.
-			// Never pretend we can hold those; preserve native navigation.
-			if (!event.cancelable) { endTouch(); return; }
-			event.preventDefault();
-			touchHeld = true;
-			if (delta > 0) {
-				if (transfer?.opening) return; // consumed continuation, no replay
-				cancelTransferForNavigation();
-				resistance.reset();
-				if (!expandedRef.current) {
-					const nativeReturn = returnIntent.touch(!physicallyAtEnd() || !!transfer, performance.now());
-					if (!nativeReturn && canOpenPull()) pullDown(delta, "touch");
-					else if (!transfer) el.scrollTop += delta;
+			touchMoved = true;
+			const now = performance.now();
+			const direction = Math.sign(delta);
+			const up = direction < 0;
+			if (touchDirection && touchDirection !== direction) gate.disarm();
+			touchDirection = direction;
+			if (gate.consumed(contact)) { if (event.cancelable) event.preventDefault(); return; }
+			const target = dockEventTarget(event);
+			const inside = canScrollInside(target, boundary, delta);
+			const owner = dockScrollOwner(target, boundary) ?? boundary;
+			if (!touchHeld && (inside || touchInner)) {
+				touchInner = true; // never convert a native inner pan into a second vote
+				if (boundary === overlay && up && pendingRef.current && expandedRef.current) gate.visit(contact, "fold", owner, false, now);
+				else gate.disarm();
+				return;
+			}
+			if (!pendingRef.current) return;
+			if (up && expandedRef.current && (canPull() || boundary === overlay) && !transfer) {
+				if (!event.cancelable) return;
+				event.preventDefault(); touchHeld = true;
+				if (gate.visit(contact, "fold", owner, true, now)) fold();
+			} else if (!up && canReveal()) {
+				if (returnIntent.touch(!physicallyAtEnd() || !!transfer || !event.cancelable, now) || transfer) {
+					nativeScrollAt = now;
+					gate.visit(contact, "open", owner, false, now);
+					return;
 				}
+				event.preventDefault(); touchHeld = true;
+				if (gate.visit(contact, "open", owner, true, now)) unfold();
 			} else {
-				const reversingOpenPull = openResistance.active();
-				openResistance.reset();
-				if (reversingOpenPull) return;
-				if ((transfer && !transfer.opening && !transfer.cancelled) || expandedRef.current) pullUp(-delta, "touch");
-				else {
-					// Captured touch pans cannot resume native scrolling in this
-					// contact. Apply only subsequent real movement, never a backlog.
-					stopScroll();
-					el.scrollTop += delta;
-				}
+				gate.disarm();
+				if (touchHeld && event.cancelable) event.preventDefault();
+				else nativeScrollAt = now;
 			}
 		};
 		const onTouchMove = (event: TouchEvent) => moveTouch(event, el);
@@ -3624,8 +3582,8 @@ export function DockOverlay({
 			region.addEventListener("touchstart", onTouchStart, passive);
 			region.addEventListener("touchmove", region === el ? onTouchMove : onDockTouchMove, active);
 			region.addEventListener("touchend", endTouch, passive);
-			region.addEventListener("touchcancel", endTouch, passive);
-			region.addEventListener("pointerdown", region === overlay ? onDockPointerDown : resetGesture, passive);
+			region.addEventListener("touchcancel", resetInputGesture, passive);
+			region.addEventListener("pointerdown", onPointerDown, passive);
 		}
 		overlay.addEventListener("wheel", onDockWheel, active);
 		window.addEventListener("blur", resetGesture, passive);
@@ -3728,9 +3686,6 @@ export function DockOverlay({
 							claim={revealPending}
 						/>
 					)}
-					{/* A separate, layout-neutral wrapper keeps the folded preview
-					    out of the measured shell's height-animation ownership. */}
-					<div data-dock-folded={ownsDock && !expanded ? "" : undefined}>
 					<div ref={shellRef} data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
 						{/* Include descendant margins (notably practice thinking's
 						    bottom margin) in the natural content measurement. */}
@@ -3794,7 +3749,6 @@ export function DockOverlay({
 								composer
 							)}
 						</div>
-					</div>
 					</div>
 					</div>
 					</div>

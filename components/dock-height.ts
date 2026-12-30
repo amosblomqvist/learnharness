@@ -289,7 +289,7 @@ export function dockTouchGesture() {
 			start.lastY = touch.clientY;
 			const verticalSample = Math.abs(deltaY) > Math.abs(deltaX);
 			// Acquire the vertical axis once. A stationary or sideways sample
-			// within the same contact neither reverses nor discards the pull.
+			// within the same contact is not another deliberate scroll.
 			if (verticalSample && Math.abs(start.y - touch.clientY) > Math.abs(start.x - touch.clientX)) start.vertical = true;
 			return { deltaY: verticalSample ? deltaY : 0, vertical: start.vertical };
 		},
@@ -323,8 +323,13 @@ export function canScrollInside(target: EventTarget | null, boundary: HTMLElemen
 	return false;
 }
 
+/** Distinct scroll surfaces must not share an armed edge gesture. */
+export function dockScrollOwner(target: EventTarget | null, boundary: HTMLElement | null) {
+	return scrollContainers(target, boundary).next().value ?? null;
+}
+
 export function isInsideScrollContainer(target: EventTarget | null, boundary: HTMLElement | null) {
-	return !scrollContainers(target, boundary).next().done;
+	return dockScrollOwner(target, boundary) !== null;
 }
 
 export function dockWheelPixels(event: WheelEvent, pageHeight: number) {

@@ -924,21 +924,19 @@ function QuestionDockForm({
 	// The question part (label, question, context) and the answer list are
 	// shared by both arrangements; the refs feed the layout probe.
 	const questionPart = (
-		<div ref={questionPartRef} data-question-part="" data-dock-pull-clip="">
-			<div data-dock-pull-region="">
-				<div className={QC_LABEL}>
-					{questionCardLabel(toolName, kind, qd.questionType)}
-					{qd.mode === "multi-select" && " · select all that apply"}
-				</div>
-				<div className={QC_QUESTION}>
-					<ToolContentResponse>{qd.question}</ToolContentResponse>
-				</div>
-				{qd.context && (
-					<div className={QC_CONTEXT}>
-						<ToolContentResponse>{qd.context}</ToolContentResponse>
-					</div>
-				)}
+		<div ref={questionPartRef} data-question-part="">
+			<div className={QC_LABEL}>
+				{questionCardLabel(toolName, kind, qd.questionType)}
+				{qd.mode === "multi-select" && " · select all that apply"}
 			</div>
+			<div className={QC_QUESTION}>
+				<ToolContentResponse>{qd.question}</ToolContentResponse>
+			</div>
+			{qd.context && (
+				<div className={QC_CONTEXT}>
+					<ToolContentResponse>{qd.context}</ToolContentResponse>
+				</div>
+			)}
 		</div>
 	);
 	const optionList = qd.mode === "text" ? null : (

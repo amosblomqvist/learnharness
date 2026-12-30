@@ -194,25 +194,6 @@ async function withFixture(run: (host: HTMLElement, render: (props?: React.Compo
 }
 const part = (host: HTMLElement, name: string) => host.querySelector<HTMLElement>(`[data-part="${name}"]`)!;
 
-describe("elastic preview owns the upper presentation only", () => {
-	it("keeps every native input outside the clipped reading group", async () => {
-		await withFixture(async (host, render) => {
-			for (const practice of [false, true]) {
-				await render({ practice });
-				const marker = host.querySelector("[data-dock-pull-region]");
-				assert.ok(marker?.parentElement?.hasAttribute("data-dock-pull-clip"));
-				assert.equal(host.querySelectorAll("[data-dock-pull-region]").length, 1);
-				assert.match(marker!.textContent ?? "", practice ? /Long practice problem/ : /Long teaching question/);
-				for (const control of host.querySelectorAll('input, textarea, [contenteditable], [role="radio"], form, [data-testid="practice-thinking-field"]')) {
-					assert.equal(marker!.contains(control), false, "learner controls remain outside the spring");
-				}
-			}
-			await render({ composer: true });
-			assert.equal(host.querySelector("[data-dock-pull-region]"), null, "plain composer has no upper reading group");
-		});
-	});
-});
-
 describe("measured question/practice DOM and observer lifecycle", () => {
 	it("applies constraints before the morph layout effect and handles classic scrollbar insets", async () => {
 		await withFixture(async (host, render) => {

@@ -236,27 +236,8 @@ body {
 .lh-chat-dock-overlay {
 	inset-inline: var(--lh-dock-scrollbar-inset, 0px);
 }
-/* Only the upper reading group springs. Its stationary clip does not
-   become a second scrollport or let a downward pull cover the editor.
-   Keep horizontal overflow available to the adaptive question probe. */
-.lh-chat-dock-overlay [data-dock-pull-clip] { overflow-y: clip; overflow-x: visible; }
-.lh-chat-dock-overlay [data-dock-pull-region] {
-	translate: var(--lh-dock-pull-translate, none);
-	transition: translate 260ms cubic-bezier(0.25, 0.75, 0.25, 1);
-}
-.lh-chat-dock-overlay[data-dock-pulling] [data-dock-pull-region] { transition: none; }
-/* A folded dock is only a slim bar. Animate its wrapper, not the measured
-   shell or the stats/dictation row. The editor appears only after reveal. */
-.lh-chat-dock-overlay [data-dock-folded] {
-	translate: var(--lh-dock-open-pull-translate, none);
-	transition: translate 260ms cubic-bezier(0.25, 0.75, 0.25, 1);
-}
-.lh-chat-dock-overlay[data-dock-opening-pull] [data-dock-folded] { transition: none; }
 /* Native overscroll at the end of a question must stay inside the dock. */
 .lh-chat-dock-overlay [data-dock-contained-questions] [data-dock-scroll-area] { overscroll-behavior-y: contain; }
-@media (prefers-reduced-motion: reduce) {
-	.lh-chat-dock-overlay [data-dock-pull-region], .lh-chat-dock-overlay [data-dock-folded] { translate: none !important; transition: none; }
-}
 
 /* When the dock fills the available chat pane, its shell shares the
    transcript's inset. Base the breakpoint on this pane, not the window:
