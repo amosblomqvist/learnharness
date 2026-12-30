@@ -10,7 +10,7 @@ import { InteractionLayersProvider } from "../components/interaction-layers.tsx"
 import { ServerEventsProvider } from "../components/server-events.tsx";
 import {
 	ARROW_LENGTH_LADDER, CHARGE_RANGE, CLUSTER_LABEL_SIZE_LADDER, DEFAULT_RENDER_SETTINGS,
-	EDGE_WIDTH_LADDER, LABEL_SIZE_LADDER, LABEL_ZOOM_LADDER, NODE_SIZE_LADDER,
+	NODE_SIZE_LADDER,
 	REGION_BITMAP_OPTIONS, REGION_BLUR_LADDER, REGION_DILATION_LADDER, REGION_EDGE_ALPHA_LADDER,
 	type GraphRenderSettings,
 } from "../src/core/render-settings.ts";
@@ -74,10 +74,11 @@ it("opening and restoring defaults leave the layout still; a drag and a manual p
 	const customized: GraphRenderSettings = {
 		...defaults,
 		nodeSize: other(NODE_SIZE_LADDER, defaults.nodeSize),
-		edgeWidth: other(EDGE_WIDTH_LADDER, defaults.edgeWidth),
 		arrowLength: other(ARROW_LENGTH_LADDER, defaults.arrowLength),
-		labelSize: other(LABEL_SIZE_LADDER, defaults.labelSize),
-		labelZoom: other(LABEL_ZOOM_LADDER, defaults.labelZoom),
+		// These three preferences can be saved off their slider ladders.
+		edgeWidth: 0.37,
+		labelSize: 2.18,
+		labelZoom: 0.0625,
 		clusterLabels: !defaults.clusterLabels,
 		clusterLabelSize: other(CLUSTER_LABEL_SIZE_LADDER, defaults.clusterLabelSize),
 		regions: {
