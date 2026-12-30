@@ -19,10 +19,9 @@ test("the card's value: nothing before the second listen ends, then the rebuild 
   assert.deepEqual(dictoglossState({ rebuild: "  " }, locked), { status: "unready", value: { status: "answered", rebuild: "  ", listens: 2 } });
   assert.deepEqual(dictoglossState({ rebuild: "我们参观了博物馆。" }, locked), { status: "ready", value: { status: "answered", rebuild: "我们参观了博物馆。", listens: 2 } });
   assert.deepEqual(dictoglossState({ rebuild: "I don't know." }, locked), { status: "ready", value: { status: "answered", dontKnow: true, listens: 2 } });
-  assert.deepEqual(dictoglossState({ rebuild: "I don't know" }, locked, { modelSolution: "I don't know." }), { status: "ready", value: { status: "answered", rebuild: "I don't know", listens: 2 } }, "a rebuild when the passage is those very words");
-  assert.deepEqual(dictoglossState({ rebuild: "idk" }, locked, { modelSolution: "I know a good museum downtown." }), { status: "ready", value: { status: "answered", dontKnow: true, listens: 2 } }, "a passage that only holds \"know\"");
-  assert.deepEqual(dictoglossState({ rebuild: "I don't know" }, locked, { target: [{ form: "know" }], modelSolution: "I don't know him." }), { status: "ready", value: { status: "answered", rebuild: "I don't know", listens: 2 } }, "part of the passage, with the tested word in it");
-  assert.deepEqual(dictoglossState({ rebuild: "I don't know", dontKnow: true }, locked, { modelSolution: "I don't know." }), { status: "ready", value: { status: "answered", dontKnow: true, listens: 2 } }, "a saved one stays that until it is edited");
+  assert.deepEqual(dictoglossState({ rebuild: "I don't know" }, locked, "answer"), { status: "ready", value: { status: "answered", rebuild: "I don't know", listens: 2 } }, "a rebuild when the passage is those very words");
+  assert.equal(dictoglossState({ rebuild: "idk" }, locked, "unsure").status, "unready");
+  assert.deepEqual(dictoglossState({ rebuild: "I don't know", dontKnow: true }, locked, "answer"), { status: "ready", value: { status: "answered", dontKnow: true, listens: 2 } }, "a saved one stays that until it is edited");
   assert.deepEqual(dictoglossState({ rebuild: "", textShown: true }, { ...open, listens: 1 }), { status: "ready", value: { status: "text_shown", listens: 1 } }, "Show text from the first listen");
   assert.deepEqual(dictoglossState({ rebuild: "我们", textShown: true }, locked), { status: "ready", value: { status: "text_shown", listens: 2 } });
   assert.deepEqual(dictoglossState({ rebuild: "我们" }, { ...open, unavailable: true }), { status: "ready", value: { status: "audio_unavailable" } }, "Continue another way");
@@ -43,7 +42,7 @@ const playOne = (counter: ReturnType<typeof createListenCounter>) => counter.sta
 const buses = new WeakMap<object, Set<(event: { topic: string; data?: unknown }) => void>>();
 
 /** A card on a fake page with fake audio and a fake backend that counts listens like the real one. */
-function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boolean; load?: () => Promise<LoadedAudio>; failing?: string; refunding?: Promise<void>; replying?: Promise<void>; playing?: Promise<void>; starting?: Promise<void>; store?: DictoglossDeps["store"]; counter?: ReturnType<typeof createListenCounter>; payload?: DictoglossPayload; forms?: Record<string, string> } = {}) {
+function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boolean; load?: () => Promise<LoadedAudio>; failing?: string; refunding?: Promise<void>; replying?: Promise<void>; playing?: Promise<void>; starting?: Promise<void>; store?: DictoglossDeps["store"]; counter?: ReturnType<typeof createListenCounter>; payload?: DictoglossPayload; forms?: () => Promise<Record<string, string>> } = {}) {
   const document = newDocument();
   const container = document.createElement("div"), submitRowContainer = document.createElement("div"), abort = new AbortController();
   document.body.append(container, submitRowContainer);
@@ -64,7 +63,7 @@ function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boo
     load: async (...args) => { loads.push(args); return options.load ? options.load() : { blob: new Blob([new Uint8Array([1])], { type: "audio/mpeg" }) }; },
     call: async (operation, input) => {
       calls.push({ operation, input });
-      if (operation === "word-forms") return { forms: options.forms };
+      if (operation === "word-forms") return { forms: await options.forms!() };
       if (operation === options.failing) throw new Error("Lost.");
       const { listen } = (input ?? {}) as { listen: number };
       if (operation === "dictogloss-unlisten") { await options.refunding; counter.giveBack("p1", listen); announce(); return { listens: counter.used("p1") }; }
@@ -177,16 +176,23 @@ test("the card plays the passage twice, each listen spent in the backend when it
   assert.equal(c.container.children.length, 0);
 });
 
-test("\"I don't know\" typed in the card is part of a passage that tests \"know\", and not knowing one that only holds it, for words named by their id", async () => {
-  const typed = async (text: string, forms: Record<string, string>) => {
-    const c = card({ used: 2, payload: { target: [{ id: 1 }], passage: { text, language: "en" } }, forms });
+test("while the card can't tell whether \"I don't know\" is the passage's own words, only that text waits; the tested word's saved form then settles it either way", async () => {
+  for (const [text, form, value] of [
+    ["I don't know him.", "know", { status: "answered", rebuild: "I don't know", listens: 2 }],
+    ["I know a good museum downtown.", "museum", { status: "answered", dontKnow: true, listens: 2 }],
+  ] as const) {
+    let reply!: (forms: Record<string, string>) => void;
+    const c = card({ used: 2, payload: { target: [{ id: 1 }], passage: { text, language: "en" } }, forms: () => new Promise(resolve => { reply = resolve; }) });
     await flush();
     const box = c.$("textarea") as HTMLTextAreaElement;
-    box.value = "I don't know"; box.dispatchEvent(new c.document.defaultView!.Event("input"));
-    return (c.states.at(-1) as { value: object }).value;
-  };
-  assert.deepEqual(await typed("I don't know him.", { 1: "know" }), { status: "answered", rebuild: "I don't know", listens: 2 });
-  assert.deepEqual(await typed("I know a good museum downtown.", { 1: "museum" }), { status: "answered", dontKnow: true, listens: 2 });
+    const type = (typed: string) => { box.value = typed; box.dispatchEvent(new c.document.defaultView!.Event("input")); return c.states.at(-1) as { status: string; value: object }; };
+    assert.equal(type("I know a museum").status, "ready", "other text does not wait");
+    assert.deepEqual(type("I don't know"), { status: "unready", value: { status: "answered", rebuild: "I don't know", listens: 2 } });
+    reply({ 1: form });
+    await flush();
+    assert.deepEqual(c.states.at(-1), { status: "ready", value });
+    c.abort.abort();
+  }
 });
 
 test("Tab goes from the box to Skip and show text, then on to the host's next field", async () => {

@@ -6,7 +6,7 @@
  * each judged word's result, with no replay. */
 import type { JsonValue, PluginProblemEditorHandle, PluginSelectedProblemEditorProps, PluginSelectedProblemRenderer, PluginProblemSubmissionState, PluginQuestionEditorKey } from "learnharness-plugin-api";
 import { element, idOf } from "./dom.ts";
-import { DONT_KNOW_LABEL, dontKnowQuestion, saysDontKnow, type DontKnowQuestion } from "./dont-know.ts";
+import { DONT_KNOW_LABEL, readTyped, typedReader } from "./dont-know.ts";
 import { mountSkippedAnswer } from "./answered-presentation.ts";
 import { failed, type PlaybackStore } from "./playback-state.ts";
 import { createSpeechPlayer, readableError, type LoadedAudio, type LoadOptions, type PlayerState } from "./player.ts";
@@ -81,13 +81,13 @@ export type DictoglossAudio = { listens: number; locked: boolean; unavailable: b
 
 /** No audio is audio_unavailable; "Show text" is the text shown with the listens used, at any time;
  * the rebuild, or `dontKnow` when it only says "I don't know", only once the audio is locked, with the listens used. */
-export function dictoglossState(draft: DictoglossDraft, audio: DictoglossAudio, question: DontKnowQuestion = {}): PluginProblemSubmissionState {
+export function dictoglossState(draft: DictoglossDraft, audio: DictoglossAudio, read = readTyped(draft.rebuild, {})): PluginProblemSubmissionState {
   if (audio.unavailable) return { status: "ready", value: { status: "audio_unavailable" } };
   if (draft.textShown) return { status: "ready", value: { status: "text_shown", listens: audio.listens } };
   if (!audio.locked) return { status: "empty" };
-  if (draft.dontKnow || saysDontKnow(draft.rebuild, question)) return { status: "ready", value: { status: "answered", dontKnow: true, listens: audio.listens } };
+  if (draft.dontKnow || read === "dontKnow") return { status: "ready", value: { status: "answered", dontKnow: true, listens: audio.listens } };
   if (draft.rebuild === "") return { status: "empty" };
-  return { status: /\S/.test(draft.rebuild) ? "ready" : "unready", value: { status: "answered", rebuild: draft.rebuild, listens: audio.listens } };
+  return { status: read !== "unsure" && /\S/.test(draft.rebuild) ? "ready" : "unready", value: { status: "answered", rebuild: draft.rebuild, listens: audio.listens } };
 }
 
 /** Adopt the host's value when it carries a rebuild, "I don't know" for an empty box, or the text shown; its echo of audio
@@ -188,10 +188,12 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
   unavailableHint.setAttribute("role", "status");
   root.append(shown, unavailableHint);
 
-  const question = dontKnowQuestion({ target: props.input.payload.target, modelSolution: passage.text }, deps.call, () => publish());
+  const typed = typedReader(document, { target: props.input.payload.target, modelSolution: passage.text }, deps.call, () => publish());
+  cleanups.push(typed.dispose);
+  box.after(typed.note);
   const publish = () => {
     if (disposed || props.signal.aborted) return;
-    props.onChange(dictoglossState(draft, { listens: listens ?? 0, locked: locked(), unavailable: record().audioUnavailable }, question()));
+    props.onChange(dictoglossState(draft, { listens: listens ?? 0, locked: locked(), unavailable: record().audioUnavailable }, typed.read(draft.dontKnow || draft.textShown ? "" : draft.rebuild)));
   };
   /** Both listens are used, none is playing and none may come back: the audio is locked and the box opens. */
   const locked = () => (listens ?? 0) >= DICTOGLOSS_LISTENS && !busy(state.phase) && !pending;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { drillAudioSource, drillState, mountDrillEditor, mountDrillSubmitted, readDrillDraft } from "../../src/speech/drill-editor.ts";
-import { dontKnowQuestion, saysDontKnow } from "../../src/speech/dont-know.ts";
+import { readTyped, typedReader, UNSURE_NOTE } from "../../src/speech/dont-know.ts";
 import { newDocument } from "../repository/words-dom.ts";
 import { answeredRows, answerWidgets, optionButtons, optionWidgets, pickOption } from "../option-widgets.ts";
 import { createPlaybackStore, failed, finished, startedAt } from "../../src/speech/playback-state.ts";
@@ -98,35 +98,87 @@ test("\"I don't know\" makes a drill ready with the press: at once on a read or 
 });
 
 test("only the bare words count as a typed \"I don't know\", and not when the question is about \"know\"", () => {
-  for (const text of ["I don't know", "i dont know", " I DON’T KNOW! ", "don't know…", "idk"]) assert.ok(saysDontKnow(text, {}), text);
-  for (const text of ["", "I don't know him", "don't", "know", "no sé"]) assert.ok(!saysDontKnow(text, {}), text);
-  assert.ok(!saysDontKnow("I don't know", { target: [{ form: "to know" }] }), "the word being tested");
-  assert.ok(!saysDontKnow("I don't know", { target: [{ form: "conocer", appears_as: "know" }] }), "the form it takes");
-  assert.ok(!saysDontKnow("I don't know", { cue: "know" }), "a story's cue");
-  assert.ok(!saysDontKnow("idk", { modelSolution: "I don't know." }), "the answer itself");
-  assert.ok(!saysDontKnow("I don't know", { target: [{}], modelSolution: "I know him." }), "a word named by its id may be \"know\"");
-  assert.ok(saysDontKnow("I don't know", { target: [{ form: "museum" }], modelSolution: "I know a good museum." }), "\"know\" beside the word being tested");
-  assert.ok(saysDontKnow("I don't know", { target: [{ form: "knowledge" }], modelSolution: "碗" }));
-  assert.ok(saysDontKnow("I don't know", { target: [{ id: 42, appears_as: "visited" }], modelSolution: "I know she visited the museum." }), "the form it takes says which word it is");
+  const says = (text: string, question: Parameters<typeof readTyped>[1]) => readTyped(text, question) === "dontKnow";
+  const isAnswer = (text: string, question: Parameters<typeof readTyped>[1]) => readTyped(text, question) === "answer";
+  for (const text of ["I don't know", "i dont know", " I DON’T KNOW! ", "don't know…", "idk"]) assert.ok(says(text, {}), text);
+  for (const text of ["", "I don't know him", "don't", "know", "no sé"]) assert.ok(isAnswer(text, {}), text);
+  assert.ok(isAnswer("I don't know", { target: [{ form: "to know" }] }), "the word being tested");
+  assert.ok(isAnswer("I don't know", { target: [{ form: "conocer", appears_as: "know" }] }), "the form it takes");
+  assert.ok(isAnswer("I don't know", { cue: "know" }), "a story's cue");
+  assert.ok(isAnswer("idk", { modelSolution: "I don't know." }), "the answer itself");
+  assert.equal(readTyped("I don't know", { target: [{}], modelSolution: "I know him." }), "unsure", "a word named by its id may be \"know\"");
+  assert.ok(says("I don't know", { target: [{ form: "museum" }], modelSolution: "I know a good museum." }), "\"know\" beside the word being tested");
+  assert.ok(says("I don't know", { target: [{ form: "knowledge" }], modelSolution: "碗" }));
+  assert.ok(says("I don't know", { target: [{ id: 42, appears_as: "visited" }], modelSolution: "I know she visited the museum." }), "the form it takes says which word it is");
 });
 
-test("a word named only by its id is looked up when the solution holds \"know\"; until then, or when it can't be, the words stay an answer", async () => {
+test("a word named only by its id is looked up when the solution holds \"know\"; the words are unsure until the reply, and after a failure the note says so and it asks again", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const settle = () => new Promise(resolve => setImmediate(resolve));
   const asked: unknown[] = [];
-  const look = async (target: { id?: number; form?: string; appears_as?: string }[], modelSolution: string, forms: Record<string, string> | Error) => {
-    let changed = 0;
-    const question = dontKnowQuestion({ target, modelSolution }, async (operation, input) => { asked.push([operation, input]); if (forms instanceof Error) throw forms; return { forms }; }, () => { changed++; });
-    const before = saysDontKnow("I don't know", question());
-    await new Promise(resolve => setImmediate(resolve));
-    return [before, saysDontKnow("I don't know", question()), changed];
+  const reader = (target: { id?: number; form?: string; appears_as?: string }[], modelSolution: string, replies: (Record<string, string> | Error)[]) => {
+    const it = { changed: 0, ...typedReader(newDocument(), { target, modelSolution }, async (operation, input) => {
+      asked.push([operation, input]);
+      const forms = replies.shift();
+      if (forms instanceof Error) throw forms;
+      return { forms };
+    }, () => { it.changed++; it.read("I don't know"); }) };
+    return it;
   };
-  assert.deepEqual(await look([{ id: 1 }, { id: 2 }], "I know a good museum downtown.", { 1: "museum", 2: "downtown" }), [false, true, 1]);
-  assert.deepEqual(await look([{ id: 1 }], "I don't know him.", { 1: "to know" }), [false, false, 1]);
-  assert.deepEqual(await look([{ id: 1 }], "I know him.", new Error("restarting")), [false, false, 0]);
-  assert.equal(asked.length, 3);
-  assert.deepEqual(asked[0], ["word-forms", { itemIds: [1, 2] }]);
-  assert.deepEqual(await look([{ id: 1 }], "碗", {}), [true, true, 0]);
-  assert.deepEqual(await look([{ id: 1, appears_as: "visited" }], "I know she visited.", {}), [true, true, 0]);
-  assert.equal(asked.length, 3, "nothing to ask when \"know\" is not in the solution or the form is given");
+  const museum = reader([{ id: 1 }, { id: 2 }], "I know a good museum downtown.", [{ 1: "museum", 2: "downtown" }]);
+  assert.deepEqual([museum.read("I don't know"), museum.read("I know a museum"), museum.note.hidden], ["unsure", "answer", true], "nothing failed: no note");
+  await settle();
+  assert.equal(museum.read("I don't know"), "dontKnow");
+  assert.deepEqual(asked, [["word-forms", { itemIds: [1, 2] }]]);
+
+  const lost = reader([{ id: 1 }], "I know him.", [new Error("restarting"), new Error("restarting"), { 1: "to know" }]);
+  await settle();
+  assert.deepEqual([lost.read("I don't know"), lost.note.hidden, lost.note.textContent], ["unsure", false, UNSURE_NOTE]);
+  lost.read("I know");
+  assert.equal(lost.note.hidden, true, "other text needs no note");
+  t.mock.timers.tick(3000); await settle();
+  assert.equal(lost.read("I don't know"), "unsure", "failed again");
+  t.mock.timers.tick(3000); await settle();
+  assert.deepEqual([lost.read("I don't know"), lost.note.hidden, lost.changed], ["answer", true, 3]);
+
+  const removed = reader([{ id: 1 }, { id: 2 }], "I know a museum.", [{ 2: "museum" }]);
+  await settle();
+  assert.equal(removed.read("I don't know"), "dontKnow", "a word no longer saved can get no result; the others decide");
+
+  const closed = reader([{ id: 1 }], "I know him.", [new Error("restarting"), { 1: "know" }]);
+  await settle();
+  const before = asked.length;
+  closed.dispose();
+  t.mock.timers.tick(3000); await settle();
+  assert.equal(asked.length, before, "a card that is gone asks no more");
+
+  assert.equal(reader([{ id: 1 }], "碗", []).read("I don't know"), "dontKnow");
+  assert.equal(reader([{ id: 1, appears_as: "visited" }], "I know she visited.", []).read("I don't know"), "dontKnow");
+  await settle();
+  assert.equal(asked.length, before, "nothing to ask when \"know\" is not in the solution or the form is given");
+});
+
+test("a typed drill holds Submit for \"I don't know\" until its word is known, and only for that; a restored skip does not wait", async () => {
+  const document = newDocument();
+  let reply!: (value: unknown) => void;
+  const mount = (submission: object) => {
+    const container = document.createElement("div"), states: { status: string; value?: unknown }[] = [];
+    const handle = mountDrillEditor(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, active: true, submission,
+      input: { statement: "?", payload: { ...write, modelSolution: "I know a good museum." } }, onChange: (state: never) => states.push(state) } as never,
+    { ui: { ...optionWidgets, ...answerWidgets }, store: createPlaybackStore(), call: () => new Promise(resolve => { reply = resolve; }) } as never);
+    const box = container.querySelector("textarea")!;
+    return { states, handle, type: (text: string) => { box.value = text; box.dispatchEvent(new document.defaultView!.Event("input")); return states.at(-1)!; } };
+  };
+  const fresh = mount({ status: "empty" });
+  await Promise.resolve();
+  assert.equal(fresh.type("museum").status, "ready");
+  assert.deepEqual(fresh.type("I don't know"), { status: "unready", value: { status: "answered", text: "I don't know" } });
+  reply({ forms: { 1: "museum" } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(fresh.states.at(-1), { status: "ready", value: { status: "answered", dontKnow: true } });
+  const restored = mount({ status: "ready", value: { status: "answered", dontKnow: true } });
+  assert.deepEqual(restored.states.at(-1), { status: "ready", value: { status: "answered", dontKnow: true } });
+  restored.handle.dispose();
 });
 
 test("a pick drill uses the dashed skip row, a typed drill takes \"I don't know\" in its box, and both keep the skip on the submitted card", () => {

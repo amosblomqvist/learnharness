@@ -4,7 +4,7 @@
  * sentence and its word, and the story, folded, at the bottom. */
 import type { JsonValue, PluginProblemEditorHandle, PluginSelectedProblemEditorProps, PluginSelectedProblemRenderer, PluginProblemSubmissionState, PluginQuestionEditorKey } from "learnharness-plugin-api";
 import { element, idOf } from "../../speech/dom.ts";
-import { DONT_KNOW_LABEL, dontKnowQuestion, saysDontKnow, type DontKnowQuestion } from "../../speech/dont-know.ts";
+import { DONT_KNOW_LABEL, readTyped, typedReader } from "../../speech/dont-know.ts";
 import { mountContextDisclosure, mountLearnerText, mountSkippedAnswer, type ContextDisclosureUi, type LearnerAnswerUi } from "../../speech/answered-presentation.ts";
 import { combine, type Ui } from "../../speech/views.ts";
 import { STORY_TYPE_ID, type StoryLine, type StoryPayload, type StorySubmission } from "../questions/story-relay.ts";
@@ -95,10 +95,10 @@ type StoryDraft = { text: string; startShown: boolean; dontKnow?: true };
 
 /** The box's sentence, or `dontKnow` when it only says "I don't know", each with whether the start was shown. A blank box
  * is empty; a box of spaces is not ready. */
-export function storyState(draft: StoryDraft, question: DontKnowQuestion = {}): PluginProblemSubmissionState {
-  if (draft.dontKnow || saysDontKnow(draft.text, question)) return { status: "ready", value: { status: "answered", dontKnow: true, startShown: draft.startShown } };
+export function storyState(draft: StoryDraft, read = readTyped(draft.text, {})): PluginProblemSubmissionState {
+  if (draft.dontKnow || read === "dontKnow") return { status: "ready", value: { status: "answered", dontKnow: true, startShown: draft.startShown } };
   if (draft.text === "") return { status: "empty" };
-  return { status: /\S/.test(draft.text) ? "ready" : "unready", value: { status: "answered", text: draft.text, startShown: draft.startShown } };
+  return { status: read !== "unsure" && /\S/.test(draft.text) ? "ready" : "unready", value: { status: "answered", text: draft.text, startShown: draft.startShown } };
 }
 
 /** "Give me a start": the start goes into the box, before anything already typed, and the turn is helped. It takes the place of a
@@ -180,7 +180,9 @@ export function mountStoryEditor(container: HTMLElement, props: PluginSelectedPr
   textarea.setAttribute("aria-label", STORY_CARD_TEXT.boxLabel);
   ownDirection(textarea);
   textarea.addEventListener("input", () => { if (active) { draft = { text: textarea.value, startShown: draft.startShown }; publish(); } });
-  root.append(textarea);
+  const typed = typedReader(document, payload, deps.call, () => publish());
+  cleanups.push(typed.dispose);
+  root.append(textarea, typed.note);
   const started = element(document, "p", "lh-story__helped", STORY_CARD_TEXT.started);
   started.setAttribute("role", "status");
   root.append(started);
@@ -213,10 +215,9 @@ export function mountStoryEditor(container: HTMLElement, props: PluginSelectedPr
   });
   root.append(start, hint, failed);
 
-  const question = dontKnowQuestion(payload, deps.call, () => publish());
   const publish = () => {
     if (disposed || props.signal.aborted) return;
-    props.onChange(storyState(draft, question()));
+    props.onChange(storyState(draft, typed.read(draft.dontKnow ? "" : draft.text)));
   };
   const apply = () => {
     if (textarea.value !== draft.text) textarea.value = draft.text;

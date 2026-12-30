@@ -5,7 +5,7 @@ import type { JsonValue, PluginProblemEditorHandle, PluginSelectedProblemEditorP
 import { voicedLines, type DialoguePayload } from "./dialogue-contract.ts";
 import type { LoadCachedDialogue, LoadDialogue } from "./dialogue-views.ts";
 import { element } from "./dom.ts";
-import { DONT_KNOW_LABEL, dontKnowQuestion, saysDontKnow } from "./dont-know.ts";
+import { DONT_KNOW_LABEL, typedReader } from "./dont-know.ts";
 import { mountLearnerText, mountSkippedAnswer, type LearnerAnswerUi } from "./answered-presentation.ts";
 import { choiceEntries, mountSingleChoice, type OptionUi } from "./editor.ts";
 import type { PlaybackRecord, PlaybackStore } from "./playback-state.ts";
@@ -47,8 +47,8 @@ export function readDrillDraft(submission: PluginProblemSubmissionState, current
 }
 
 /** A read or write drill is ready once answered; a hear drill also needs one full playback, or Continue another way.
- * "I don't know" is an answer, with the same gate. */
-export function drillState(payload: DrillPayload, draft: Draft, record: PlaybackRecord): PluginProblemSubmissionState {
+ * "I don't know" is an answer, with the same gate. Text the card is still `unsure` how to read is not ready. */
+export function drillState(payload: DrillPayload, draft: Draft, record: PlaybackRecord, unsure = false): PluginProblemSubmissionState {
   const test = FORM_TESTS[payload.form];
   const gate = test.audio ? audioGate(record) : null;
   if (gate?.unavailable) return { status: "ready", value: { status: "audio_unavailable" } };
@@ -61,7 +61,7 @@ export function drillState(payload: DrillPayload, draft: Draft, record: Playback
   }
   const text = draft.text ?? "";
   if (text === "") return { status: "empty" };
-  return { status: listened && /\S/.test(text) ? "ready" : "unready", value: { status: "answered", text, ...audio } };
+  return { status: listened && !unsure && /\S/.test(text) ? "ready" : "unready", value: { status: "answered", text, ...audio } };
 }
 
 /** The player for a hear drill: gated while open, a plain replay on the submitted card, which lets the open drill's
@@ -96,14 +96,14 @@ export function mountDrillEditor(container: HTMLElement, props: PluginSelectedPr
   let draft = read(props.submission, {});
   let choices: ReturnType<typeof mountSingleChoice> | undefined;
   let textarea: HTMLTextAreaElement | undefined;
+  let typed: ReturnType<typeof typedReader> | undefined;
   const record = () => deps.store.get(props.problemId);
   const unavailable = () => !!source && record().audioUnavailable;
   const publish = () => {
     if (disposed || props.signal.aborted) return;
-    props.onChange(drillState(payload, draft.text !== undefined && saysDontKnow(draft.text, question()) ? { dontKnow: true } : draft, record()));
+    const said = typed?.read(draft.dontKnow ? "" : draft.text ?? "");
+    props.onChange(drillState(payload, said === "dontKnow" ? { dontKnow: true } : draft, record(), said === "unsure"));
   };
-
-  const question = dontKnowQuestion(payload, test.answer === "pick" ? undefined : deps.call, () => publish());
 
   const latch = createOpenLatch(props.active);
   if (source) cleanups.push(mountDrillAudio(root, source, props.problemId, props.chatId, "pending", props.signal, deps, latch.whenOpen));
@@ -131,7 +131,9 @@ export function mountDrillEditor(container: HTMLElement, props: PluginSelectedPr
     textarea.setAttribute("aria-label", "Your answer");
     ownDirection(textarea);
     textarea.addEventListener("input", () => { if (active && textarea) { draft = { text: textarea.value }; publish(); } });
-    root.append(textarea);
+    typed = typedReader(document, payload, deps.call, () => publish());
+    cleanups.push(typed.dispose);
+    root.append(textarea, typed.note);
   }
 
   const apply = () => {
