@@ -63,7 +63,7 @@ export { refreshModelCatalog } from "./remote-model-catalog.ts";
 export { subscriptionControlsResponse, subscriptionBrowserResponse } from "./web-subscription-http.ts";
 export { sessionCost } from "./pricing.ts";
 export { initializePlugins, getPluginHost, getPluginAgentContributions, getPluginQuestionTypeResolver, pluginTransport, communityPluginCatalog } from "./plugins.ts";
-export { createPluginDocumentRoute } from "./plugin-transport.ts";
+export { createPluginDocumentRoute, createPluginPdfInfoRoute, createPluginPdfPageRoute } from "./plugin-transport.ts";
 // Session/record kinds (stage B): kind resolution for routes and pages.
 export { classifyChatSessionKind, createBoundPluginSession, resolveChatSessionKind, resolveDraftSessionKind, sessionKindHost, sessionKindStatus, sessionKindStillCurrent, sessionKindUnavailableReason, sessionKindUnavailableResponse, sessionShape, type ChatSessionKind, type SessionKindStatus } from "./session-kinds.ts";
 export { chatRecordTarget, pluginRecordExtractionEnabled, resolveChatRecord, type ChatRecordTarget } from "./record-kinds.ts";

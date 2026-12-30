@@ -30,6 +30,9 @@
 - [PluginNotification](#pluginnotification)
 - [PluginPageActionContext](#pluginpageactioncontext)
 - [PluginPageWindowRegistration](#pluginpagewindowregistration)
+- [PluginPdfInfo](#pluginpdfinfo)
+- [PluginPdfRenderOptions](#pluginpdfrenderoptions)
+- [PluginPdfRenderResult](#pluginpdfrenderresult)
 - [PluginPracticeLifecyclePair](#pluginpracticelifecyclepair)
 - [PluginPracticeSessionKindDefinition](#pluginpracticesessionkinddefinition)
 - [PluginPracticeTargetContext](#pluginpracticetargetcontext)
@@ -1023,6 +1026,10 @@ export interface PluginFrontendContext {
             markdown: string;
             notices: string[];
         }>;
+        pdfInfo(file: File | Blob, options?: {
+            signal?: AbortSignal;
+        }): Promise<PluginPdfInfo>;
+        renderPdfPage(file: File | Blob, options: PluginPdfRenderOptions): Promise<PluginPdfRenderResult>;
     };
     onNotification(listener: (event: PluginNotification) => void): () => void;
     onAppEvent(listener: (event: ServerEvent) => void): () => void;
@@ -1037,7 +1044,7 @@ export interface PluginFrontendContext {
 }
 ```
 
-**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginConcludeRenderer](plugin-problems.md#pluginconcluderenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginPageWindowRegistration](plugins.md#pluginpagewindowregistration), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginRecordView](plugins.md#pluginrecordview), [PluginRegisteredPageWindow](plugins.md#pluginregisteredpagewindow), [PluginRegisteredSidePanel](plugins.md#pluginregisteredsidepanel), [PluginSelectedProblemRenderer](plugin-problems.md#pluginselectedproblemrenderer), [PluginSelectedQuestionRenderer](plugin-questions.md#pluginselectedquestionrenderer), [PluginSelectionAction](plugins.md#pluginselectionaction), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidePanelRegistration](plugins.md#pluginsidepanelregistration), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginTopBarItem](plugins.md#plugintopbaritem), [PluginTranscriptEntryAction](plugins.md#plugintranscriptentryaction), [PluginTranscriptEntryActionRegistration](plugins.md#plugintranscriptentryactionregistration), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
+**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginConcludeRenderer](plugin-problems.md#pluginconcluderenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginPageWindowRegistration](plugins.md#pluginpagewindowregistration), [PluginPdfInfo](plugins.md#pluginpdfinfo), [PluginPdfRenderOptions](plugins.md#pluginpdfrenderoptions), [PluginPdfRenderResult](plugins.md#pluginpdfrenderresult), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginRecordView](plugins.md#pluginrecordview), [PluginRegisteredPageWindow](plugins.md#pluginregisteredpagewindow), [PluginRegisteredSidePanel](plugins.md#pluginregisteredsidepanel), [PluginSelectedProblemRenderer](plugin-problems.md#pluginselectedproblemrenderer), [PluginSelectedQuestionRenderer](plugin-questions.md#pluginselectedquestionrenderer), [PluginSelectionAction](plugins.md#pluginselectionaction), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidePanelRegistration](plugins.md#pluginsidepanelregistration), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginTopBarItem](plugins.md#plugintopbaritem), [PluginTranscriptEntryAction](plugins.md#plugintranscriptentryaction), [PluginTranscriptEntryActionRegistration](plugins.md#plugintranscriptentryactionregistration), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -1066,6 +1073,8 @@ export interface PluginFrontendContext {
 - [call](#pluginfrontendcontext-call)
 - [documents](#pluginfrontendcontext-documents)
 - [documents.toMarkdown](#pluginfrontendcontext-documentstomarkdown)
+- [documents.pdfInfo](#pluginfrontendcontext-documentspdfinfo)
+- [documents.renderPdfPage](#pluginfrontendcontext-documentsrenderpdfpage)
 - [onNotification](#pluginfrontendcontext-onnotification)
 - [onAppEvent](#pluginfrontendcontext-onappevent)
 - [onResync](#pluginfrontendcontext-onresync)
@@ -1460,6 +1469,10 @@ readonly documents: {
         markdown: string;
         notices: string[];
     }>;
+    pdfInfo(file: File | Blob, options?: {
+        signal?: AbortSignal;
+    }): Promise<PluginPdfInfo>;
+    renderPdfPage(file: File | Blob, options: PluginPdfRenderOptions): Promise<PluginPdfRenderResult>;
 };
 ```
 
@@ -1487,6 +1500,41 @@ toMarkdown(file: File, options?: {
 | `options?` | `{             signal?: AbortSignal;         }` |
 
 **Returns:** `Promise<{             name: string;             markdown: string;             notices: string[];         }>`.
+
+### PluginFrontendContext documents.pdfInfo
+
+Inspect a PDF File or Blob without saving it, returning page count, optional
+title, and host render/upload bounds. Rejects on non-PDF, invalid, over-limit,
+or busy requests.
+
+```ts
+pdfInfo(file: File | Blob, options?: {
+    signal?: AbortSignal;
+}): Promise<PluginPdfInfo>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `file` | `File \| Blob` |
+| `options?` | `{             signal?: AbortSignal;         }` |
+
+**Returns:** `Promise<PluginPdfInfo>`.
+
+### PluginFrontendContext documents.renderPdfPage
+
+Rasterize a single 1-based page of a PDF File or Blob to PNG without saving it.
+Enforces host pixel/byte limits and shares the single document admission slot.
+
+```ts
+renderPdfPage(file: File | Blob, options: PluginPdfRenderOptions): Promise<PluginPdfRenderResult>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `file` | `File \| Blob` |
+| `options` | `PluginPdfRenderOptions` |
+
+**Returns:** `Promise<PluginPdfRenderResult>`.
 
 ### PluginFrontendContext onNotification
 
@@ -2451,6 +2499,150 @@ dispose(): void;
 ```
 
 **Returns:** `void`.
+
+## PluginPdfInfo
+
+Public SDK type, exported as `PluginPdfInfo`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginPdfInfo {
+    pageCount: number;
+    title?: string;
+    maxRenderPixels: number;
+    maxBytes: number;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [pageCount](#pluginpdfinfo-pagecount)
+- [title](#pluginpdfinfo-title)
+- [maxRenderPixels](#pluginpdfinfo-maxrenderpixels)
+- [maxBytes](#pluginpdfinfo-maxbytes)
+
+### PluginPdfInfo pageCount
+
+```ts
+pageCount: number;
+```
+
+### PluginPdfInfo title
+
+```ts
+title?: string;
+```
+
+### PluginPdfInfo maxRenderPixels
+
+```ts
+maxRenderPixels: number;
+```
+
+### PluginPdfInfo maxBytes
+
+```ts
+maxBytes: number;
+```
+
+## PluginPdfRenderOptions
+
+Public SDK type, exported as `PluginPdfRenderOptions`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginPdfRenderOptions {
+    page: number;
+    scale?: number;
+    signal?: AbortSignal;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [page](#pluginpdfrenderoptions-page)
+- [scale](#pluginpdfrenderoptions-scale)
+- [signal](#pluginpdfrenderoptions-signal)
+
+### PluginPdfRenderOptions page
+
+1-based page number (1..pageCount).
+
+```ts
+page: number;
+```
+
+### PluginPdfRenderOptions scale
+
+Optional render scale factor (0.5..3.0, default 1.5).
+
+```ts
+scale?: number;
+```
+
+### PluginPdfRenderOptions signal
+
+```ts
+signal?: AbortSignal;
+```
+
+## PluginPdfRenderResult
+
+Public SDK type, exported as `PluginPdfRenderResult`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginPdfRenderResult {
+    page: number;
+    pageCount: number;
+    width: number;
+    height: number;
+    mimeType: "image/png";
+    dataBase64: string;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [page](#pluginpdfrenderresult-page)
+- [pageCount](#pluginpdfrenderresult-pagecount)
+- [width](#pluginpdfrenderresult-width)
+- [height](#pluginpdfrenderresult-height)
+- [mimeType](#pluginpdfrenderresult-mimetype)
+- [dataBase64](#pluginpdfrenderresult-database64)
+
+### PluginPdfRenderResult page
+
+```ts
+page: number;
+```
+
+### PluginPdfRenderResult pageCount
+
+```ts
+pageCount: number;
+```
+
+### PluginPdfRenderResult width
+
+```ts
+width: number;
+```
+
+### PluginPdfRenderResult height
+
+```ts
+height: number;
+```
+
+### PluginPdfRenderResult mimeType
+
+```ts
+mimeType: "image/png";
+```
+
+### PluginPdfRenderResult dataBase64
+
+```ts
+dataBase64: string;
+```
 
 ## PluginPracticeLifecyclePair
 

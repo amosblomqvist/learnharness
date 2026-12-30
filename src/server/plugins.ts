@@ -70,6 +70,7 @@ function runtime(): Runtime {
 	// originating turn's exact authority private to this process-wide runtime,
 	// not on the SDK context or on a mutable plugin registration.
 	let origin: { context: PluginToolContext; authority: JobDeliveryAuthority } | undefined;
+	const documents = createPluginDocumentConverter();
 	const host = createPluginHost({
 		directory: pluginDirectory, core, appVersion: packageJson.version,
 		// The host first restores any interrupted build swap, then sweeps
@@ -79,7 +80,9 @@ function runtime(): Runtime {
 		downloadCommunityUpdate: communityPluginCatalog.downloadUpdate,
 		// The process-global runtime owns one admission slot across all plugins
 		// and every separately compiled Next route module.
-		convertDocument: createPluginDocumentConverter().convert,
+		convertDocument: documents.convert,
+		pdfInfo: documents.pdfInfo,
+		renderPdfPage: documents.renderPdfPage,
 		createServices({ manifest, dataDirectory, signal }) {
 			const inference = createPluginInference({ signal, dataDirectory });
 			const agents = createPluginAgentService({
