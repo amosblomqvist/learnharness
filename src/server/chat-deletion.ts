@@ -221,12 +221,19 @@ export function deleteReservedChatRecord(chat: SavedChatRecord, reservation: Cha
 		entry.coverage = { status: cleanup.skipped.length ? "possibly_partial" : "completed", ...cleanup };
 	}
 	requireActive();
-	const jobsRemoved = stores.jobStore.deleteJobsForChat(chat.id);
-	if (!stores.chatStore.deleteChat(chat.id)) {
+	let deleted = false;
+	try {
+		deleted = stores.chatStore.deleteChat(chat.id);
+	} catch (error) {
+		entry.source = "delete_failed";
+		throw error;
+	}
+	if (!deleted) {
 		entry.source = "delete_failed";
 		throw new Error("Could not remove the selected session record");
 	}
 	entry.source = "deleted";
+	const jobsRemoved = stores.jobStore.deleteJobsForChat(chat.id);
 	// Retire local ownership only after a real unlink. Native CLI history is not application data.
 	void closeLiveAcpSession(chat.id);
 	discardChatDeliveries(chat.id);
