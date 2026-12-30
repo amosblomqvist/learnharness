@@ -25,13 +25,20 @@ export interface PanelLayoutStore {
 const LEGACY_WIDTH_KEY = "lh:right-panel-width";
 const EMPTY: PanelLayout = Object.freeze({ entries: Object.freeze([]), active: null, recent: Object.freeze([]), visible: false });
 
+/** Lists exactly the panels that hold tabs, and none for just panel 0. */
+export function tidyPanels({ panels: listed = [], ...layout }: PanelLayout): PanelLayout {
+	const used = new Set(layout.entries.map(({ panel = 0 }) => panel));
+	const panels = listed.filter(({ id }) => used.delete(id));
+	for (const id of used) panels.push({ id });
+	return panels.length > 1 || panels[0]?.id ? { ...layout, panels } : layout;
+}
 function filterLayout(layout: PanelLayout, keep: (id: PanelIdentity) => boolean): PanelLayout {
 	const entries = layout.entries.filter(entry => keep(entry.id));
 	const floating = layout.floating?.filter(entry => keep(entry.id));
 	if (entries.length === layout.entries.length && floating?.length === layout.floating?.length) return layout;
 	const recent = Object.freeze(layout.recent.filter(keep));
 	const { floating: previousFloating, ...previous } = layout;
-	return Object.freeze({ ...previous, entries: Object.freeze(entries), recent, active: recent.at(-1) ?? null, visible: entries.length > 0 && layout.visible,
+	return tidyPanels({ ...previous, entries: Object.freeze(entries), recent, active: recent.at(-1) ?? null, visible: entries.length > 0 && layout.visible,
 		...(floating?.length && previousFloating ? { floating: Object.freeze(floating) } : {}) });
 }
 export function createPanelLayoutStore(preference: UIPreference, legacyWidth?: number): PanelLayoutStore {

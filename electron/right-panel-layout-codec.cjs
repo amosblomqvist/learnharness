@@ -49,6 +49,16 @@ function parseFrame(value) {
 	return Object.freeze({ x, y, width, height });
 }
 
+const isPanelId = value => Number.isSafeInteger(value) && value >= 0;
+/** The panels side by side, left to right. Tabs name theirs, or are in panel 0,
+ * whose width is the layout's own. */
+function parsePanels(value) {
+	if (!Array.isArray(value)) return;
+	const panels = value.map(panel => isObject(panel) && isPanelId(panel.id) && (panel.width === undefined || isWidth(panel.width))
+		? Object.freeze({ id: panel.id, ...(panel.width !== undefined && { width: panel.width }) }) : undefined);
+	if (panels.every(Boolean) && new Set(panels.map(panel => panel.id)).size === panels.length) return Object.freeze(panels);
+}
+
 function parseIntent(value, key, floating = false) {
 	if (!isObject(value)) return;
 	const id = parseIdentity(value.id);
@@ -59,10 +69,12 @@ function parseIntent(value, key, floating = false) {
 	if ((kind === "native-side-question" || kind === "native-plan" || kind === "native-demo" || kind === "native-structure") && key[0] !== "session") return;
 	const frame = value.frame === undefined ? undefined : parseFrame(value.frame);
 	if (value.frame !== undefined && (!frame || (kind !== "plugin-window" && !(floating && kind === "native-side-question")))) return;
-	if (kind !== "native-side-question") return value.nativeThread === undefined ? Object.freeze({ id, ...(frame && { frame }) }) : undefined;
+	if (value.panel !== undefined && (floating || !isPanelId(value.panel))) return;
+	const panel = value.panel ? { panel: value.panel } : undefined;
+	if (kind !== "native-side-question") return value.nativeThread === undefined ? Object.freeze({ id, ...(frame && { frame }), ...panel }) : undefined;
 	const thread = value.nativeThread;
 	if (!isObject(thread) || !isNativeId(thread.threadId) || !isNativeId(thread.segmentId)) return;
-	return Object.freeze({ id, nativeThread: Object.freeze({ threadId: thread.threadId, segmentId: thread.segmentId }), ...(frame && { frame }) });
+	return Object.freeze({ id, nativeThread: Object.freeze({ threadId: thread.threadId, segmentId: thread.segmentId }), ...(frame && { frame }), ...panel });
 }
 
 function parseLayout(value, key, limit) {
@@ -98,10 +110,12 @@ function parseLayout(value, key, limit) {
 		ids.delete(key);
 	}
 	if (JSON.stringify(value.active) !== JSON.stringify(recent.at(-1) ?? null) || (!entries.length && value.visible)) return;
+	const panels = value.panels === undefined ? undefined : parsePanels(value.panels);
+	if (value.panels !== undefined && !panels) return;
 	const known = intent => !isNewerKind(intent.id);
 	const tabs = entries.filter(known), windows = floating.filter(known), lastUsed = recent.filter(id => !isNewerKind(id));
 	return Object.freeze({ entries: Object.freeze(tabs), active: lastUsed.at(-1) ?? null, recent: Object.freeze(lastUsed), visible: value.visible && tabs.length > 0,
-		...(value.width !== undefined ? { width: value.width } : {}), ...(windows.length ? { floating: Object.freeze(windows) } : {}) });
+		...(value.width !== undefined ? { width: value.width } : {}), ...(windows.length ? { floating: Object.freeze(windows) } : {}), ...(panels && { panels }) });
 }
 
 function savedView(key, layout) {
@@ -152,7 +166,7 @@ function mergeIntent(saved, next) {
 	const frame = saved.frame && next.frame, thread = next.nativeThread && saved.nativeThread?.threadId === next.nativeThread.threadId;
 	return { ...next, ...(frame && { frame: { ...next.frame, ...newerFields(saved.frame, ["x", "y", "width", "height"]) } }),
 		...(thread && { nativeThread: { ...next.nativeThread, ...newerFields(saved.nativeThread, ["threadId", "segmentId"]) } }),
-		...newerFields(saved, ["id", "nativeThread", "frame"]) };
+		...newerFields(saved, ["id", "nativeThread", "frame", "panel"]) };
 }
 /** Puts back the saved items of newer kinds, each after what it followed. */
 function restoreNewerKinds(saved, next, idOf) {
@@ -198,11 +212,16 @@ function mergeLayout(saved, next) {
 	});
 	const { entries, floating, recent } = makeRoom(restoreNewerKinds(saved.entries, merge(next.entries), intent => intent.id),
 		restoreNewerKinds(saved.floating ?? [], merge(next.floating ?? []), intent => intent.id), restoreRecent(saved.recent, next.recent), keep);
-	const { floating: _, ...rest } = next;
+	const { floating: _, panels: __, ...rest } = next;
+	const inUse = new Set(entries.map(({ panel = 0 }) => panel)), savedPanels = new Map(saved.panels?.map(panel => [panel.id, panel]));
+	const nextPanels = next.panels ?? [], isNext = id => nextPanels.some(panel => panel.id === id);
+	const panels = [...nextPanels, ...[...savedPanels.values()].filter(({ id }) => !isNext(id))].filter(({ id }) => inUse.has(id))
+		.map(panel => ({ ...panel, ...(savedPanels.has(panel.id) && newerFields(savedPanels.get(panel.id), ["id", "width"])) }));
 	return { ...rest, entries, active: recent.at(-1) ?? null, recent,
 		// With only newer kinds of tab left, this build had no panel to show or hide.
 		visible: !next.entries.length && entries.length ? saved.visible : next.visible,
-		...(floating.length && { floating }), ...newerFields(saved, ["entries", "active", "recent", "visible", "width", "floating"]) };
+		...(floating.length && { floating }), ...((panels.length > 1 || panels[0]?.id) && { panels }),
+		...newerFields(saved, ["entries", "active", "recent", "visible", "width", "floating", "panels"]) };
 }
 /** What to store when this build saves the pages in `next` over `saved`, both
  * readable. It keeps everything in `saved` that this build can't read. To make

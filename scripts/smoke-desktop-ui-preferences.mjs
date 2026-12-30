@@ -83,7 +83,7 @@ const probe = `(() => {
 			for (const intent of before.entries) attach(intent, false);
 			if (phase === 'open') {
 				attach(native, true);
-				panel.setPreferredWidth(360, false); panel.setPreferredWidth(400, false); panel.setPreferredWidth(441);
+				panel.setWidths(new Map([[0, 360]]), false); panel.setWidths(new Map([[0, 400]]), false); panel.setWidths(new Map([[0, 441]]));
 			} else if (phase === 'hide') panel.hide();
 			else if (phase === 'close') panel.getSnapshot().entries.find(entry => entry.id === 'native-side-question')?.close();
 			return { origin: location.origin, before, after: panel.getLayout(), other: store.get(otherKey),

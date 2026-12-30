@@ -2,7 +2,8 @@
  * First run plugins:build-core and build plugins/ui-showcase. No model calls,
  * real profile, external browser traffic, or microphone capture.
  * Set LH_RIGHT_PANEL_SMOKE_PORT to use a specific loopback port.
- * Set LH_PLAN_SCREENSHOTS_DIR to capture optional Plan screenshots. */
+ * Set LH_PLAN_SCREENSHOTS_DIR to capture optional Plan screenshots, and
+ * LH_SPLIT_SCREENSHOT to a file for one of the split panel. */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -1385,6 +1386,74 @@ export function activate(ctx) {
 		}
 		console.log('Plan screenshots:', screenshotDir);
 	}
+	// Dragging tabs splits the panel. A frame in a tab reloads if it is ever
+	// moved in the document, so one here counts its loads.
+	await syntheticWco(0); await page.setViewport({ width: 1600, height: 900 });
+	await goto('/chat/chat_panel_teach'); await click('[aria-label="Remembered panels"]');
+	await visible('[aria-label="Saved reading draft"]'); await settleMotion();
+	await page.evaluate(() => new Promise(resolve => {
+		const frame = document.createElement('iframe'); frame.dataset.splitFrame = ''; frame.srcdoc = '<input>'; window.__splitFrameLoads = 0;
+		frame.addEventListener('load', () => { window.__splitFrameLoads++; resolve(); });
+		document.querySelector('[aria-label="Saved reading draft"]').after(frame);
+	}));
+	await page.type('[aria-label="Saved reading draft"]', 'kept');
+	const splitLayout = () => page.evaluate(() => {
+		const rect = element => { const { left, right, top, bottom, width } = element.getBoundingClientRect(); return { left, right, top, bottom, width }; };
+		return [...document.querySelectorAll('[data-right-panel] [data-lh-panel="side"]')].map(frame => {
+			const inPanel = selector => [...document.querySelectorAll(`${selector}[data-right-panel-in="${frame.dataset.rightPanelIn}"]`)].filter(element => element !== frame);
+			return { ...rect(frame), header: rect(inPanel('[data-right-panel-header]')[0]), tabs: [...inPanel('[data-right-panel-header]')[0].querySelectorAll('[role="tab"]')].map(tab => tab.textContent),
+				shown: inPanel('[data-right-panel-entry]').filter(element => !element.hidden).map(rect) };
+		});
+	});
+	const tabPoint = title => page.evaluate(title => { const r = [...document.querySelectorAll('[data-right-panel-tab]')].find(tab => tab.textContent === title).getBoundingClientRect(); return [r.left + 20, r.top + r.height / 2]; }, title);
+	const dragTab = async (title, x, y, preview) => {
+		await page.mouse.move(...await tabPoint(title)); await page.mouse.down(); await page.mouse.move(x, y, { steps: 8 });
+		if (preview) assert.equal(await page.$eval('[data-right-panel-drop]', drop => drop.dataset.rightPanelDrop), preview);
+		await page.mouse.up(); await delay(150);
+		assert.equal(await page.$('[data-right-panel-tab-drag]'), null);
+	};
+	const tabsByPanel = async () => (await splitLayout()).map(item => item.tabs);
+	const checkSplit = async label => {
+		const width = await check(label), panels = await splitLayout();
+		for (const [index, item] of panels.entries()) {
+			assert.equal(item.shown.length, 1, `${label}: each panel shows one tab`);
+			const [content] = item.shown;
+			assert.ok(Math.abs(content.left - item.left) < 1 && Math.abs(content.right - item.right) < 1 && Math.abs(content.top - item.header.bottom) < 1 && Math.abs(content.bottom - item.bottom) < 1, `${label}: content fills its panel ${JSON.stringify(item)}`);
+			assert.ok(item.width >= 238, `${label}: panels keep their minimum`);
+			if (index) assert.ok(Math.abs(item.left - panels[index - 1].right - 1) < 1, `${label}: panels are adjacent`);
+		}
+		return { width, panels };
+	};
+	const only = (await splitLayout())[0];
+	await dragTab('Saved reading', only.right - 30, 500, 'area');
+	assert.deepEqual(await tabsByPanel(), [['Saved notes'], ['Saved reading']]);
+	const two = await checkSplit('Split into two panels');
+	const divider = two.panels[1].left;
+	await page.mouse.move(divider, 500); await page.mouse.down(); await page.mouse.move(divider - 60, 500, { steps: 6 }); await page.mouse.up(); await delay(150);
+	const resized = await checkSplit('Divider between panels');
+	assert.ok(Math.abs(resized.panels[1].width - two.panels[1].width - 60) < 2 && Math.abs(resized.width - two.width) < 2, 'a divider moves width between its two panels');
+	await click('[aria-label="Saved reading draft"]'); await click('[aria-label="Panel proof"]');
+	const third = 'Proof 1 — long reference title';
+	assert.deepEqual(await tabsByPanel(), [['Saved notes'], ['Saved reading', third]], 'a new tab opens in the panel used last');
+	await dragTab(third, resized.panels[0].left + 30, 500, 'area');
+	assert.deepEqual(await tabsByPanel(), [[third], ['Saved notes'], ['Saved reading']]);
+	await checkSplit('Split into three panels');
+	await page.setViewport({ width: 1000, height: 900 }); await delay(300);
+	assert.ok((await tabsByPanel()).length < 3, 'panels without room join the one before');
+	await checkSplit('Three panels in a narrow window');
+	await page.setViewport({ width: 1600, height: 900 }); await delay(300);
+	assert.deepEqual(await tabsByPanel(), [[third], ['Saved notes'], ['Saved reading']]);
+	// Drop between tabs, right of the only one there.
+	const [, middle] = await splitLayout();
+	await dragTab('Saved reading', middle.right - 20, middle.top + 30, 'between');
+	assert.deepEqual(await tabsByPanel(), [[third], ['Saved notes', 'Saved reading']]);
+	assert.equal(await page.$eval('[aria-label="Saved reading draft"]', input => input.value), 'kept');
+	assert.equal(await page.evaluate(() => window.__splitFrameLoads), 1, 'moving a tab never reloads a frame in it');
+	await click(`[aria-label="Close ${third}"]`); await dragTab('Saved notes', (await splitLayout())[0].left + 30, 500, 'area');
+	await goto('/chat/chat_panel_teach'); await page.waitForFunction(() => document.querySelectorAll('[data-right-panel-entry]').length === 2);
+	assert.deepEqual(await tabsByPanel(), [['Saved notes'], ['Saved reading']], 'the split is remembered');
+	await checkSplit('Split after reload');
+	if (process.env.LH_SPLIT_SCREENSHOT) await page.screenshot({ path: process.env.LH_SPLIT_SCREENSHOT });
 	assert.deepEqual(forbidden, []); assert.deepEqual(errors, []);
 	console.log("Right-panel browser proof passed.");
 } catch (error) { console.error(logs.slice(-12_000)); throw error; }

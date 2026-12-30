@@ -4,6 +4,8 @@ export interface PanelIntent {
 	readonly id: PanelIdentity;
 	readonly nativeThread?: { readonly threadId: string; readonly segmentId: string };
 	readonly frame?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+	/** The panel a tab is in, when that isn't panel 0. */
+	readonly panel?: number;
 }
 export interface PanelLayout {
 	readonly entries: readonly PanelIntent[];
@@ -13,6 +15,8 @@ export interface PanelLayout {
 	readonly visible: boolean;
 	readonly width?: number;
 	readonly floating?: readonly PanelIntent[];
+	/** Left to right. Panel 0 has the layout's own width. */
+	readonly panels?: readonly { readonly id: number; readonly width?: number }[];
 }
 export interface SavedView {
 	key: PanelViewKey;
