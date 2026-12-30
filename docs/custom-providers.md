@@ -25,7 +25,7 @@ Edit each model's pins offline:
 | Context budget | User pin → reported limit → **8192 fallback** |
 | Maximum output | User pin → reported limit → **4096 fallback** |
 | Reasoning support | User declaration → reported support |
-| Effort levels | Reported list → standard list |
+| Effort levels | User pin → reported list → standard list |
 
 When no other recognized context limit is reported, LearnHarness uses `max_model_len` from servers such as oMLX and vLLM for the context budget only. Reconnect to the same endpoint to refresh previously discovered limits; saved pins still win for models that remain listed.
 
@@ -38,6 +38,8 @@ When a server lists a model's effort levels in `/models`, LearnHarness offers th
 - When it accepts `none`, Off sends `none` and the model stops thinking.
 - When the model always thinks, the picker hides Off.
 - When it does not say, Off sends no effort and the server's default applies, which **may still be thinking**.
+
+You can pick each model's levels yourself, for servers that report none or report them wrong. Your choice replaces the reported list and counts as reasoning support. Pick `off` only if the server accepts `none`. Without it, Off sends no effort.
 
 Reasoning support declares a capability; it does not enable execution. There is no model-name inference, Ollama preset, thinking-map/compatibility editor, or nonstandard-header editor.
 

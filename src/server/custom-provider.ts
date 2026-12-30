@@ -81,6 +81,9 @@ function toPiModel(
 	overrides: Record<string, CustomModelOverride>,
 ): Model<Api> {
 	const pin = overrides[model.id];
+	const levels = pin?.thinkingLevels?.filter((level) => level !== "off") ?? model.thinkingLevels;
+	// A levels pin without "off" still keeps Off hidden for a model that always thinks.
+	const canTurnOff = pin?.thinkingLevels ? pin.thinkingLevels.includes("off") || (model.canTurnOff === false ? false : undefined) : model.canTurnOff;
 	return {
 		id: model.id,
 		name: model.id,
@@ -90,8 +93,11 @@ function toPiModel(
 		// Pin wins; else detected from the endpoint's metadata (see
 		// detectReasoning). true makes pi-ai send reasoning_effort on the wire;
 		// an empty thinkingLevelMap → the default off/minimal/low/medium/high set.
-		reasoning: pin?.reasoning ?? Boolean(model.reasoning),
-		thinkingLevelMap: levelMap(model.thinkingLevels, model.canTurnOff),
+		reasoning: pin?.reasoning ?? Boolean(pin?.thinkingLevels ?? model.reasoning),
+		thinkingLevelMap: levelMap(levels, canTurnOff),
+		// Pi sends no effort to some hosts it recognizes by URL. A published or
+		// pinned list says this endpoint takes one.
+		...(levels || canTurnOff ? { compat: { supportsReasoningEffort: true } } : {}),
 		input: model.image ? ["text", "image"] : ["text"],
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		contextWindow: pin?.context ?? model.context ?? CUSTOM_MODEL_DEFAULT_CONTEXT_WINDOW,

@@ -275,6 +275,9 @@ export interface CustomModelOverride {
 	context?: number;
 	maxTokens?: number;
 	reasoning?: boolean;
+	/** Replaces the endpoint's effort levels. "off" here means Off sends
+	 *  "none"; without it, Off sends nothing unless the model always thinks. */
+	thinkingLevels?: ThinkingLevel[];
 }
 
 /** The single custom endpoint's stored config (delta section). */
@@ -682,7 +685,8 @@ function sanitizeGeneral(raw: Record<string, unknown>): GeneralSettings {
 	return out;
 }
 
-const THINKING_LEVELS: readonly ThinkingLevel[] = [
+/** Every Pi effort level, in Pi's order. */
+export const THINKING_LEVELS: readonly ThinkingLevel[] = [
 	"off",
 	"minimal",
 	"low",
@@ -753,6 +757,8 @@ function sanitizeCustomModelOverride(raw: unknown): CustomModelOverride | undefi
 	const maxTokens = positiveInt(rec.maxTokens);
 	if (maxTokens) out.maxTokens = Math.max(CUSTOM_MODEL_PIN_FLOOR, maxTokens);
 	if (typeof rec.reasoning === "boolean") out.reasoning = rec.reasoning;
+	const thinkingLevels = Array.isArray(rec.thinkingLevels) ? parseThinkingLevels(rec.thinkingLevels) : [];
+	if (thinkingLevels.length) out.thinkingLevels = thinkingLevels;
 	return Object.keys(out).length ? out : undefined;
 }
 

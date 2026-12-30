@@ -267,6 +267,24 @@ describe("buildOpenAiCompatibleProvider / syncCustomProvider", () => {
 		assert.deepEqual(getSupportedThinkingLevels(silent!), ["off", "minimal", "low", "medium", "high"]);
 	});
 
+	it("a levels pin replaces the endpoint's list, and leaves Off to the endpoint unless it names it", () => {
+		const provider = buildOpenAiCompatibleProvider({
+			baseUrl: "http://h/v1",
+			models: [
+				{ id: "silent" },
+				{ id: "reported", reasoning: true, thinkingLevels: ["low"], canTurnOff: true },
+				{ id: "always-thinks", reasoning: true, thinkingLevels: ["low"], canTurnOff: false },
+			],
+			overrides: { silent: { thinkingLevels: ["off", "high", "max"] }, reported: { thinkingLevels: ["high"] }, "always-thinks": { thinkingLevels: ["high"] } },
+		});
+		const seen = provider.getModels().map((m) => [m.id, getSupportedThinkingLevels(m), m.thinkingLevelMap?.off]);
+		assert.deepEqual(seen, [
+			["silent", ["off", "high", "max"], "none"],
+			["reported", ["off", "high"], undefined],
+			["always-thinks", ["high"], null],
+		]);
+	});
+
 	it("gives a reasoning-capable model the standard thinking levels (others stay \"off\")", () => {
 		const provider = buildOpenAiCompatibleProvider({
 			baseUrl: "http://h/v1",
