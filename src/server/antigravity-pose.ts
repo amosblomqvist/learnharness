@@ -1,9 +1,9 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import { closeLiveAcpSession, commitLiveAcpSession, verifyAcpResumePrefix } from "../agent/antigravity/acp-agent.ts";
+import { closeLiveAcpSession, commitLiveAcpSession, verifyAcpResumePrefix, type AcpColdQuestion } from "../agent/antigravity/acp-agent.ts";
 import { sameAntigravityResume, type StoredChatRecord } from "../core/antigravity-resume.ts";
 import { ANTIGRAVITY_PROVIDER, ANTIGRAVITY_POSE_UNSYNCHRONIZED, antigravityPoseErrorId } from "../core/contracts/antigravity.ts";
 import { hasPendingAcpLearnerWriteFailure } from "../core/input-events.ts";
-import { nativePoseBlocked, nativePoseSources, pendingPluginQuestionOf, type LhMessage } from "../core/native-messages.ts";
+import { nativePoseBlocked, nativePoseSources, pendingPluginQuestionOf, questionCallsOf, type LhMessage } from "../core/native-messages.ts";
 import type { ChatStore } from "../core/ports.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { nativeTurnFailure, rememberTurnFailure, type NativeSettlementFailure } from "./turn-runs.ts";
@@ -82,13 +82,21 @@ export function markUnsynchronizedNativePose(store: ChatStore, id: string, turnM
 	return { marked: failures.length > 0, nativeFailures: recordNativeFailures(store, saved, failures) };
 }
 
-export function settleNativeResume(store: ChatStore, id: string, selection: { modelId: string; thinkingLevel: ThinkingLevel }, aborted: boolean, turnMessages: readonly LhMessage[], discardReference = false): void {
+export function settleNativeResume(store: ChatStore, id: string, selection: { modelId: string; thinkingLevel: ThinkingLevel }, aborted: boolean, turnMessages: readonly LhMessage[], { discardReference, coldQuestion }: { discardReference?: boolean; coldQuestion?: AcpColdQuestion } = {}): void {
 	const saved = store.getChat(id);
 	const latest = turnMessages.findLast(message => message.role === "assistant");
 	const successful = !aborted && latest?.role === "assistant" && latest.stopReason !== "error" && latest.stopReason !== "aborted";
 	try {
 		if (aborted || !saved) void closeLiveAcpSession(id);
-		else {
+		else if (coldQuestion) {
+			// Validate what survived the normal durable write. A missing ref
+			// alone is not proof of a locally posed question, and this result
+			// must never publish a warm reference even if validation fails.
+			const calls = questionCallsOf(saved.messages);
+			const call = calls[0];
+			if (successful && !discardReference && !saved.antigravityResume && calls.length === 1 && call?.status === "answerable" &&
+				call.messageId === latest.id && call.toolCallId === coldQuestion.toolCallId && call.tool === coldQuestion.tool && coldQuestion.matchesSaved(saved.messages)) return;
+		} else {
 			const reference = commitLiveAcpSession(id, saved.messages);
 			if (reference) {
 				if (discardReference && verifyAcpResumePrefix({ owner: id, reference, messages: saved.messages, ...selection })) {

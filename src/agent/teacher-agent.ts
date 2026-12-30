@@ -173,7 +173,7 @@ export interface AgentBuildOptions {
 	callPurpose?: { background: boolean };
 	requestCycle?: ChatGPTRequestCycle;
 	/** Native session cache authority remains with the server-owned record. */
-	acpResume?: Pick<AcpFrontendOptions, "resume" | "invalidateResume" | "historyHandoff" | "authority" | "steerAuthority" | "onAuthorityLost" | "onPromptAuthorityChanged">;
+	acpResume?: Pick<AcpFrontendOptions, "resume" | "invalidateResume" | "historyHandoff" | "authority" | "steerAuthority" | "onAuthorityLost" | "onPromptAuthorityChanged" | "onColdQuestion">;
 	/** The lesson's saved Claude Code session, for that provider only. */
 	claudeResume?: ClaudeResumeLink;
 	/** Tentative context is consumed only when the native prompt was sent. */
