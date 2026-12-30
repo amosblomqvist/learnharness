@@ -80,10 +80,6 @@ it("session inline code, math and glued punctuation share a bounded box, except 
 	assert.match(css, /\[data-streamdown="inline-code"\]:not\(:where\(\[data-question-preview\] \*\)\) \{\s*white-space: pre-wrap;\s*overflow-wrap: anywhere;/);
 	assert.match(css, /\.katex:not\(:where\(\[data-question-preview\] \*\)\) \{[^}]*white-space: normal;\s*overflow-wrap: normal;/);
 	assert.match(css, /\.katex-display \{\s*overflow-x: auto;/);
-	// Safari lacks baseline-source and would lift every scrollable formula.
-	const safari = css.split("@supports not (baseline-source: first) {")[1]?.split("\n}")[0] ?? "";
-	assert.match(safari, /:not\(\.katex-display\) > \.katex:not\([^{]*\{\s*display: inline-flex;/);
-	assert.match(safari, /\.lh-nobreak:has\(\.katex\):not\([^{]*\{\s*overflow: visible;\s*contain: paint;/);
 	const chat = readFileSync(new URL("../components/chat.tsx", import.meta.url), "utf8");
 	assert.match(chat, /<div\b[^>]*data-session-surface=""[^>]*className="[^"\n]*\bh-dvh\b[^"\n]*">/);
 });

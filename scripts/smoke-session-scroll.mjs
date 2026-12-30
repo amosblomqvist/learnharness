@@ -1377,7 +1377,9 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				}
 			} finally { await page.close(); }
 		});
-		await t.test("narrow transcript wraps long words and scrolls wide math, code, and tables locally", async child => {
+		for (const forceMathFallback of [false, true]) await t.test(forceMathFallback
+			? "inline math stays aligned and reachable without baseline-source"
+			: "narrow transcript wraps long words and scrolls wide math, code, and tables locally", async child => {
 			const id = "chat_narrow_wrapping";
 			const word = "sampletoken".repeat(32);
 			const tableWords = ["thermodynamics", "electrochemistry", "crystallographic", "bioluminescence"];
@@ -1385,7 +1387,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 			const label = String.raw`\text{${"a long synthetic diagram label ".repeat(4).trim()}}`;
 			const brace = String.raw`\overbrace{${label}}^{t}`;
 			const findFormula = String.raw`a = \overbrace{\text{findstart ${"sample diagram label ".repeat(6)} findending}}^{n} + b`;
-			const text = [`A sample token:\n\n${word}`, `A small formula ($x+y$), stays with the text.`, `A bare formula $x = ${label} + y$ follows.`,
+			const text = [`A sample token:\n\n${word}`, `A small formula ($x+y$), stays with the text.`, `A plain formula $x$ stays with the text.`, `A bare formula $x = ${label} + y$ follows.`,
 				`A formula with punctuation ($w = ${brace} + z$), follows.`, `> [!NOTE]\n> A callout with $r = ${brace} + s$ as an example.`, `$$\nw = ${brace} + z\n$$`,
 				`Find either end of this formula (**$${findFormula}$**), using Session Find.`,
 				`\`\`\`js\n  const sample = "${word}";\n\`\`\``, table, prose(12)].join("\n\n");
@@ -1404,6 +1406,56 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.setViewport({ width: 640, height: 1100 });
 				assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
 				await page.waitForFunction(() => document.querySelector('aside.sidebar-motion[aria-hidden="false"]')?.getBoundingClientRect().width >= 288, { timeout: 5000 });
+				if (forceMathFallback) {
+					// Run the shipped fallback in the Chrome harness, not a second copy of
+					// the CSS. This simulates the missing feature, not Safari's engine.
+					await page.evaluate(() => {
+						const fallback = [...document.styleSheets]
+							.filter(sheet => !sheet.href || new URL(sheet.href).origin === location.origin)
+							.flatMap(sheet => [...sheet.cssRules])
+							.find(rule => rule instanceof CSSSupportsRule && rule.conditionText.replace(/\s/g, '') === 'not(baseline-source:first)');
+						if (!fallback) throw new Error('Missing inline math baseline fallback in the app stylesheet');
+						const style = document.createElement('style');
+						style.textContent = [...fallback.cssRules].map(rule => rule.cssText).join('\n') +
+							'\n.lh-transcript-column * { baseline-source: auto !important; }';
+						document.head.append(style);
+					});
+					await assertAppFonts(page, child);
+					const lines = await page.$eval(columnSelector, column => {
+						const prose = prefix => [...column.querySelectorAll('p')].find(p => p.textContent.startsWith(prefix));
+						const marker = () => {
+							const span = document.createElement('span');
+							span.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+							return span;
+						};
+						const compare = (insertFirst, insertSecond) => {
+							const first = marker(), second = marker();
+							insertFirst(first);
+							insertSecond(second);
+							const dy = second.getBoundingClientRect().top - first.getBoundingClientRect().top;
+							first.remove();
+							second.remove();
+							return dy;
+						};
+						const bare = prose('A plain formula').querySelector('.katex');
+						const group = prose('A small formula').querySelector('.lh-nobreak');
+						const short = group.querySelector('.katex');
+						const wide = prose('A formula with punctuation').querySelector('.katex');
+						const bases = wide.querySelectorAll('.katex-html > .katex-base');
+						const markFirst = mark => bases[0].prepend(mark);
+						const markLast = mark => bases[bases.length - 1].append(mark);
+						return {
+							bare: compare(mark => bare.before(mark), mark => bare.querySelector('.katex-base').prepend(mark)),
+							group: compare(mark => group.before(mark), mark => short.before(mark)),
+							wrap: compare(markFirst, markLast),
+							closing: compare(markLast, mark => wide.parentNode.append(mark)),
+						};
+					});
+					assert.ok(Math.abs(lines.bare) <= 1, `bare inline formula shares the prose baseline: ${lines.bare}px`);
+					assert.ok(Math.abs(lines.group) <= 1, `punctuated inline formula shares the prose baseline: ${lines.group}px`);
+					assert.ok(lines.wrap > 1, 'overwide multi-piece math still wraps before scrolling');
+					assert.ok(Math.abs(lines.closing) <= 1, `closing punctuation stays on the last line: ${lines.closing}px`);
+				}
 				const sizes = await page.$eval(columnSelector, async (column, word) => {
 					await document.fonts.ready;
 					const scroller = column.parentElement.parentElement;

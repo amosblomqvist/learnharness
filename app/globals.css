@@ -760,7 +760,7 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
  * keep the normal line spacing and let the padded box hug its content. */
 [data-session-surface] :is(
 	:not(.katex-display) > .katex:not(.lh-nobreak *):has(> .katex-html > .katex-base:only-child),
-	.lh-nobreak:has(> .katex:only-child > .katex-html > .katex-base:only-child, > :only-child .katex > .katex-html > .katex-base:only-child)
+	.lh-nobreak:has(> .lh-nobreak-flow > .katex:only-child > .katex-html > .katex-base:only-child, > .lh-nobreak-flow > :only-child .katex > .katex-html > .katex-base:only-child)
 ):not(:where([data-question-preview] *)) {
 	overflow-x: auto;
 	overflow-y: hidden;
@@ -786,31 +786,22 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 	margin: -0.5em -0.2em;
 	max-width: calc(100% + 0.4em);
 }
-/* Safari has no baseline-source: there an inline-block that scrolls sits on
- * its bottom edge, which lifts the formula above the text. An inline flexbox
- * keeps its first line's baseline even when it scrolls. A punctuation group
- * can't be one, or its punctuation would stay beside the first line of a
- * wrapped formula. Paint containment holds in any overflow instead and leaves
- * the baseline alone. A formula that can only scroll does so itself, leaving
- * room for the punctuation. */
+/* The extra span generates no box unless the transcript needs the fallback. */
+.lh-nobreak-flow {
+	display: contents;
+}
+/* Without baseline-source, a scrolling inline-block aligns its bottom edge
+ * with the prose baseline. Inline flex exposes its child's first baseline
+ * without giving up the scrollport. Keep math and punctuation in ONE flex
+ * item so they still wrap together and the closing marks follow the last line. */
 @supports not (baseline-source: first) {
-	[data-session-surface] :not(.katex-display) > .katex:not(.lh-nobreak *, :where([data-question-preview] *, [data-question-measure-unwrapped] *)) {
+	[data-session-surface] .lh-transcript-column :is(:not(.katex-display) > .katex:not(.lh-nobreak *), .lh-nobreak:has(.katex)):not(:where([data-question-preview] *, [data-question-measure-unwrapped] *)) {
 		display: inline-flex;
-	}
-	[data-session-surface] .lh-transcript-column .lh-nobreak:has(.katex):not(:where([data-question-preview] *, [data-question-measure-unwrapped] *)) {
-		overflow: visible;
-		contain: paint;
-	}
-	[data-session-surface] .lh-nobreak:has(> .katex:only-child > .katex-html > .katex-base:only-child, > :only-child .katex > .katex-html > .katex-base:only-child):not(:where([data-question-preview] *, [data-question-measure-unwrapped] *)) {
-		display: inline;
 
-		& .katex {
-			display: inline-flex;
-			overflow-x: auto;
-			overflow-y: hidden;
-			padding: 0.5em 0.2em;
-			margin: -0.5em -0.2em;
-			max-width: calc(100% - 1em);
+		/* Wrap to the scrollport's width even when one piece still overflows. */
+		& > :is(.katex-html, .lh-nobreak-flow) {
+			display: block;
+			min-inline-size: 0;
 		}
 	}
 }
