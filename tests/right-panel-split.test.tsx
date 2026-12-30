@@ -34,7 +34,7 @@ async function fixture(storage = new Map<string, string>(), open: readonly Name[
 	} }, <><Page /><PluginWidgets /></>, { prepareDom(dom) {
 		const previous = Object.getOwnPropertyDescriptor(dom.window, "localStorage");
 		Object.defineProperty(dom.window, "localStorage", { configurable: true, value: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, raw: string) => { storage.set(key, raw); } } });
-		Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get() { return this.hasAttribute("data-page-frame") ? total : 280; } });
+		Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get() { return this.hasAttribute("data-page-frame") ? total : tabRoom; } });
 		const rect = (left: number, top: number, width: number, height: number) => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON() {} });
 		dom.window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
 			const part = this.closest<HTMLElement>("[data-right-panel-in]");
@@ -62,8 +62,8 @@ async function fixture(storage = new Map<string, string>(), open: readonly Name[
 		async resize(next: number) { total = next; await act(async () => { window.dispatchEvent(new window.Event("resize")); }); },
 	};
 }
-let total = 1600;
-const cases = (name: string, run: () => Promise<void>) => it(name, async () => { total = 1600; await run(); });
+let total = 1600, tabRoom = 280;
+const cases = (name: string, run: () => Promise<void>) => it(name, async () => { total = 1600; tabRoom = 280; await run(); });
 
 cases("a tab splits into its own panel, moves between panels and joins again without its content moving in the DOM", async () => {
 	const f = await fixture();
@@ -177,6 +177,56 @@ cases("dropping a tab goes between tabs, opens a panel on the near side, or join
 		const join = at("alpha", 1590, 400); assert.deepEqual(join?.box, { left: 1300, top: 60, width: 300, height: 740 });
 		await act(async () => join!.apply());
 		assert.deepEqual(f.shown(), ["*beta", "gamma *alpha"]);
+	} finally { await f.close(); }
+});
+
+cases("a tab opened right of joined panels gets its own panel, and they stay joined", async () => {
+	const f = await fixture();
+	try {
+		await f.split("gamma", "alpha", "right"); await f.split("beta", "gamma", "left"); await f.resize(800);
+		assert.deepEqual(f.shown(), ["*alpha", "*beta gamma"]);
+		assert.equal(f.panel().splitResult(f.entry("alpha").id, f.column("beta"), "right"), "opens");
+		await f.split("alpha", "beta", "right");
+		assert.deepEqual(f.shown(), ["*beta gamma", "*alpha"]);
+		await f.resize(1600);
+		assert.deepEqual(f.shown(), ["*beta gamma", "*alpha"]);
+		assert.deepEqual(f.layout().entries.map(entry => entry.id), ["beta", "gamma", "alpha"].map(name => identity(name as Name)));
+	} finally { await f.close(); }
+});
+
+cases("a More menu closes when its own panel's tabs change, not another's", async () => {
+	tabRoom = 130;
+	const f = await fixture(undefined, names);
+	try {
+		await f.split("gamma", "alpha", "right");
+		await act(async () => { f.panel().select(f.entry("alpha").id); });
+		assert.deepEqual(f.shown(), ["*alpha beta delta", "*gamma"]);
+		const more = document.querySelector<HTMLElement>("[data-right-panel-more]")!;
+		await f.click(more);
+		assert.equal(more.getAttribute("aria-expanded"), "true");
+		await f.open("gamma");
+		assert.equal(more.getAttribute("aria-expanded"), "true");
+		await act(async () => { f.entry("gamma").close(); });
+		assert.equal(more.getAttribute("aria-expanded"), "true");
+		await f.open("beta");
+		assert.equal(more.getAttribute("aria-expanded"), "false");
+	} finally { await f.close(); }
+});
+
+cases("a focused tab keeps focus when it changes panel", async () => {
+	const f = await fixture();
+	try {
+		const tab = (name: Name) => document.querySelector<HTMLElement>(`[data-right-panel-tab="${f.entry(name).id}"]`)!;
+		await act(async () => { tab("gamma").focus(); });
+		await f.split("gamma", "alpha", "right");
+		assert.equal(document.activeElement, tab("gamma"), "split");
+		await f.move("gamma", "alpha", "alpha");
+		assert.equal(document.activeElement, tab("gamma"), "moved");
+		await f.split("gamma", "alpha", "right");
+		await f.resize(600);
+		assert.equal(document.activeElement, tab("gamma"), "joined for lack of room");
+		await f.resize(1600);
+		assert.equal(document.activeElement, tab("gamma"), "and back");
 	} finally { await f.close(); }
 });
 

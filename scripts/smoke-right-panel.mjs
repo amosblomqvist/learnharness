@@ -1411,6 +1411,7 @@ export function activate(ctx) {
 		if (preview) assert.equal(await page.$eval('[data-right-panel-drop]', drop => drop.dataset.rightPanelDrop), preview);
 		await page.mouse.up(); await delay(150);
 		assert.equal(await page.$('[data-right-panel-tab-drag]'), null);
+		assert.equal(await page.evaluate(() => document.activeElement?.closest('[data-right-panel-tab]')?.textContent), title, 'a dragged tab keeps focus');
 	};
 	const tabsByPanel = async () => (await splitLayout()).map(item => item.tabs);
 	const checkSplit = async label => {

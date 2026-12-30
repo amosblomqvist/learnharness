@@ -168,7 +168,7 @@ export function RightPanelRegion({ regionRef: region, native, nativeThread, nati
 				return <div key={column.id} data-right-panel-header="" data-right-panel-in={column.id} data-right-panel-last={index === columns.length - 1 ? "" : undefined}
 					className="min-w-0" style={{ gridColumn: index + 1, gridRow: 1 }}><TopBar sidebarToggle={false}>
 					{index === 0 && <RightPanelHideButton onHide={state.hide} />}
-					<RightPanelTabs state={state} entries={column.entries} active={column.active} />
+					<RightPanelTabs state={state} column={column.id} entries={column.entries} active={column.active} />
 					{active?.id === NATIVE_SIDE_PANEL && <FloatingPinButton unpin className="shrink-0" data-right-panel-native-pin="" label="Float side conversation" title="Unpin to float" onClick={() => onNativeFloat?.()} />}
 					{active?.unpin && <FloatingPinButton unpin preserveFocus className="shrink-0" data-right-panel-unpin="" label={active.unpinLabel ?? `Unpin ${active.title}`} title={active.unpinLabel ?? "Unpin"} onClick={active.unpin} />}
 				</TopBar></div>;

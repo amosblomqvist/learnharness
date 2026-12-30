@@ -59,7 +59,9 @@ function parsePanels(value) {
 	if (panels.every(Boolean) && new Set(panels.map(panel => panel.id)).size === panels.length) return Object.freeze(panels);
 }
 
-function parseIntent(value, key, floating = false) {
+/** An older build that floats a tab keeps the panel it was in, which then means
+ * nothing. Only a `stored` window may have one. */
+function parseIntent(value, key, stored, floating = false) {
 	if (!isObject(value)) return;
 	const id = parseIdentity(value.id);
 	if (!id) return;
@@ -69,21 +71,22 @@ function parseIntent(value, key, floating = false) {
 	if ((kind === "native-side-question" || kind === "native-plan" || kind === "native-demo" || kind === "native-structure") && key[0] !== "session") return;
 	const frame = value.frame === undefined ? undefined : parseFrame(value.frame);
 	if (value.frame !== undefined && (!frame || (kind !== "plugin-window" && !(floating && kind === "native-side-question")))) return;
-	if (value.panel !== undefined && (floating || !isPanelId(value.panel))) return;
-	const panel = value.panel ? { panel: value.panel } : undefined;
+	if (value.panel !== undefined && (floating ? !stored : !isPanelId(value.panel))) return;
+	const panel = value.panel && !floating ? { panel: value.panel } : undefined;
 	if (kind !== "native-side-question") return value.nativeThread === undefined ? Object.freeze({ id, ...(frame && { frame }), ...panel }) : undefined;
 	const thread = value.nativeThread;
 	if (!isObject(thread) || !isNativeId(thread.threadId) || !isNativeId(thread.segmentId)) return;
 	return Object.freeze({ id, nativeThread: Object.freeze({ threadId: thread.threadId, segmentId: thread.segmentId }), ...(frame && { frame }), ...panel });
 }
 
-function parseLayout(value, key, limit) {
+/** `stored` is what storage holds, rather than what the app has or sends. */
+function parseLayout(value, key, stored = false) {
 	if (!isObject(value) || !Array.isArray(value.entries) || !Array.isArray(value.recent) ||
-		(value.floating !== undefined && !Array.isArray(value.floating)) || value.entries.length + (value.floating?.length ?? 0) > limit ||
+		(value.floating !== undefined && !Array.isArray(value.floating)) || value.entries.length + (value.floating?.length ?? 0) > (stored ? MAX_INTENTS : Infinity) ||
 		value.recent.length !== value.entries.length || typeof value.visible !== "boolean" || (value.width !== undefined && !isWidth(value.width))) return;
 	const entries = [], ids = new Map();
 	for (const raw of value.entries) {
-		const intent = parseIntent(raw, key);
+		const intent = parseIntent(raw, key, stored);
 		if (!intent) return;
 		const idKey = panelIdentityKey(intent.id);
 		if (ids.has(idKey)) return;
@@ -92,7 +95,7 @@ function parseLayout(value, key, limit) {
 	}
 	const floating = [], used = new Set(ids.keys());
 	for (const raw of value.floating ?? []) {
-		const intent = parseIntent(raw, key, true);
+		const intent = parseIntent(raw, key, stored, true);
 		if (!intent) return;
 		const idKey = panelIdentityKey(intent.id);
 		if (used.has(idKey)) return;
@@ -150,7 +153,7 @@ function read(raw, sent) {
 			if (seen.has(id)) return;
 			seen.add(id);
 			const key = parseViewKey(view.key);
-			const layout = key && parseLayout(view.layout, key, sent ? Infinity : MAX_INTENTS);
+			const layout = key && parseLayout(view.layout, key, !sent);
 			if (layout && (sent || !emptyLayout(layout))) views.set(id, sent && view.opened === true ? openedView(key, layout) : savedView(key, layout));
 			else if (sent && key && view.layout === undefined) views.set(id, usedView(key));
 		}
@@ -217,10 +220,12 @@ function mergeLayout(saved, next) {
 	const nextPanels = next.panels ?? [], isNext = id => nextPanels.some(panel => panel.id === id);
 	const panels = [...nextPanels, ...[...savedPanels.values()].filter(({ id }) => !isNext(id))].filter(({ id }) => inUse.has(id))
 		.map(panel => ({ ...panel, ...(savedPanels.has(panel.id) && newerFields(savedPanels.get(panel.id), ["id", "width"])) }));
+	// Just panel 0 isn't listed, unless a newer build stored something about it.
+	const listed = panels.length > 1 || panels.some(panel => panel.id || Object.keys(newerFields(panel, ["id", "width"])).length);
 	return { ...rest, entries, active: recent.at(-1) ?? null, recent,
 		// With only newer kinds of tab left, this build had no panel to show or hide.
 		visible: !next.entries.length && entries.length ? saved.visible : next.visible,
-		...(floating.length && { floating }), ...((panels.length > 1 || panels[0]?.id) && { panels }),
+		...(floating.length && { floating }), ...(listed && { panels }),
 		...newerFields(saved, ["entries", "active", "recent", "visible", "width", "floating", "panels"]) };
 }
 /** What to store when this build saves the pages in `next` over `saved`, both
@@ -229,7 +234,7 @@ function mergeLayout(saved, next) {
  * completely. A page there still is no room for stays as it was stored. */
 function mergeViews(saved, next) {
 	const page = value => {
-		const key = parseViewKey(value.key), layout = key && parseLayout(value.layout, key, MAX_INTENTS);
+		const key = parseViewKey(value.key), layout = key && parseLayout(value.layout, key, true);
 		return { id: JSON.stringify(value.key), value, readable: !!layout, size: bytes(JSON.stringify(value)) + 1,
 			newer: !layout || JSON.stringify({ key, layout: mergeLayout(value.layout, layout), ...newerFields(value, ["key", "layout"]) }) !== JSON.stringify({ key, layout }) };
 	};

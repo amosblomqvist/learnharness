@@ -49,6 +49,7 @@ const entryKey = (entry: RightPanelEntry) => entry.identity ? panelIdentityKey(e
 const sameIdentity = (a: PanelIdentity, b: PanelIdentity) => panelIdentityKey(a) === panelIdentityKey(b);
 const emptyLayout: PanelLayout = { entries: [], recent: [], active: null, visible: false };
 const touch = (keys: readonly string[], key: string) => [...keys.filter(item => item !== key), key];
+const NO_COLUMNS: ReadonlySet<number> = new Set();
 const inPanel = ({ panel: _, ...intent }: PanelIntent, panel: number | undefined): PanelIntent => panel ? { ...intent, panel } : intent;
 /** A new tab goes in `panel`. One already there stays in its own. */
 function remember(layout: PanelLayout, intent: PanelIntent, panel: number): PanelLayout {
@@ -153,6 +154,14 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		}
 		return groups.map(group => ({ ...group, active: group.entries.some(entry => entry.id === active) ? active! : activeFor(group.entries)!, width: widthOf(group.id) }));
 	};
+	/** The tab that has focus, or whose Close button has. */
+	const focusedTab = () => region.ownerDocument.activeElement?.closest<HTMLElement>("[data-right-panel-tab-slot]")?.dataset.rightPanelTabSlot;
+	const inOrder = (entries: readonly RightPanelEntry[]) => [...entries].sort((a, b) => order.indexOf(entryKey(a)) - order.indexOf(entryKey(b)));
+	/** The shown panels whose tabs, or which of them is shown, publishing this changes. */
+	const changedColumns = (entries: readonly RightPanelEntry[], active: string | null): ReadonlySet<number> => {
+		const next = columnsFor(inOrder(entries), active), tabs = (column: RightPanelColumn | undefined) => column && JSON.stringify([column.active, column.entries.map(entry => entry.id)]);
+		return new Set(snapshot.columns.filter(column => tabs(column) !== tabs(next.find(item => item.id === column.id))).map(column => column.id));
+	};
 	const columnOf = (id: string | null | undefined) => snapshot.columns.find(column => column.entries.some(entry => entry.id === id));
 	const isShown = (id: string) => snapshot.visible && columnOf(id)?.active === id;
 	const entryOf = (id: string | null | undefined) => snapshot.entries.find(entry => entry.id === id);
@@ -183,7 +192,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			panels: panelOrder.map(id => { const width = id ? panelWidths.get(id) : undefined; return { id, ...(width !== undefined && { width }) }; }) });
 	};
 	const publish = (entries: readonly RightPanelEntry[], active: string | null, visible = snapshot.visible, animate = false) => {
-		const columns = columnsFor([...entries].sort((a, b) => order.indexOf(entryKey(a)) - order.indexOf(entryKey(b))), active);
+		const columns = columnsFor(inOrder(entries), active);
 		entries = columns.flatMap(column => column.entries);
 		visible &&= entries.length > 0 && !narrow;
 		if (visible !== snapshot.visible) {
@@ -215,15 +224,17 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		syncReveal();
 		for (const listener of listeners) listener();
 	};
-	const anchoredToPanel = (layers: readonly InteractionLayer[], entry: RightPanelEntry | undefined, wholeRegion: boolean, includeHeader: boolean) => {
+	/** Whether an element is in the header of one of these panels. */
+	const inHeader = (element: Element | null, headers: ReadonlySet<number>) => region.contains(element) && headers.has(Number(element?.closest<HTMLElement>("[data-right-panel-header]")?.dataset.rightPanelIn));
+	const anchoredToPanel = (layers: readonly InteractionLayer[], entry: RightPanelEntry | undefined, wholeRegion = false, headers: ReadonlySet<number> = NO_COLUMNS) => {
 		const belongs = (layer: InteractionLayer, seen = new Set<InteractionLayer>()): boolean => {
 			// A whole-pane picker retains a panel origin just like an anchored
 			// popup. Retiring that origin closes the picker, not global dialogs.
 			const anchoredPicker = layer.kind === "view" && layer.rootRef.current?.hasAttribute("data-plugin-knowledge-picker-pane");
-			if ((!entry && !wholeRegion && !includeHeader) || (layer.kind !== "popup" && !anchoredPicker) || seen.has(layer)) return false;
+			if ((!entry && !wholeRegion && !headers.size) || (layer.kind !== "popup" && !anchoredPicker) || seen.has(layer)) return false;
 			seen.add(layer);
 			const anchor = layer.anchorRef?.current;
-			if (anchor && ((wholeRegion ? region : entry?.root)?.contains(anchor) || (includeHeader && region.contains(anchor) && anchor.closest("[data-right-panel-header]")))) return true;
+			if (anchor && ((wholeRegion ? region : entry?.root)?.contains(anchor) || inHeader(anchor, headers))) return true;
 			const owner = interaction.ownerOf(anchor ?? null) ?? (layer.ownerId ? interaction.getLayer(layer.ownerId) : undefined);
 			return !!owner && belongs(owner, seen);
 		};
@@ -231,13 +242,13 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 	};
 	// Capture ownership BEFORE publishing: a panel listener may dispose a
 	// portaled menu synchronously, and its nested anchors can disappear with it.
-	const captureRetirement = (entry: RightPanelEntry | undefined, { chromeChanges = false, wholeRegion = false, includeReveal = false, includeHeader = false, retireTabsExcept = undefined as string | null | undefined } = {}) => {
+	// `headers` are the panels whose header changes; the others keep their menus and focus.
+	const captureRetirement = (entry: RightPanelEntry | undefined, { chromeChanges = false, wholeRegion = false, includeReveal = false, headers = NO_COLUMNS, retireTabsExcept = undefined as string | null | undefined } = {}) => {
 		const layers = interaction.getSnapshot();
-		const anchoredLayers = anchoredToPanel(layers, entry, wholeRegion, includeHeader);
+		const anchoredLayers = anchoredToPanel(layers, entry, wholeRegion, headers);
 		const focused = region.ownerDocument.activeElement;
 		const focusedSlot = (focused as Element | null)?.closest?.<HTMLElement>("[data-right-panel-tab-slot]")?.dataset.rightPanelTabSlot;
-		const otherPanel = !!focusedSlot && !!retireTabsExcept && columnOf(focusedSlot) !== columnOf(retireTabsExcept);
-		const disappearingChrome = chromeChanges && !otherPanel && region.contains(focused) && (!!focusedSlot && (retireTabsExcept !== undefined ? focusedSlot !== retireTabsExcept : focusedSlot === entry?.id) ||
+		const disappearingChrome = chromeChanges && inHeader(focused, headers) && (!!focusedSlot && (retireTabsExcept !== undefined ? focusedSlot !== retireTabsExcept : focusedSlot === entry?.id) ||
 			!!(focused as Element | null)?.closest?.("[data-right-panel-more]") || entry?.id === NATIVE_SIDE_PANEL && !!(focused as Element | null)?.closest?.("[data-right-panel-native-pin]") ||
 			!!entry?.unpin && !!(focused as Element | null)?.closest?.("[data-right-panel-unpin]"));
 		const moveFocus = disappearingChrome || (wholeRegion && region.contains(focused)) || (includeReveal && focused === revealButton && !!revealButton) ||
@@ -268,9 +279,9 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			const active = snapshot.entries.find(item => item.id === snapshot.active);
 			if (tabId && snapshot.visible && active?.id === tabId) {
 				const tab = doc.getElementById(`${region.id}-tab-${tabId}`);
-				if (!committed && !interaction.isElementEligible(tab)) {
-					// Overflow selection can reveal a previously hidden tab only
-					// in the next React commit. Keep the exact focus authority.
+				if (!committed && (!interaction.isElementEligible(tab) || !inHeader(tab, new Set([columnOf(tabId)!.id])))) {
+					// The next React commit reveals a tab from the overflow, or
+					// replaces one that changed panel. Keep the exact focus authority.
 					completeTabFocus = afterCommit; cancelPendingFocus = cancel; return;
 				}
 				if (focus(tab)) { cancel(); return; }
@@ -330,7 +341,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		if (snapshot.columns.length > 1) {
 			const used = columnOf(snapshot.active);
 			const column = region.contains(target) ? columnAt(target as Element) : snapshot.columns.find(item => item !== used &&
-				anchoredToPanel(interaction.getSnapshot(), entryOf(item.active), false, false).some(layer => layer.rootRef.current?.contains(target)));
+				anchoredToPanel(interaction.getSnapshot(), entryOf(item.active)).some(layer => layer.rootRef.current?.contains(target)));
 			if (column && column !== used) {
 				const entry = entryOf(column.active)!;
 				usedEntry = null;
@@ -344,7 +355,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		if (!entry) return;
 		const slot = (target as Element).closest?.<HTMLElement>("[data-right-panel-tab-slot]");
 		if (entry.root.contains(target) || (region.contains(slot ?? null) && slot?.dataset.rightPanelTabSlot === entry.id) ||
-			anchoredToPanel(interaction.getSnapshot(), entry, false, false).some(layer => layer.rootRef.current?.contains(target))) usedEntry = entry.id;
+			anchoredToPanel(interaction.getSnapshot(), entry).some(layer => layer.rootRef.current?.contains(target))) usedEntry = entry.id;
 	};
 	const passiveActiveFor = (entries: readonly RightPanelEntry[]) => {
 		const next = activeFor(entries);
@@ -353,7 +364,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		// A delayed source still attaches below, but must not inert a live
 		// fallback that the learner has started using. Check actual ownership
 		// too, in case focus predates the event observer or a portal attached.
-		if (usedEntry === current.id || (snapshot.visible && captureRetirement(current, { includeHeader: true, chromeChanges: true, retireTabsExcept: next }).moveFocus)) {
+		if (usedEntry === current.id || (snapshot.visible && captureRetirement(current, { headers: changedColumns(entries, next), chromeChanges: true, retireTabsExcept: next }).moveFocus)) {
 			usedEntry = current.id;
 			return current.id;
 		}
@@ -391,7 +402,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		if (!snapshot.entries.some(entry => entry.unpin && !entry.identity) && (layout.entries.length || !snapshot.entries.some(entry => !entry.identity))) wantsVisible = layout.visible;
 		const active = passiveActiveFor(snapshot.entries);
 		const retirement = active !== snapshot.active || (snapshot.visible && !wantsVisible)
-			? captureRetirement(wantsVisible ? hiddenBy(active) : entryOf(snapshot.active), { wholeRegion: !wantsVisible, includeHeader: true, chromeChanges: active !== snapshot.active, retireTabsExcept: active }) : undefined;
+			? captureRetirement(wantsVisible ? hiddenBy(active) : entryOf(snapshot.active), { wholeRegion: !wantsVisible, headers: changedColumns(snapshot.entries, active), chromeChanges: active !== snapshot.active, retireTabsExcept: active }) : undefined;
 		publish(snapshot.entries, active, wantsVisible);
 		if (retirement) retire(retirement, null, false);
 	};
@@ -403,7 +414,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		saveSelection(entry);
 		recent = touch(recent, entryKey(entry));
 		if (snapshot.active === id && (snapshot.visible || narrow)) return;
-		const retirement = captureRetirement(hiddenBy(id), { includeReveal: !snapshot.visible, includeHeader: true, chromeChanges: snapshot.active !== id, retireTabsExcept: id });
+		const retirement = captureRetirement(hiddenBy(id), { includeReveal: !snapshot.visible, headers: changedColumns(snapshot.entries, id), chromeChanges: snapshot.active !== id, retireTabsExcept: id });
 		publish(snapshot.entries, id, true, animate);
 		retire(retirement, null, true, focusTab ? id : undefined);
 	};
@@ -425,7 +436,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		const entries = [...snapshot.entries.filter(item => item.id !== entry.id), entry];
 		const active = explicit ? activeFor(entries) : passiveActiveFor(entries);
 		const shown = active === entry.id ? entryOf(snapshot.columns.find(column => column.panels.includes(panelOf(entry)))?.active) : hiddenBy(active);
-		const retirement = active !== snapshot.active ? captureRetirement(shown, { chromeChanges: true, includeReveal: !snapshot.visible, includeHeader: true, retireTabsExcept: active }) : undefined;
+		const retirement = active !== snapshot.active ? captureRetirement(shown, { chromeChanges: true, includeReveal: !snapshot.visible, headers: changedColumns(entries, active), retireTabsExcept: active }) : undefined;
 		publish(entries, active, wantsVisible);
 		// A move owns its own focus handoff. Retire the other tab's
 		// popups, but don't jump focus ahead of the moved content.
@@ -465,7 +476,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		const active = snapshot.active === id ? activeFor(columnOf(id)!.entries.filter(item => item.id !== id)) ?? activeFor(remaining) : snapshot.active;
 		const heir = remaining.find(item => item.id === active);
 		if (snapshot.active === id && heir && !recent.includes(key)) recent = touch(recent, entryKey(heir));
-		const retirement = captureRetirement(entry, { chromeChanges: true, includeHeader: true, wholeRegion: snapshot.entries.length === 1, includeReveal: !snapshot.visible && snapshot.entries.length === 1,
+		const retirement = captureRetirement(entry, { chromeChanges: true, headers: changedColumns(remaining, active), wholeRegion: snapshot.entries.length === 1, includeReveal: !snapshot.visible && snapshot.entries.length === 1,
 			retireTabsExcept: snapshot.active === id ? active : undefined });
 		if (!remaining.length && !layout.entries.length) wantsVisible = false;
 		publish(remaining, active, wantsVisible);
@@ -492,11 +503,11 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		const last = next.findLastIndex(item => placement.get(item) === panel);
 		next.splice(before ? next.indexOf(entryKey(before)) : last < 0 ? next.length : last + 1, 0, key);
 		const target = snapshot.columns.find(column => column.panels.includes(panel)), hides = target && target.active !== entry.id ? entryOf(target.active) : undefined;
-		const focused = region.ownerDocument.activeElement?.closest<HTMLElement>("[data-right-panel-tab-slot]")?.dataset.rightPanelTabSlot === entry.id;
-		const retirement = captureRetirement(hides, { chromeChanges: true, includeHeader: true, retireTabsExcept: entry.id });
+		const focused = focusedTab() === entry.id;
 		order = next;
 		placement.set(key, panel);
 		recent = touch(recent, key);
+		const retirement = captureRetirement(hides, { chromeChanges: true, headers: changedColumns(snapshot.entries, entry.id), retireTabsExcept: entry.id });
 		usedEntry = null;
 		savedMutation(arrange);
 		saveSelection(entry);
@@ -662,6 +673,13 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			const entry = entryOf(id), target = snapshot.columns.find(item => item.id === column);
 			if (!entry || !target || splitResult(id, column, side) !== "opens") return;
 			const panel = 1 + Math.max(0, ...panelOrder, ...placement.values());
+			// Others joined to this panel for lack of room would take the new one in
+			// too, so opening it right of them makes them one panel for good.
+			if (side === "right" && target.panels.length > 1) {
+				const at = (key: string) => target.panels.indexOf(placement.get(key) ?? 0), joined = order.filter(key => at(key) >= 0).sort((a, b) => at(a) - at(b));
+				order = order.map(key => at(key) >= 0 ? joined.shift()! : key);
+				for (const [key, item] of placement) if (target.panels.includes(item)) placement.set(key, target.id);
+			}
 			const source = columnOf(id)!, width = widthOf(source.id);
 			if (source.entries.length === 1 && width !== undefined) panelWidths.set(panel, width);
 			panelOrder = panelOrder.flatMap(item => item !== (side === "left" ? target.panels[0] : target.panels.at(-1)) ? [item] : side === "left" ? [panel, item] : [item, panel]);
@@ -674,15 +692,18 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			const columns = columnsFor(snapshot.entries, snapshot.active);
 			if (columns.length === snapshot.columns.length) return;
 			// The tab used last stays shown, so only popups of the others close.
-			const hidden = snapshot.columns.filter(column => !columns.some(item => item.active === column.active)).map(column => captureRetirement(entryOf(column.active), { chromeChanges: true, includeHeader: true }));
+			const headers = changedColumns(snapshot.entries, snapshot.active);
+			const hidden = snapshot.columns.filter(column => !columns.some(item => item.active === column.active)).map(column => captureRetirement(entryOf(column.active), { chromeChanges: true, headers }));
+			const tab = focusedTab(), kept = captureRetirement(undefined);
 			publish(snapshot.entries, snapshot.active);
 			for (const retirement of hidden) retire(retirement);
+			if (tab && tab === snapshot.active) retire(kept, null, true, tab);
 		},
 		finishMotion,
 		completeTabFocus() { completeTabFocus?.(); },
 		/** A fit change can retire a focused tab or its anchored More menu. */
-		retireHeaderFocus() {
-			const retirement = captureRetirement(undefined, { chromeChanges: true, includeHeader: true, retireTabsExcept: null });
+		retireHeaderFocus(column: number) {
+			const retirement = captureRetirement(undefined, { chromeChanges: true, headers: new Set([column]), retireTabsExcept: null });
 			retire(retirement, null, true);
 		},
 		/** Desktop geometry may suppress presentation, without closing entries
@@ -717,7 +738,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			wantsVisible = true;
 			saveVisibility(true);
 			if (!snapshot.visible && !narrow) {
-				const retirement = captureRetirement(entry, { includeReveal: true, includeHeader: true });
+				const retirement = captureRetirement(entry, { includeReveal: true });
 				publish(snapshot.entries, entry.id, true, true);
 				retire(retirement);
 			}

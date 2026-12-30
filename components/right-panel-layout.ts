@@ -89,7 +89,7 @@ export function createPanelLayoutStore(preference: UIPreference, legacyWidth?: n
 	function change(key: PanelViewKey, mutate: (layout: PanelLayout) => PanelLayout): boolean {
 		const id = JSON.stringify(key);
 		const old = views.get(id) ?? savedView(key, EMPTY);
-		const layout = parseLayout(mutate(old.layout), key, Infinity);
+		const layout = parseLayout(mutate(old.layout), key);
 		if (!layout) return false;
 		const next = savedView(key, layout);
 		const changed = old.raw !== next.raw;

@@ -29,7 +29,7 @@ export const MAX_BYTES: number;
 export function panelIdentityKey(id: PanelIdentity): string;
 export function isWidth(value: unknown): value is number;
 export function parseViewKey(value: unknown): PanelViewKey | undefined;
-export function parseLayout(value: unknown, key: PanelViewKey, limit: number): PanelLayout | undefined;
+export function parseLayout(value: unknown, key: PanelViewKey, stored?: boolean): PanelLayout | undefined;
 export function emptyLayout(layout: PanelLayout): boolean;
 export function savedView(key: PanelViewKey, layout: PanelLayout): SavedView;
 export function readViews(raw: unknown): Views | undefined;
