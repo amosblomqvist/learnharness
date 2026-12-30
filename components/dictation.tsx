@@ -1,12 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Loader2Icon, MicIcon, SquareIcon } from "lucide-react";
 import { useOptionalInteractionLayers } from "@/components/interaction-layers";
 import { Hint } from "@/components/ui/hint";
 import { DICTATION_SAMPLE_RATE } from "@/src/core";
 import { useDictationLanguage } from "@/components/dictation-preference";
-import { publishRecording, setDictationActive } from "@/components/dictation-state";
+import { publishRecording, setDictationActive, subscribeDictation } from "@/components/dictation-state";
 import { dispatchFocusedPluginShortcut } from "@/components/plugin-input-focus";
 import { DictationSetupError, DictationTransportError, startDictationSession, warmDeepgram, type DictationSession } from "@/components/dictation-engines";
 export { isDictationActive } from "@/components/dictation-state";
@@ -97,12 +97,16 @@ export function usePluginQuestionDictationTarget(append: (text: string) => void 
 		};
 	}, [append, claimed]);
 }
-export function useDictationTarget(append: (text: string) => void, claimed: boolean) {
+/** Claim dictated speech while `claimed`. Returns whether the live recording's
+ *  words will land in `append`, which must be stable: a recording keeps the
+ *  destination it started with. */
+export function useDictationTarget(append: (text: string) => void, claimed: boolean): boolean {
 	useEffect(() => {
 		if (!claimed) return;
 		questionTarget = append;
 		return () => { if (questionTarget === append) questionTarget = null; };
 	}, [append, claimed]);
+	return useSyncExternalStore(subscribeDictation, () => recordingTarget === append, () => false);
 }
 
 export type DictationPhase = "idle" | "connecting" | "recording" | "stopping";

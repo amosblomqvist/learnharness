@@ -2,6 +2,7 @@ import React, { act } from "react";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { parseHTML } from "linkedom";
+import { QuestionDock } from "../components/question-dock.tsx";
 import { finishDictation, useDictation, useDictationTarget, type Dictation } from "../components/dictation.tsx";
 import { notifySettingsSaved } from "../components/settings-signal.ts";
 import { useDictationLanguage } from "../components/dictation-preference.ts";
@@ -89,6 +90,7 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 		stops: 0,
 		appends: [] as string[],
 		claimed: undefined as ((text: string) => void) | undefined,
+		dock: null as React.ReactNode,
 	};
 	let initialRead = delayedRead;
 	if (initialRead) void initialRead.then(() => { initialRead = undefined; });
@@ -144,7 +146,7 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 		latest = useDictation({ append: (text) => state.appends.push(text) });
 		setting = useDictationLanguage();
 		state.active = useDictationActive();
-		return null;
+		return state.dock;
 	}
 	let root = createRoot(document.getElementById("root")!);
 	let firstMount = true;
@@ -635,4 +637,29 @@ test("microphone permission resolving after unmount immediately stops the late s
 	assert.equal(f.state.stops, 1);
 	assert.equal(Socket.all.length, 0);
 	assert.equal(isDictationActive(), false);
+});
+
+test("an empty typed answer can submit only while the recording is going into it", async () => {
+	const f = await fixture(); await f.mount();
+	let answer: string | undefined;
+	const dock = <QuestionDock toolName="ask_user_question" toolCallId="q1" input={{ question: "Explain it" }} expanded onExpand={() => {}} onSubmit={() => {}}
+		onPrepareSubmission={({ capture }) => { void finishDictation().then(() => { answer = capture().text; }); }} />;
+	const submit = () => document.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+
+	// Started in the message box, before the question appeared.
+	await act(async () => { f.dictation.toggle(); });
+	await act(async () => { Socket.all[0]!.open(); });
+	f.state.dock = dock; await f.mount();
+	assert.equal(f.state.active, true);
+	assert.equal(submit().disabled, true);
+	await act(async () => { f.dictation.cancel(); });
+
+	await act(async () => { f.dictation.toggle(); });
+	const socket = Socket.all.at(-1)!;
+	await act(async () => { socket.open(); });
+	assert.equal(submit().disabled, false);
+	await act(async () => { submit().closest("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); });
+	await act(async () => { socket.final("spoken answer"); socket.end(); });
+	assert.equal(answer, "spoken answer");
+	assert.equal(submit().disabled, false, "the landed words keep Submit on");
 });

@@ -15,7 +15,7 @@ export function setDictationActive(next: boolean): void {
 	for (const listener of listeners) listener();
 }
 
-function subscribe(listener: () => void): () => void {
+export function subscribeDictation(listener: () => void): () => void {
 	listeners.add(listener);
 	return () => { listeners.delete(listener); };
 }
@@ -42,9 +42,9 @@ export function publishRecording(next: LiveRecording): () => void {
 }
 
 export function useLiveRecording(): LiveRecording | null {
-	return useSyncExternalStore(subscribe, () => recording, () => null);
+	return useSyncExternalStore(subscribeDictation, () => recording, () => null);
 }
 
 export function useDictationActive(): boolean {
-	return useSyncExternalStore(subscribe, isDictationActive, () => false);
+	return useSyncExternalStore(subscribeDictation, isDictationActive, () => false);
 }
