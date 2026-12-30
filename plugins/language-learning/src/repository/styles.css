@@ -382,13 +382,13 @@
   .lr-words-schedule__value { text-align: start; }
 }
 .lr-words-pron { width: 100%; border-collapse: collapse; table-layout: fixed; }
-.lr-words-pron th { padding: 4px 6px; border-bottom: 1px solid var(--border); color: var(--muted-foreground); font-size: 11px; font-weight: 500; text-align: left; }
+.lr-words-pron th { padding: 4px 6px; border-bottom: 1px solid var(--border); color: var(--muted-foreground); font-size: 11px; font-weight: 500; text-align: left; overflow-wrap: anywhere; }
 .lr-words-pron td { padding: 6px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); vertical-align: top; overflow-wrap: anywhere; }
 .lr-words-pron__value { font-family: var(--font-prose); font-size: 16px; }
 .lr-words-pron__meaning { font-family: var(--font-prose); font-size: 14px; }
 .lr-words-pron[data-old="true"] { opacity: 0.7; }
-/* Three columns are narrower than their headings here: each row is stacked, and the headings stay for screen readers. */
-@container lr-word-panel (width < 300px) {
+/* A third of the panel is narrower than the word Pronunciation here: each row is stacked, and the headings stay for screen readers. */
+@container lr-word-panel (width < 340px) {
   .lr-words-pron, .lr-words-pron tbody, .lr-words-pron tr, .lr-words-pron td { display: block; }
   .lr-words-pron thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .lr-words-pron tr { padding: 6px 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
