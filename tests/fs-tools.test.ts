@@ -321,6 +321,13 @@ describe("find (pi port)", () => {
 		assert.match(out, /\[2 results limit reached\]/);
 	});
 
+	it("exact result limit has no notice; one more match is truncated", async () => {
+		const exact = await runText(findTool, { pattern: "*.md", path: FIXTURE, limit: 2 });
+		assert.deepEqual(exact.split("\n").sort(), ["notes/calculus.md", "notes/sub/hidden.md"]);
+		const limited = await runText(findTool, { pattern: "*.md", path: FIXTURE, limit: 1 });
+		assert.match(limited, /^(notes\/calculus\.md|notes\/sub\/hidden\.md)\n\n\[1 results limit reached\]$/);
+	});
+
 	it("no-match message matches pi", async () => {
 		const out = await runText(findTool, { pattern: "*.nomatch", path: FIXTURE });
 		assert.equal(out, "No files found matching pattern");
@@ -370,6 +377,21 @@ describe("grep (pi port)", () => {
 		assert.match(out, /^calculus\.md:1: /, "basename for a single-file search");
 		const limited = await runText(grepTool, { pattern: "e", path: file, limit: 1 });
 		assert.match(limited, /\[1 matches limit reached\]/);
+	});
+
+	it("exact match limit has no notice; one more match is truncated", async () => {
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "lh-fs-grep-limit-"));
+		try {
+			await fs.writeFile(path.join(root, "a.txt"), "needle\n");
+			await fs.writeFile(path.join(root, "b.txt"), "other\n");
+			assert.equal(await runText(grepTool, { pattern: "needle", path: root, limit: 1 }), "a.txt:1: needle");
+			assert.equal(await runText(grepTool, { pattern: "needle", path: path.join(root, "a.txt"), limit: 1 }), "a.txt:1: needle");
+			await fs.writeFile(path.join(root, "c.txt"), "needle too\n");
+			const limited = await runText(grepTool, { pattern: "needle", path: root, limit: 1 });
+			assert.match(limited, /^(a|c)\.txt:1: needle( too)?\n\n\[1 matches limit reached\]$/);
+		} finally {
+			await fs.rm(root, { recursive: true, force: true });
+		}
 	});
 
 	it("no-match message matches pi", async () => {
