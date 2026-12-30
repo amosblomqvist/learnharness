@@ -1396,6 +1396,13 @@ export function activate(ctx) {
 	await syntheticWco(0); await page.setViewport({ width: 1600, height: 900 });
 	await goto('/chat/chat_panel_teach'); await click('[aria-label="Remembered panels"]');
 	await visible('[aria-label="Saved reading draft"]'); await settleMotion();
+	// The checks above left two tabs open here, which come back.
+	const teachTabs = ['Side question', 'Showcase reader', 'Saved reading', 'Saved notes'];
+	await page.waitForFunction(count => document.querySelectorAll('[data-right-panel] [role="tab"]').length === count, {}, teachTabs.length);
+	assert.deepEqual(await tabTitles(), teachTabs);
+	for (const close of ['Close Showcase reader', 'Close side conversation']) await page.$eval(`[aria-label="${close}"]`, button => button.click());
+	await page.waitForFunction(() => document.querySelectorAll('[data-right-panel-entry]').length === 2);
+	assert.deepEqual(await tabTitles(), ['Saved reading', 'Saved notes']); assert.equal(await activeTitle(), 'Saved reading');
 	await page.evaluate(() => new Promise(resolve => {
 		const frame = document.createElement('iframe'); frame.dataset.splitFrame = ''; frame.srcdoc = '<input>'; window.__splitFrameLoads = 0;
 		frame.addEventListener('load', () => { window.__splitFrameLoads++; resolve(); });
