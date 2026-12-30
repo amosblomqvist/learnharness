@@ -11,7 +11,7 @@ function createConversation({ ctx, signal, card, editCard, openEditor }) {
   const listeners = new Set();
   let id = null, draft = '', view = { messages: [], answering: false };
   let request = null, sending = false, stopRequested = false, askError = '', loadError = '', refreshing = null, refreshAgain = false;
-  let creating = false, cardRequest = null, created = null, opening = false;
+  let creating = false, cardRequest = null, created = null, opening = false, autoIntent = null;
   const changed = () => { for (const listener of listeners) listener(); };
   const halt = () => ctx.call('stop-side-question', { conversationId: id });
   // Resolves only once the view is as new as this call.
@@ -55,9 +55,10 @@ function createConversation({ ctx, signal, card, editCard, openEditor }) {
     } catch (cause) { askError = message(cause); return false; }
     finally { sending = false; changed(); }
   }
-  async function createCard(wantsResult) {
+  async function createCard() {
     if (creating) return;
     creating = true; askError = ''; changed();
+    const intent = autoIntent = { enabled: true };
     // An unanswered request may have been accepted; repeating it adds no second card.
     const messageCount = view.messages.length, requestId = cardRequest ??= uuid();
     try {
@@ -66,7 +67,7 @@ function createConversation({ ctx, signal, card, editCard, openEditor }) {
       if (error) askError = error;
       else {
         created = { propositionId, cueId, messageCount };
-        void editCreated(created, wantsResult);
+        void editCreated(created, () => intent.enabled);
       }
     } catch (cause) { askError = message(cause); }
     finally { creating = false; changed(); }
@@ -78,15 +79,15 @@ function createConversation({ ctx, signal, card, editCard, openEditor }) {
     try { await open(); } catch (cause) { askError = message(cause); }
     finally { opening = false; changed(); }
   }
-  const editCreated = (result, allowed = () => true) => openDialog(() => openEditor((until, closed) => editCard({ propositionId: result.propositionId, cueId: result.cueId }, until, undefined, closed), allowed));
+  const editCreated = (result, allowed = () => true) => openDialog(() => openEditor((until, closed) => editCard({ propositionId: result.propositionId, cueId: result.cueId }, until, undefined, closed, allowed), allowed));
   // One card per clarification: a further answer offers a new one.
-  function actions(wantsResult) {
+  function actions() {
     if (creating) return [{ key: 'create', label: 'Creating flashcard…', disabled: true, onSelect() {} }];
     const answered = !sending && !view.answering && view.messages.at(-1)?.role === 'assistant';
     const offered = answered && created?.messageCount !== view.messages.length;
     return [
-      ...(offered ? [{ key: 'create', label: 'Create flashcard', title: 'Generate a flashcard from this side question', disabled: opening, onSelect: () => createCard(wantsResult) }] : []),
-      ...(created ? [{ key: offered ? 'edit' : 'create', label: 'Edit new flashcard', title: 'Added to the same target as this card', disabled: opening, onSelect: () => editCreated(created, wantsResult) }] : []),
+      ...(offered ? [{ key: 'create', label: 'Create flashcard', title: 'Generate a flashcard from this side question', disabled: opening, onSelect: createCard }] : []),
+      ...(created ? [{ key: offered ? 'edit' : 'create', label: 'Edit new flashcard', title: 'Added to the same target as this card', disabled: opening, onSelect: () => editCreated(created) }] : []),
     ];
   }
   // Nobody can read a reply that finishes after its review has closed.
@@ -95,9 +96,10 @@ function createConversation({ ctx, signal, card, editCard, openEditor }) {
     get started() { return !!id; },
     subscribe(listener, until) { listeners.add(listener); until.addEventListener('abort', () => listeners.delete(listener), { once: true }); },
     refresh,
-    props: wantsResult => ({
+    watchResult(enabled) { if (autoIntent) autoIntent.enabled = enabled; },
+    props: () => ({
       messages: view.messages, partial: view.partial, answering: sending || view.answering, error: askError || loadError || view.error, draft,
-      onDraftChange: text => { draft = text; changed(); }, onAsk: ask, onStop: stop, actions: actions(wantsResult),
+      onDraftChange: text => { draft = text; changed(); }, onAsk: ask, onStop: stop, actions: actions(),
     }),
   };
 }
@@ -107,16 +109,14 @@ function createConversation({ ctx, signal, card, editCard, openEditor }) {
 export function createSideQuestions({ ctx, signal, button, editCard }) {
   const conversations = new Map();
   const editors = createReviewEditors(signal);
-  let presentation;
-  const openEditor = (open, allowed) => editors(open, presentation, allowed);
+  const openEditor = (open, allowed, until) => editors.open(open, allowed, until);
 
   function openWindow(anchor, conversation, cardSignal) {
     const scope = new AbortController();
-    let dismissed = false;
     const close = () => scope.abort();
-    const wantsResult = () => !dismissed;
     cardSignal.addEventListener('abort', close, { once: true, signal: scope.signal });
-    const props = () => ({ ...conversation.props(wantsResult), onClose: () => { dismissed = true; close(); } });
+    const props = () => ({ ...conversation.props(), onClose: () => { conversation.watchResult(false); close(); } });
+    conversation.watchResult(true);
     const handle = ctx.ui.openSideQuestion(anchor, props(), { signal: scope.signal, dockable: true });
     conversation.subscribe(() => handle.update(props()), scope.signal);
     const offNotification = ctx.onNotification(event => { if (event.topic === 'agents-changed') void conversation.refresh(); });
@@ -127,7 +127,7 @@ export function createSideQuestions({ ctx, signal, button, editCard }) {
   }
 
   return {
-    mountPresentation(until) { presentation = until; },
+    mountPresentation: editors.mount,
     openEditor,
     /** The app's side-question icon in the card's corner. Mount it only once the
      * answer is visible, so asking never replaces recall. */

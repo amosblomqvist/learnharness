@@ -155,9 +155,9 @@ export function activate(ctx) {
       button(actions, 'Save', run(async () => { if (await mutate('save-cue', { propositionId: proposition.id, cueId: cue.id, question: question.value, answer: answer.value, version: proposition.version }, ds)) close(); }), ds, { variant: 'default' });
     }, 'Cancel', onClosed);
   }
-  async function editCueById({ propositionId, cueId }, signal, onSaved, onClosed) {
+  async function editCueById({ propositionId, cueId }, signal, onSaved, onClosed, canOpen = () => true) {
     const state = await ctx.call('get-state');
-    if (signal.aborted) return;
+    if (signal.aborted || !canOpen()) return;
     publish(state);
     const proposition = snapshot?.propositions.find(p => p.id === propositionId), cue = proposition?.cues.find(c => c.id === cueId && !c.deleted);
     if (!cue) throw new Error('This flashcard no longer exists.');

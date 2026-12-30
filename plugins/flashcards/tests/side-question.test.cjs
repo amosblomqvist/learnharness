@@ -412,3 +412,18 @@ test('practice offers the same side questions after reveal', async t => {
   assert.ok(h.conversation.messages[0].content.includes('Question 1?'));
   await h.click('Next'); assert.equal(h.panel.disposed, true); assert.equal(h.find('Ask'), undefined);
 });
+
+for (const dismiss of [false, true]) test(`reopening the pending conversation ${dismiss ? 'then dismissing' : 're-arms'} its automatic result`, async t => {
+  const h = await setup(t);
+  h.controller.open({ propositionIds: ['manual:1'] }); await flush();
+  await h.click('Reveal answer'); await h.click('Ask'); await h.ask('Why?');
+  h.agents.reply(h.conversation.id, 'Because.'); await flush(); await h.act();
+  if (!dismiss) h.panel.close();
+  const realNow = Date.now; t.after(() => { Date.now = realNow; });
+  h.overrides['next-review'] = input => { delete h.overrides['next-review']; Date.now = () => realNow() + 61000; return h.call('next-review', input); };
+  await h.click('Again'); await h.click('Reveal answer'); await h.click('Open side conversation');
+  if (dismiss) h.panel.close();
+  h.workers.finish({ question: 'New?', answer: 'Yes.' }); await flush();
+  assert.equal(h.edited.length, dismiss ? 0 : 1);
+  assert.equal(h.disk().propositions['manual:1'].cues.length, 2);
+});
