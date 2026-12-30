@@ -326,4 +326,32 @@ describe("composer attach button", () => {
 			globalThis.fetch = realFetch;
 		}
 	});
+
+	it("browser: Send waits for a running upload, and Cancel drops the file without touching the draft", async () => {
+		const f = await fixture({ desktop: false });
+		const realFetch = globalThis.fetch;
+		let signal: AbortSignal | undefined;
+		let answer!: (response: Response) => void;
+		globalThis.fetch = ((_url: string, init: RequestInit) => {
+			signal = init.signal!;
+			return new Promise<Response>((resolve) => { answer = resolve; });
+		}) as typeof fetch;
+		const send = () => f.doc.querySelector<HTMLButtonElement>('[aria-label="Send"]')!;
+		try {
+			await f.pick([f.file("a.pdf")]);
+			assert.equal(send().disabled, true);
+			f.caret(4);
+			await f.key("Enter");
+			assert.equal(f.sends, 0);
+			await act(async () => { Array.from(f.doc.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent === "Cancel")!.click(); });
+			assert.equal(signal?.aborted, true);
+			await act(async () => { answer(Response.json({ paths: ["/data/attachments/a.pdf"] })); });
+			assert.equal(f.value, "readthis");
+			assert.equal(send().disabled, false);
+			await f.key("Enter");
+			assert.equal(f.sends, 1);
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+	});
 });

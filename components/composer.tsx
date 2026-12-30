@@ -5,6 +5,7 @@ import { ArrowRightIcon, CornerDownLeftIcon, SquareIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
+import { useAttachmentUploading } from "@/components/attachment-upload";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { useEnterSubmits } from "./enter-submits";
@@ -173,9 +174,11 @@ export function Composer({
 	const local = useLearnerImageClipboard(clipboard === undefined && !starting);
 	const images = clipboard === false ? undefined : clipboard ?? local;
 	const canSend = sendAllowed && (canSendWithoutImages || !!images?.images.length);
+	const uploading = useAttachmentUploading();
 	const act = () => {
 		if (starting) return;
 		const action = enterAction({ busy, canSend, nextProblem });
+		if (uploading && action !== "stop") return;
 		if (action === "stop") onStop();
 		else if (action === "send") onSend(images?.capture);
 		else if (action === "next") onNext?.();
@@ -186,7 +189,7 @@ export function Composer({
 	// Enter from elsewhere does what Enter here would, but never presses Stop.
 	useEnterSubmits(() => {
 		const action = enterAction({ busy, canSend, nextProblem });
-		if (starting || action === "stop" || action === "none") return false;
+		if (starting || uploading || action === "stop" || action === "none") return false;
 		act();
 	}, formRef, { rank: "compose", enabled: mainAction });
 	return (
@@ -255,7 +258,8 @@ export function Composer({
 						type="submit"
 						data-testid="next-problem-button"
 						aria-label="Next problem"
-						className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-[10px] bg-success px-4 font-ui text-xs font-medium uppercase tracking-wide text-background transition-colors hover:bg-success/85"
+						disabled={uploading}
+						className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-[10px] bg-success px-4 font-ui text-xs font-medium uppercase tracking-wide text-background transition-colors hover:bg-success/85 disabled:opacity-40"
 					>
 						Next problem
 						<ArrowRightIcon className="size-4" />
@@ -264,7 +268,7 @@ export function Composer({
 					<button
 						type="submit"
 						aria-label={busy && !canSend ? "Stop" : sendLabel}
-						disabled={starting || (!busy && !canSend)}
+						disabled={starting || (canSend ? uploading : !busy)}
 						className={cn(
 							"flex size-10 shrink-0 items-center justify-center rounded-[10px] transition-colors",
 							busy && !canSend
