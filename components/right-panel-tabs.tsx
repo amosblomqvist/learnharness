@@ -14,7 +14,7 @@ const initialLayout: Layout = { available: Infinity, rem: 16, natural: [] };
 
 /** The active tab never overflows. Other entries retain their original order
  * and mounted content; the More menu is just another way to select one. */
-export function RightPanelTabs({ state, entries, active }: { state: RightPanelState; entries: readonly RightPanelEntry[]; active: string | null }) {
+export function RightPanelTabs({ state, column, entries, active }: { state: RightPanelState; column: number; entries: readonly RightPanelEntry[]; active: string | null }) {
 	const interaction = useInteractionLayers();
 	const strip = useRef<HTMLDivElement>(null);
 	const probes = useRef<HTMLDivElement>(null);
@@ -43,7 +43,7 @@ export function RightPanelTabs({ state, entries, active }: { state: RightPanelSt
 				const focused = element.ownerDocument.activeElement;
 				const focusedId = (focused as Element | null)?.closest?.<HTMLElement>("[data-right-panel-tab-slot]")?.dataset.rightPanelTabSlot;
 				const menu = interaction.getSnapshot().some(layer => layer.anchorRef?.current === more.current && !!more.current);
-				if ((focusedId && !after.visible.has(focusedId)) || menu || (focused === more.current && !after.hidden.length)) state.retireHeaderFocus();
+				if ((focusedId && !after.visible.has(focusedId)) || menu || (focused === more.current && !after.hidden.length)) state.retireHeaderFocus(column);
 			}
 			last.current = { available, rem, natural };
 			setLayout(last.current);
@@ -55,7 +55,7 @@ export function RightPanelTabs({ state, entries, active }: { state: RightPanelSt
 		window.addEventListener("resize", measure);
 		void element.ownerDocument.fonts?.ready.then(measure);
 		return () => { live = false; observer?.disconnect(); window.removeEventListener("resize", measure); };
-	}, [state, interaction, signature, active]);
+	}, [state, interaction, column, signature, active]);
 	useLayoutEffect(() => { state.completeTabFocus(); });
 	useEffect(() => { if (!fit.hidden.length) setMenuOpen(false); }, [fit.hidden.length]);
 	useEffect(() => {

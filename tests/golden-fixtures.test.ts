@@ -40,9 +40,9 @@ const { graphStore } = await import("../src/store/graph.ts");
 const { graphCoverage } = await import("../src/store/coverage.ts");
 const { jobStore } = await import("../src/store/jobs.ts");
 const { settingsStore } = await import("../src/store/settings.ts");
+const { RENDER_SETTINGS_FILE } = await import("../config.ts");
 const { readRenderSettings } = await import("../src/store/render-settings.ts");
 const { getGraph, deriveView } = await import("../src/core/graph.ts");
-const { sanitizeRenderSettings } = await import("../src/core/render-settings.ts");
 const { toLlmMessages } = await import("../src/core/native-messages.ts");
 const { phaseAt3Lh } = await import("../src/core/phases.ts");
 const { danglingQuestionOf, activeProblemOf } = await import("../src/core/native-messages.ts");
@@ -184,11 +184,9 @@ assert.ok(derived.chains.length >= 150, "chains survive derivation");
 	assert.ok(view.logicalEdges.length > 0, "logical edge contraction runs");
 });
 
-test("graph: render-settings sanitize and positions parse", () => {
-	const raw = readRenderSettings();
-	assert.ok(raw, "render-settings.json reads");
-	const clean = sanitizeRenderSettings(raw);
-	assert.ok(clean.nodeSize > 0 && typeof clean.labelZoom === "number", "sanitizes to concrete knobs");
+test("graph: render-settings retain their saved values and positions parse", () => {
+	const saved = JSON.parse(fs.readFileSync(RENDER_SETTINGS_FILE, "utf8"));
+	assert.deepEqual(readRenderSettings(), saved);
 	const positionsFile = JSON.parse(fs.readFileSync(path.join(TMP, "graph", "positions.json"), "utf8")) as {
 		positions: Record<string, unknown>;
 	};
