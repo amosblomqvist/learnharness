@@ -8,6 +8,7 @@ import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
 import { ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
 import { rejectAntigravityStream } from "../agent/antigravity/provider.ts";
 import { markUnadmittedUsage, usageWasAdmitted, type SubscriptionDispatchLifecycle } from "../agent/subscription-request-cycle.ts";
+import { relayWorkerContinuation } from "../agent/worker-request-admission.ts";
 import type { PluginCallPurpose, PluginModelSpec } from "../core/plugin-agents.ts";
 import type { PluginInference, PluginInferenceOptions, PluginInferenceRequest } from "../core/plugins.ts";
 import type { ModelCatalogResponse } from "../core/contracts/models.ts";
@@ -148,6 +149,7 @@ export function createPluginInference(
 		return { model: base.model, level: base.level, streamFn: (_model, context, runtime) => {
 			const controller = new AbortController();
 			const combined = AbortSignal.any([authoritySignal, controller.signal, ...(runtime?.signal ? [runtime.signal] : [])]);
+			relayWorkerContinuation(runtime?.signal, combined);
 			return new PluginStream(async function* (finish) {
 				let source: AssistantMessageEventStream | undefined;
 				let iterator: AsyncIterator<AssistantMessageEvent> | undefined;
@@ -213,7 +215,9 @@ export function createPluginInference(
 						yield { type: "error", reason: message.stopReason as "error" | "aborted", error: message };
 					}
 				} finally {
-					controller.abort();
+					// After a tool call, the Claude process waits for the result. The caller's
+					// signal still closes it, so callers must abort that when their run ends.
+					if (spec.provider !== CLAUDE_CODE_PROVIDER || finalMessage?.stopReason !== "toolUse") controller.abort();
 					// Resolve a pending SDK next()/result() before returning the iterator.
 					// Native producers ignore pushes after end, so an early-detached view
 					// cannot leave an accumulating queue or a stranded iterator wait.

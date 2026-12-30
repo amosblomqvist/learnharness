@@ -103,6 +103,12 @@ export function offerWorkerContinuation(signal: AbortSignal | undefined, offer: 
 	if (request) request.offer = offer;
 }
 
+/** Let a wrapper that passes its own signal to the provider keep the handoff. */
+export function relayWorkerContinuation(from: AbortSignal | undefined, to: AbortSignal): void {
+	const request = from && continuations.get(from);
+	if (request) continuations.set(to, request);
+}
+
 /** One pull-through consumer, no copied event queue. Native producers retain
  * their own buffering; result-only callers drain and discard rather than retain.
  * Source result observation is independent of downstream iteration, so a paused

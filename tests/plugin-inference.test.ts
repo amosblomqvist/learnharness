@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import { normalizeContext, type AssistantMessage, type AssistantMessageEvent, type SimpleStreamOptions, type TranscriptContext } from "@earendil-works/pi-ai";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { Agent } from "@earendil-works/pi-agent-core";
@@ -17,6 +20,8 @@ import type { PluginInferenceOptions, PluginInferenceRequest } from "../src/core
 import { usageWasAdmitted, type SubscriptionDispatchLifecycle } from "../src/agent/subscription-request-cycle.ts";
 import { CLAUDE_CODE_PROVIDER } from "../src/agent/claude-code/constants.ts";
 import { ANTIGRAVITY_PROVIDER } from "../src/agent/antigravity/constants.ts";
+import { CLAUDE_CODE_MODELS } from "../src/agent/claude-code/provider.ts";
+import { createClaudeCodeStreamFunction } from "../src/agent/claude-code/stream.ts";
 
 const spec = { provider: "fixture", id: "explicit-model", thinkingLevel: "medium" } as const;
 const usage = () => ({ input: 3, output: 4, cacheRead: 1, cacheWrite: 0, totalTokens: 8, cost: { input: 0.1, output: 0.2, cacheRead: 0.01, cacheWrite: 0, total: 0.31 } });
@@ -564,4 +569,71 @@ test("Claude Code explicit pins retain host availability gating without forwardi
 	f.removeKey();
 	await assert.rejects(f.adapter.inference.complete(request(pin)), /Claude Code is unavailable.*Settings/);
 	assert.equal(f.calls.length, 1, "unavailable CLI never dispatches or falls back to an API provider");
+});
+
+/** A stand-in CLI whose first process calls `lookup` twice, then replies. Any later process only replies. */
+function claudeFixture(t: TestContext) {
+	const directory = mkdtempSync(join(tmpdir(), "lh-plugin-claude-test-"));
+	t.after(() => rmSync(directory, { recursive: true, force: true }));
+	const pin = { provider: CLAUDE_CODE_PROVIDER, id: "sonnet", thinkingLevel: "medium" } as const;
+	const model = CLAUDE_CODE_MODELS.find((candidate) => candidate.id === pin.id)!;
+	const event = (value: object) => JSON.stringify({ type: "stream_event", event: value });
+	const call = (id: string) => [
+		event({ type: "message_start", message: { usage: {} } }),
+		event({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id, name: "mcp__learnharness__lookup", input: {} } }),
+		event({ type: "content_block_stop", index: 0 }),
+		event({ type: "message_delta", delta: { stop_reason: "tool_use" }, usage: {} }),
+		event({ type: "message_stop" }),
+		JSON.stringify({ fake: "call", id, name: "lookup", arguments: {} }),
+	];
+	const children: ChildProcessWithoutNullStreams[] = [];
+	const streamFn = createClaudeCodeStreamFunction((args, options) => {
+		const scenario = join(directory, `scenario-${children.length}.jsonl`);
+		writeFileSync(scenario, [...(children.length ? [] : [...call("first"), ...call("second")]), JSON.stringify({ fake: "reply" })].join("\n") + "\n");
+		const child = spawn(process.execPath, [fileURLToPath(new URL("./fixtures/claude-code/fake-claude.mjs", import.meta.url)), ...args], {
+			cwd: options.cwd, env: { ...options.env, FAKE_CLAUDE_SCENARIO: scenario },
+		});
+		t.after(() => child.kill("SIGKILL"));
+		children.push(child);
+		return child;
+	});
+	const adapter = createPluginInference({ signal: new AbortController().signal, dataDirectory: directory }, {
+		catalog: () => listing(pin), providerKeyPresent: () => true, engineForSpec: () => ({ model, level: "medium", streamFn }),
+	});
+	const closed = async () => { for (const child of children) if (child.exitCode === null && child.signalCode === null) await once(child, "exit"); };
+	return { directory, pin, children, adapter, closed };
+}
+
+test("plugin agents and workers keep one Claude process across tool steps", { timeout: 15_000 }, async (t) => {
+	for (const kind of ["agent", "worker"]) await t.test(kind, async (t) => {
+		const f = claudeFixture(t);
+		let executions = 0;
+		const tool = { name: "lookup", label: "Lookup", description: "Fixture", parameters: Type.Object({}), execute: async () => { executions++; return { content: [{ type: "text" as const, text: "Found" }], details: null }; } };
+		if (kind === "worker") await runSubagent([tool], { engine: await f.adapter.engineFor(f.pin, "background"), prompt: "Go", systemPrompt: "Fixture" });
+		else {
+			const service = createPluginAgentService({ store: createPluginAgentRecordStore(f.directory), engineFor: f.adapter.engineFor });
+			t.after(() => service.dispose());
+			service.register({ id: "helper", instructions: "Fixture", model: f.pin, tools: [tool] });
+			const { id } = service.create("helper");
+			await service.send(id, "Go", { requestId: "one" });
+			while (service.get(id).status === "running") await new Promise((resolve) => setTimeout(resolve, 10));
+			assert.equal(service.get(id).status, "idle");
+		}
+		assert.equal(executions, 2);
+		assert.equal(f.children.length, 1);
+		await f.closed();
+	});
+});
+
+test("a plugin agent that pauses for the learner closes its Claude process", { timeout: 15_000 }, async (t) => {
+	const f = claudeFixture(t);
+	const service = createPluginAgentService({ store: createPluginAgentRecordStore(f.directory), engineFor: f.adapter.engineFor });
+	t.after(() => service.dispose());
+	service.register({ id: "helper", instructions: "Fixture", model: f.pin, tools: [{ name: "lookup", description: "Fixture", parameters: Type.Object({}), kind: "input" }] });
+	const { id } = service.create("helper");
+	await service.send(id, "Go", { requestId: "one" });
+	while (service.get(id).status === "running") await new Promise((resolve) => setTimeout(resolve, 10));
+	assert.equal(service.get(id).status, "waiting");
+	assert.equal(f.children.length, 1);
+	await f.closed();
 });

@@ -303,7 +303,9 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 						// history; omit unsafe old batches from handoff context only.
 						messages: clone(nativeAcp ? savedMessages : runnable), tools,
 					},
-					streamFn: engine.streamFn,
+					// A waiting Claude process listens to this signal, which the run aborts when it ends.
+					streamFn: (model, context, options) => engine.streamFn(model, context, { ...options,
+						signal: options?.signal ? AbortSignal.any([options.signal, run.controller.signal]) : run.controller.signal }),
 					prepareRequest: async () => {
 						active();
 						if (s.record.pending.length && (!staged || staged.committed)) throw new Error("Cannot request model while external input is unresolved");
@@ -419,6 +421,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 					try { commit(s, { ...s.record, status: "error", error: errorText(error) }); } catch { /* commit already failed closed */ }
 				}
 			} finally {
+				run.controller.abort();
 				if (s.run === run) s.run = undefined;
 				if (!disposed) { s.partial = undefined; notify(s); }
 			}
