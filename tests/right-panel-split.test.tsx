@@ -11,6 +11,7 @@ import { findCurrentSurfaceBoundary } from "../components/plugin-surface-targets
 import { PluginWidgets } from "../components/plugins";
 import { rightPanelLayouts } from "../components/right-panel-layout";
 import type { PluginSidePanelRegistration } from "../src/core/plugins";
+import { readPreference, updatePreference } from "../electron/ui-preference-values.cjs";
 import { mountPluginChrome } from "./helpers/plugin-chrome";
 
 const names = ["alpha", "beta", "gamma", "delta"] as const;
@@ -25,7 +26,7 @@ function Page() {
 
 /** One panel is 600px wide and ends at the right edge of the page. Headers are
  * 60px high and tabs 100px wide. */
-async function fixture(storage = new Map<string, string>(), open: readonly Name[] = ["alpha", "beta", "gamma"], failing = new Set<Name>()) {
+async function fixture(storage = new Map<string, string>(), open: readonly Name[] = ["alpha", "beta", "gamma"], failing = new Set<Name>(), desktop = false) {
 	const registrations = {} as Record<Name, PluginSidePanelRegistration>, mounts: Name[] = [];
 	if (!storage.has("lh:right-panel-width")) storage.set("lh:right-panel-width", "600");
 	const widths = () => { const panel = findCurrentSurfaceBoundary(document)?.rightPanel; return panel ? panelColumnWidths(panel.getSnapshot().columns.map(column => column.width), total) : []; };
@@ -38,6 +39,12 @@ async function fixture(storage = new Map<string, string>(), open: readonly Name[
 	} }, <><Page /><PluginWidgets /></>, { prepareDom(dom) {
 		const previous = Object.getOwnPropertyDescriptor(dom.window, "localStorage");
 		Object.defineProperty(dom.window, "localStorage", { configurable: true, value: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, raw: string) => { storage.set(key, raw); } } });
+		const KEY = "lh:right-panel-layout";
+		// What Electron main does with its file, without the file.
+		if (desktop) Object.assign(dom.window, { lh: { uiPreferences: {
+			read: (key: string) => key === KEY ? readPreference(key, storage.get(key)) ?? null : null,
+			write: async (key: string, raw: string) => { storage.set(key, updatePreference(key, storage.get(key) ?? null, raw)); },
+		} } });
 		Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get() { return this.hasAttribute("data-page-frame") ? total : tabRoom; } });
 		const rect = (left: number, top: number, width: number, height: number) => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON() {} });
 		dom.window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
@@ -50,7 +57,7 @@ async function fixture(storage = new Map<string, string>(), open: readonly Name[
 			if (slot) return rect(left + 40 + 100 * [...slot.parentElement!.children].indexOf(slot), 12, 100, 36);
 			return this.hasAttribute("data-right-panel-header") ? rect(left, 0, width, 60) : rect(left, 0, width, 800);
 		};
-		return () => { if (previous) Object.defineProperty(dom.window, "localStorage", previous); else Reflect.deleteProperty(dom.window, "localStorage"); };
+		return () => { Reflect.deleteProperty(dom.window, "lh"); if (previous) Object.defineProperty(dom.window, "localStorage", previous); else Reflect.deleteProperty(dom.window, "localStorage"); };
 	} });
 	const panel = () => { const state = findCurrentSurfaceBoundary(document)?.rightPanel; assert.ok(state); return state; };
 	const entry = (name: Name) => { const found = panel().getSnapshot().entries.find(item => item.title === name); assert.ok(found, name); return found; };
@@ -425,14 +432,14 @@ cases("a panel whose tab can't be shown lends its space to the one beside it, an
 	} finally { await f.close(); }
 });
 
-cases("a panel with a tab from a newer build keeps its place, and widths don't add up over visits", async () => {
+for (const desktop of [false, true]) cases(`a panel with a tab from a newer build keeps its place, and widths don't add up over visits (${desktop ? "desktop" : "browser"})`, async () => {
 	const KEY = "lh:right-panel-layout", newer = ["native-newer", "thing"], view = ["plugin-view", "fixture", "first"];
 	const storage = new Map([[KEY, JSON.stringify({ version: 1, views: [{ key: view, layout: {
 		entries: [{ id: identity("alpha") }, { id: identity("beta"), panel: 1 }, { id: newer, panel: 1 }], recent: [newer, identity("beta"), identity("alpha")], active: identity("alpha"),
 		visible: true, width: 400, panels: [{ id: 0 }, { id: 1, width: 400 }] } }] })]]);
 	const saved = () => { const { entries, panels, width } = JSON.parse(storage.get(KEY)!).views[0].layout; return { tabs: entries.map((entry: { id: string[]; panel?: number }) => [entry.id.at(-1), entry.panel ?? 0]), panels, width }; };
 	for (let visit = 0; visit < 3; visit++) {
-		const f = await fixture(storage, []);
+		const f = await fixture(storage, [], undefined, desktop);
 		try {
 			if (!visit) { assert.deepEqual(f.widths(), [400, 400]); await act(async () => { f.entry("beta").close(); }); }
 			assert.deepEqual(f.shown(), ["*alpha"]); assert.deepEqual(f.widths(), [800]);
@@ -460,6 +467,28 @@ cases("changes in a narrow window keep what is shown there, and the width the pa
 		assert.deepEqual(f.widths().map(Math.round), [Math.round(wide! / 2), Math.round(wide! / 2), Math.round(slim!)], "half of what is shown");
 		await f.resize(1600);
 		assert.equal(Math.round(f.widths().reduce((sum, width) => sum + width, 0)), 900);
+	} finally { await f.close(); }
+});
+
+cases("a panel raised to a temporary minimum gets its own width back after its tabs are reordered or closed", async () => {
+	const f = await fixture(new Map([["lh:right-panel-width", "352"]]));
+	const chrome = (chromeMinimum: number) => act(async () => { f.panel().setFrame({ total, chromeMinimum, base: 352, first: 352 }); });
+	const asked = () => f.panel().getSnapshot().columns.map(column => Math.round(column.width));
+	try {
+		await chrome(400); assert.deepEqual(asked(), [400]);
+		await f.move("gamma", "alpha", "alpha"); await act(async () => { f.entry("beta").close(); });
+		assert.deepEqual(f.shown(), ["*gamma alpha"]); assert.deepEqual(asked(), [400]);
+		await chrome(0); assert.deepEqual(asked(), [352]); assert.equal(f.layout().width ?? 352, 352);
+		// The same for one of two panels, also when a tab moves to the other.
+		await f.open("beta"); await f.open("delta"); await f.split("delta", "alpha", "right");
+		await act(async () => { f.panel().setWidths(new Map([[f.column("alpha"), 300], [f.column("delta"), 300]])); });
+		await chrome(400); assert.deepEqual(asked(), [240, 400]);
+		await f.move("beta", "delta", "delta"); await f.move("delta", "beta", "beta"); await act(async () => { f.entry("gamma").close(); });
+		await act(async () => { f.entry("beta").close(); }); assert.deepEqual(asked(), [240, 400]);
+		await chrome(0); assert.deepEqual(asked(), [300, 300]);
+		// A panel that closes leaves the line where it is.
+		await chrome(400); await act(async () => { f.entry("delta").close(); });
+		assert.deepEqual(asked(), [640]); await chrome(0); assert.deepEqual(asked(), [640]);
 	} finally { await f.close(); }
 });
 

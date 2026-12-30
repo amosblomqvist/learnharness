@@ -228,6 +228,23 @@ test("one file holds every preference, and keeps what a newer build added to it"
 	assert.deepEqual(second.writes, []);
 });
 
+test("the page learns which panels hold tabs of a newer build, and can't save that", async t => {
+	const { profile, file } = scratch(t), known = { id: ["plugin", "owner", "notes"] }, newer = ["native-newer", "thing"];
+	const layout = { entries: [known, { id: newer, panel: 1, state: 1 }], recent: [known.id, newer], active: newer, visible: true, width: 400, panels: [{ id: 0 }, { id: 1, width: 400 }] };
+	const page = (value: object) => JSON.stringify({ version: 1, views: [{ key: view, layout: value }] });
+	fs.writeFileSync(file, JSON.stringify({ version: 1, values: { [key]: JSON.parse(page(layout)) } }));
+	const app = start(profile, "http://127.0.0.1:41421"), store = rightPanelLayouts(app.document);
+	const read = { entries: [known], recent: [known.id], active: known.id, visible: true, width: 400, panels: layout.panels };
+	assert.deepEqual(store.get(view), { ...read, newerPanels: [1] });
+	const before = fs.readFileSync(file, "utf8");
+	assert.throws(() => app.write(app.event, key, page({ ...read, newerPanels: [1] })), /Invalid/);
+	assert.throws(() => app.write(app.event, key, app.read(app.event, key)), /Invalid/, "nor what it was sent");
+	assert.equal(fs.readFileSync(file, "utf8"), before);
+	store.update(view, old => ({ ...old, visible: false }));
+	await tick();
+	assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).values[key].views[0].layout, { ...layout, visible: false });
+});
+
 test("a page there is no room for leaves the file as it was", t => {
 	const { profile, file } = scratch(t);
 	const full = JSON.stringify({ version: 1, values: { [key]: { version: 2, views: [], newer: "x".repeat(512 * 1024 - 64) } } });

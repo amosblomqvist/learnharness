@@ -4,13 +4,13 @@
 // localStorage. Builds of different versions share it: each uses the fields it
 // knows and keeps the rest. Only a new `version` stops older builds from using
 // a value, which they then also leave as it is.
-const { RIGHT_PANEL_LAYOUT_KEY, readViews, readSentViews, writeViews, mergeViews } = require("./right-panel-layout-codec.cjs");
+const { RIGHT_PANEL_LAYOUT_KEY, readViews, readSentViews, writeViews, writeReadViews, mergeViews } = require("./right-panel-layout-codec.cjs");
 const { STRUCTURE_FILTERS_KEY, readStructureFilters, writeStructureFilters } = require("./structure-filters-codec.cjs");
 const { SHORTCUTS_KEY, readShortcuts, writeShortcuts } = require("./shortcuts-codec.cjs");
 
 const mergeFields = (saved, next) => ({ ...saved, ...next });
 const codecs = new Map([
-	[RIGHT_PANEL_LAYOUT_KEY, { read: readViews, readSent: readSentViews, write: writeViews, merge: mergeViews, none: { version: 1, views: [] } }],
+	[RIGHT_PANEL_LAYOUT_KEY, { read: readViews, readSent: readSentViews, write: writeViews, writeRead: writeReadViews, merge: mergeViews, none: { version: 1, views: [] } }],
 	[STRUCTURE_FILTERS_KEY, { read: readStructureFilters, write: writeStructureFilters, merge: mergeFields }],
 	[SHORTCUTS_KEY, { read: readShortcuts, write: writeShortcuts, merge: mergeFields }],
 ]);
@@ -26,8 +26,8 @@ const known = (raw, read, write) => {
 };
 /** The part of a saved value this build knows, or undefined if unreadable. */
 function readPreference(key, raw) {
-	const { read, write } = codecFor(key);
-	return known(raw, read, write);
+	const { read, write, writeRead = write } = codecFor(key);
+	return known(raw, read, writeRead);
 }
 
 /** What to store when the app saves `raw` over `saved` (null if there is none).

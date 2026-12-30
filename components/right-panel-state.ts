@@ -186,6 +186,15 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			}
 		}
 	};
+	/** Whether panels shown as `groups` take the same places as now. Then what
+	 * they are raised to for a minimum stays temporary. */
+	const samePlaces = (groups: readonly (readonly number[])[], width: (panel: number) => number) => groups.length === snapshot.columns.length
+		&& groups.every((panels, index) => Math.abs(sum(panels.map(width)) - sum(snapshot.columns[index]!.panels.map(widthOf))) < 0.01);
+	/** Before a change after which only `live` panels have tabs to show. */
+	const keepWidths = (live: ReadonlySet<number>) => {
+		const groups = groupPanels(panelOrder, live, capacity);
+		if (groups.length && !samePlaces(groups, widthOf)) chooseWidths();
+	};
 	/** The panels with tabs, also ones that aren't here yet or that this build doesn't know. */
 	const keptPanels = () => new Set([...placement.values(), ...layout.newerPanels ?? []]);
 	/** Closes the panels without tabs, and tells whether there were any. */
@@ -194,10 +203,12 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		if (ids.length === panelOrder.length) return false;
 		if (ids.length) {
 			const live = new Set(snapshot.entries.flatMap(entry => placement.get(entryKey(entry)) ?? []));
-			for (const { id, width } of reshape(ids, live, panels => absorbPanels(panels, id => kept.has(id)))) setWidth(id, width);
+			const absorb = (panels: readonly PanelWidth[]) => absorbPanels(panels, id => kept.has(id));
+			const own = absorb(panelOrder.map(id => ({ id, width: widthOf(id) }))), widths = new Map(own.map(panel => [panel.id, panel.width]));
+			for (const { id, width } of samePlaces(groupPanels(ids, live, capacity), id => widths.get(id)!) ? own : reshape(ids, live, absorb)) setWidth(id, width);
 		} else if (panelOrder.length > 1 || panelOrder[0]) {
 			// The next panel to open is as wide as they were.
-			setWidth(0, sum(snapshot.columns.length ? snapshot.columns.map(column => column.width) : panelOrder.map(widthOf)));
+			setWidth(0, sum(panelOrder.map(widthOf)));
 		}
 		panelOrder = ids;
 		return true;
@@ -537,7 +548,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		if (usedEntry === id) usedEntry = null;
 		finishMotion();
 		const key = entryKey(entry);
-		if (currentPage()) chooseWidths();
+		if (currentPage()) keepWidths(new Set(snapshot.entries.filter(item => item !== entry).map(panelOf)));
 		attachedIntents.delete(key);
 		if (!entry.identity || !layout.entries.some(item => sameIdentity(item.id, entry.identity!))) {
 			recent = recent.filter(item => item !== key); order = order.filter(item => item !== key); placement.delete(key);
@@ -758,7 +769,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			const next = target.entries.find(item => item.id === before);
 			const last = target.entries.findLast(item => item.id !== id);
 			const panel = next ? panelOf(next) : last ? panelOf(last) : panelOf(entry);
-			chooseWidths();
+			keepWidths(new Set([panel, ...snapshot.entries.filter(item => item !== entry).map(panelOf)]));
 			move(entry, panel, next);
 		},
 		splitResult,

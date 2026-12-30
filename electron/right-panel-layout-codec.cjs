@@ -137,6 +137,19 @@ function writeViews(views) {
 	return (saved.some(view => view.layout && needsV2(view.layout)) ? PAGE_WINDOWS_PREFIX : PREFIX) + saved.map(view => view.raw).join(",") + SUFFIX;
 }
 
+/** What the desktop app sends its page. The page can't see tabs of newer kinds
+ * there, so each panel that holds any has a stand-in, which `readViews` reads
+ * like the tab itself. It can't be sent back to be saved. */
+function writeReadViews(views) {
+	return writeViews(new Map([...views].map(([id, view]) => {
+		const { newerPanels, ...layout } = view.layout;
+		if (!newerPanels) return [id, view];
+		const tabs = newerPanels.map((panel, index) => ({ id: ["newer", String(index)], ...(panel && { panel }) }));
+		const recent = [...tabs.map(tab => tab.id), ...layout.recent];
+		return [id, savedView(view.key, { ...layout, entries: [...layout.entries, ...tabs], recent, active: recent.at(-1) })];
+	})));
+}
+
 /** A value that isn't this format, or has a newer version, is rejected in its
  * entirety. A page this build can't read just isn't there. */
 const readViews = raw => read(raw, false);
@@ -268,4 +281,4 @@ function mergeViews(saved, next) {
 	return { version, views: pages.map(({ value }) => value), ...extra };
 }
 module.exports = { RIGHT_PANEL_LAYOUT_KEY, MAX_BYTES, panelIdentityKey, isWidth, parseViewKey, parseLayout, emptyLayout, savedView, usedView, openedView,
-	readViews, readSentViews, writeViews, mergeViews };
+	readViews, readSentViews, writeViews, writeReadViews, mergeViews };
