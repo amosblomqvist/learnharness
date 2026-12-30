@@ -39,7 +39,7 @@ llama.cpp, Ollama and LM Studio publish these details outside `/models`. When `o
 
 | Server | Recognized by `owned_by` | Requests | Fills in |
 | --- | --- | --- | --- |
-| llama.cpp | `llamacpp` | `GET /props`, `POST /apply-template` per model | Levels, Off |
+| llama.cpp | `llamacpp` | `GET /props`, `POST /apply-template` per model | Levels, Off (context is already in the list) |
 | Ollama | `library` on any model | `POST /api/show` per model, `GET /api/ps` once | Levels, Off, context |
 | LM Studio | `organization_owner` | `GET /api/v1/models` once | Levels, Off, context |
 
