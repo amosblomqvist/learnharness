@@ -38,7 +38,8 @@ import type { PlanTree } from "./contracts/plan.ts";
 import { derivePlanStatusesLh, derivedNodeStatus } from "./contracts/plan.ts";
 import { COMPACTED_HISTORY_HEADER } from "./contracts/chat.ts";
 import type { LhMessage, LhMarkerMessage } from "./native-messages.ts";
-import { newMessageId } from "./native-messages.ts";
+import { nativeAnswerContent, newMessageId } from "./native-messages.ts";
+import { readPluginProblemSubmission } from "./plugin-problems.ts";
 import { ANTIGRAVITY_PROVIDER } from "./contracts/antigravity.ts";
 import { antigravityContextUsed } from "./context-usage.ts";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
@@ -120,7 +121,22 @@ export function estimateMessageTokens(message: LhMessage | AgentMessage, model?:
 		}
 	} else {
 		chars += textCharsOfContent(content);
-		if (message.role === "system") {
+		const role = message.role;
+		if (role === "custom") {
+			const marker = message as LhMarkerMessage;
+			if (marker.customType === "practice-thinking") {
+				const images = (marker.details as { images?: unknown } | null | undefined)?.images;
+				if (Array.isArray(images)) chars += textCharsOfContent(images);
+			} else if (marker.customType === "plugin-problem-submission") {
+				const submission = readPluginProblemSubmission(marker.details);
+				if (submission) {
+					chars += textCharsOfContent(nativeAnswerContent("", {
+						answer: submission.images?.submission,
+						thinking: submission.images?.thinking,
+					}));
+				}
+			}
+		} else if (role === "system") {
 			const system = message as SystemMessage;
 			for (const section of Object.values(system.sections ?? {})) chars += section?.length ?? 0;
 			if (system.toolsAdded) chars += JSON.stringify(system.toolsAdded).length;
