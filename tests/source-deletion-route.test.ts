@@ -12,7 +12,8 @@ const { stores } = await import("../src/server/stores.ts");
 const { sourceDirectory } = await import("../src/server/source-organization.ts");
 const { SOURCE_ORGANIZATION_FILE } = await import("../config.ts");
 const { beginTurn, endTurn } = await import("../src/server/turn-liveness.ts");
-const { sessionCoverage } = await import("../src/server/chats.ts");
+const { deleteChatSession, sessionCoverage } = await import("../src/server/chats.ts");
+const { mergeFindings } = await import("../src/core/graph.ts");
 const { coverageSlots } = await import("../src/core/coverage.ts");
 beforeEach(() => { fs.rmSync(root, { recursive: true, force: true }); fs.mkdirSync(root); fs.writeFileSync(process.env.LH_AUTH_FILE!, "{}\n"); });
 after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -60,6 +61,21 @@ it("purges only selected source contributions; shared identity, foreign aliases 
 	assert.equal(stores.graphStore.readPositions().unique, undefined); assert.ok(stores.graphStore.readPositions().legacy);
 	assert.deepEqual(stores.graphStore.readSources().map((s) => s.id), ["b"]);
 	assert.equal((await remove(["b"])).status, 200); assert.deepEqual(stores.graphStore.readNodes().map((n) => n.id), ["legacy"]);
+});
+it("a preserve-graph deleted chain-only source appears as missing and explicit deletion purges its chain provenance", async () => {
+	const a = stores.chatStore.createChat("A");
+	const b = stores.chatStore.createChat("B");
+	stores.graphStore.appendNode(node("X", [a.id]));
+	stores.graphStore.appendNode(node("Y", [a.id]));
+	mergeFindings(b.id, { propositions: [], chains: [{ premises: ["X"], conclusion: "Y" }] }, { links: [] },
+		{ chatStore: stores.chatStore, graphStore: stores.graphStore }, { foldedAt: "now" });
+	assert.equal((await deleteChatSession(b.id, "preserve-graph")).ok, true);
+	assert.equal(sourceDirectory.read().sources.find((s) => s.id === b.id)?.kind, "missing");
+	assert.equal(sourceDirectory.read().sources.find((s) => s.id === a.id)?.kind, "chat");
+	assert.equal((await remove([b.id])).status, 200);
+	assert.equal(sourceDirectory.read().sources.some((s) => s.id === b.id), false);
+	assert.deepEqual(stores.graphStore.readChains(), []);
+	assert.deepEqual(stores.graphStore.readNodes().map((n) => [n.id, n.provenance.map((p) => p.chatId)]), [["X", [a.id]], ["Y", [a.id]]]);
 });
 it("kept conversations retain messages and folder placement but lose contributions and extraction marks", async () => {
 	const chat = stores.chatStore.createChat("Kept session");
