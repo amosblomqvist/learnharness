@@ -4,7 +4,7 @@ LearnHarness supports **one custom OpenAI-compatible endpoint with multiple mode
 
 ## Connect
 
-1. Open **Settings → Providers → + Add a provider → Custom endpoint**, or use the first-run provider picker.
+1. Open **Settings → Providers → + Add a provider → Custom endpoint**, or choose **+ Add a provider → Custom endpoint** in **Set up your providers**.
 2. Enter the complete API base URL, such as `http://localhost:11434/v1`. LearnHarness **does not append `/v1`**. HTTP/HTTPS and private-network addresses are supported; embedded credentials, query strings, fragments, and discovery redirects are rejected.
 3. Choose **Keyless** or **API key**. Keyless ignores saved/environment custom keys. API key uses `CUSTOM_OPENAI_API_KEY`; a real environment value overrides a saved value, and the editor identifies environment ownership.
 4. Optionally enter model IDs, separated by commas or whitespace, for servers without working model discovery.

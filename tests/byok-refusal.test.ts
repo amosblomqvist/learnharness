@@ -4,7 +4,7 @@ import { parseModelsRefusal, parseProviderKeyRefusal, retryFailedResponse } from
 import { SessionModel } from "../components/session-core.ts";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { newUserMessage, type LhMessage } from "../src/core/native-messages.ts";
-import { prefillFromSlots, prefillLevelFromPin, setupStage } from "../components/setup-dialog.tsx";
+import { prefillFromSlots, prefillLevelFromPin } from "../components/setup-dialog.tsx";
 import {
 	isModelsRefusal,
 	isProviderKeyRefusal,
@@ -220,13 +220,5 @@ describe("prefillLevelFromPin — the setup dialog's level prefill (chunk 2)", (
 	it("a legacy pin with no stored level prefills the ordering's level", () => {
 		assert.equal(prefillLevelFromPin(entry(["low", "medium"]), {}), "medium");
 		assert.equal(prefillLevelFromPin(entry(["low", "medium"]), null), "medium");
-	});
-});
-
-describe("setupStage — unknown is not keyless", () => {
-	it("keys first (owner ordering), pickers when a provider is keyed", () => {
-		assert.equal(setupStage(null), "loading");
-		assert.equal(setupStage([{ id: "x", keyPresent: false }]), "keys");
-		assert.equal(setupStage([{ id: "x", keyPresent: true }]), "pickers");
 	});
 });
