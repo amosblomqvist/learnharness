@@ -285,6 +285,33 @@ test("a tab of a newer kind stays the one used last only until the learner uses 
 	assert.deepEqual(after([a, b, newer], close(b)), [a.id, newer.id]);
 	assert.deepEqual(after([a, b, newer], open(a)), [b.id, newer.id, a.id]);
 	assert.deepEqual(after([a, b, newer], open(c)), [a.id, b.id, newer.id, c.id]);
+	const older = { id: ["native-newer", "thing_0"] } as unknown as PanelIntent;
+	assert.deepEqual(after([older, a, newer, b], open(a)), [older.id, newer.id, b.id, a.id]);
+	assert.deepEqual(after([newer], wide), [newer.id]);
+	assert.deepEqual(after([newer], open(a)), [newer.id, a.id]);
+});
+
+test("a save sends only the pages used since the last one, so a long visit never outgrows storage", () => {
+	const full = layout(Array.from({ length: 64 }, (_, n) => plugin("a".repeat(255), "z".repeat(125) + n)));
+	const backing = preference(), store = createPanelLayoutStore(backing);
+	for (let n = 0; n < 90; n++) store.update(["session", `chat_${n}`], () => full);
+	store.update(HOME, open(a));
+	assert.deepEqual(JSON.parse(backing.writes.at(-1)!).views, [view(HOME, layout([a]))]);
+	assert.deepEqual(createPanelLayoutStore(backing).get(HOME), layout([a]));
+	assert.deepEqual(store.get(["session", "chat_0"]), full, "still applies for this visit");
+});
+
+test("pages from failed saves go with the next one", () => {
+	const backing = preference(), { write } = backing;
+	let full = true;
+	const store = createPanelLayoutStore({ ...backing, write(raw) { if (full) throw new Error("full"); write(raw); } });
+	store.update(HOME, open(a));
+	store.update(TEACHING, open(b));
+	store.update(HOME, () => empty);
+	full = false;
+	store.update(PRACTICE, open(c));
+	const saved = createPanelLayoutStore(backing);
+	assert.deepEqual([HOME, TEACHING, PRACTICE].map(key => saved.get(key)), [empty, layout([b]), layout([c])]);
 });
 
 test("a newer version another tab saved in the meantime is left alone", () => {

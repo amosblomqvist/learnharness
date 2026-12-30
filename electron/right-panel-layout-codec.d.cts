@@ -21,6 +21,7 @@ export interface SavedView {
 }
 export type Views = Map<string, SavedView>;
 export const RIGHT_PANEL_LAYOUT_KEY: "lh:right-panel-layout";
+export const MAX_BYTES: number;
 export function panelIdentityKey(id: PanelIdentity): string;
 export function isWidth(value: unknown): value is number;
 export function parseViewKey(value: unknown): PanelViewKey | undefined;

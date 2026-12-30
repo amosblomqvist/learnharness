@@ -31,7 +31,7 @@ function readPreference(key, raw) {
 }
 
 /** What to store when the app saves `raw` over `saved` (null if there is none).
- * The app only ever saves what this build knows. */
+ * The app only ever saves what this build knows, and may save part of it. */
 function updatePreference(key, saved, raw) {
 	const { read, readSent = read, write, merge, none = {} } = codecFor(key);
 	if (typeof raw !== "string" || known(raw, readSent, write) !== raw) throw new Error("Invalid UI preference value.");
