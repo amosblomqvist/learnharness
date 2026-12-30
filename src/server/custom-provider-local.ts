@@ -45,6 +45,30 @@ async function forEachModel(models: readonly CustomModel[], task: (model: Custom
 	}));
 }
 
+/** llama.cpp accepts effort "none" for every model, but some keep thinking (gpt-oss).
+ *  Its rendered prompt shows whether the thinking switch does anything. */
+async function promptHasSwitch(ask: Ask, model: string): Promise<boolean> {
+	const render = async (enable_thinking: boolean) =>
+		(await ask("/apply-template?autoload=false", { model, messages: [{ role: "user", content: "Hi" }], chat_template_kwargs: { enable_thinking } })).prompt;
+	const on = await render(true);
+	const off = await render(false);
+	return typeof on === "string" && typeof off === "string" && on !== off;
+}
+
+const llamaCpp: Lookup = (ask, models, add) =>
+	forEachModel(models, async (model) => {
+		// Without autoload=false, a server that manages several models would load each one.
+		const props = await ask(`/props?autoload=false&model=${encodeURIComponent(model.id)}`);
+		const efforts = list(record(props.chat_template_caps).reasoning_effort_levels);
+		const thinkingLevels = parseThinkingLevels(efforts).filter((level) => level !== "off");
+		const details: Details = efforts.length ? { reasoning: true, thinkingLevels } : {};
+		if (efforts.includes("none")) details.canTurnOff = true;
+		add(model, details);
+		// Rendering a prompt would wake a sleeping model.
+		if (details.canTurnOff || props.is_sleeping === true || !(await promptHasSwitch(ask, model.id))) return;
+		add(model, efforts.length ? { canTurnOff: true } : onOff(true));
+	});
+
 const ollama: Lookup = async (ask, models, add) => {
 	const running = ask("/api/ps").then((body) => new Map(list(body.models).map(record).map((row) => [row.model, tokens(row.context_length)])), () => undefined);
 	await forEachModel(models, async (model) => {
@@ -61,6 +85,7 @@ const ollama: Lookup = async (ask, models, add) => {
  *  uploader's name in `owned_by`, and "library" for its own models. */
 function lookupFor(rows: readonly unknown[]): Lookup | undefined {
 	const owners = new Set(rows.map((row) => record(row).owned_by));
+	if (owners.has("llamacpp")) return llamaCpp;
 	if (owners.has("library")) return ollama;
 	return undefined;
 }
