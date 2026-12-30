@@ -89,6 +89,9 @@ export interface PluginDisclosureProps {
 	/** Collapsing unmounts content and aborts its signal. Retain drafts yourself. */
 	content: PluginUiContent;
 	disabled?: boolean;
+	/** "button" (default) is a small button. "text" is the quiet line of the app's own
+	 * Why section, for a section of an answered card. Only the look differs. */
+	appearance?: "button" | "text";
 }
 export interface PluginChoiceContent {
 	/** Stable unique occurrence key. */

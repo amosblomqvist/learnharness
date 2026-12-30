@@ -948,6 +948,7 @@ export interface PluginDisclosureProps {
     onChange: PluginUiCallback<boolean>;
     content: PluginUiContent;
     disabled?: boolean;
+    appearance?: "button" | "text";
 }
 ```
 
@@ -960,6 +961,7 @@ export interface PluginDisclosureProps {
 - [onChange](#plugindisclosureprops-onchange)
 - [content](#plugindisclosureprops-content)
 - [disabled](#plugindisclosureprops-disabled)
+- [appearance](#plugindisclosureprops-appearance)
 
 ### PluginDisclosureProps label
 
@@ -991,6 +993,15 @@ content: PluginUiContent;
 
 ```ts
 disabled?: boolean;
+```
+
+### PluginDisclosureProps appearance
+
+"button" (default) is a small button. "text" is the quiet line of the app's own
+Why section, for a section of an answered card. Only the look differs.
+
+```ts
+appearance?: "button" | "text";
 ```
 
 ## PluginDockableWidgetOptions
