@@ -106,6 +106,26 @@ describe("web_search on the injected port (web.ts)", () => {
 			safeFetchOverride.current = undefined;
 		}
 	});
+
+	it("web_fetch truncation never splits a surrogate pair at the 40000-char cap", async () => {
+		const { web_fetch } = createWebTools(() => null);
+		safeFetchOverride.current = (async () =>
+			new Response("a".repeat(39999) + "😀" + "tail", {
+				headers: { "content-type": "text/plain" },
+			})) as typeof fetch;
+		try {
+			const out = await web_fetch!.execute!("c-surrogate", { url: "https://example.com/page" });
+			const body = String(out.details);
+			assert.match(body, /\[Truncated at 40000 characters\]/);
+			assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(body), "no lone surrogates");
+			const start = body.indexOf("\n\n") + 2;
+			const end = body.indexOf("\n\n[Truncated at");
+			const cut = body.slice(start, end);
+			assert.equal(cut, "a".repeat(39999), "backs off one code unit instead of emitting half an emoji");
+		} finally {
+			safeFetchOverride.current = undefined;
+		}
+	});
 });
 
 describe("keyless researcher loop", () => {
