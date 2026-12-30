@@ -8,7 +8,7 @@
     "sdk": "node ../../scripts/build-plugin-types.mjs .sdk",
     "typecheck": "tsc --noEmit",
     "build": "node scripts/build.mjs",
-    "test": "tsx --import ../../tests/helpers/short-element-diffs.mjs --test tests/*.test.ts",
+    "test": "tsx --test tests/*.test.ts",
     "test:native": "node tests/native.mjs"
   },
   "devDependencies": {
