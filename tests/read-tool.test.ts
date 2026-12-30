@@ -120,6 +120,38 @@ describe("read tool — text semantics", () => {
 		assert.equal((await run({ path: file, offset: 3 })).text, "last line");
 	});
 
+	it("does not count a trailing newline as an extra empty line", async () => {
+		const file = write("trailing-newline.txt", "a\nb\n");
+		assert.equal((await run({ path: file })).text, "a\nb\n", "full read stays verbatim");
+		assert.equal((await run({ path: file, limit: 2 })).text, "a\nb\n", "limit 2 covers the whole file");
+		assert.equal((await run({ path: file, offset: 2 })).text, "b\n", "the last line keeps its newline");
+		await assert.rejects(() => run({ path: file, offset: 3 }), /Offset 3 is beyond end of file \(2 lines total\)/);
+		await assert.rejects(() => run({ path: file, offset: 4 }), /Offset 4 is beyond end of file \(2 lines total\)/);
+	});
+
+	it("reads a lone newline as one line and an empty file as empty", async () => {
+		const lone = write("lone-newline.txt", "\n");
+		assert.equal((await run({ path: lone })).text, "\n");
+		assert.equal((await run({ path: lone, limit: 1 })).text, "\n");
+		await assert.rejects(() => run({ path: lone, offset: 2 }), /Offset 2 is beyond end of file \(1 lines total\)/);
+		const empty = write("empty.txt", "");
+		assert.equal((await run({ path: empty })).text, "");
+		assert.equal((await run({ path: empty, offset: 1 })).text, "");
+		await assert.rejects(() => run({ path: empty, offset: 2 }), /Offset 2 is beyond end of file \(1 lines total\)/);
+	});
+
+	it("reads a 2000-line file ending in a newline without a phantom continuation", async () => {
+		const body = Array.from({ length: 2000 }, (_, i) => `l${i + 1}`).join("\n") + "\n";
+		const file = write("two-thousand.txt", body);
+		assert.equal((await run({ path: file })).text, body, "exactly 2000 lines fit without a notice");
+		await assert.rejects(() => run({ path: file, offset: 2001 }), /Offset 2001 is beyond end of file \(2000 lines total\)/);
+		const longer = write("two-thousand-one.txt", body + "l2001\n");
+		const out = (await run({ path: longer })).text;
+		assert.match(out, /Showing lines 1-2000 of 2001 \(2000 line limit\)\. Use offset=2001 to continue\./);
+		assert.equal((await run({ path: longer, offset: 2001 })).text, "l2001\n");
+		await assert.rejects(() => run({ path: longer, offset: 2002 }), /Offset 2002 is beyond end of file \(2001 lines total\)/);
+	});
+
 	it("an explicit limit that stops short gets a remaining-lines notice", async () => {
 		const body = Array.from({ length: 10 }, (_, i) => `l${i + 1}`).join("\n");
 		const file = write("ten.txt", body);

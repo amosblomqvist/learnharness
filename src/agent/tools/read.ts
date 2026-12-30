@@ -64,6 +64,12 @@ function truncateUtf8Bytes(text: string, maxBytes: number): string {
 /** Slice + truncate the text body, pi's continuation-notice style. */
 function readTextSlice(text: string, offset: number | undefined, limit: number | undefined): string {
 	const allLines = text.split("\n");
+	// A trailing newline terminates the last line; it is not an extra empty line.
+	if (text.endsWith("\n")) {
+		allLines.pop();
+		const last = allLines.length - 1;
+		allLines[last] = allLines[last]! + "\n";
+	}
 	const totalLines = allLines.length;
 	const startLine = offset ? Math.max(0, offset - 1) : 0;
 	if (startLine >= totalLines) {
