@@ -202,7 +202,7 @@ export function activate(ctx: PluginFrontendContext, share?: (sound: SharedSound
     onAppEvent: listener => ctx.onAppEvent(listener),
     onResync: listener => ctx.onResync(listener),
   };
-  const problemRenderers = [drillRenderer({ ui: ctx.ui, load, loadDialogue, loadCached, loadCachedDialogue, store }), storyRenderer({ ui: ctx.ui, call: (operation, input) => ctx.call(operation, input), ...events }),
+  const problemRenderers = [drillRenderer({ ui: ctx.ui, call: (operation, input) => ctx.call(operation, input), load, loadDialogue, loadCached, loadCachedDialogue, store }), storyRenderer({ ui: ctx.ui, call: (operation, input) => ctx.call(operation, input), ...events }),
     hingeRenderer({ ui: ctx.ui, call: (operation, input) => ctx.call(operation, input), ...events }),
     dictoglossRenderer({ ui: ctx.ui, load, store, call: (operation, input) => ctx.call(operation, input), ...events })];
   const unregisterProblems = problemRenderers.map(renderer => ctx.registerProblemRenderer(renderer as PluginSelectedProblemRenderer));

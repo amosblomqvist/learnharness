@@ -288,6 +288,12 @@ export function registerCardHandlers(q: QuestionsContext, { listens, storyStarts
       return { language: languageKind(ctx.manifest.id, ctx.learning.getSession(chatId)?.kind)?.language ?? null };
     }),
     ctx.handle("word-meanings", input => wordMeanings(q.store, input)),
+    // The saved form of each asked word, for a card whose question names its words only by id.
+    ctx.handle("word-forms", (input): { forms: Record<string, string> } => {
+      const { itemIds } = (input ?? {}) as { itemIds?: unknown };
+      if (!Array.isArray(itemIds) || !itemIds.every(Number.isInteger)) throw new Error("Expected itemIds.");
+      return { forms: Object.fromEntries((itemIds as number[]).flatMap(id => { const item = q.store.item(id); return item ? [[String(id), item.form]] : []; })) };
+    }),
     // A dictogloss card spends each listen here, so a page reload gives no extra listen. A third listen is refused with
     // an answer the card reads, not a thrown error, which the host answers with a 500. So is any listen once the text
     // is on screen: a second window may not know.

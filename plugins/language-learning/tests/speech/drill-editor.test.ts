@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { drillAudioSource, drillState, mountDrillEditor, mountDrillSubmitted, readDrillDraft } from "../../src/speech/drill-editor.ts";
-import { saysDontKnow } from "../../src/speech/dont-know.ts";
+import { dontKnowQuestion, saysDontKnow } from "../../src/speech/dont-know.ts";
 import { newDocument } from "../repository/words-dom.ts";
 import { answeredRows, answerWidgets, optionButtons, optionWidgets, pickOption } from "../option-widgets.ts";
 import { createPlaybackStore, failed, finished, startedAt } from "../../src/speech/playback-state.ts";
@@ -107,6 +107,26 @@ test("only the bare words count as a typed \"I don't know\", and not when the qu
   assert.ok(!saysDontKnow("I don't know", { target: [{}], modelSolution: "I know him." }), "a word named by its id may be \"know\"");
   assert.ok(saysDontKnow("I don't know", { target: [{ form: "museum" }], modelSolution: "I know a good museum." }), "\"know\" beside the word being tested");
   assert.ok(saysDontKnow("I don't know", { target: [{ form: "knowledge" }], modelSolution: "碗" }));
+  assert.ok(saysDontKnow("I don't know", { target: [{ id: 42, appears_as: "visited" }], modelSolution: "I know she visited the museum." }), "the form it takes says which word it is");
+});
+
+test("a word named only by its id is looked up when the solution holds \"know\"; until then, or when it can't be, the words stay an answer", async () => {
+  const asked: unknown[] = [];
+  const look = async (target: { id?: number; form?: string; appears_as?: string }[], modelSolution: string, forms: Record<string, string> | Error) => {
+    let changed = 0;
+    const question = dontKnowQuestion({ target, modelSolution }, async (operation, input) => { asked.push([operation, input]); if (forms instanceof Error) throw forms; return { forms }; }, () => { changed++; });
+    const before = saysDontKnow("I don't know", question());
+    await new Promise(resolve => setImmediate(resolve));
+    return [before, saysDontKnow("I don't know", question()), changed];
+  };
+  assert.deepEqual(await look([{ id: 1 }, { id: 2 }], "I know a good museum downtown.", { 1: "museum", 2: "downtown" }), [false, true, 1]);
+  assert.deepEqual(await look([{ id: 1 }], "I don't know him.", { 1: "to know" }), [false, false, 1]);
+  assert.deepEqual(await look([{ id: 1 }], "I know him.", new Error("restarting")), [false, false, 0]);
+  assert.equal(asked.length, 3);
+  assert.deepEqual(asked[0], ["word-forms", { itemIds: [1, 2] }]);
+  assert.deepEqual(await look([{ id: 1 }], "碗", {}), [true, true, 0]);
+  assert.deepEqual(await look([{ id: 1, appears_as: "visited" }], "I know she visited.", {}), [true, true, 0]);
+  assert.equal(asked.length, 3, "nothing to ask when \"know\" is not in the solution or the form is given");
 });
 
 test("a pick drill uses the dashed skip row, a typed drill takes \"I don't know\" in its box, and both keep the skip on the submitted card", () => {

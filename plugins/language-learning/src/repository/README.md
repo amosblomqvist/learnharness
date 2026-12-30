@@ -167,7 +167,7 @@ the box; once it is pressed, Tab goes from it to any control in the card that st
 Down with the caret at the end of the answer and nothing selected to reach it, and Up to return while the box is
 unlocked. Space toggles it. In practice, typed drills, story turns and dictogloss have no such button: the learner
 types "I don't know" ("don't know" and "idk" count too) as the whole answer, and it is sent and saved as the same
-press. When the question's solution or the word it tests contains "know", those words are an ordinary answer.
+press. When those words are the solution, or the word being tested is "know", they are an ordinary answer.
 **Give me a start** and **Skip and show text** are in their cards. Answered typed tasks, typed drills and story turns
 show the learner's reply in the app's **Your answer** block, or the muted skip line. A scene keeps its reply bubble and
 a dictogloss its rebuild, under **Your version**.

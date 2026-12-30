@@ -5,7 +5,7 @@ import type { JsonValue, PluginProblemEditorHandle, PluginSelectedProblemEditorP
 import { voicedLines, type DialoguePayload } from "./dialogue-contract.ts";
 import type { LoadCachedDialogue, LoadDialogue } from "./dialogue-views.ts";
 import { element } from "./dom.ts";
-import { DONT_KNOW_LABEL, saysDontKnow } from "./dont-know.ts";
+import { DONT_KNOW_LABEL, dontKnowQuestion, saysDontKnow } from "./dont-know.ts";
 import { mountLearnerText, mountSkippedAnswer, type LearnerAnswerUi } from "./answered-presentation.ts";
 import { choiceEntries, mountSingleChoice, type OptionUi } from "./editor.ts";
 import type { PlaybackRecord, PlaybackStore } from "./playback-state.ts";
@@ -18,7 +18,7 @@ import { ownDirection } from "../repository/page/words-nodes.ts";
 import { editorEntry, editorKeys } from "./editor-keys.ts";
 
 type Load = (text: string, language: string, options?: LoadOptions) => Promise<LoadedAudio>;
-export type DrillDeps = { ui: ChoiceCardUi & OptionUi & LearnerAnswerUi; load: Load; loadDialogue: LoadDialogue; loadCached?(text: string, language: string): Promise<LoadedAudio | undefined>; loadCachedDialogue?: LoadCachedDialogue; store: PlaybackStore; environment?: PlayerEnvironment };
+export type DrillDeps = { ui: ChoiceCardUi & OptionUi & LearnerAnswerUi; load: Load; loadDialogue: LoadDialogue; loadCached?(text: string, language: string): Promise<LoadedAudio | undefined>; loadCachedDialogue?: LoadCachedDialogue; call?(operation: string, input?: unknown): Promise<unknown>; store: PlaybackStore; environment?: PlayerEnvironment };
 
 /** What a hear drill plays: one voice or a two-voice dialogue. Null for read and write drills. */
 export type DrillAudioSource =
@@ -100,8 +100,10 @@ export function mountDrillEditor(container: HTMLElement, props: PluginSelectedPr
   const unavailable = () => !!source && record().audioUnavailable;
   const publish = () => {
     if (disposed || props.signal.aborted) return;
-    props.onChange(drillState(payload, draft.text !== undefined && saysDontKnow(draft.text, payload) ? { dontKnow: true } : draft, record()));
+    props.onChange(drillState(payload, draft.text !== undefined && saysDontKnow(draft.text, question()) ? { dontKnow: true } : draft, record()));
   };
+
+  const question = dontKnowQuestion(payload, test.answer === "pick" ? undefined : deps.call, () => publish());
 
   const latch = createOpenLatch(props.active);
   if (source) cleanups.push(mountDrillAudio(root, source, props.problemId, props.chatId, "pending", props.signal, deps, latch.whenOpen));

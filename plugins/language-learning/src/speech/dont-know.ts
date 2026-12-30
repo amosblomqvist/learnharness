@@ -6,17 +6,33 @@ const SAYINGS = ["i dont know", "dont know", "idk"];
 const isSaying = (text: string) => SAYINGS.includes(text.trim().toLowerCase().replace(/['’]/g, "").replace(/[.!…]+$/, ""));
 const hasKnow = (text: unknown) => typeof text === "string" && /\bknow\b/i.test(text);
 
+type Tested = { id?: number; form?: string; appears_as?: string };
 /** What a question says about its answer, as far as it bears on the words "I don't know". */
-export type DontKnowQuestion = { target?: readonly { form?: string; appears_as?: string }[]; cue?: string; modelSolution?: unknown };
+export type DontKnowQuestion = { target?: readonly Tested[]; cue?: string; modelSolution?: unknown };
+
+const idOnly = (entry: Tested) => entry.form === undefined && entry.appears_as === undefined;
 
 /** Whether a typed practice answer only says "I don't know", so it is sent as that and not checked as an attempt. Not when
  * the same words can be the answer: they are the solution, or the word being tested is "know". A tested word named only by
- * its id may be "know" when the solution holds it; then the words are sent as typed, for the tutor to read. */
+ * its id may be "know" when the solution holds it; until its form is known the words are sent as typed. */
 export function saysDontKnow(text: string, question: DontKnowQuestion): boolean {
   if (!isSaying(text)) return false;
   const { target = [], cue, modelSolution } = question;
   if (typeof modelSolution === "string" && isSaying(modelSolution)) return false;
-  return !hasKnow(cue) && !target.some(entry => hasKnow(entry.form) || hasKnow(entry.appears_as) || (entry.form === undefined && hasKnow(modelSolution)));
+  return !hasKnow(cue) && !target.some(entry => hasKnow(entry.form) || hasKnow(entry.appears_as) || (idOnly(entry) && hasKnow(modelSolution)));
+}
+
+/** The question with the saved forms of the words it names only by id, asked for only when the solution holds "know".
+ * `changed` runs once they are there; when they can't be read the question stays as it was posed. */
+export function dontKnowQuestion(posed: DontKnowQuestion, call: ((operation: string, input?: unknown) => Promise<unknown>) | undefined, changed: () => void): () => DontKnowQuestion {
+  let question = posed;
+  const ids = (posed.target ?? []).flatMap(entry => (idOnly(entry) && entry.id !== undefined ? [entry.id] : []));
+  if (ids.length && hasKnow(posed.modelSolution)) void call?.("word-forms", { itemIds: ids })?.then(reply => {
+    const forms = (reply as { forms?: Record<string, string> } | null)?.forms ?? {};
+    question = { ...posed, target: posed.target!.map(entry => (idOnly(entry) && forms[String(entry.id)] !== undefined ? { ...entry, form: forms[String(entry.id)]! } : entry)) };
+    changed();
+  }, () => {});
+  return () => question;
 }
 
 export const DONT_KNOW_OPTION = { key: "dont-know", label: DONT_KNOW_LABEL, dontKnow: true } as const;

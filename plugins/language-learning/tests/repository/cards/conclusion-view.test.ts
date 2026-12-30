@@ -8,13 +8,13 @@ import { newDocument } from "../words-dom.ts";
 const markdownUi = { mountMarkdown: (root: HTMLElement, props: { text: string }) => { root.textContent = props.text; return { update() {}, dispose() {} }; } } as never;
 
 const PASSAGE = "我们参观了博物馆。";
-const POSE = { messageId: "a1", contentIndex: 0, toolCallId: "c1", toolName: "dictogloss" };
+const CLOSE = { messageId: "a2", contentIndex: 0, toolCallId: "c2", toolName: "conclude_question" };
 /** One concluded question on a page, with the answers the backend gives for it. */
 function concluded(payload: object, options: { typeId?: string; answers?: unknown[] | Error } = {}) {
   const calls: [string, unknown][] = [];
   const renderer = concludeRenderer({ ui: markdownUi, call: async (operation, input) => { calls.push([operation, input]); if (options.answers instanceof Error) throw options.answers; return { answers: options.answers ?? [] }; } });
   const container = newDocument().createElement("div"), page = new AbortController();
-  const cleanup = renderer.mountConcluded!(container, { chatId: "c1", problemId: "p1", problem: { typeId: options.typeId ?? "drill", occurrence: POSE, input: { statement: "?", payload } }, signal: page.signal } as never);
+  const cleanup = renderer.mountConcluded!(container, { chatId: "c1", problemId: "p1", problem: { typeId: options.typeId ?? "drill", input: { statement: "?", payload } }, conclusion: { occurrence: CLOSE }, signal: page.signal } as never);
   return { renderer, container, calls, cleanup, page };
 }
 
@@ -30,20 +30,20 @@ it("names each outcome like the host's practice conclusion and shows the committ
   for (const payload of [{}, { modelSolution: " " }]) assert.equal(concluded(payload).container.children.length, 0, "no solution, no heading");
 });
 
-it("an answered dictogloss does not repeat its passage; one never answered, one whose answer the app did not accept for it, one whose answers can't be read, and one whose solution says more show it", async () => {
+it("an answered dictogloss does not repeat its passage; one never answered, one whose answer this conclusion does not count, one whose answers can't be read, and one whose solution says more show it", async () => {
   const payload = { modelSolution: PASSAGE, passage: { text: PASSAGE } }, typeId = "dictogloss";
-  const answered = concluded(payload, { typeId, answers: [{ pose: { ...POSE }, state: "checked" }] });
+  const answered = concluded(payload, { typeId, answers: [{ concludedBy: { ...CLOSE }, state: "checked" }] });
   await answered.cleanup;
   assert.equal(answered.container.children.length, 0);
   assert.deepEqual(answered.calls, [["practice-results", { chatId: "c1", problemId: "p1" }]]);
-  for (const answers of [[], [{ state: "checked" }], [{ pose: { ...POSE, messageId: "a0" }, state: "checked" }], new Error("backend restarting")]) {
+  for (const answers of [[], [{ state: "checked" }], [{ concludedBy: { ...CLOSE, messageId: "a0" }, state: "checked" }], new Error("backend restarting")]) {
     const shown = concluded(payload, { typeId, answers });
     const cleanup = await shown.cleanup;
     assert.equal(shown.container.querySelector(".lh-conclusion__solution")!.textContent, PASSAGE);
     (cleanup as () => void)();
     assert.equal(shown.container.children.length, 0);
   }
-  const more = concluded({ ...payload, modelSolution: `${PASSAGE} We visited the museum.` }, { typeId, answers: [{ pose: { ...POSE }, state: "checked" }] });
+  const more = concluded({ ...payload, modelSolution: `${PASSAGE} We visited the museum.` }, { typeId, answers: [{ concludedBy: { ...CLOSE }, state: "checked" }] });
   assert.ok(more.container.textContent!.includes("We visited the museum."));
   const gone = concluded(payload, { typeId });
   gone.page.abort();

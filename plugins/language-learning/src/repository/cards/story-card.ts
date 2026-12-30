@@ -4,7 +4,7 @@
  * sentence and its word, and the story, folded, at the bottom. */
 import type { JsonValue, PluginProblemEditorHandle, PluginSelectedProblemEditorProps, PluginSelectedProblemRenderer, PluginProblemSubmissionState, PluginQuestionEditorKey } from "learnharness-plugin-api";
 import { element, idOf } from "../../speech/dom.ts";
-import { DONT_KNOW_LABEL, saysDontKnow, type DontKnowQuestion } from "../../speech/dont-know.ts";
+import { DONT_KNOW_LABEL, dontKnowQuestion, saysDontKnow, type DontKnowQuestion } from "../../speech/dont-know.ts";
 import { mountContextDisclosure, mountLearnerText, mountSkippedAnswer, type ContextDisclosureUi, type LearnerAnswerUi } from "../../speech/answered-presentation.ts";
 import { combine, type Ui } from "../../speech/views.ts";
 import { STORY_TYPE_ID, type StoryLine, type StoryPayload, type StorySubmission } from "../questions/story-relay.ts";
@@ -213,9 +213,10 @@ export function mountStoryEditor(container: HTMLElement, props: PluginSelectedPr
   });
   root.append(start, hint, failed);
 
+  const question = dontKnowQuestion(payload, deps.call, () => publish());
   const publish = () => {
     if (disposed || props.signal.aborted) return;
-    props.onChange(storyState(draft, payload));
+    props.onChange(storyState(draft, question()));
   };
   const apply = () => {
     if (textarea.value !== draft.text) textarea.value = draft.text;

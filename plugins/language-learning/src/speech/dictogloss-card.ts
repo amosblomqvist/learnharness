@@ -6,7 +6,7 @@
  * each judged word's result, with no replay. */
 import type { JsonValue, PluginProblemEditorHandle, PluginSelectedProblemEditorProps, PluginSelectedProblemRenderer, PluginProblemSubmissionState, PluginQuestionEditorKey } from "learnharness-plugin-api";
 import { element, idOf } from "./dom.ts";
-import { DONT_KNOW_LABEL, saysDontKnow, type DontKnowQuestion } from "./dont-know.ts";
+import { DONT_KNOW_LABEL, dontKnowQuestion, saysDontKnow, type DontKnowQuestion } from "./dont-know.ts";
 import { mountSkippedAnswer } from "./answered-presentation.ts";
 import { failed, type PlaybackStore } from "./playback-state.ts";
 import { createSpeechPlayer, readableError, type LoadedAudio, type LoadOptions, type PlayerState } from "./player.ts";
@@ -188,9 +188,10 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
   unavailableHint.setAttribute("role", "status");
   root.append(shown, unavailableHint);
 
+  const question = dontKnowQuestion({ target: props.input.payload.target, modelSolution: passage.text }, deps.call, () => publish());
   const publish = () => {
     if (disposed || props.signal.aborted) return;
-    props.onChange(dictoglossState(draft, { listens: listens ?? 0, locked: locked(), unavailable: record().audioUnavailable }, { modelSolution: passage.text }));
+    props.onChange(dictoglossState(draft, { listens: listens ?? 0, locked: locked(), unavailable: record().audioUnavailable }, question()));
   };
   /** Both listens are used, none is playing and none may come back: the audio is locked and the box opens. */
   const locked = () => (listens ?? 0) >= DICTOGLOSS_LISTENS && !busy(state.phase) && !pending;

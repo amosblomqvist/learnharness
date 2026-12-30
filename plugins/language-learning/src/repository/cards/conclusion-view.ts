@@ -34,12 +34,12 @@ export function concludeRenderer({ ui, call }: ConcludeDeps): PluginConcludeRend
         container.append(section);
         return combine([() => section.remove(), markdown(section, ui, "lh-conclusion__solution lh-prose", solution, context.signal)]);
       };
-      // An answered dictogloss already shows its passage on the answer's own card. One the app shows no answer for, because
-      // there is none or it was not accepted for this question, shows it here. A solution that says more is shown whole.
+      // An answered dictogloss already shows its passage on the answer's own card. When this conclusion counts
+      // no such answer among those the app accepted, the passage is shown here. A solution that says more is shown whole.
       if (context.problem.typeId !== DICTOGLOSS_TYPE_ID || typeof passage?.text !== "string" || squash(passage.text) !== squash(solution)) return show();
       return call("practice-results", { chatId: context.chatId, problemId: context.problemId }).then(reply => {
         const answers = (reply as { answers?: unknown } | null)?.answers;
-        return Array.isArray(answers) && answers.some(answer => sameValue((answer as { pose?: unknown } | null)?.pose, context.problem.occurrence)) ? undefined : show();
+        return Array.isArray(answers) && answers.some(answer => sameValue((answer as { concludedBy?: unknown } | null)?.concludedBy, context.conclusion.occurrence)) ? undefined : show();
       }, show);
     },
   };

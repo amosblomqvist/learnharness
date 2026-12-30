@@ -26,8 +26,9 @@ type AnswerWord = {
   owes: boolean;
 };
 export type AnswerResult = {
-  /** The posed question the app accepted this answer for, as stamped on the saved message; left out when it has none. */
-  pose?: unknown;
+  /** The tutor's conclusion that counts this answer among those the app accepted, by where it stands in the chat; left out
+   * when the question is open, or was closed without this answer. */
+  concludedBy?: unknown;
   submission: unknown; state: AnswerState; words: AnswerWord[];
   /** For a dictogloss answer only: per judged word (in the order of `words`), where it stands in the
    * passage, read or not. */
@@ -46,6 +47,9 @@ export function practiceResults(store: Store, input: { chatId: string; problemId
   const { chatId, problemId, language, messages } = input;
   const posed = posedProblems(messages).get(problemId);
   if (!posed) return { answers: [] };
+  // The app saves with a conclusion every answer it had accepted by then. Two conclusions of one question say nothing.
+  const closes = messages.flatMap(m => { const close = (m as { lhPracticeClose?: { problemId?: unknown; occurrence?: unknown; attemptIds?: unknown } }).lhPracticeClose; return close?.problemId === problemId ? [close] : []; });
+  const close = closes.length === 1 ? closes[0] : undefined;
   const answers: AnswerResult[] = [];
   for (const m of messages) {
     if (m.role !== "custom" || m.customType !== "plugin-problem-submission") continue;
@@ -83,8 +87,8 @@ export function practiceResults(store: Store, input: { chatId: string; problemId
       if (typeof rebuild === "string") rebuildSpans.push(used ? wordSpans(rebuild, [used], language) : []);
       return word;
     });
-    const pose = (m as { lhPracticeAttempt?: unknown }).lhPracticeAttempt;
-    answers.push({ ...(pose ? { pose } : {}), submission: envelope.submission, state, words,
+    const accepted = !!close?.occurrence && Array.isArray(close.attemptIds) && close.attemptIds.includes(m.id);
+    answers.push({ ...(accepted ? { concludedBy: close.occurrence } : {}), submission: envelope.submission, state, words,
       ...(typeof passage === "string" ? { passageSpans } : {}), ...(typeof passage === "string" && typeof rebuild === "string" ? { rebuildSpans } : {}) });
   }
   return { answers };

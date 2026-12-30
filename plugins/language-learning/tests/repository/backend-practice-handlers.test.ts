@@ -100,12 +100,37 @@ it("practice-results says Checking… for a dictogloss rebuild the background ch
     { form: "参观", meaning: "to visit", itemId: h.ids.visit, result: "checking", owes: false },
     { form: "香菜", meaning: "cilantro", itemId: h.ids.cilantro, result: "checking", owes: false },
   ]);
-  assert.equal("pose" in answers[0], false, "nothing stamped, nothing claimed");
-  const lhPracticeAttempt = { messageId: "a1", contentIndex: 0, toolCallId: "c1", toolName: "dictogloss" };
-  h.chat({ ...dictoglossSubmit("g2", 1, rebuild), lhPracticeAttempt });
-  assert.deepEqual((await h.results("gp1")).answers[1].pose, lhPracticeAttempt, "the question the app accepted the answer for");
   assert.deepEqual(await h.handlers.get("practice-results")!({ chatId: "gone", problemId: "gp1" }), { answers: [] }, "a chat that is gone");
   await assert.rejects(async () => h.handlers.get("practice-results")!({ chatId: "practice" }), /Expected chatId and problemId/);
+});
+
+it("practice-results names the conclusion of only the answers the app saved with it: not of one it stamped but did not accept, one after the close, or any while the question is open or closed twice", async t => {
+  const h = await resultsHarness(t);
+  const lhPracticeAttempt = { messageId: "ga1", contentIndex: 0, toolCallId: "gt1", toolName: "dictogloss" };
+  const answer = (id: string, submission: object) => ({ ...dictoglossSubmit(id, 1, submission), lhPracticeAttempt });
+  const rebuild = { status: "answered", rebuild: "我们参观了博物馆。", listens: 2 };
+  const occurrence = { messageId: "gk1", contentIndex: 0, toolCallId: "gkc1", toolName: "conclude_question" };
+  const close = (attemptIds: string[]) => dictoglossConclude(1).map(m => ("lhPracticeClose" in m ? { ...m, lhPracticeClose: { ...(m.lhPracticeClose as object), occurrence, attemptIds } } : m));
+  const concludedBy = async () => (await h.results("gp1")).answers.map((a: any) => a.concludedBy);
+  h.chat(...dictoglossPose(1, dictoglossPayload([{ id: h.ids.museum }])), answer("g1", { status: "answered", listens: 2 }), answer("g2", rebuild));
+  assert.ok((await concludedBy()).every((by: unknown) => by === undefined), "open");
+  h.chat(...close(["g2"]), answer("g3", rebuild));
+  const answers = (await h.results("gp1")).answers;
+  assert.deepEqual(answers.filter((a: any) => a.concludedBy).map((a: any) => [a.submission, a.concludedBy]), [[rebuild, occurrence]]);
+  assert.equal(answers.at(-1).concludedBy, undefined, "after the close");
+  h.chat(...close(["g2"]));
+  assert.ok((await concludedBy()).every((by: unknown) => by === undefined), "closed twice");
+
+  const none = await resultsHarness(t);
+  none.chat(...dictoglossPose(1, dictoglossPayload([{ id: none.ids.museum }])), answer("g1", { status: "answered", listens: 2 }), answer("g2", rebuild), ...close([]));
+  assert.ok((await none.results("gp1")).answers.every((a: any) => a.concludedBy === undefined), "a close with no accepted answer");
+});
+
+it("word-forms gives the saved form of each asked word, none for one that is gone", async t => {
+  const h = await resultsHarness(t);
+  const forms = (input: unknown) => h.handlers.get("word-forms")!(input);
+  assert.deepEqual(await forms({ itemIds: [h.ids.museum, 9999] }), { forms: { [h.ids.museum]: "博物馆" } });
+  await assert.rejects(async () => forms({ itemIds: ["1"] }), /Expected itemIds/);
 });
 
 it("practice-results reads a checked rebuild's saved rows: right unaided is Right, a code miss is a Miss, a judged word with no row is Said another way, a helped right is Right, with help, and each but Right owes a retest", async t => {
