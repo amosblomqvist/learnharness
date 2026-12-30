@@ -325,6 +325,14 @@
   .lr-words-step__date { grid-column: 3; grid-row: 1; }
   .lr-words-step__note { grid-column: 2 / 4; }
 }
+/* Narrower still, the longest chip no longer fits beside a date: the date goes under the chips, and a chip can wrap. */
+@container lr-word-panel (width < 240px) {
+  .lr-words-step { grid-template-columns: 12px minmax(0, 1fr); column-gap: 6px; }
+  .lr-words-step__date { grid-column: 2; grid-row: 3; text-align: start; white-space: normal; overflow-wrap: anywhere; }
+  .lr-words-step__date:empty { display: none; }
+  .lr-words-step__note { grid-column: 2; }
+  .lr-words-step .lr-words-mark { white-space: normal; overflow-wrap: anywhere; }
+}
 .lr-words-mark { padding: 0 4px; border: 1px solid; border-radius: 4px; font-size: 10px; letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; }
 .lr-words-mark[data-mark="reliable"], .lr-words-mark[data-mark="fixed"], .lr-words-mark[data-mark="right"] { color: var(--lh-success); }
 .lr-words-mark[data-mark="passed"] { color: var(--foreground); }
@@ -374,11 +382,18 @@
   .lr-words-schedule__value { text-align: start; }
 }
 .lr-words-pron { width: 100%; border-collapse: collapse; table-layout: fixed; }
-.lr-words-pron th { padding: 4px 6px; border-bottom: 1px solid var(--border); color: var(--muted-foreground); font-size: 11px; font-weight: 500; text-align: left; }
+.lr-words-pron th { padding: 4px 6px; border-bottom: 1px solid var(--border); color: var(--muted-foreground); font-size: 11px; font-weight: 500; text-align: left; overflow-wrap: anywhere; }
 .lr-words-pron td { padding: 6px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); vertical-align: top; overflow-wrap: anywhere; }
 .lr-words-pron__value { font-family: var(--font-prose); font-size: 16px; }
 .lr-words-pron__meaning { font-family: var(--font-prose); font-size: 14px; }
 .lr-words-pron[data-old="true"] { opacity: 0.7; }
+/* A third of the panel is narrower than the word Pronunciation here: each row is stacked, and the headings stay for screen readers. */
+@container lr-word-panel (width < 340px) {
+  .lr-words-pron, .lr-words-pron tbody, .lr-words-pron tr, .lr-words-pron td { display: block; }
+  .lr-words-pron thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .lr-words-pron tr { padding: 6px 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+  .lr-words-pron td { padding: 0; border-bottom: 0; }
+}
 
 /* The panel's pronunciation controls. */
 .lr-words-button { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; max-width: 100%; padding: 2px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: var(--foreground); font: inherit; font-size: 12px; text-align: left; white-space: normal; cursor: pointer; }

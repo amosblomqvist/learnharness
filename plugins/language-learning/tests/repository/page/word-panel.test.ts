@@ -111,6 +111,14 @@ test("pronunciations show as rows with their notation and meaning", async () => 
   assert.deepEqual(rows, [["mǎidān", "pinyin", "to pay the bill"]]);
 });
 
+test("every part of the pronunciation table names its role, so a stacked one keeps its headings for a screen reader", async () => {
+  const page = await mounted(({ "买单": billDetail }));
+  const table = (await page.open("买单")).querySelector(".lr-words-pron")!;
+  const roles = [table, ...table.querySelectorAll("*")].map(n => [n.tagName.toLowerCase(), n.getAttribute("role")].join(" "));
+  assert.deepEqual(roles, ["table table", "thead rowgroup", "tr row", "th columnheader", "th columnheader", "th columnheader", "tbody rowgroup", "tr row", "td cell", "td cell", "td cell"]);
+  assert.deepEqual([...table.querySelectorAll("th")].map(th => [th.textContent, th.getAttribute("scope")]), [["Pronunciation", "col"], ["Notation", "col"], ["Meaning it goes with", "col"]]);
+});
+
 test("the level is the tutor's assessment, named for what it is; a word never assessed says so", async () => {
   const page = await mounted(({ "买单": billDetail }));
   let panel = await page.open("买单");
