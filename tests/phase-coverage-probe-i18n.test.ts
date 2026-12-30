@@ -29,7 +29,6 @@ import { toolActivityLabel, streamingToolActivity } from "../src/core/pending.ts
 
 // The pre-i18n EN source strings, verbatim (the byte-identity anchors).
 const EN_ANCHORS: Record<string, string> = {
-	"phaseDivider.probing": "Probing",
 	"phaseDivider.planning": "Planning",
 	"phaseDivider.teaching": "Teaching",
 	"extractionCoverage.title": "Extraction coverage",

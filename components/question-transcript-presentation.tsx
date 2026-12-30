@@ -4,6 +4,7 @@ import type { Ref } from "react";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { useDisclosure } from "@/components/disclosure-store";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
+import { useT } from "@/components/i18n";
 import { TranscriptChevron, transcriptDisclosureTriggerClass } from "@/components/transcript-entry";
 import { cn } from "@/lib/utils";
 
@@ -29,9 +30,14 @@ export function QuestionTranscriptPrompt({ question, details, questionRef, detai
 
 /** Why and Answer share the same presentation and disclosure setting. */
 export function QuestionDisclosure({ label, text }: { label: "Why" | "Answer"; text: string }) {
+	const t = useT();
 	const [open, setOpen] = useDisclosure("why");
+	const why = label === "Why";
+	const toggle = open
+		? t(why ? "practiceCards.hideWhy" : "practiceCards.hideAnswer")
+		: t(why ? "practiceCards.whyToggle" : "practiceCards.answerToggle");
 	return (
-		<div className="mt-2" data-testid={label === "Why" ? "tucked-explanation" : "tucked-answer"}>
+		<div className="mt-2" data-testid={why ? "tucked-explanation" : "tucked-answer"}>
 			<button
 				type="button"
 				aria-expanded={open}
@@ -41,12 +47,12 @@ export function QuestionDisclosure({ label, text }: { label: "Why" | "Answer"; t
 				}}
 				className={cn(transcriptDisclosureTriggerClass, "w-fit font-medium")}
 			>
-				{open ? `Hide ${label.toLowerCase()}` : label}
+				{toggle}
 				<TranscriptChevron />
 			</button>
 			{open && (
-				<div className="mt-1.5 rounded-lg bg-muted py-2 text-sm text-foreground/50">
-					<span className="font-medium text-muted-foreground">{`${label}: `}</span>
+				<div dir="auto" className="mt-1.5 rounded-lg bg-muted py-2 text-sm text-foreground/50">
+					<span className="font-medium text-muted-foreground">{t(why ? "practiceCards.whyPrefix" : "practiceCards.answerPrefix")}</span>
 					{/* Keep the first paragraph next to its label; later paragraphs remain separate. */}
 					<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{text}</ToolContentResponse>
 				</div>

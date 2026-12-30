@@ -611,14 +611,13 @@
 			"saveKeyButton": "Save key",
 			"audioSentToServer": "Audio is sent to this server. Localhost refers to the machine running LearnHarness.",
 			"languageHintLabel": "Language hint",
-			"baseLanguageServerHint": "Base language only; support depends on your server.",
-			"baseLanguageNoScriptHint": "Base language only; no regional or script selection.",
 			"dictationLanguageHintAria": "Dictation language hint",
-			"languageControlTemplate": "{controlLabel}: {label}",
 			"searchDictationLanguagesAria": "Search dictation languages",
 			"searchLanguagesPlaceholder": "Search languages…",
 			"noLanguagesMatch": "No languages match.",
-			"emDashFallback": "—"
+			"emDashFallback": "—",
+			"setupDialogTitle": "Set up dictation",
+			"couldNotCheckCredentials": "Could not check dictation credentials."
 		},
 		"chatgpt": {
 			"brand": "ChatGPT",
@@ -959,7 +958,17 @@
 		"tryAgain": "Try again",
 		"cancel": "Cancel",
 		"deleting": "Deleting…",
-		"delete": "Delete"
+		"delete": "Delete",
+		"choice": {
+			"noneIntro": "This permanently removes the session — its messages and background jobs. This cannot be undone.",
+			"pluginPurgeIntro": "This permanently removes the session — its messages, background jobs, and extraction records. Everything it added to {label} stays unless you check below. This cannot be undone.",
+			"pluginKeepIntro": "This permanently removes the session — its messages, background jobs, and extraction records. Everything it added to {label} stays. This cannot be undone.",
+			"unavailableIntro": "This permanently removes the session — its messages, background jobs, and extraction records. Its record stays as it is. This cannot be undone.",
+			"pluginTracesTitle": "Also remove its {label} traces",
+			"pluginTracesBody": "{pluginName} removes what this session added to {label}.",
+			"unavailableTracesTitle": "Also remove its traces",
+			"unavailableTracesBody": "Unavailable while the plugin that owns this session's record is disabled or not installed."
+		}
 	},
 	"deleteNode": {
 		"label": "Delete node",
@@ -1147,10 +1156,6 @@
 		"emptyAttach": "Attach your material with the paperclip or drag and drop."
 	},
 	"home": {
-		"modeSwitch": {
-			"teach": "Teach",
-			"practice": "Practice"
-		},
 		"startSession": "Start session",
 		"placeholder": {
 			"teach": "What do you want to learn?",
@@ -1515,7 +1520,6 @@
 		"finished": "finished",
 		"statusUnavailable": "Status unavailable",
 		"runningAria": "{kind} running",
-		"dispatched": "Dispatched…",
 		"elapsedSeconds": "{count}s"
 	},
 	"dictation": {
@@ -1528,14 +1532,12 @@
 		"activeElsewhere": "Dictation is active elsewhere",
 		"transcriptDeliveryCanceled": "Dictation transcript delivery canceled",
 		"failed": "Dictation failed",
-		"couldNotFinishCapture": "Could not finish audio capture",
 		"chooseEngine": "Choose a dictation engine.",
 		"microphoneDenied": "Microphone permission denied",
 		"unavailable": "Dictation unavailable",
 		"dismissNotice": "Dismiss dictation notice"
 	},
 	"phaseDivider": {
-		"probing": "Probing",
 		"planning": "Planning",
 		"teaching": "Teaching",
 		"planSeam": {
@@ -1742,7 +1744,7 @@
 		"incorrectBadge": "incorrect",
 		"answeredIdontKnow": "Answered “I don't know”.",
 		"whyPrefix": "Why: ",
-		"answerPrefix": "The answer: ",
+		"answerPrefix": "Answer: ",
 		"outcomeSolved": "Solved",
 		"outcomeSolvedWithHints": "Solved with hints",
 		"outcomeMovedOn": "Moved on",
@@ -1759,7 +1761,10 @@
 		"yourAnswerEyebrow": "Your answer",
 		"hideWhy": "Hide why",
 		"whyToggle": "Why",
-		"confidencePercent": "{value} percent"
+		"confidencePercent": "{value} percent",
+		"questionTextUnavailable": "Question text unavailable.",
+		"answerToggle": "Answer",
+		"hideAnswer": "Hide answer"
 	},
 	"artifacts": {
 		"kindImage": "Image",
@@ -2000,9 +2005,7 @@
 		"statusSucceeded": "succeeded",
 		"statusFailed": "failed",
 		"statusCancelled": "cancelled",
-		"statusInterrupted": "interrupted",
-		"viewBrief": "view brief",
-		"hideBrief": "hide brief"
+		"statusInterrupted": "interrupted"
 	},
 	"pluginManagerErrors": {
 		"unknownPluginError": "Unknown plugin error",

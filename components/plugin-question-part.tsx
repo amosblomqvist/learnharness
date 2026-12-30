@@ -46,6 +46,6 @@ export function PluginQuestionPart({ part, chatId, shownInDock = false }: { part
 			<SubmittedImages images={answer.images?.answer} />
 		</>;
 	}
-	if (presentation.kind === "dismissed") return <DismissedQuestionCard label={presentation.label} question={presentation.question} />;
+	if (presentation.kind === "dismissed") return <DismissedQuestionCard label={presentation.label} question={presentation.question} translate={t} />;
 	return <p role="status" className="py-1 text-xs text-muted-foreground">{presentation.unavailable ? t("pluginChromeMeta.questionUnavailable") : t("pluginChromeMeta.preparingQuestion")}</p>;
 }

@@ -10,6 +10,7 @@ import { DictationGroup, dictationRowForEngine } from "@/components/settings/dic
 import { changeAuthKey } from "@/components/settings/key-table-row";
 import { notifySettingsSaved, onSettingsSaved } from "@/components/settings-signal";
 import { SetupDialogBody, SetupDialogFooter, SetupDialogFrame } from "@/components/setup-dialog-frame";
+import { useT } from "@/components/i18n";
 
 /** An explicit Dictate command opens setup instead of starting an unconfigured
  * recorder. The only Done action is to close; the next start is up to the learner. */
@@ -18,6 +19,7 @@ export function DictationSetupDialog({ ownerId, returnFocusTarget, onClose }: {
 	returnFocusTarget?: HTMLElement;
 	onClose: () => void;
 }) {
+	const t = useT();
 	const preference = useDictationLanguage();
 	const { selectedEngine: engine, load, saving, error } = preference;
 	const engineFocus = useRef<HTMLButtonElement>(null);
@@ -65,7 +67,7 @@ export function DictationSetupDialog({ ownerId, returnFocusTarget, onClose }: {
 	async function writeKey(id: string, value?: string) {
 		setWritingKey(true);
 		try {
-			const error = await changeAuthKey(id, value);
+			const error = await changeAuthKey(id, value, t);
 			if (!error) notifySettingsSaved("keys");
 			return error;
 		} finally { setWritingKey(false); }
@@ -75,7 +77,7 @@ export function DictationSetupDialog({ ownerId, returnFocusTarget, onClose }: {
 		: dictationSetupReady(engine, preference.section, keys.pending || keys.failed || keys.engine !== engine ? null : keys.statuses, localReady);
 	const ready = !active && !preference.saving && !preference.error && !writingKey && engineReady;
 
-	return <SetupDialogFrame title="Set up dictation" testid="dictation-setup-dialog" ownerId={ownerId} onClose={onClose}
+	return <SetupDialogFrame title={t("settings.dictation.setupDialogTitle")} testid="dictation-setup-dialog" ownerId={ownerId} onClose={onClose}
 		initialFocusRef={engineFocus} returnFocusTarget={returnFocusTarget} cycleControls>
 		<SetupDialogBody>
 			<DictationGroup setup engine={engine} statuses={keys.statuses} engineFocus={engineFocus} openRow={openRow}
@@ -83,9 +85,9 @@ export function DictationSetupDialog({ ownerId, returnFocusTarget, onClose }: {
 				foldEditor={row => setOpenRow(current => current === row ? null : current)}
 				saveKey={writeKey} deleteKey={writeKey} onLocalModelReady={setLocalReady} />
 			{keyEngine && keys.failed && <p role="alert" className="mt-2 text-xs text-destructive">
-				Could not check dictation credentials. <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Retry</button>
+				{t("settings.dictation.couldNotCheckCredentials")} <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>{t("setupDialog.retry")}</button>
 			</p>}
 		</SetupDialogBody>
-		<SetupDialogFooter testid="dictation-setup-done" disabled={!ready} onConfirm={onClose}>Done</SetupDialogFooter>
+		<SetupDialogFooter testid="dictation-setup-done" disabled={!ready} onConfirm={onClose}>{t("setupDialog.done")}</SetupDialogFooter>
 	</SetupDialogFrame>;
 }

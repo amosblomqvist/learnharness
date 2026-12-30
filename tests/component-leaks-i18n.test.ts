@@ -68,7 +68,7 @@ test("every inc-12 block exists in both catalogs with strict key parity", () => 
 test("the tiny blocks pin their exact key sets", () => {
 	assert.deepEqual(Object.keys((en as Catalog).thinkingBlock as object).sort(), ["agentLabel", "streaming", "yourLabel"], "thinkingBlock key set drifted");
 	assert.deepEqual(Object.keys((en as Catalog).spinnerLabels as object).sort(), ["thinking", "working"], "spinnerLabels key set drifted");
-	assert.deepEqual(Object.keys((en as Catalog).workerResults as object).sort(), ["hideBrief", "statusCancelled", "statusFailed", "statusInterrupted", "statusSucceeded", "viewBrief"], "workerResults key set drifted");
+	assert.deepEqual(Object.keys((en as Catalog).workerResults as object).sort(), ["statusCancelled", "statusFailed", "statusInterrupted", "statusSucceeded"], "workerResults key set drifted");
 });
 
 test("every RU value inside the inc-12 blocks is a real translation (not an EN copy)", () => {
@@ -97,8 +97,6 @@ const LOCKED_RU: readonly [string, string][] = [
 	["workerResults.statusFailed", "ошибка"],
 	["workerResults.statusCancelled", "отменено"],
 	["workerResults.statusInterrupted", "прервано"],
-	["workerResults.viewBrief", "показать сводку"],
-	["workerResults.hideBrief", "скрыть сводку"],
 	// Whitespace anchors (byte-exact leading/trailing spaces)
 	["practiceCards.skippedDash", " — пропущено"],
 	["practiceCards.whyPrefix", "Почему: "],
@@ -179,8 +177,6 @@ const PRE_I18N_EN: readonly [string, string][] = [
 	["findAttachDictation.findInSessionPlaceholder", "Find in session…"],
 	["citationsMarkdown.optionalCommentPlaceholder", "Add an optional comment..."],
 	["citationsMarkdown.commentsCharLimit", "Comments can contain up to 8,000 characters."],
-	["workerResults.viewBrief", "view brief"],
-	["workerResults.hideBrief", "hide brief"],
 	["spinnerLabels.working", "Working"],
 	["spinnerLabels.thinking", "Thinking"],
 	["graphPlanOverlay.mediaImage", "Image"],

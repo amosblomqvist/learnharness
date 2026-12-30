@@ -32,7 +32,6 @@ export const DISPATCH_CARD_EN: Record<string, string> = {
 	"dispatchCard.finished": "finished",
 	"dispatchCard.statusUnavailable": "Status unavailable",
 	"dispatchCard.runningAria": "{kind} running",
-	"dispatchCard.dispatched": "Dispatched…",
 	"dispatchCard.elapsedSeconds": "{count}s",
 };
 

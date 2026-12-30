@@ -87,21 +87,20 @@ export interface DeletionChoice {
 	intro: string;
 	traces: { title: string; body: string; disabled: boolean } | null;
 }
-export function deletionChoice(record: ChatRecordView): DeletionChoice {
-	const removes = "This permanently removes the session — its messages, background jobs, and extraction records.";
+export function deletionChoice(record: ChatRecordView, translate: Translate = translateEn): DeletionChoice {
 	switch (record.status) {
 		case "graph":
-			return { intro: `${removes} Everything it added to the graph stays unless you check below. This cannot be undone.`, traces: { title: TRACES_COPY.title, body: TRACES_COPY.body, disabled: false } };
+			return { intro: translate("deleteDialog.session.body"), traces: { title: translate("deleteDialog.traces.session.title"), body: translate("deleteDialog.traces.session.body"), disabled: false } };
 		case "none":
-			return { intro: "This permanently removes the session — its messages and background jobs. This cannot be undone.", traces: null };
+			return { intro: translate("deleteDialog.choice.noneIntro"), traces: null };
 		case "plugin":
 			return record.record.purge
-				? { intro: `${removes} Everything it added to ${record.record.label} stays unless you check below. This cannot be undone.`,
-					traces: { title: `Also remove its ${record.record.label} traces`, body: `${record.record.pluginName} removes what this session added to ${record.record.label}.`, disabled: false } }
-				: { intro: `${removes} Everything it added to ${record.record.label} stays. This cannot be undone.`, traces: null };
+				? { intro: translate("deleteDialog.choice.pluginPurgeIntro", { label: record.record.label }),
+					traces: { title: translate("deleteDialog.choice.pluginTracesTitle", { label: record.record.label }), body: translate("deleteDialog.choice.pluginTracesBody", { pluginName: record.record.pluginName, label: record.record.label }), disabled: false } }
+				: { intro: translate("deleteDialog.choice.pluginKeepIntro", { label: record.record.label }), traces: null };
 		case "unavailable":
-			return { intro: `${removes} Its record stays as it is. This cannot be undone.`,
-				traces: { title: "Also remove its traces", body: "Unavailable while the plugin that owns this session's record is disabled or not installed.", disabled: true } };
+			return { intro: translate("deleteDialog.choice.unavailableIntro"),
+				traces: { title: translate("deleteDialog.choice.unavailableTracesTitle"), body: translate("deleteDialog.choice.unavailableTracesBody"), disabled: true } };
 	}
 }
 
@@ -160,7 +159,7 @@ export function DeleteSessionDialog({
 		}
 	}, [chat]);
 
-	const choice = deletionChoice(record);
+	const choice = deletionChoice(record, t);
 	const run = async () => {
 		if (!chat || busy) return;
 		const mode: ChatDeleteMode = traces && choice.traces && !choice.traces.disabled ? "purge" : "preserve";

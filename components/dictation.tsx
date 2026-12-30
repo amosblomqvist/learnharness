@@ -36,7 +36,6 @@ export const DICTATION_EN: Record<string, string> = {
 	"dictation.activeElsewhere": "Dictation is active elsewhere",
 	"dictation.transcriptDeliveryCanceled": "Dictation transcript delivery canceled",
 	"dictation.failed": "Dictation failed",
-	"dictation.couldNotFinishCapture": "Could not finish audio capture",
 	"dictation.chooseEngine": "Choose a dictation engine.",
 	"dictation.microphoneDenied": "Microphone permission denied",
 	"dictation.unavailable": "Dictation unavailable",

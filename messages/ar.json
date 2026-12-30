@@ -35,14 +35,10 @@
 		"kindDemo": "وكيل العروض التوضيحية",
 		"kindVisual": "وكيل الأشكال التوضيحية",
 		"finished": "مكتمل",
-		"dispatched": "قيد الإرسال…",
 		"setupModels": "إعداد النماذج",
 		"addKey": "إضافة مفتاح"
 	},
-	"workerResults": {
-		"viewBrief": "عرض الموجز",
-		"hideBrief": "إخفاء الموجز"
-	},
+	"workerResults": {},
 	"toolActivity": {
 		"inputStreaming": "إدخال (بث مباشر)",
 		"read": "جارٍ قراءة ملف…",
@@ -269,9 +265,7 @@
 		"setupYourModels": "إعداد النماذج",
 		"addProviderKey": "إضافة مفتاح مزود"
 	},
-	"phaseDivider": {
-		"probing": "استكشاف"
-	},
+	"phaseDivider": {},
 	"spinnerLabels": {
 		"working": "جارٍ العمل"
 	},
@@ -571,10 +565,7 @@
 			"teach": "ماذا تريد أن تتعلم؟",
 			"practice": "ماذا تريد أن تمارس؟"
 		},
-		"startSession": "بدء الجلسة",
-		"modeSwitch": {
-			"teach": "تدريس"
-		}
+		"startSession": "بدء الجلسة"
 	},
 	"setupDialog": {
 		"closeAria": "إغلاق الإعداد",
