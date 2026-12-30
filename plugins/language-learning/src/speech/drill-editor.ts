@@ -87,10 +87,11 @@ export function mountDrillEditor(container: HTMLElement, props: PluginSelectedPr
   const release = combine(cleanups);
   let disposed = false;
   let active = props.active;
-  /** A typed "I don't know" is sent as `dontKnow`; read back into an empty box, it is those words again. */
+  /** A typed "I don't know" is sent as `dontKnow`; read back into an empty box, it is those words again, and stays
+   * `dontKnow` until the learner edits them. */
   const read = (submission: PluginProblemSubmissionState, current: Draft): Draft => {
     const next = readDrillDraft(submission, current);
-    return next.dontKnow && test.answer !== "pick" ? (current.text ? current : { text: DONT_KNOW_LABEL }) : next;
+    return next.dontKnow && test.answer !== "pick" ? (current.text ? current : { text: DONT_KNOW_LABEL, dontKnow: true }) : next;
   };
   let draft = read(props.submission, {});
   let choices: ReturnType<typeof mountSingleChoice> | undefined;

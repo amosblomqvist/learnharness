@@ -26,6 +26,8 @@ type AnswerWord = {
   owes: boolean;
 };
 export type AnswerResult = {
+  /** The posed question the app accepted this answer for, as stamped on the saved message; left out when it has none. */
+  pose?: unknown;
   submission: unknown; state: AnswerState; words: AnswerWord[];
   /** For a dictogloss answer only: per judged word (in the order of `words`), where it stands in the
    * passage, read or not. */
@@ -81,7 +83,8 @@ export function practiceResults(store: Store, input: { chatId: string; problemId
       if (typeof rebuild === "string") rebuildSpans.push(used ? wordSpans(rebuild, [used], language) : []);
       return word;
     });
-    answers.push({ submission: envelope.submission, state, words,
+    const pose = (m as { lhPracticeAttempt?: unknown }).lhPracticeAttempt;
+    answers.push({ ...(pose ? { pose } : {}), submission: envelope.submission, state, words,
       ...(typeof passage === "string" ? { passageSpans } : {}), ...(typeof passage === "string" && typeof rebuild === "string" ? { rebuildSpans } : {}) });
   }
   return { answers };

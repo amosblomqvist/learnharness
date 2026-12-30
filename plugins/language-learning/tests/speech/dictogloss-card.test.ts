@@ -19,7 +19,9 @@ test("the card's value: nothing before the second listen ends, then the rebuild 
   assert.deepEqual(dictoglossState({ rebuild: "  " }, locked), { status: "unready", value: { status: "answered", rebuild: "  ", listens: 2 } });
   assert.deepEqual(dictoglossState({ rebuild: "我们参观了博物馆。" }, locked), { status: "ready", value: { status: "answered", rebuild: "我们参观了博物馆。", listens: 2 } });
   assert.deepEqual(dictoglossState({ rebuild: "I don't know." }, locked), { status: "ready", value: { status: "answered", dontKnow: true, listens: 2 } });
-  assert.deepEqual(dictoglossState({ rebuild: "I don't know" }, locked, { modelSolution: "I don't know him." }), { status: "ready", value: { status: "answered", rebuild: "I don't know", listens: 2 } }, "a rebuild when the passage is about \"know\"");
+  assert.deepEqual(dictoglossState({ rebuild: "I don't know" }, locked, { modelSolution: "I don't know." }), { status: "ready", value: { status: "answered", rebuild: "I don't know", listens: 2 } }, "a rebuild when the passage is those very words");
+  assert.deepEqual(dictoglossState({ rebuild: "idk" }, locked, { modelSolution: "I know a good museum downtown." }), { status: "ready", value: { status: "answered", dontKnow: true, listens: 2 } }, "a passage that only holds \"know\"");
+  assert.deepEqual(dictoglossState({ rebuild: "I don't know", dontKnow: true }, locked, { modelSolution: "I don't know." }), { status: "ready", value: { status: "answered", dontKnow: true, listens: 2 } }, "a saved one stays that until it is edited");
   assert.deepEqual(dictoglossState({ rebuild: "", textShown: true }, { ...open, listens: 1 }), { status: "ready", value: { status: "text_shown", listens: 1 } }, "Show text from the first listen");
   assert.deepEqual(dictoglossState({ rebuild: "我们", textShown: true }, locked), { status: "ready", value: { status: "text_shown", listens: 2 } });
   assert.deepEqual(dictoglossState({ rebuild: "我们" }, { ...open, unavailable: true }), { status: "ready", value: { status: "audio_unavailable" } }, "Continue another way");
@@ -28,7 +30,7 @@ test("the card's value: nothing before the second listen ends, then the rebuild 
 test("the host's saved value is adopted as the draft", () => {
   assert.deepEqual(readDictoglossDraft({ status: "empty" }, { rebuild: "x" }), { rebuild: "x" });
   assert.deepEqual(readDictoglossDraft({ status: "ready", value: { status: "answered", rebuild: "我们", listens: 2 } }, { rebuild: "" }), { rebuild: "我们" });
-  assert.deepEqual(readDictoglossDraft({ status: "ready", value: { status: "answered", dontKnow: true, listens: 2 } }, { rebuild: "" }), { rebuild: "I don't know" }, "given back as the words");
+  assert.deepEqual(readDictoglossDraft({ status: "ready", value: { status: "answered", dontKnow: true, listens: 2 } }, { rebuild: "" }), { rebuild: "I don't know", dontKnow: true }, "given back as the words");
   assert.deepEqual(readDictoglossDraft({ status: "ready", value: { status: "text_shown", listens: 1 } }, { rebuild: "" }), { rebuild: "", textShown: true });
   assert.deepEqual(readDictoglossDraft({ status: "ready", value: { status: "audio_unavailable" } }, { rebuild: "x" }), { rebuild: "x" });
 });

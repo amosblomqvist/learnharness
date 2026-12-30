@@ -101,7 +101,11 @@ test("only the bare words count as a typed \"I don't know\", and not when the qu
   for (const text of ["I don't know", "i dont know", " I DON’T KNOW! ", "don't know…", "idk"]) assert.ok(saysDontKnow(text, {}), text);
   for (const text of ["", "I don't know him", "don't", "know", "no sé"]) assert.ok(!saysDontKnow(text, {}), text);
   assert.ok(!saysDontKnow("I don't know", { target: [{ form: "to know" }] }), "the word being tested");
-  assert.ok(!saysDontKnow("I don't know", { modelSolution: "I don't know." }), "the answer itself");
+  assert.ok(!saysDontKnow("I don't know", { target: [{ form: "conocer", appears_as: "know" }] }), "the form it takes");
+  assert.ok(!saysDontKnow("I don't know", { cue: "know" }), "a story's cue");
+  assert.ok(!saysDontKnow("idk", { modelSolution: "I don't know." }), "the answer itself");
+  assert.ok(!saysDontKnow("I don't know", { target: [{}], modelSolution: "I know him." }), "a word named by its id may be \"know\"");
+  assert.ok(saysDontKnow("I don't know", { target: [{ form: "museum" }], modelSolution: "I know a good museum." }), "\"know\" beside the word being tested");
   assert.ok(saysDontKnow("I don't know", { target: [{ form: "knowledge" }], modelSolution: "碗" }));
 });
 
@@ -152,6 +156,12 @@ test("a pick drill uses the dashed skip row, a typed drill takes \"I don't know\
   const restored = mount(write, { status: "ready", value: { status: "answered", dontKnow: true } });
   assert.equal(restored.container.querySelector("textarea")!.value, "I don't know", "given back as the words after a reload");
   restored.handle.dispose();
+  const about = mount({ ...write, target: [{ form: "to know", meaning: "to know" }] } as never, { status: "ready", value: { status: "answered", dontKnow: true } });
+  const aboutBox = about.container.querySelector("textarea")!;
+  assert.deepEqual(about.states.at(-1), { status: "ready", value: { status: "answered", dontKnow: true } }, "saved as not knowing, it stays that, also about \"know\"");
+  aboutBox.value = "I don't know."; aboutBox.dispatchEvent(new document.defaultView!.Event("input"));
+  assert.deepEqual(about.states.at(-1), { status: "ready", value: { status: "answered", text: "I don't know." } }, "edited, it is an answer");
+  about.handle.dispose();
 
   const submitted = document.createElement("div");
   mountDrillSubmitted(submitted, { chatId: "c1", problemId: "p9", contractVersion: 1, signal: new AbortController().signal,

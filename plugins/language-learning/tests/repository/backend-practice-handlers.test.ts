@@ -100,6 +100,10 @@ it("practice-results says Checking… for a dictogloss rebuild the background ch
     { form: "参观", meaning: "to visit", itemId: h.ids.visit, result: "checking", owes: false },
     { form: "香菜", meaning: "cilantro", itemId: h.ids.cilantro, result: "checking", owes: false },
   ]);
+  assert.equal("pose" in answers[0], false, "nothing stamped, nothing claimed");
+  const lhPracticeAttempt = { messageId: "a1", contentIndex: 0, toolCallId: "c1", toolName: "dictogloss" };
+  h.chat({ ...dictoglossSubmit("g2", 1, rebuild), lhPracticeAttempt });
+  assert.deepEqual((await h.results("gp1")).answers[1].pose, lhPracticeAttempt, "the question the app accepted the answer for");
   assert.deepEqual(await h.handlers.get("practice-results")!({ chatId: "gone", problemId: "gp1" }), { answers: [] }, "a chat that is gone");
   await assert.rejects(async () => h.handlers.get("practice-results")!({ chatId: "practice" }), /Expected chatId and problemId/);
 });

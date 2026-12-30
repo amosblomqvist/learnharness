@@ -2,13 +2,21 @@
 import { element } from "./dom.ts";
 
 export const DONT_KNOW_LABEL = "I don't know";
+const SAYINGS = ["i dont know", "dont know", "idk"];
+const isSaying = (text: string) => SAYINGS.includes(text.trim().toLowerCase().replace(/['’]/g, "").replace(/[.!…]+$/, ""));
+const hasKnow = (text: unknown) => typeof text === "string" && /\bknow\b/i.test(text);
+
+/** What a question says about its answer, as far as it bears on the words "I don't know". */
+export type DontKnowQuestion = { target?: readonly { form?: string; appears_as?: string }[]; cue?: string; modelSolution?: unknown };
+
 /** Whether a typed practice answer only says "I don't know", so it is sent as that and not checked as an attempt. Not when
- * the question itself is about "know", where the same words can be the answer. */
-export function saysDontKnow(text: string, payload: { target?: readonly { form?: string }[]; modelSolution?: unknown }): boolean {
-  const said = text.trim().toLowerCase().replace(/['’]/g, "").replace(/[.!…]+$/, "");
-  if (!["i dont know", "dont know", "idk"].includes(said)) return false;
-  const about = [payload.modelSolution, ...(payload.target ?? []).map(entry => entry.form)];
-  return !about.some(part => typeof part === "string" && /\bknow\b/i.test(part));
+ * the same words can be the answer: they are the solution, or the word being tested is "know". A tested word named only by
+ * its id may be "know" when the solution holds it; then the words are sent as typed, for the tutor to read. */
+export function saysDontKnow(text: string, question: DontKnowQuestion): boolean {
+  if (!isSaying(text)) return false;
+  const { target = [], cue, modelSolution } = question;
+  if (typeof modelSolution === "string" && isSaying(modelSolution)) return false;
+  return !hasKnow(cue) && !target.some(entry => hasKnow(entry.form) || hasKnow(entry.appears_as) || (entry.form === undefined && hasKnow(modelSolution)));
 }
 
 export const DONT_KNOW_OPTION = { key: "dont-know", label: DONT_KNOW_LABEL, dontKnow: true } as const;

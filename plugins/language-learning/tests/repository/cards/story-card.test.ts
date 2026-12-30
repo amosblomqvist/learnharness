@@ -21,10 +21,12 @@ it("the editor's state: empty, a sentence, a start put in the box, and a typed \
   assert.deepEqual(storyState(started), { status: "ready", value: { status: "answered", text: "下午他去", startShown: true } });
   assert.deepEqual(giveStart({ text: "逛了公园。", startShown: false }, "下午他去"), { text: "下午他去 逛了公园。", startShown: true }, "typed text stays after the start");
   assert.deepEqual(storyState({ text: "I don't know", startShown: true }), { status: "ready", value: { status: "answered", dontKnow: true, startShown: true } });
-  assert.deepEqual(storyState({ text: "I don't know", startShown: false }, { modelSolution: "I don't know him." }), { status: "ready", value: { status: "answered", text: "I don't know", startShown: false } }, "a sentence when the question is about \"know\"");
+  assert.deepEqual(storyState({ text: "I don't know", startShown: false }, { target: [{ form: "to know" }] }), { status: "ready", value: { status: "answered", text: "I don't know", startShown: false } }, "a sentence when the question is about \"know\"");
   assert.deepEqual(readStoryDraft({ status: "ready", value: { status: "answered", text: "他累了。", startShown: true } }, { text: "", startShown: false }), { text: "他累了。", startShown: true }, "the host's value is adopted");
-  assert.deepEqual(readStoryDraft({ status: "ready", value: { status: "answered", dontKnow: true, startShown: false } }, { text: "", startShown: true }), { text: "I don't know", startShown: true },
+  assert.deepEqual(readStoryDraft({ status: "ready", value: { status: "answered", dontKnow: true, startShown: false } }, { text: "", startShown: true }), { text: "I don't know", startShown: true, dontKnow: true },
     "given back as the words; a start once shown stays shown");
+  assert.deepEqual(storyState({ text: "I don't know", startShown: false, dontKnow: true }, { target: [{ form: "to know" }] }), { status: "ready", value: { status: "answered", dontKnow: true, startShown: false } }, "saved as not knowing, it stays that, also about \"know\"");
+  assert.deepEqual(giveStart({ text: "I don't know", startShown: false, dontKnow: true }, "下午他去"), { text: "下午他去", startShown: true }, "a start takes its place");
   assert.deepEqual(readStoryDraft({ status: "empty" }, { text: "x", startShown: true }), { text: "x", startShown: true });
 });
 
@@ -116,7 +118,7 @@ it("shows the story so far with the learner's lines marked, the tutor's new line
   assert.equal(box.getAttribute("aria-label"), "Your sentence");
   assert.ok(!container.textContent!.includes("下午他去"), "the start stays hidden until the press");
   const hint = container.querySelector(`#${start.getAttribute("aria-describedby")}`)!;
-  assert.equal(hint.textContent, "Puts the first words of a sentence in the box. Your answer then counts as correct with help.");
+  assert.equal(hint.textContent, "Puts the first words of a sentence in the box. A right answer then counts as correct with help.");
   assert.equal(start.type, "button");
   assert.equal(submitRowContainer.childElementCount, 0, "nothing beside Submit");
   handle.dispose();
@@ -182,7 +184,7 @@ it("\"Give me a start\" puts the start in the box once and makes the turn helped
   click(start);
   assert.equal(box.value, "下午他去 逛了公园。");
   assert.equal(start.disabled, true, "a start is given once");
-  assert.equal(container.querySelector(".lh-story__helped")!.textContent, "Start given, so your answer counts as correct with help.");
+  assert.equal(container.querySelector(".lh-story__helped")!.textContent, "Start given, so a right answer counts as correct with help.");
   assert.equal(container.querySelector(".lh-story__helped")!.getAttribute("role"), "status");
   assert.deepEqual(states.at(-1), { status: "ready", value: { status: "answered", text: "下午他去 逛了公园。", startShown: true } });
   assert.equal((container.querySelector(`#${start.getAttribute("aria-describedby")}`) as HTMLElement).hidden, true, "what the button does is no longer news");

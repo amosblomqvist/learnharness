@@ -6,7 +6,7 @@
  * each judged word's result, with no replay. */
 import type { JsonValue, PluginProblemEditorHandle, PluginSelectedProblemEditorProps, PluginSelectedProblemRenderer, PluginProblemSubmissionState, PluginQuestionEditorKey } from "learnharness-plugin-api";
 import { element, idOf } from "./dom.ts";
-import { DONT_KNOW_LABEL, saysDontKnow } from "./dont-know.ts";
+import { DONT_KNOW_LABEL, saysDontKnow, type DontKnowQuestion } from "./dont-know.ts";
 import { mountSkippedAnswer } from "./answered-presentation.ts";
 import { failed, type PlaybackStore } from "./playback-state.ts";
 import { createSpeechPlayer, readableError, type LoadedAudio, type LoadOptions, type PlayerState } from "./player.ts";
@@ -72,19 +72,20 @@ export type DictoglossDeps = {
   media?: Pick<PlayerEnvironment, "audio" | "createURL" | "revokeURL"> & Partial<Pick<PlayerEnvironment, "decode" | "watch">>;
 } & Partial<ResultEvents>;
 
-/** The editor's draft: the rebuild box's text and the press of "Skip and show text". */
-export type DictoglossDraft = { rebuild: string; textShown?: true };
+/** The editor's draft: the rebuild box's text, the press of "Skip and show text", and whether the text is a saved
+ * "I don't know" the learner has not edited. */
+export type DictoglossDraft = { rebuild: string; textShown?: true; dontKnow?: true };
 /** Where the audio stands: the listens spent, whether the audio is locked (both spent and none playing), and whether
  * the learner chose Continue another way. */
 export type DictoglossAudio = { listens: number; locked: boolean; unavailable: boolean };
 
 /** No audio is audio_unavailable; "Show text" is the text shown with the listens used, at any time;
  * the rebuild, or `dontKnow` when it only says "I don't know", only once the audio is locked, with the listens used. */
-export function dictoglossState(draft: DictoglossDraft, audio: DictoglossAudio, payload: Parameters<typeof saysDontKnow>[1] = {}): PluginProblemSubmissionState {
+export function dictoglossState(draft: DictoglossDraft, audio: DictoglossAudio, question: DontKnowQuestion = {}): PluginProblemSubmissionState {
   if (audio.unavailable) return { status: "ready", value: { status: "audio_unavailable" } };
   if (draft.textShown) return { status: "ready", value: { status: "text_shown", listens: audio.listens } };
   if (!audio.locked) return { status: "empty" };
-  if (saysDontKnow(draft.rebuild, payload)) return { status: "ready", value: { status: "answered", dontKnow: true, listens: audio.listens } };
+  if (draft.dontKnow || saysDontKnow(draft.rebuild, question)) return { status: "ready", value: { status: "answered", dontKnow: true, listens: audio.listens } };
   if (draft.rebuild === "") return { status: "empty" };
   return { status: /\S/.test(draft.rebuild) ? "ready" : "unready", value: { status: "answered", rebuild: draft.rebuild, listens: audio.listens } };
 }
@@ -96,7 +97,7 @@ export function readDictoglossDraft(submission: PluginProblemSubmissionState, cu
   const value = submission.value as Record<string, JsonValue>;
   if (value.status === "text_shown") return { rebuild: current.rebuild, textShown: true };
   if (typeof value.rebuild === "string") return { rebuild: value.rebuild };
-  if (value.dontKnow === true) return { rebuild: current.rebuild || DONT_KNOW_LABEL };
+  if (value.dontKnow === true) return current.rebuild ? current : { rebuild: DONT_KNOW_LABEL, dontKnow: true };
   return current;
 }
 
@@ -189,7 +190,7 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
 
   const publish = () => {
     if (disposed || props.signal.aborted) return;
-    props.onChange(dictoglossState(draft, { listens: listens ?? 0, locked: locked(), unavailable: record().audioUnavailable }, { ...props.input.payload, modelSolution: passage.text }));
+    props.onChange(dictoglossState(draft, { listens: listens ?? 0, locked: locked(), unavailable: record().audioUnavailable }, { modelSolution: passage.text }));
   };
   /** Both listens are used, none is playing and none may come back: the audio is locked and the box opens. */
   const locked = () => (listens ?? 0) >= DICTOGLOSS_LISTENS && !busy(state.phase) && !pending;

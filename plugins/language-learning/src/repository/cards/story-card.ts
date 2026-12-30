@@ -4,7 +4,7 @@
  * sentence and its word, and the story, folded, at the bottom. */
 import type { JsonValue, PluginProblemEditorHandle, PluginSelectedProblemEditorProps, PluginSelectedProblemRenderer, PluginProblemSubmissionState, PluginQuestionEditorKey } from "learnharness-plugin-api";
 import { element, idOf } from "../../speech/dom.ts";
-import { DONT_KNOW_LABEL, saysDontKnow } from "../../speech/dont-know.ts";
+import { DONT_KNOW_LABEL, saysDontKnow, type DontKnowQuestion } from "../../speech/dont-know.ts";
 import { mountContextDisclosure, mountLearnerText, mountSkippedAnswer, type ContextDisclosureUi, type LearnerAnswerUi } from "../../speech/answered-presentation.ts";
 import { combine, type Ui } from "../../speech/views.ts";
 import { STORY_TYPE_ID, type StoryLine, type StoryPayload, type StorySubmission } from "../questions/story-relay.ts";
@@ -24,9 +24,9 @@ const STORY_CARD_TEXT = {
   placeholder: "Write the next sentence",
   boxLabel: "Your sentence",
   start: "Give me a start",
-  startHint: "Puts the first words of a sentence in the box. Your answer then counts as correct with help.",
+  startHint: "Puts the first words of a sentence in the box. A right answer then counts as correct with help.",
   startFailed: "The start could not be given. Press the button to try again.",
-  started: "Start given, so your answer counts as correct with help.",
+  started: "Start given, so a right answer counts as correct with help.",
   /** The name of each kind of line for screen readers. */
   tutorLine: "The tutor's sentence",
   missedLine: "Your sentence, missed",
@@ -89,21 +89,23 @@ async function chatLanguage(call: StoryDeps["call"], chatId: string): Promise<st
 /** `call` reaches the plugin's backend, which keeps the press of "Give me a start". */
 type StoryDeps = { ui: Ui & LearnerAnswerUi & ContextDisclosureUi; call?(operation: string, input?: unknown): Promise<unknown> } & Partial<ResultEvents>;
 
-/** The editor's draft: the box's text and whether the start was shown (never undone once shown). */
-type StoryDraft = { text: string; startShown: boolean };
+/** The editor's draft: the box's text, whether the start was shown (never undone once shown), and whether the text is a
+ * saved "I don't know" the learner has not edited. */
+type StoryDraft = { text: string; startShown: boolean; dontKnow?: true };
 
 /** The box's sentence, or `dontKnow` when it only says "I don't know", each with whether the start was shown. A blank box
  * is empty; a box of spaces is not ready. */
-export function storyState(draft: StoryDraft, payload: Parameters<typeof saysDontKnow>[1] = {}): PluginProblemSubmissionState {
-  if (saysDontKnow(draft.text, payload)) return { status: "ready", value: { status: "answered", dontKnow: true, startShown: draft.startShown } };
+export function storyState(draft: StoryDraft, question: DontKnowQuestion = {}): PluginProblemSubmissionState {
+  if (draft.dontKnow || saysDontKnow(draft.text, question)) return { status: "ready", value: { status: "answered", dontKnow: true, startShown: draft.startShown } };
   if (draft.text === "") return { status: "empty" };
   return { status: /\S/.test(draft.text) ? "ready" : "unready", value: { status: "answered", text: draft.text, startShown: draft.startShown } };
 }
 
-/** "Give me a start": the start goes into the box, before anything already typed, and the turn is helped. */
+/** "Give me a start": the start goes into the box, before anything already typed, and the turn is helped. It takes the place of a
+ * saved "I don't know". */
 export function giveStart(draft: StoryDraft, start: string): StoryDraft {
-  const typed = draft.text.trim();
-  return { ...draft, text: typed ? `${start} ${typed}` : start, startShown: true };
+  const typed = draft.dontKnow ? "" : draft.text.trim();
+  return { text: typed ? `${start} ${typed}` : start, startShown: true };
 }
 
 /** Adopt the host's value when it carries a sentence, or "I don't know" for an empty box; a start once shown stays shown. */
@@ -112,7 +114,7 @@ export function readStoryDraft(submission: PluginProblemSubmissionState, current
   const value = submission.value as Record<string, JsonValue>;
   const startShown = current.startShown || value.startShown === true;
   if (typeof value.text === "string") return { text: value.text, startShown };
-  if (value.dontKnow === true) return { text: current.text || DONT_KNOW_LABEL, startShown };
+  if (value.dontKnow === true) return current.text ? { ...current, startShown } : { text: DONT_KNOW_LABEL, startShown, dontKnow: true };
   return current;
 }
 
@@ -177,7 +179,7 @@ export function mountStoryEditor(container: HTMLElement, props: PluginSelectedPr
   textarea.placeholder = STORY_CARD_TEXT.placeholder;
   textarea.setAttribute("aria-label", STORY_CARD_TEXT.boxLabel);
   ownDirection(textarea);
-  textarea.addEventListener("input", () => { if (active) { draft = { ...draft, text: textarea.value }; publish(); } });
+  textarea.addEventListener("input", () => { if (active) { draft = { text: textarea.value, startShown: draft.startShown }; publish(); } });
   root.append(textarea);
   const started = element(document, "p", "lh-story__helped", STORY_CARD_TEXT.started);
   started.setAttribute("role", "status");

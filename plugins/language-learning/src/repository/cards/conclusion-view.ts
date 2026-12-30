@@ -3,6 +3,7 @@
 import type { PluginConcludeRenderer, PluginFrontendContext } from "learnharness-plugin-api";
 import { element } from "../../speech/dom.ts";
 import { combine, markdown } from "../../speech/views.ts";
+import { sameValue } from "./result-view.ts";
 import { DICTOGLOSS_TYPE_ID } from "../questions/dictogloss.ts";
 import { squash } from "../words/normalize.ts";
 import { CONCLUDE_TYPE_ID, type ConcludePayload, type Outcome } from "../questions/conclude.ts";
@@ -33,11 +34,12 @@ export function concludeRenderer({ ui, call }: ConcludeDeps): PluginConcludeRend
         container.append(section);
         return combine([() => section.remove(), markdown(section, ui, "lh-conclusion__solution lh-prose", solution, context.signal)]);
       };
-      // An answered dictogloss already shows its passage on the answer's own card; one that was never answered shows it here.
+      // An answered dictogloss already shows its passage on the answer's own card. One the app shows no answer for, because
+      // there is none or it was not accepted for this question, shows it here. A solution that says more is shown whole.
       if (context.problem.typeId !== DICTOGLOSS_TYPE_ID || typeof passage?.text !== "string" || squash(passage.text) !== squash(solution)) return show();
       return call("practice-results", { chatId: context.chatId, problemId: context.problemId }).then(reply => {
         const answers = (reply as { answers?: unknown } | null)?.answers;
-        return Array.isArray(answers) && answers.length ? undefined : show();
+        return Array.isArray(answers) && answers.some(answer => sameValue((answer as { pose?: unknown } | null)?.pose, context.problem.occurrence)) ? undefined : show();
       }, show);
     },
   };
