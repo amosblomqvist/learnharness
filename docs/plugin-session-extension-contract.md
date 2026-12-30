@@ -447,16 +447,18 @@ and inactivates other entries. Closing/disposal removes only the exact entry; cl
 inactive entry preserves selection, while closing the active entry selects the most recently
 active survivor, in the same panel if it has one.
 
-The learner can drag tabs to reorder them, and onto either half of a panel's content to
-split the pane into panels side by side, each with its own tabs and shown entry. A new
-entry opens in the panel used last. The new panel gets half of the one split, and a panel
-that loses its last tab leaves its width to the one beside it, so the main column keeps
-its width unless the panels need more room for their minimums. While none of a panel's tabs
-are available, the one beside it is shown in its place, with the space of both. Each panel
-keeps at least 240 CSS pixels beside a 320-pixel main column; without room for all, the last ones show as tabs of the one before
-them until there is room again. An entry never needs to handle this: its content stays
-mounted at the same place in the document, so frames don't reload, and it is only resized
-or hidden. More than one entry can therefore be visible at once.
+The learner can drag tabs to reorder them, and onto the left or right of a panel's content
+to split the pane into panels side by side, each with its own tabs and shown entry. In the
+middle, a tab joins that panel, or if it is alone in its own, the two panels switch places.
+The places keep their widths then. A new entry opens in the panel used last. The new panel
+gets half of the one split, and a panel that loses its last tab leaves its width to the one
+beside it, so the main column keeps its width unless the panels need more room for their
+minimums. While none of a panel's tabs are available, the one beside it is shown in its
+place, with the space of both. Each panel keeps at least 240 CSS pixels beside a 320-pixel
+main column; without room for all, the last ones show as tabs of the one before them until
+there is room again. An entry never needs to handle this: its content stays mounted at the
+same place in the document, so frames don't reload, and it is only resized or hidden. More
+than one entry can therefore be visible at once.
 
 For ad hoc entries, user close invokes the latest `onClose` once;
 disposal, caller abort, plugin unload and owning-page departure do not synthesize it.

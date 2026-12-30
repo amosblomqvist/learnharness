@@ -1418,15 +1418,17 @@ export function activate(ctx) {
 		});
 	});
 	const tabPoint = title => page.evaluate(title => { const r = [...document.querySelectorAll('[data-right-panel-tab]')].find(tab => tab.textContent === title).getBoundingClientRect(); return [r.left + 20, r.top + r.height / 2]; }, title);
+	// `preview`: a line 'between' tabs, or the 'half' or 'whole' of the panel under the pointer.
 	const dragTab = async (title, x, y, preview) => {
+		const under = (await splitLayout()).find(item => x >= item.left && x < item.right);
 		await page.mouse.move(...await tabPoint(title)); await page.mouse.down(); await page.mouse.move(x, y, { steps: 8 });
-		const drop = preview && await page.$eval('[data-right-panel-drop]', drop => { const { left, right } = drop.getBoundingClientRect(); return { kind: drop.dataset.rightPanelDrop, left, right }; });
-		if (preview) assert.equal(drop.kind, preview);
-		await page.mouse.up(); await delay(150);
-		if (preview === 'area') {
-			const panel = (await splitLayout()).find(item => item.tabs.includes(title));
-			assert.ok(Math.abs(panel.left - drop.left) < 2 && Math.abs(panel.right - drop.right) < 2, `the new panel is where the preview was ${JSON.stringify({ drop, panel })}`);
+		const drop = await page.$eval('[data-right-panel-drop]', drop => { const { left, right } = drop.getBoundingClientRect(); return { kind: drop.dataset.rightPanelDrop, left, right }; });
+		assert.equal(drop.kind, preview === 'between' ? 'between' : 'area');
+		if (preview !== 'between') {
+			const middle = (under.left + under.right) / 2, left = preview === 'half' && x > middle ? middle : under.left, right = preview === 'half' && x < middle ? middle : under.right;
+			assert.ok(Math.abs(drop.left - left) < 1 && Math.abs(drop.right - right) < 1, `the preview is the ${preview} of the panel under the pointer ${JSON.stringify({ drop, under })}`);
 		}
+		await page.mouse.up(); await delay(150);
 		assert.equal(await page.$('[data-right-panel-tab-drag]'), null);
 		assert.equal(await page.evaluate(() => document.activeElement?.closest('[data-right-panel-tab]')?.textContent), title, 'a dragged tab keeps focus');
 	};
@@ -1446,7 +1448,7 @@ export function activate(ctx) {
 	await page.mouse.move(first.left, 500); await page.mouse.down(); await page.mouse.move(first.right - 900, 500, { steps: 6 }); await page.mouse.up(); await delay(150);
 	const [only] = await splitLayout(), wholeWidth = await check('One wide panel');
 	const sameWidth = (width, label) => assert.ok(Math.abs(width - wholeWidth) < 2, `${label}: the main column keeps its width`);
-	await dragTab('Saved reading', only.right - 30, 500, 'area');
+	await dragTab('Saved reading', only.right - 30, 500, 'half');
 	assert.deepEqual(await tabsByPanel(), [['Saved notes'], ['Saved reading']]);
 	const two = await checkSplit('Split into two panels');
 	sameWidth(two.width, 'split');
@@ -1457,7 +1459,7 @@ export function activate(ctx) {
 	await click('[aria-label="Saved reading draft"]'); await click('[aria-label="Panel proof"]');
 	const third = 'Proof 1 — long reference title';
 	assert.deepEqual(await tabsByPanel(), [['Saved notes'], ['Saved reading', third]], 'a new tab opens in the panel used last');
-	await dragTab(third, resized.panels[0].left + 30, 500, 'area');
+	await dragTab(third, resized.panels[0].left + 30, 500, 'half');
 	assert.deepEqual(await tabsByPanel(), [[third], ['Saved notes'], ['Saved reading']]);
 	sameWidth((await checkSplit('Split into three panels')).width, 'second split');
 	await page.setViewport({ width: 1000, height: 900 }); await delay(300);
@@ -1465,6 +1467,14 @@ export function activate(ctx) {
 	await checkSplit('Three panels in a narrow window');
 	await page.setViewport({ width: 1600, height: 900 }); await delay(300);
 	assert.deepEqual(await tabsByPanel(), [[third], ['Saved notes'], ['Saved reading']]);
+	// Dropped in the middle of another, a panel with one tab switches places with it.
+	const centre = item => (item.left + item.right) / 2, before = await splitLayout();
+	const samePlaces = async label => { for (const [index, item] of (await splitLayout()).entries()) assert.ok(Math.abs(item.left - before[index].left) < 1 && Math.abs(item.right - before[index].right) < 1, `${label}: no line moves`); };
+	await dragTab(third, centre(before[2]), 500, 'whole');
+	assert.deepEqual(await tabsByPanel(), [['Saved reading'], ['Saved notes'], [third]]);
+	sameWidth((await checkSplit('Switched panels')).width, 'switching'); await samePlaces('switched');
+	await dragTab(third, centre(before[0]), 500, 'whole');
+	assert.deepEqual(await tabsByPanel(), [[third], ['Saved notes'], ['Saved reading']]); await samePlaces('switched back');
 	// Drop between tabs, right of the only one there.
 	const [, middle] = await splitLayout();
 	await dragTab('Saved reading', middle.right - 20, middle.top + 30, 'between');
@@ -1472,15 +1482,15 @@ export function activate(ctx) {
 	sameWidth((await checkSplit('Merged panels')).width, 'merge');
 	assert.equal(await page.$eval('[aria-label="Saved reading draft"]', input => input.value), 'kept');
 	assert.equal(await page.evaluate(() => window.__splitFrameLoads), 1, 'moving a tab never reloads a frame in it');
-	await click(`[aria-label="Close ${third}"]`); await dragTab('Saved notes', (await splitLayout())[0].left + 30, 500, 'area');
+	await click(`[aria-label="Close ${third}"]`); await dragTab('Saved notes', (await splitLayout())[0].left + 30, 500, 'half');
 	await goto('/chat/chat_panel_teach'); await page.waitForFunction(() => document.querySelectorAll('[data-right-panel-entry]').length === 2);
 	assert.deepEqual(await tabsByPanel(), [['Saved notes'], ['Saved reading']], 'the split is remembered');
 	sameWidth((await checkSplit('Split after reload')).width, 'closing, splitting and reloading');
 	if (process.env.LH_SPLIT_SCREENSHOT) await page.screenshot({ path: process.env.LH_SPLIT_SCREENSHOT });
 	// Four panels, where there is only room for two: the last three are one.
 	const proof = n => `Proof ${n} — long reference title`, openBeside = async input => { await click(`[aria-label="${input}"]`); await click('[aria-label="Panel proof"]'); await settleMotion(); };
-	await openBeside('Saved reading draft'); await dragTab(proof(1), (await splitLayout())[0].left + 30, 500, 'area');
-	await openBeside('Saved reading draft'); await dragTab(proof(2), (await splitLayout())[1].left + 30, 500, 'area');
+	await openBeside('Saved reading draft'); await dragTab(proof(1), (await splitLayout())[0].left + 30, 500, 'half');
+	await openBeside('Saved reading draft'); await dragTab(proof(2), (await splitLayout())[1].left + 30, 500, 'half');
 	// Each new tab hides the one before it in that panel.
 	for (const input of ['Saved reading draft', 'Proof draft 3', 'Proof draft 4']) await openBeside(input);
 	const tail = ['Saved reading', proof(3), proof(4), proof(5)];
@@ -1506,15 +1516,12 @@ export function activate(ctx) {
 	const fourWidth = await check('Four panels');
 	await roomForTwo();
 	const [, joined] = await splitLayout(), narrowWidth = await check('Four panels in a narrow window');
-	await page.mouse.move(...await tabPoint(proof(1))); await page.mouse.down(); await page.mouse.move(joined.right - 30, 500, { steps: 8 });
-	const preview = await page.$eval('[data-right-panel-drop="area"]', drop => { const { left, right } = drop.getBoundingClientRect(); return { left, right }; });
-	assert.ok(Math.abs(preview.left - joined.left) < 2 && Math.abs(preview.right - joined.right) < 2, `right of joined panels the preview covers all of them ${JSON.stringify({ preview, joined })}`);
-	await page.mouse.up(); await delay(150);
-	assert.deepEqual(await tabsByPanel(), [[proof(2)], ['Saved notes', ...tail, proof(1)]]);
-	assert.ok(Math.abs(await check('Closed a panel in a narrow window') - narrowWidth) < 2, 'the main column keeps its width in a narrow window');
-	assert.equal(await page.evaluate(() => document.activeElement?.closest('[data-right-panel-tab]')?.textContent), proof(1), 'a tab that joins them keeps focus');
+	// There is no room for another panel there, so it switches with the one seen.
+	await dragTab(proof(1), joined.right - 30, 500, 'whole');
+	assert.deepEqual(await tabsByPanel(), [tail, [proof(2), 'Saved notes', proof(1)]]);
+	assert.ok(Math.abs(await check('Switched panels in a narrow window') - narrowWidth) < 2, 'the main column keeps its width in a narrow window');
 	await wide();
-	assert.deepEqual(await tabsByPanel(), [[proof(2)], ['Saved notes'], [...tail, proof(1)]], 'and they come back');
+	assert.deepEqual(await tabsByPanel(), [tail, [proof(2)], ['Saved notes'], [proof(1)]], 'and the others come back');
 	assert.ok(Math.abs((await checkSplit('Joined panels apart again')).width - fourWidth) < 2, 'and the panels get the width back that they had');
 	assert.deepEqual(forbidden, []); assert.deepEqual(errors, []);
 	console.log("Right-panel browser proof passed.");

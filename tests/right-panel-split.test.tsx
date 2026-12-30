@@ -182,11 +182,15 @@ cases("dropping a tab goes between tabs, opens a panel on the near side, or join
 		const between = at("gamma", 1050, 30); assert.equal(between?.line, true);
 		await act(async () => between!.apply());
 		assert.deepEqual(f.shown(), ["*gamma alpha beta"]);
-		const right = at("gamma", 1590, 400); assert.deepEqual(right?.box, { left: 1301, top: 60, width: 299, height: 740 });
+		const right = at("gamma", 1590, 400); assert.deepEqual(right?.box, { left: 1300.5, top: 60, width: 299.5, height: 740 });
+		assert.equal(at("gamma", 1300, 400), null, "the middle of its own panel");
 		await act(async () => right!.apply());
 		assert.deepEqual(f.shown(), ["alpha *beta", "*gamma"]);
 		assert.equal(at("gamma", 1310, 400), null, "alone in that panel already");
-		assert.equal(at("gamma", 1290, 400), null, "and already right of this one");
+		const middle = at("alpha", 1450, 400); assert.deepEqual(middle?.box, { left: 1301, top: 60, width: 299, height: 740 }, "the whole panel");
+		await act(async () => middle!.apply());
+		assert.deepEqual(f.shown(), ["*beta", "gamma *alpha"], "a tab that isn't alone joins it");
+		await f.move("alpha", "beta", "beta");
 		await f.resize(800);
 		const join = at("alpha", 790, 400); assert.deepEqual(join?.box, { left: 561, top: 60, width: 239, height: 740 });
 		await act(async () => join!.apply());
@@ -194,18 +198,40 @@ cases("dropping a tab goes between tabs, opens a panel on the near side, or join
 	} finally { await f.close(); }
 });
 
-cases("a tab dropped right of joined panels joins the last one, and the others come back", async () => {
-	const f = await fixture();
+cases("panels switch places when the only tab of one is dropped in the middle of the other, and the places keep their widths", async () => {
+	const storage = new Map([["lh:right-panel-width", "900"]]);
+	let f = await fixture(storage, names);
+	const drop = async (name: Name, on: Name, part: number) => {
+		const { left, width } = document.querySelector<HTMLElement>(`[data-lh-panel="side"][data-right-panel-in="${f.column(on)}"]`)!.getBoundingClientRect();
+		const found = tabDropAt(f.panel().region, f.panel(), f.entry(name).id, left + width * part, 400);
+		await act(async () => found?.apply());
+		return found && [(found.box.left - left) / width, found.box.width / width];
+	};
 	try {
-		await f.split("gamma", "alpha", "right"); await f.split("beta", "gamma", "left"); await f.resize(800);
-		assert.deepEqual(f.shown(), ["*alpha", "*beta gamma"]);
-		assert.equal(f.panel().splitResult(f.entry("alpha").id, f.column("beta"), "right"), "full");
-		const drop = tabDropAt(f.panel().region, f.panel(), f.entry("alpha").id, 790, 400);
-		assert.deepEqual(drop?.box, { left: 561, top: 60, width: 239, height: 740 }, "previews joining");
-		await act(async () => drop!.apply());
-		assert.deepEqual(f.shown(), ["*beta", "gamma *alpha"]);
-		await f.resize(600); await f.resize(1600);
-		assert.deepEqual(f.shown(), ["*beta", "gamma *alpha"]);
+		await f.split("gamma", "alpha", "right"); await f.split("delta", "gamma", "right");
+		await act(async () => { f.panel().setWidths(new Map([[f.column("alpha"), 400], [f.column("gamma"), 260], [f.column("delta"), 240]])); });
+		assert.deepEqual(f.shown(), ["alpha *beta", "*gamma", "*delta"]);
+		assert.deepEqual(await drop("delta", "beta", 0.5), [0, 1]);
+		assert.deepEqual(f.shown(), ["*delta", "*gamma", "alpha *beta"], "with all tabs of the other one");
+		assert.deepEqual(f.widths(), [400, 260, 240]); assert.equal(f.panel().getSnapshot().active, f.entry("delta").id);
+		// The side where it already is.
+		assert.deepEqual(await drop("gamma", "delta", 0.9), [0, 1]);
+		assert.deepEqual(f.shown(), ["*gamma", "*delta", "alpha *beta"]); assert.deepEqual(f.widths(), [400, 260, 240]);
+	} finally { await f.close(); }
+	f = await fixture(storage, []);
+	try {
+		assert.deepEqual(f.shown(), ["*gamma", "*delta", "alpha *beta"]); assert.deepEqual(f.widths(), [400, 260, 240]);
+		// The new panel gets more than the half that is highlighted here.
+		assert.deepEqual(await drop("gamma", "beta", 0.1), [0, 0.5]);
+		assert.deepEqual(f.shown(), ["*delta", "*gamma", "alpha *beta"]); assert.deepEqual(f.widths(), [420, 240, 240]);
+		// Joined for lack of room: it switches with the panel seen there.
+		await f.resize(800); assert.deepEqual(f.shown(), ["*delta", "*gamma alpha beta"]);
+		await act(async () => { f.panel().select(f.entry("beta").id); });
+		const shown = f.widths();
+		assert.deepEqual(await drop("delta", "beta", 0.9), [0, 1]);
+		assert.deepEqual(f.shown(), ["alpha *beta", "gamma *delta"]); assert.deepEqual(f.widths(), shown);
+		await f.resize(1600);
+		assert.deepEqual(f.shown(), ["alpha *beta", "*gamma", "*delta"]); assert.deepEqual(f.widths(), [420, 240, 240]);
 	} finally { await f.close(); }
 });
 
@@ -304,11 +330,11 @@ cases("dragging a tab previews the drop; a small move selects, and Escape cancel
 		});
 		await send(tab("gamma"), "pointerdown", 1260, 30); await send(window, "pointermove", 1262, 31);
 		assert.equal(document.querySelector("[data-right-panel-tab-drag]"), null);
-		await send(window, "pointermove", 1290, 400);
+		await send(window, "pointermove", 1590, 400);
 		assert.equal(document.querySelector<HTMLElement>("[data-right-panel-drop]")?.dataset.rightPanelDrop, "area");
 		await act(async () => { window.dispatchEvent(Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape" })); });
 		assert.equal(document.querySelector("[data-right-panel-tab-drag]"), null);
-		await send(window, "pointerup", 1290, 400);
+		await send(window, "pointerup", 1590, 400);
 		assert.deepEqual(f.shown(), ["alpha beta *gamma"], "cancelled");
 		await send(tab("alpha"), "pointerdown", 1060, 30); await send(window, "pointermove", 1010, 400); await send(window, "pointerup", 1010, 400);
 		assert.deepEqual(f.shown(), ["*alpha", "beta *gamma"]);
@@ -331,27 +357,14 @@ cases("moving between panels stops at each one", async () => {
 	} finally { await f.close(); }
 });
 
-/** Where the preview is, as the edges of the new panel. */
-const previewed = (f: Awaited<ReturnType<typeof fixture>>, name: Name, by: Name, side: "left" | "right") => {
-	const frame = document.querySelector<HTMLElement>(`[data-lh-panel="side"][data-right-panel-in="${f.column(by)}"]`)!.getBoundingClientRect();
-	const { box } = tabDropAt(f.panel().region, f.panel(), f.entry(name).id, side === "left" ? frame.left + 5 : frame.right - 5, 400)!;
-	return [box.left, box.left + box.width];
-};
-const boxOf = (f: Awaited<ReturnType<typeof fixture>>, name: Name) => {
-	const { left, right } = document.querySelector<HTMLElement>(`[data-lh-panel="side"][data-right-panel-in="${f.column(name)}"]`)!.getBoundingClientRect();
-	return [left, right];
-};
-
 cases("splitting, moving and closing tabs keep the side panel as wide as it was", async () => {
 	const storage = new Map([["lh:right-panel-width", "1000"]]);
 	let f = await fixture(storage, names);
 	try {
 		assert.deepEqual(f.widths(), [1000]);
-		/** Splits, and checks that the new panel is where the preview was. */
 		const split = async (name: Name, by: Name, side: "left" | "right", widths: number[]) => {
-			const preview = previewed(f, name, by, side);
 			await f.split(name, by, side);
-			assert.deepEqual(boxOf(f, name), preview); assert.deepEqual(f.widths(), widths);
+			assert.deepEqual(f.widths(), widths);
 		};
 		await split("gamma", "alpha", "right", [500, 500]);
 		await split("delta", "alpha", "left", [250, 250, 500]);
@@ -373,16 +386,14 @@ cases("splitting, moving and closing tabs keep the side panel as wide as it was"
 cases("a split without room for two minimums takes it from the other panels, then only what is missing from the main column", async () => {
 	const f = await fixture(new Map([["lh:right-panel-width", "352"]]), names);
 	try {
-		let preview = previewed(f, "delta", "alpha", "right");
 		await f.split("delta", "alpha", "right");
-		assert.deepEqual(f.widths(), [240, 240]); assert.deepEqual(boxOf(f, "delta"), preview);
+		assert.deepEqual(f.widths(), [240, 240]);
 		await f.move("delta", "alpha", null);
 		assert.deepEqual(f.widths(), [480], "and it stays there");
 		await f.split("delta", "alpha", "right");
 		await act(async () => { f.panel().setWidths(new Map([[f.column("alpha"), 300], [f.column("delta"), 400]])); });
-		preview = previewed(f, "gamma", "alpha", "left");
 		await f.split("gamma", "alpha", "left");
-		assert.deepEqual(f.widths(), [240, 240, 240]); assert.deepEqual(boxOf(f, "gamma"), preview);
+		assert.deepEqual(f.widths(), [240, 240, 240]);
 		await act(async () => { f.panel().setWidths(new Map([[f.column("delta"), 500]])); });
 		await f.split("beta", "alpha", "left");
 		assert.deepEqual(f.widths(), [240, 240, 240, 260], "the last panel had 240 to spare");
@@ -424,9 +435,8 @@ cases("a panel whose tab can't be shown lends its space to the one beside it, an
 	f = await fixture(storage, ["delta"], failing);
 	try {
 		assert.deepEqual(f.shown(), ["alpha beta *delta"]); assert.deepEqual(f.widths(), [800]);
-		const preview = previewed(f, "delta", "alpha", "right");
 		await f.split("delta", "alpha", "right");
-		assert.deepEqual(boxOf(f, "delta"), preview); assert.deepEqual(f.widths(), [400, 400]);
+		assert.deepEqual(f.widths(), [400, 400]);
 		await f.move("delta", "alpha", null);
 		assert.deepEqual(f.widths(), [800]);
 	} finally { await f.close(); }

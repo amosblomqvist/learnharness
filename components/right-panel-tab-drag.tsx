@@ -10,9 +10,12 @@ const THRESHOLD = 5;
 
 const within = (box: Box, x: number, y: number) => x >= box.left && x < box.left + box.width && y >= box.top && y < box.top + box.height;
 
-/** What dropping the tab there would do: on a panel's tabs it goes between them,
- * and on its content it opens a new panel on that side, shown as wide as it will
- * be. Without room for one it joins that panel. */
+/** What dropping the tab there would do. On a panel's tabs it goes between them.
+ * On the left or right of its content it opens a new panel on that side, and in
+ * the middle it joins that panel, or switches places with it when it is alone in
+ * its own. That is also what a side does where a new panel has no room or would
+ * change nothing. The box stays within the panel under the pointer, though a new
+ * panel can get wider than the half it covers. */
 export function tabDropAt(region: HTMLElement, state: RightPanelState, id: string, x: number, y: number): Drop | null {
 	const { columns } = state.getSnapshot();
 	for (const column of columns) {
@@ -30,15 +33,14 @@ export function tabDropAt(region: HTMLElement, state: RightPanelState, id: strin
 			return { line: true, box: { left: edge - 1, top: last.rect.top, width: 2, height: last.rect.height }, apply: () => state.moveTab(id, column.id, order[at] ?? null) };
 		}
 		const body = { left: whole.left, top: header.bottom, width: whole.width, height: whole.bottom - header.bottom };
-		const side = x < whole.left + whole.width / 2 ? "left" : "right";
-		const result = state.splitResult(id, column.id, side), split = state.splitPreview(id, column.id, side);
-		if (split) {
-			// A panel's box leaves out the line on its left.
-			const edge = [...region.querySelectorAll('[data-lh-panel="side"]')].at(-1)!.getBoundingClientRect().right;
-			return { line: false, box: { ...body, left: edge - split.right - split.width + 1, width: split.width - 1 }, apply: () => state.splitTab(id, column.id, side) };
+		const third = whole.width / 3, side = x < whole.left + third ? "left" : x >= whole.right - third ? "right" : undefined;
+		if (side && state.splitResult(id, column.id, side) === "opens") {
+			const width = whole.width / 2;
+			return { line: false, box: { ...body, left: side === "left" ? whole.left : whole.left + width, width }, apply: () => state.splitTab(id, column.id, side) };
 		}
-		if (result === "same" || column.entries.some(entry => entry.id === id)) return null;
-		return { line: false, box: body, apply: () => state.moveTab(id, column.id, null) };
+		const own = columns.find(item => item.entries.some(entry => entry.id === id));
+		if (!own || own === column) return null;
+		return { line: false, box: body, apply: () => own.entries.length > 1 ? state.moveTab(id, column.id, null) : state.switchPanels(id, column.id) };
 	}
 	return null;
 }

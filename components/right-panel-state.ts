@@ -590,7 +590,11 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		order = next;
 		placement.set(key, panel);
 		settlePanels();
-		recent = touch(recent, key);
+		finishMove(entry, hides);
+	};
+	/** Saves and shows where the tabs are now, with this one shown. */
+	const finishMove = (entry: RightPanelEntry, hides?: RightPanelEntry) => {
+		recent = touch(recent, entryKey(entry));
 		const retirement = captureRetirement(hides, { chromeChanges: true, headers: changedColumns(snapshot.entries, entry.id), retireTabsExcept: entry.id });
 		usedEntry = null;
 		savedMutation(arrange);
@@ -628,7 +632,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			for (const part of [beside, all.filter(id => !beside.includes(id))]) for (const { id, width: share } of shareWidths([part.map(id => ({ id, width: width.get(id)! }))], [half])) width.set(id, share);
 			return absorbPanels(insert(panels.map(item => item.id)).filter(id => kept.has(id) || !target.panels.includes(id)).map(id => ({ id, width: width.get(id)! })), id => kept.has(id));
 		}, [panel, ...target.panels]);
-		return { entry, panel, ids, widths, at, groups };
+		return { entry, panel, ids, widths };
 	};
 	return {
 		region,
@@ -781,12 +785,16 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			for (const { id, width } of split.widths) setWidth(id, width);
 			move(split.entry, split.panel);
 		},
-		/** Where that panel would be, measured from the right edge of them all. */
-		splitPreview(id: string, column: number, side: "left" | "right"): { right: number; width: number } | undefined {
-			const split = splitPanels(id, column, side);
-			if (!split) return;
-			const { at, groups } = split, widths = shownWidths(groups.map(group => sum(split.widths.filter(item => group.includes(item.id)).map(item => item.width))));
-			return { right: sum(widths.slice(at + 1)), width: widths[at]! };
+		/** Switches the panel of a tab that is alone in it with a shown one, or with
+		 * the panel seen there if several are joined. Places keep their widths, so
+		 * no line between panels moves. */
+		switchPanels(id: string, column: number) {
+			const entry = entryOf(id), from = columnOf(id), to = snapshot.columns.find(item => item.id === column), other = entryOf(to?.active);
+			if (!entry || !other || from === to || from!.entries.length > 1) return;
+			const one = panelOf(entry), two = panelOf(other), width = widthOf(one);
+			panelOrder = panelOrder.map(panel => panel === one ? two : panel === two ? one : panel);
+			setWidth(one, widthOf(two)); setWidth(two, width);
+			finishMove(entry);
 		},
 		setFrame(next: PanelFrame) {
 			const changed = next.base !== frame.base || next.first !== frame.first || next.chromeMinimum !== frame.chromeMinimum;
