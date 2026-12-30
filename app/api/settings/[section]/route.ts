@@ -56,7 +56,9 @@ type AnySectionParser = (body: unknown) => SettingsBodyResult<unknown>;
 
 export async function PUT(request: Request, ctx: { params: Promise<{ section: string }> }) {
 	const { section } = await ctx.params;
-	const parser = (SETTINGS_SECTIONS as Record<string, AnySectionParser>)[section];
+	const parser = Object.hasOwn(SETTINGS_SECTIONS, section)
+		? (SETTINGS_SECTIONS as Record<string, AnySectionParser>)[section]
+		: undefined;
 	if (!parser) {
 		return Response.json(
 			{ error: `unknown settings section "${section}"`, supported: Object.keys(SETTINGS_SECTIONS) },
