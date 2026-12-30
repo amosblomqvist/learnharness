@@ -25,7 +25,7 @@ const {
 } = await import("../src/server/model-catalog.ts");
 import type { EffectiveSlot } from "../src/core/settings-resolution.ts";
 import type { SettingsValidation } from "../src/server/model-catalog.ts";
-import { clampThinkingLevel, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+import { clampThinkingLevel, getSupportedThinkingLevels, normalizeContext, type Model } from "@earendil-works/pi-ai";
 import { DEFAULT_THINKING_ORDER } from "../src/core/settings.ts";
 const { piEngineForSpec, piModels } = await import("../src/agent/models.ts");
 import { BACKGROUND_MODEL_ROLES } from "../src/core/settings.ts";
@@ -332,6 +332,33 @@ describe("pi thinking truth (pinned against pi-ai upgrades)", () => {
 		assert.equal(clampThinkingLevel(glm, "off"), "low", "GLM cannot disable thinking (map: off → null)");
 		assert.equal(clampThinkingLevel(glm, "xhigh"), "max");
 		assert.equal(clampThinkingLevel(glm, "high"), "high");
+	});
+
+	it("adaptive Claude models list no minimal level: it would send the same effort as low", async () => {
+		const adaptive = piModels().getModels("anthropic").filter((model) => (model as Model<"anthropic-messages">).compat?.forceAdaptiveThinking);
+		assert.ok(adaptive.some((model) => model.id === "claude-sonnet-4-6"));
+		for (const model of adaptive) {
+			assert.ok(!getSupportedThinkingLevels(model).includes("minimal"), model.id);
+			assert.equal(clampThinkingLevel(model, "minimal"), "low", model.id);
+			assert.equal(piModels().getModel("anthropic", model.id), model, "lookups keep returning one object per model");
+		}
+		// Older models get a token budget, and minimal is a smaller one than low.
+		for (const id of ["claude-haiku-4-5", "claude-opus-4-5"]) {
+			assert.ok(getSupportedThinkingLevels(piModels().getModel("anthropic", id)!).includes("minimal"), id);
+		}
+
+		// A level saved before this change keeps sending what it sent then.
+		const engine = piEngineForSpec({ provider: "anthropic", id: "claude-sonnet-4-6", thinkingLevel: "minimal" });
+		assert.equal(engine.level, "low");
+		const bodies: { output_config?: { effort?: string } }[] = [];
+		await engine.streamFn(engine.model, normalizeContext({ messages: [{ role: "user", content: "Hello", timestamp: 1 }] }), {
+			apiKey: "synthetic-anthropic-key",
+			fetch: async (_input, init) => {
+				bodies.push(JSON.parse(String(init?.body)));
+				return Response.json({ type: "error", error: { type: "invalid_request_error", message: "synthetic stop" } }, { status: 400 });
+			},
+		}).result();
+		assert.deepEqual(bodies.map((body) => body.output_config?.effort), ["low"]);
 	});
 
 	it("the engine factory clamps explicit levels; unknown models throw honestly", () => {

@@ -78,17 +78,37 @@ export function setModelCatalogOverlay(models: ReadonlyMap<string, readonly Mode
 	catalogGlobal[CATALOG_KEY] = models;
 }
 
+type CatalogRow = { api: string; compat?: object; thinkingLevelMap?: Model<Api>["thinkingLevelMap"] };
+const correctedRows = new WeakMap<readonly CatalogRow[], readonly CatalogRow[]>();
+
+/** Adaptive-thinking Claude models have no effort below `low`: pi sends
+ * `minimal` as `low` too. Pi hides the level only when a row says
+ * `minimal: null`, and some bundled and pi.dev rows omit it. Budget-based
+ * Claude models have a real minimal budget and keep the level. Lookups are a
+ * hot path, so each source list is corrected once. */
+function withoutDuplicateMinimal<T extends CatalogRow>(rows: readonly T[]): readonly T[] {
+	const known = correctedRows.get(rows);
+	if (known) return known as readonly T[];
+	const corrected = rows.map((row) =>
+		row.api === "anthropic-messages" && (row.compat as { forceAdaptiveThinking?: boolean } | undefined)?.forceAdaptiveThinking === true
+			&& row.thinkingLevelMap?.minimal === undefined
+			? { ...row, thinkingLevelMap: { ...row.thinkingLevelMap, minimal: null } } : row);
+	correctedRows.set(rows, corrected);
+	return corrected;
+}
+
 function withCatalogOverlay(provider: Provider): Provider {
 	return {
 		...provider,
 		getModels: () => {
+			const base = withoutDuplicateMinimal(provider.getModels());
 			const extra = catalogGlobal[CATALOG_KEY]?.get(provider.id);
-			return extra?.length ? [...provider.getModels(), ...extra] : provider.getModels();
+			return extra?.length ? [...base, ...withoutDuplicateMinimal(extra)] : base;
 		},
 		getAllModels: () => {
-			const base = provider.getAllModels?.() ?? provider.getModels();
+			const base = withoutDuplicateMinimal(provider.getAllModels?.() ?? provider.getModels());
 			const extra = catalogGlobal[CATALOG_KEY]?.get(provider.id);
-			return extra?.length ? [...base, ...extra] : base;
+			return extra?.length ? [...base, ...withoutDuplicateMinimal(extra)] : base;
 		},
 	};
 }
