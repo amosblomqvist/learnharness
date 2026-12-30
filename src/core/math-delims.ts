@@ -46,9 +46,22 @@ export function transformMathDelimiters(markdown: string): string {
 		const body = span.body.trim();
 		if (!body) return span.raw;
 		if (span.open === "\\(") return `$$${body}$$`;
-		if (indented(markdown, start)) return `$$${body.replace(/\s*\n\s*/g, " ")}$$`;
-		const before = blockPosition(markdown, start) ? "" : "\n\n";
+		const inline = `$$${body.replace(/\s*\n\s*/g, " ")}$$`;
+		if (indented(markdown, start)) return inline;
 		const end = start + span.raw.length;
+		const prefix = markdown.slice(markdown.lastIndexOf("\n", start - 1) + 1, start);
+		const quote = /^((?:[ \t]*>[ \t]?)+)[ \t]*$/.exec(prefix)?.[1];
+		if (quote !== undefined) {
+			if (end !== markdown.length && markdown[end] !== "\n" && markdown[end] !== "\r") return inline;
+			const lines = body.split(/\r?\n/)
+				.map((line) => line.replace(/^[ \t]*(?:>[ \t]?)+/, "").trimEnd())
+				.join("\n")
+				.replace(/^\n+|\n+$/g, "");
+			return `$$\n${lines.split("\n").map((line) => quote + line).join("\n")}\n${quote}$$`;
+		}
+		const afterQuote = prefix.replace(/^[ \t]*(?:>[ \t]?)+/, "");
+		if (/^[ \t]*(?:[-+*]|\d+[.)])[ \t]+$/.test(afterQuote)) return inline;
+		const before = blockPosition(markdown, start) ? "" : "\n\n";
 		const after = end === markdown.length || markdown[end] === "\n" ? "" : "\n\n";
 		return `${before}$$\n${body}\n$$${after}`;
 	}).join("");

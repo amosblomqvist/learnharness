@@ -54,6 +54,27 @@ describe("math delimiter transform (pure unit)", () => {
 		);
 	});
 
+	it("keeps legacy display math inside blockquotes", () => {
+		assert.equal(
+			transformMathDelimiters("> \\[\n> x^2\n> \\]"),
+			"> $$\n> x^2\n> $$",
+		);
+		assert.equal(
+			transformMathDelimiters("> \\[x^2\\]\n> after"),
+			"> $$\n> x^2\n> $$\n> after",
+		);
+		assert.equal(
+			transformMathDelimiters("> > \\[\n> > x^2\n> > \\]"),
+			"> > $$\n> > x^2\n> > $$",
+		);
+	});
+
+	it("degrades legacy display math after a list marker to the inline form", () => {
+		assert.equal(transformMathDelimiters("- \\[x^2\\]"), "- $$x^2$$");
+		assert.equal(transformMathDelimiters("1. \\[x^2\\]"), "1. $$x^2$$");
+		assert.equal(transformMathDelimiters("> - \\[x^2\\]"), "> - $$x^2$$");
+	});
+
 	it("leaves currency untouched", () => {
 		const md = "It costs $5 and $10 more. $$big$$ sums too.";
 		assert.equal(transformMathDelimiters(md), md);
@@ -112,6 +133,13 @@ describe("render — standard dollar math + legacy compatibility (streamdown + K
 		assert.ok(html.includes("katex-display"), "mid-paragraph display math is hoisted to a block");
 		assert.ok(!html.includes("$$"), "no literal $$ leaks");
 		assert.ok(!html.includes("katex-error"), "no KaTeX parse errors");
+	});
+
+	it("renders legacy display math inside a blockquote", () => {
+		const html = render("> \\[\n> x^2\n> \\]");
+		assert.ok(html.includes("<blockquote"), "stays in the blockquote");
+		assert.ok(html.includes("katex-display"), "renders as display math");
+		assert.ok(!html.includes("&gt; x^2"), "no quote marker leaks into the TeX");
 	});
 
 	it("renders display math inside list items without eating the list", () => {
