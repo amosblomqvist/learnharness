@@ -109,6 +109,13 @@ cases("the split, tab order and widths are restored, and one panel is stored as 
 		await f.move("gamma", "beta", null);
 		assert.equal("panels" in f.layout(), false);
 		assert.ok(f.layout().entries.every(entry => !("panel" in entry)));
+		await f.split("gamma", "beta", "left");
+		await act(async () => { f.panel().setWidths(new Map([[f.column("gamma"), 420]])); });
+		// A panel that empties and is used again keeps its width.
+		await act(async () => { f.entry("beta").close(); }); await act(async () => { f.entry("alpha").close(); }); await act(async () => { f.entry("gamma").close(); });
+		await f.open("gamma");
+		assert.equal(f.panel().getSnapshot().columns[0]!.width, 420);
+		assert.deepEqual(f.layout().panels?.map(panel => panel.width), [420]);
 	} finally { await f.close(); }
 });
 
@@ -126,6 +133,12 @@ cases("panels that don't fit join the one before them and come back when there i
 		assert.equal(storage.get("lh:right-panel-layout"), saved, "being narrow is not a choice to save");
 		await f.resize(1600);
 		assert.deepEqual(f.shown(), ["*alpha", "*beta", "*gamma"]);
+		// Closing a tab while they are joined saves the tab it leaves shown.
+		await act(async () => { for (const name of ["gamma", "alpha", "beta"] as const) f.panel().select(f.entry(name).id); });
+		await f.move("beta", "gamma", null); await f.resize(600);
+		await act(async () => { f.entry("beta").close(); });
+		assert.deepEqual(f.shown(), ["*alpha gamma"]);
+		assert.deepEqual(f.layout().active, identity("alpha"));
 	} finally { await f.close(); }
 });
 

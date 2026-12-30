@@ -57,19 +57,20 @@ function remember(layout: PanelLayout, intent: PanelIntent, panel: number): Pane
 		recent: [...layout.recent.filter(id => !sameIdentity(id, intent.id)), intent.id], active: intent.id, visible: true,
 		floating: layout.floating?.filter(entry => !sameIdentity(entry.id, intent.id)) });
 }
-function forget(layout: PanelLayout, id: PanelIdentity): PanelLayout {
+/** `panels` are those shown together with the tab's own. */
+function forget(layout: PanelLayout, id: PanelIdentity, panels?: readonly number[]): PanelLayout {
 	const entries = layout.entries.filter(entry => !sameIdentity(entry.id, id));
 	let recent = layout.recent.filter(entry => !sameIdentity(entry, id));
 	if (layout.active && sameIdentity(layout.active, id)) {
 		// The panel it was in stays the one used last while it has other tabs.
-		const panelOf = (id: PanelIdentity) => layout.entries.find(entry => sameIdentity(entry.id, id))?.panel;
-		const next = recent.findLast(entry => panelOf(entry) === panelOf(id));
+		const panelOf = (id: PanelIdentity) => layout.entries.find(entry => sameIdentity(entry.id, id))?.panel ?? 0;
+		const near = panels ?? [panelOf(id)], next = recent.findLast(entry => near.includes(panelOf(entry)));
 		if (next) recent = [...recent.filter(entry => entry !== next), next];
 	}
 	return tidyPanels({ ...layout, entries, recent, active: recent.at(-1) ?? null, visible: entries.length > 0 && layout.visible });
 }
-function float(layout: PanelLayout, intent: PanelIntent): PanelLayout {
-	return { ...forget(layout, intent.id), floating: [...layout.floating?.filter(entry => !sameIdentity(entry.id, intent.id)) ?? [], inPanel(intent, undefined)] };
+function float(layout: PanelLayout, intent: PanelIntent, panels?: readonly number[]): PanelLayout {
+	return { ...forget(layout, intent.id, panels), floating: [...layout.floating?.filter(entry => !sameIdentity(entry.id, intent.id)) ?? [], inPanel(intent, undefined)] };
 }
 
 /** Private page-local registry. Live DOM and remembered opening intent have
@@ -160,6 +161,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		const id = region.contains(element) ? element?.closest<HTMLElement>("[data-right-panel-in]")?.dataset.rightPanelIn : undefined;
 		return snapshot.columns.find(column => String(column.id) === id) ?? columnOf(snapshot.active);
 	};
+	const panelsWith = (identity: PanelIdentity) => columnOf(snapshot.entries.find(entry => entry.identity && sameIdentity(entry.identity, identity))?.id)?.panels;
 	/** The tab that showing `id` hides. */
 	const hiddenBy = (id: string | null) => { const shown = columnOf(id)?.active; return shown === id ? undefined : entryOf(shown); };
 	const placeNew = (key: string) => {
@@ -432,8 +434,8 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 	const rememberIntent = (intent: PanelIntent) => {
 		const key = panelIdentityKey(intent.id);
 		placeNew(key);
-		savedMutation(previous => remember(previous, intent, placement.get(key)!));
 		if (!order.includes(key)) order.push(key);
+		savedMutation(previous => arrange(remember(previous, intent, placement.get(key)!)));
 		recent = touch(recent, key);
 		wantsVisible = true;
 	};
@@ -472,7 +474,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 	const forgetIntent = (identity: PanelIdentity, bothPlacements = false) => {
 		if (!currentPage()) return;
 		savedMutation(previous => {
-			const next = forget(previous, identity);
+			const next = forget(previous, identity, panelsWith(identity));
 			return bothPlacements ? { ...next, floating: next.floating?.filter(entry => !sameIdentity(entry.id, identity)) } : next;
 		});
 		const key = panelIdentityKey(identity), attempt = attempts.get(key);
@@ -581,7 +583,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		forgetIntent,
 		/** Explicit placement: remember the floating opening and remove its pin
 		 * in the same store mutation. The adapter owns the live DOM move. */
-		rememberFloating(intent: PanelIntent) { savedMutation(previous => float(previous, intent)); },
+		rememberFloating(intent: PanelIntent) { savedMutation(previous => float(previous, intent, panelsWith(intent.id))); },
 		updateFloating(intent: PanelIntent) {
 			savedMutation(previous => ({ ...previous, floating: previous.floating?.map(entry => sameIdentity(entry.id, intent.id) ? intent : entry) }));
 		},
@@ -754,8 +756,8 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			return true;
 		},
 		releasePin(id: string, identity?: PanelIdentity, floating?: PanelIntent) {
-			if (floating) savedMutation(previous => float(previous, floating));
-			else if (identity) savedMutation(previous => forget(previous, identity));
+			if (floating) savedMutation(previous => float(previous, floating, panelsWith(floating.id)));
+			else if (identity) savedMutation(previous => forget(previous, identity, panelsWith(identity)));
 			remove(id, false);
 		},
 		update(id: string, title: string) {
