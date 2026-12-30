@@ -21,25 +21,45 @@ mkdirSync(path);
 const log = join(scratch, "calls");
 const promptLog = join(scratch, "prompts");
 const retryFlag = join(scratch, "native-attempt-failed");
+const latePoseText = "Pose with a late same-name tool announcement";
+const oversizedPoseText = "Oversized required question details";
 const script = join(scratch, "fixture.cjs");
 writeFileSync(log, "");
 writeFileSync(promptLog, "");
 writeFileSync(script, `
 const fs = require('node:fs');
+const {randomUUID} = require('node:crypto');
 const record = s => fs.appendFileSync(${JSON.stringify(log)}, s+'\\n');
 if (process.argv.includes('--version')) { record('--version'); console.log('1.5.28'); process.exit(); }
 const rl = require('node:readline').createInterface({input:process.stdin});
-let server;
+let server, sessionId, stoppingQuestion, permissionReply;
 const send = obj => process.stdout.write(JSON.stringify(obj)+'\\n');
+const update = update => send({jsonrpc:'2.0',method:'session/update',params:{sessionId,update}});
+const announceQuestion = (toolCallId, rawInput) => update({sessionUpdate:'tool_call',toolCallId,name:'mcp_learnharness_ask_user_question',status:'pending',rawInput});
+const finishStoppingQuestion = () => {
+ // Cancel is sent only after the MCP response finishes. Wait for the HTTP
+ // result too, so no ordering between stdout/stdin and fetch is assumed.
+ if (!stoppingQuestion?.cancelled || !stoppingQuestion.finish) return;
+ const { args, finish } = stoppingQuestion;
+ stoppingQuestion = undefined;
+ record('fixture late second tool_call');
+ announceQuestion('distinct-second-acp-call', args);
+ finish();
+};
 rl.on('line', async line => {
- const {id,method,params} = JSON.parse(line);
+ const {id,method,params,result} = JSON.parse(line);
+ if (!method && id === 'original-question-permission') {
+   permissionReply?.(result?.outcome?.optionId === 'allow');
+   return;
+ }
  record(method === 'session/new' && !params.mcpServers?.length ? 'catalog session/new' : method);
  const reply = result => send({jsonrpc:'2.0',id,result});
  if (method === 'initialize') reply({protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.28'},agentCapabilities:{promptCapabilities:{image:true},mcpCapabilities:{http:true},sessionCapabilities:{resume:{},close:{}}}});
  else if (method === 'session/new' || method === 'session/resume') {
    server = params.mcpServers?.[0];
    if (server) await fetch(server.url,{method:'POST',headers:{'Content-Type':'application/json',Authorization:server.headers[0].value},body:JSON.stringify({jsonrpc:'2.0',id:0,method:'tools/list',params:{}})});
-   reply({sessionId:'fixture-session',configOptions:[{id:'model',type:'select',currentValue:'fixture-model',options:[{value:'fixture-model',name:'Fixture model'}]}]});
+   sessionId = method === 'session/resume' ? params.sessionId : 'fixture-session-' + randomUUID();
+   reply({sessionId,configOptions:[{id:'model',type:'select',currentValue:'fixture-model',options:[{value:'fixture-model',name:'Fixture model'}]}]});
  } else if (method === 'session/prompt') {
    const prompt = JSON.stringify(params.prompt);
    fs.appendFileSync(${JSON.stringify(promptLog)}, prompt+'\\n');
@@ -48,23 +68,47 @@ rl.on('line', async line => {
      process.exit(0);
    }
    if (prompt.includes('Retriable fixture input') || prompt.includes('Continuation fixture input')) {
-     send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Continued native output'}}}});
+     update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Continued native output'}});
      return reply({stopReason:'end_turn',usage:{inputTokens:4,outputTokens:2,totalTokens:6}});
    }
    if (prompt.includes('Silent empty') || prompt.includes('Silent thinking') || prompt.includes('Silent whitespace')) {
      // Vendor-native tool activity is not an actual authenticated LH call.
-     send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'tool_call',toolCallId:'native-read',title:'Native read attempt',kind:'read',status:'failed'}}});
-     if (prompt.includes('Silent thinking')) send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'Thinking without a learner reply'}}}});
-     if (prompt.includes('Silent whitespace')) send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'   \\n  '}}}});
+     update({sessionUpdate:'tool_call',toolCallId:'native-read',title:'Native read attempt',kind:'read',status:'failed'});
+     if (prompt.includes('Silent thinking')) update({sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'Thinking without a learner reply'}});
+     if (prompt.includes('Silent whitespace')) update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'   \\n  '}});
      return reply({stopReason:'end_turn',usage:{inputTokens:4,outputTokens:2,totalTokens:6}});
    }
    if (prompt.includes('Plain answer')) {
-     send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Plain teacher output'}}}});
+     update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Plain teacher output'}});
      return reply({stopReason:'end_turn',usage:{inputTokens:4,outputTokens:2,totalTokens:6}});
    }
-   const response = await fetch(server.url,{method:'POST',headers:{'Content-Type':'application/json',Authorization:server.headers[0].value},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'ask_user_question',arguments:{question:'What next?'}}})});
+   const args = {question:'What next?'};
+   if (prompt.includes(${JSON.stringify(oversizedPoseText)})) args.details = 'x'.repeat(200_000);
+   if (prompt.includes(${JSON.stringify(latePoseText)})) {
+     stoppingQuestion = {args};
+     announceQuestion('original-acp-call', args);
+     // Await the permission reply on stdio before the HTTP execution. A
+     // stdout write alone doesn't prove the host read the original announcement.
+     const permitted = await new Promise(resolve => {
+       permissionReply = resolve;
+       send({jsonrpc:'2.0',id:'original-question-permission',method:'session/request_permission',params:{
+         sessionId,toolCall:{toolCallId:'original-acp-call',name:'mcp_learnharness_ask_user_question'},
+         options:[{kind:'allow_once',optionId:'allow'}]
+       }});
+     });
+     permissionReply = undefined;
+     if (!permitted) return reply({stopReason:'refusal'});
+   }
+   const response = await fetch(server.url,{method:'POST',headers:{'Content-Type':'application/json',Authorization:server.headers[0].value},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'ask_user_question',arguments:args}})});
    const tool = (await response.json()).result;
-   reply({stopReason:tool?.isError?'refusal':'cancelled',usage:{inputTokens:4,outputTokens:2,totalTokens:6}});
+   const finish = () => reply({stopReason:tool?.isError?'refusal':'cancelled',usage:{inputTokens:4,outputTokens:2,totalTokens:6}});
+   if (stoppingQuestion && tool && !tool.isError) {
+     stoppingQuestion.finish = finish;
+     finishStoppingQuestion();
+   } else finish();
+ } else if (method === 'session/cancel' && stoppingQuestion) {
+   stoppingQuestion.cancelled = true;
+   finishStoppingQuestion();
  } else if (method === 'session/close') reply({});
 });
 `);
@@ -81,7 +125,7 @@ const { jobStore } = await import("../src/store/jobs.ts");
 const { handleChatInput } = await import("../src/server/chat-handler.ts");
 const { deliverJobResult, discardChatDeliveries, registerLiveAgent, unregisterLiveAgent } = await import("../src/server/jobs.ts");
 const { clearTurnFailure, runningTurn, turnFailure } = await import("../src/server/turn-runs.ts");
-const { danglingQuestionOf, activeProblemOf, newUserMessage, newAnswerResult, newProblemDismissedMarker, pendingPluginQuestionOf, pluginQuestionCallsOf, PRACTICE_PROBLEM_TOOL } = await import("../src/core/native-messages.ts");
+const { danglingQuestionOf, pendingQuestionOf, activeProblemOf, newUserMessage, newAnswerResult, newProblemDismissedMarker, pendingPluginQuestionOf, pluginQuestionCallsOf, PRACTICE_PROBLEM_TOOL } = await import("../src/core/native-messages.ts");
 const { newSideThread, newSideQuestion, sideChatLessonDocument, sideConversationEntries } = await import("../src/core/side-chat.ts");
 const { projectView } = await import("../src/core/view.ts");
 const { createPluginLearningData } = await import("../src/server/plugin-learning.ts");
@@ -437,6 +481,101 @@ test("a cold saved Antigravity question can be answered after losing its native 
    assert.equal(danglingQuestionOf(publicChat.messages)?.toolCallId, question.toolCallId);
    const continued = await continueWithNative(chat.id, questionAnswer(question.toolCallId));
    assert.equal(continued.messages.filter(message => message.role === "toolResult" && message.toolCallId === question.toolCallId).length, 1);
+ } finally { await closeLiveAcpSession(chat.id); }
+});
+
+for (const oversized of [false, true]) test(oversized
+ ? "answer to a question recovered from an ambiguous late ACP call refuses an oversized required handoff"
+ : "a question survives a different late ACP call with identical input, and is answered in a fresh session after reload", { timeout: 20_000 }, async () => {
+ const chat = newSession();
+ const read = async () => (await getChat(new Request(`http://localhost/api/chats/${chat.id}`), { params: Promise.resolve({ id: chat.id }) })).json();
+ try {
+   assert.match(await pose(chat.id, "Plain answer"), /Plain teacher output/);
+   const old = chatStore.getChat(chat.id)!;
+   assert(old.antigravityResume, "begin from a verified older native session");
+   const beforePose = readFileSync(log, "utf8").length;
+   const wire = await pose(chat.id, oversized ? `${latePoseText}: ${oversizedPoseText}` : latePoseText);
+   assert.equal(wire.match(/unsynchronized|not synchronized|could not be saved/)?.[0], undefined, "the local question settles before answer admission");
+   const poseMethods = readFileSync(log, "utf8").slice(beforePose).split("\n")
+     .filter(method => ["session/new", "session/resume", "session/prompt", "session/cancel", "fixture late second tool_call", "session/close"].includes(method));
+   assert.deepEqual(poseMethods, ["session/resume", "session/prompt", "session/cancel", "fixture late second tool_call", "session/close"]);
+   const saved = chatStore.getChat(chat.id)!;
+   assert.equal(saved.antigravityResume, undefined, "neither the old ref nor a new ref to that native session survives");
+   const question = pendingQuestionOf(saved.messages);
+   assert(question);
+   assert.equal(question.tool, "ask_user_question");
+   assert.deepEqual(question.input, oversized ? { question: "What next?", details: "x".repeat(200_000) } : { question: "What next?" });
+   const appended = saved.messages.slice(old.messages.length);
+   assert.equal(appended.filter(message => message.role === "assistant").length, 1, "only the executed call is saved");
+   assert(!appended.some(message => message.role === "toolResult"), "an unanswered pose never stores a result");
+
+   const beforeRead = readFileSync(promptLog, "utf8");
+   const warm = await read();
+   assert.deepEqual(pendingQuestionOf(warm.messages), question);
+   assert.equal(warm.turnError ?? null, null);
+   await coldNativeRead(chat.id);
+   const cold = await read();
+   assert.deepEqual(pendingQuestionOf(cold.messages), question, "canonical GET leaves this exact occurrence answerable after reload");
+   assert.equal(cold.turnError ?? null, null);
+   assert.deepEqual(chatStore.getChat(chat.id), saved);
+   assert.equal(readFileSync(promptLog, "utf8"), beforeRead, "nothing was sent before an explicit answer");
+
+   const answer = questionAnswer(question.toolCallId);
+   assert(answer.type === "answer");
+   answer.occurrence = { messageId: question.messageId, contentIndex: question.contentIndex, toolCallId: question.toolCallId, toolName: question.tool };
+   const beforeAnswer = readFileSync(log, "utf8").length;
+   let answered: NonNullable<ReturnType<typeof chatStore.getChat>>;
+   if (oversized) {
+     const refusal = await runInput(chat.id, answer);
+     assert.match(refusal, /The required Antigravity handoff context does not fit or its pending input is no longer available\. Switch this lesson to another provider to continue\./);
+     assert.equal(readFileSync(promptLog, "utf8"), beforeRead, "a required call cannot be trimmed to fit");
+     answered = chatStore.getChat(chat.id)!;
+     assert.equal(answered.antigravityResume, undefined);
+   } else {
+     answered = await continueWithNative(chat.id, answer);
+     assert.notEqual(answered.antigravityResume!.sessionId, old.antigravityResume.sessionId, "the ref belongs to the fresh native session");
+     const blocks = JSON.parse(readFileSync(promptLog, "utf8").slice(beforeRead.length).trim()) as { text?: string }[];
+     const text = blocks.map(block => block.text ?? "").join("\n");
+     const requiredCall = JSON.stringify({ type: "tool call", id: question.toolCallId, name: question.tool, arguments: question.input });
+     assert.equal(text.split(requiredCall).length - 1, 1, "fresh handoff includes the exact saved call once");
+     assert.match(text, /\[Tool result for ask_user_question\]/);
+     assert.equal(text.split(continueText).length - 1, 1, "the learner's answer is current input, not a replayed attempt");
+   }
+   const answerMethods = readFileSync(log, "utf8").slice(beforeAnswer).split("\n")
+     .filter(method => method === "session/new" || method === "session/resume" || method === "session/prompt");
+   assert.deepEqual(answerMethods, oversized ? [] : ["session/new", "session/prompt"]);
+   assert.deepEqual(answered.messages.slice(0, saved.messages.length), saved.messages, "the pose and prior history stay untouched");
+   const results = answered.messages.filter(message => message.role === "toolResult" && message.toolCallId === question.toolCallId && message.toolName === question.tool);
+   assert.equal(results.length, 1, "the exact learner result is durably saved once even when dispatch is refused");
+   assert(JSON.stringify(results[0]).includes(continueText));
+ } finally { await closeLiveAcpSession(chat.id); }
+});
+
+test("a held native settlement write still fails for a question with a late same-name tool announcement", { timeout: 20_000 }, async (t) => {
+ const chat = newSession();
+ const file = join(scratch, "chats", `${chat.id}.json`);
+ const save = chatStore.saveMessages;
+ let held = false;
+ t.mock.method(chatStore, "saveMessages", (...args: Parameters<typeof save>) => {
+   if (args[0] !== chat.id || held || !args[1].some(message => message.role === "assistant" &&
+     message.content.some(block => block.type === "toolCall" && block.name === "ask_user_question"))) return save(...args);
+   held = true;
+   return withHeldChatRename(file, () => save(...args));
+ });
+ try {
+   const before = readFileSync(log, "utf8").length;
+   const wire = await pose(chat.id, latePoseText);
+   assert.match(wire, /The reply could not be saved\./);
+   assert(held, "the fixture refused the actual canonical pose write, not write-ahead input");
+   assert.match(readFileSync(log, "utf8").slice(before), /^fixture late second tool_call$/m);
+   assert.match(turnFailure(chat.id) ?? "", /The reply could not be saved\./);
+   await coldNativeRead(chat.id);
+   const publicChat = await (await getChat(new Request(`http://localhost/api/chats/${chat.id}`), { params: Promise.resolve({ id: chat.id }) })).json();
+   assert.equal(pendingQuestionOf(publicChat.messages), null, "GET cannot authorize an answer to a pose that did not persist");
+   const saved = chatStore.getChat(chat.id)!;
+   assert.equal(saved.antigravityResume, undefined);
+   assert(!saved.messages.some(message => message.role === "assistant"));
+   assert(saved.messages.some(message => message.role === "user"), "write-ahead input remains saved");
  } finally { await closeLiveAcpSession(chat.id); }
 });
 
