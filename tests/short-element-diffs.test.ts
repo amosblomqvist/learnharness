@@ -47,6 +47,26 @@ it("keeps cyclic, repeated, long and unreadable values short", () => {
 	assert.match(long.message, /shown from character 4960\n {2}actual: {3}"a{40}b"\n {2}expected: "a{40}c"\n/);
 });
 
+it("only lets Node print plain data", () => {
+	const unread = () => { throw Error("the helper ran the value's own code"); };
+	class Entries extends Map { override forEach = unread; override [Symbol.iterator] = unread; }
+	const held = node("a");
+	for (const value of [
+		Object.assign(new Uint8Array(0), { page: held }), Object.assign(new ArrayBuffer(0), { page: held }), Object.assign(new Date(0), { page: held }),
+		Object.assign(Error("a"), { page: held }), Object.setPrototypeOf(Error("a"), null), new Entries([["a", 1]]), new (class Page { a = 1; })(), { run() {} },
+		Object.defineProperty({}, Symbol.toStringTag, { get: () => "a" }),
+	]) assert.ok(isShort(failure(() => assert.deepEqual(value, 1))));
+	// Each of these characters is printed as four.
+	assert.ok(isShort(failure(() => assert.equal("\x01".repeat(400), "\x02".repeat(400)))));
+});
+
+it("cuts the caller's message short", () => {
+	assert.ok(failure(() => assert.equal(1, 2, "m".repeat(1_000_000))).message.length < 5_000);
+	assert.ok(failure(() => assert.equal(1, 2, () => "m".repeat(1_000_000))).message.length < 5_000);
+	assert.ok(failure(() => assert.equal(1, 2, "%s", "m".repeat(1_000_000))).message.length < 5_000);
+	assert.match(failure(() => assert.equal(1, 2, "%j", { toJSON() { throw Error("formatted"); } })).message, /^%j \(values left out\)/);
+});
+
 it("compares once", () => {
 	const counter = () => { let reads = 0; return { get x() { return ++reads; } }; };
 	assert.deepEqual(counter(), { x: 1 });
@@ -60,6 +80,11 @@ it("leaves other failures as Node reports them", () => {
 	assert.equal(plain.operator, "deepStrictEqual");
 	assert.equal(plain.generatedMessage, true);
 	assert.match(failure(() => assert.equal(1, 2, "told %s", "why")).message, /^told why/);
+	for (const [actual, expected] of [[new Map([["a", 1]]), new Map()], [new Set([1]), new Set()], [new Date(0), new Date(1)], [Buffer.from("a"), Buffer.from("b")]]) {
+		assert.ok(!isShort(failure(() => assert.deepEqual(actual, expected))));
+	}
+	assert.match(failure(() => assert.equal(1, 2, () => "made")).message, /^made/);
+	assert.throws(() => assert.equal(1, 2, undefined), { code: "ERR_INVALID_ARG_TYPE" });
 	const own = Error("mine");
 	assert.throws(() => assert.equal(1, 2, own), error => error === own);
 });
