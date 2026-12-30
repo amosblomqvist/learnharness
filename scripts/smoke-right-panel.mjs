@@ -1064,7 +1064,7 @@ export function activate(ctx) {
 	// The Plan was pinned earlier, so it would open as a tab again. The checks
 	// from here on are for its cover.
 	assert.equal(await page.evaluate(key => {
-		const saved = localStorage.getItem(key); localStorage.removeItem(key); return saved;
+		const saved = localStorage.getItem(key); if (saved === 'docked') localStorage.removeItem(key); return saved;
 	}, 'lh:page-widget-dock:["native-plan"]'), 'docked', 'closing the pinned Plan keeps the Pin choice');
 	// Unlike the desktop, a browser can retain a companion in a very narrow
 	// split. Fit and the wrapping Plan controls must remain reachable there.
