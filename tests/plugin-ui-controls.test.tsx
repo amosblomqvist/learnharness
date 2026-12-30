@@ -241,6 +241,9 @@ test("a text disclosure looks like the app's Why line but keeps its own label an
 	handle.focus(); assert.equal(document.activeElement, trigger());
 	await act(async () => trigger().click());
 	assert.equal(text.textContent, "Hide the textEl gato duerme."); assert.equal(trigger().getAttribute("aria-expanded"), "true");
+	await act(async () => { trigger().dispatchEvent(Object.assign(new window.Event("click", { bubbles: true, cancelable: true }), { detail: 1 })); });
+	assert.equal(text.textContent, "The text");
+	assert.equal(document.activeElement, trigger(), "a pointer click keeps the focus, as on the small button");
 	assert.throws(() => handle.update({ appearance: "link" as "text" }), TypeError);
 	await act(async () => { applyExpandByDefault("why", false); });
 }));
