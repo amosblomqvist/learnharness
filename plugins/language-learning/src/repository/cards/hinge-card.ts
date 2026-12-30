@@ -82,27 +82,49 @@ const LOW_QUOTES: Record<string, string> = { "„": "“”\"", "‚": "‘’" 
  * a sentence, which stays with the word after it. */
 type Atom = { token: number; text: string; word: boolean; opens: boolean; leads: boolean };
 
+/** A quote that looks the same on both sides, with whether a number stands right before it and a word right after it. */
+type EvenQuote = { atom: Atom; afterNumber: boolean; beforeWord: boolean };
+
+/** Whether a sentence has a quote left over that can close an earlier sentence's. A mark between a number and a word
+ * (5 " wide) is an inch mark and closes nothing; one at the end of a phrase (I am 5 " .) can. */
+const leavesCloser = (quotes: readonly EvenQuote[]): boolean => quotes.length % 2 === 1 && !quotes.some(quote => quote.afterNumber && quote.beforeWord);
+
 /** Reads quotes that look the same on both sides, given one sentence at a time. They pair inside their sentence; one left
  * over opens when a later sentence has one left over to close it. Any other belongs to the word before it, and so does an
  * inch mark, so neither shifts the quotes after it. */
-function pairEvenQuotes(sentences: readonly (readonly { atom: Atom; afterNumber: boolean }[])[]): void {
+function pairEvenQuotes(sentences: readonly (readonly EvenQuote[])[]): void {
   let open = false;
   sentences.forEach((all, s) => {
     let quotes = all;
-    const odd = all.length % 2 === 1;
-    const closes = open && odd;
-    if (closes) { quotes = all.slice(1); open = false; }
+    if (open && leavesCloser(all)) { quotes = all.slice(1); open = false; }
     else if (all.every(quote => quote.afterNumber)) return;
-    else if (odd) {
+    else if (all.length % 2 === 1) {
       const inches = all.find((quote, i) => quote.afterNumber && i % 2 === 0) ?? all.find(quote => quote.afterNumber);
       if (inches) quotes = all.filter(quote => quote !== inches);
     }
     quotes.forEach(({ atom }, i) => {
       if (i % 2 === 1) return;
       if (i + 1 < quotes.length) atom.opens = true;
-      else if (sentences.slice(s + 1).some(later => later.length % 2 === 1)) atom.opens = open = true;
+      else if (sentences.slice(s + 1).some(leavesCloser)) atom.opens = open = true;
     });
   });
+}
+
+/** How many complete pairs of `left` then `right` the marks hold. */
+function pairCount(marks: readonly string[], left: string, right: string): number {
+  let open = false, pairs = 0;
+  for (const mark of marks) {
+    if (mark === left) open = true;
+    else if (mark === right && open) { open = false; pairs++; }
+  }
+  return pairs;
+}
+
+/** Whether the text writes »Hallo« and not «Hola»: it has more complete pairs that way inside its sentences or, when that
+ * is even, across them. When that is even too, « opens by its form. */
+function writesReversed(sentences: readonly (readonly string[])[], left: string, right: string): boolean {
+  const more = (parts: readonly (readonly string[])[]) => parts.reduce((sum, marks) => sum + pairCount(marks, right, left) - pairCount(marks, left, right), 0);
+  return (more(sentences) || more([sentences.flat()])) > 0;
 }
 
 /** The text's words and marks, sentence by sentence, each mark read as opening or not. */
@@ -111,12 +133,12 @@ function readAtoms(text: readonly (readonly HingeToken[])[]): Atom[][] {
     const word = isWordToken(token);
     return (word ? [token.w] : [...token.w]).map(part => ({ token: t, text: part, word, opens: false, leads: false }));
   }));
-  const marks = atoms.flat().filter(atom => !atom.word).map(atom => atom.text);
-  const has = (mark: string) => marks.includes(mark);
-  // «Hola» or »Hallo«: the one the text uses first opens. A text with only » or only ” uses it on both sides (Swedish).
-  const reversed = (["«»", "‹›"] as const).filter(([left, right]) => has(left!) && has(right!) && marks.indexOf(right!) < marks.indexOf(left!)).join("");
+  const marks = atoms.map(sentence => sentence.filter(atom => !atom.word).map(atom => atom.text));
+  const has = (mark: string) => marks.some(sentence => sentence.includes(mark));
+  // A text with only » or only ” uses it on both sides (Swedish).
+  const reversed = (["«»", "‹›"] as const).filter(([left, right]) => writesReversed(marks, left!, right!)).join("");
   const even = ["\"", ...(has("“") || has("„") ? [] : ["”"]), ...(has("«") ? [] : ["»"]), ...(has("‹") ? [] : ["›"])];
-  const evenQuotes = new Map(even.map(mark => [mark, atoms.map((): { atom: Atom; afterNumber: boolean }[] => [])]));
+  const evenQuotes = new Map(even.map(mark => [mark, atoms.map((): EvenQuote[] => [])]));
   let low: string | null = null;
   atoms.forEach((sentence, s) => sentence.forEach((atom, i) => {
     if (atom.word) return;
@@ -124,7 +146,7 @@ function readAtoms(text: readonly (readonly HingeToken[])[]): Atom[][] {
     atom.leads = /[\p{Pd}…]/u.test(atom.text) && (!before || before.leads);
     if (low && LOW_QUOTES[low]!.includes(atom.text)) { low = null; return; }
     const quotes = evenQuotes.get(atom.text);
-    if (quotes) { quotes[s]!.push({ atom, afterNumber: !!before?.word && /\p{N}$/u.test(before.text) }); return; }
+    if (quotes) { quotes[s]!.push({ atom, afterNumber: !!before?.word && /\p{N}$/u.test(before.text), beforeWord: !!sentence[i + 1]?.word }); return; }
     if (LOW_QUOTES[atom.text]) low = atom.text;
     atom.opens = OPENS.test(atom.text) !== reversed.includes(atom.text);
   }));

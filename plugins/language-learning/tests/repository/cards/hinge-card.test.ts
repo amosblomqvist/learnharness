@@ -155,6 +155,13 @@ it("a mark that is no quote, or a quote left alone, does not shift the quotes af
   assert.equal(shown("en", "\" I am 5 \" , he said .", "\" I am 6 \" ."), "\"I| am| 5\",| he| said.| \"I| am| 6\".");
   assert.equal(shown("en", "It ended \" there .", "She said \" Hello \" ."), "It| ended\"| there.| She| said| \"Hello\".", "alone");
   assert.equal(shown("en", "He said \" Hello .", "I am 5 \" .", "\" Yes \" ."), "He| said| \"Hello.| I| am| 5\".| \"Yes\".", "a quote across sentences");
+  assert.equal(shown("en", "It ended \" there .", "It was 5 \" wide .", "She said \" Hello \" ."), "It| ended\"| there.| It| was| 5\"| wide.| She| said| \"Hello\".", "a later inch mark closes nothing");
+  assert.equal(shown("en", "He said \" Hello .", "It was 5 \" wide .", "Bye \" ."), "He| said| \"Hello.| It| was| 5\"| wide.| Bye\".", "an inch mark inside a quote across sentences");
+  assert.equal(shown("fr", "Ça va » .", "Elle dit « Bonjour » ."), "Ça| va».| Elle| dit| «Bonjour».", "a stray » does not turn the pairs after it");
+  assert.equal(shown("fr", "Ça va » , dit « Bonjour » ."), "Ça| va»,| dit| «Bonjour».");
+  assert.equal(shown("fr", "Ça va » .", "Elle dit « Bonjour .", "Salut » ."), "Ça| va».| Elle| dit| «Bonjour.| Salut».");
+  assert.equal(shown("de", "Er sagt » Hallo .", "Bis bald « und geht ."), "Er| sagt| »Hallo.| Bis| bald«| und| geht.", "»…« across sentences");
+  assert.equal(shown("de", "Na gut « .", "Er sagt » Hallo « und » ja « ."), "Na| gut«.| Er| sagt| »Hallo«| und| »ja«.", "a stray « before German pairs");
   assert.equal(shown("en", "It ended ” there .", "She said “ Hello ” ."), "It| ended”| there.| She| said| “Hello”.");
   assert.equal(shown("de", "Er sagt „ Hallo \" .", "Sie sagt \" ja \" ."), "Er| sagt| „Hallo\".| Sie| sagt| \"ja\".");
 });
