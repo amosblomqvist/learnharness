@@ -25,6 +25,7 @@ export function safeRelativePath(input: string | undefined, fallback = "file"): 
 }
 
 /** Write one upload under `dir`; returns the absolute path the agent may read.
+ *  Two names can become equal once sanitized; the later file gets a number.
  *  Refuses any resolved target that left `dir` (defense in depth on top of
  *  `safeRelativePath`). */
 export function writeUpload(dir: string, relative: string, bytes: Uint8Array): string {
@@ -32,6 +33,14 @@ export function writeUpload(dir: string, relative: string, bytes: Uint8Array): s
 	const target = path.resolve(base, relative);
 	if (target !== base && !target.startsWith(base + path.sep)) throw new Error("unsafe upload path");
 	fs.mkdirSync(path.dirname(target), { recursive: true });
-	fs.writeFileSync(target, bytes);
-	return target;
+	const { dir: folder, name, ext } = path.parse(target);
+	for (let copy = 1; ; copy++) {
+		const free = copy === 1 ? target : path.join(folder, `${name} (${copy})${ext}`);
+		try {
+			fs.writeFileSync(free, bytes, { flag: "wx" });
+			return free;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+		}
+	}
 }

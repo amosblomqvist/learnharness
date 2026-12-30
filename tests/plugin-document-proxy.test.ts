@@ -30,6 +30,11 @@ it("Proxy excludes only the exact document endpoint, optional trailing slash and
 	]) assert.equal(proxyMatches(path), false, path);
 });
 
+it("Proxy excludes the exact attachment upload endpoint, not its lookalikes", () => {
+	for (const path of ["/api/attachments", "/api/attachments/"]) assert.equal(proxyMatches(path), false, path);
+	for (const path of ["/api/attachments/other", "/api/attachmentsx", "/api/plugins/attachments"]) assert.equal(proxyMatches(path), true, path);
+});
+
 it("Proxy retains API roots, siblings, endpoint lookalikes and all other API routes", () => {
 	for (const path of [
 		"/api", "/api/", "/api?request=1", "/api/?request=1",

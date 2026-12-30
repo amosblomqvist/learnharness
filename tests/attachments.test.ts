@@ -21,6 +21,7 @@ process.env = {
 };
 
 const { safeRelativePath, writeUpload, ATTACHMENTS_DIR } = await import("../src/server/attachments.ts");
+const { POST } = await import("../app/api/attachments/route.ts");
 
 after(() => {
 	process.env = originalEnv;
@@ -48,4 +49,27 @@ test("writeUpload stores the bytes under the attachments dir and returns an abso
 
 test("writeUpload refuses a relative path that resolves outside its dir", () => {
 	assert.throws(() => writeUpload(path.join(ATTACHMENTS_DIR, "unit2"), "../escape.txt", new Uint8Array([1])), /unsafe upload path/);
+});
+
+function upload(files: [path: string, text: string][], headers: Record<string, string> = {}) {
+	const form = new FormData();
+	for (const [name, text] of files) form.append("files", new File([text], name.split("/").at(-1)!));
+	form.append("paths", JSON.stringify(files.map(([name]) => name)));
+	return POST(new Request("http://localhost/api/attachments", { method: "POST", body: form, headers: { host: "localhost", ...headers } }));
+}
+
+test("a folder answers with one directory path and loose files with their own; equal sanitized names both survive", async () => {
+	const response = await upload([["course/w1/a.md", "a"], ["course/b.md", "b"], ["x?.md", "one"], ["x*.md", "two"]]);
+	const { paths, skipped } = await response.json() as { paths: string[]; skipped: number };
+	assert.equal(skipped, 0);
+	assert.equal(paths.length, 3);
+	assert.equal(paths[0], path.join(path.dirname(paths[1]!), "course") + path.sep);
+	assert.equal(fs.readFileSync(path.join(paths[0]!, "w1", "a.md"), "utf8"), "a");
+	assert.deepEqual(paths.slice(1).map((file) => fs.readFileSync(file, "utf8")), ["one", "two"]);
+});
+
+test("the route makes Proxy's access check itself, since Proxy skips it", async () => {
+	const before = fs.readdirSync(ATTACHMENTS_DIR).length;
+	assert.equal((await upload([["a.md", "a"]], { origin: "http://evil.example" })).status, 403);
+	assert.equal(fs.readdirSync(ATTACHMENTS_DIR).length, before);
 });

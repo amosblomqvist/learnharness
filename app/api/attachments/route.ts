@@ -1,59 +1,29 @@
 /**
- * POST /api/attachments — the web build's file/folder upload (2026-11-11).
+ * POST /api/attachments: file and folder uploads from a browser.
  *
- * A browser `File` has no local path, so the composer's attach button (which
- * normally produces path chips through the desktop bridge) uploads the bytes
- * here instead; the response carries the absolute server paths to chip, and the
- * agent reads them like any other allowed source.
+ * A browser `File` has no local path, so the paperclip and the drop zone send
+ * the bytes here. The answer carries the absolute server paths to chip, and
+ * the agent reads them like any other allowed source.
  *
  * Body: multipart/form-data
  *   files: one or more file parts
  *   paths: JSON string array, aligned with the file parts, holding each file's
- *          relative path (folder uploads) — optional, defaults to the filename
- * Answer: { paths: string[], skipped: number } (+ an `error` when nothing landed)
- *
- * Bounds are enforced on the raw body first (Content-Length or streamed count);
- * a truncated or oversized body is refused, never partially stored.
+ *          relative path (folder uploads). Optional, defaults to the filename.
+ * Answer: { paths: string[], skipped: number } (+ an `error` when nothing landed).
+ * A loose file answers with its own path, a folder with one directory path.
  */
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { ATTACHMENTS_DIR, safeRelativePath, writeUpload } from "@/src/server";
+import { apiRequestRefusal, ATTACHMENTS_DIR, safeRelativePath, writeUpload } from "@/src/server";
+import { directoryReferencePath } from "@/src/core";
+import { ATTACHMENT_TOO_BIG, ATTACHMENT_TOO_MANY, MAX_ATTACHMENT_BODY_BYTES, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_FILES } from "@/lib/attachment-limits.ts";
+import { FormBodyLimitError, readBoundedFormData } from "@/lib/bounded-form-data.ts";
 
-const MAX_BODY_BYTES = 100 * 1024 * 1024;
-const MAX_FILES = 40;
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
-class AttachmentBodyLimitError extends Error {}
-
-async function readBoundedForm(request: Request): Promise<FormData> {
-	if (Number(request.headers.get("content-length")) > MAX_BODY_BYTES) {
-		void request.body?.cancel().catch(() => undefined);
-		throw new AttachmentBodyLimitError();
-	}
-	const reader = request.body?.getReader();
-	if (!reader) throw new SyntaxError("Missing upload body");
-	const chunks: Uint8Array[] = [];
-	let bytes = 0;
-	try {
-		for (;;) {
-			const { done, value } = await reader.read();
-			if (done) break;
-			bytes += value.byteLength;
-			if (bytes > MAX_BODY_BYTES) throw new AttachmentBodyLimitError();
-			chunks.push(value);
-		}
-		const body = new Uint8Array(bytes);
-		let offset = 0;
-		for (const chunk of chunks) {
-			body.set(chunk, offset);
-			offset += chunk.byteLength;
-		}
-		return await new Response(body, { headers: { "Content-Type": request.headers.get("content-type") ?? "" } }).formData();
-	} finally {
-		void reader.cancel().catch(() => undefined);
-		reader.releaseLock();
-	}
-}
+const refuse = (error: string, status: number, skipped = 0) => Response.json({ paths: [], skipped, error }, { status });
 
 function relativePaths(form: FormData): string[] {
 	const raw = form.get("paths");
@@ -67,36 +37,42 @@ function relativePaths(form: FormData): string[] {
 }
 
 export async function POST(request: Request) {
+	// This exact route skips Proxy, which would cut large bodies short, so it
+	// makes Proxy's access check itself before reading anything.
+	const refusal = apiRequestRefusal(request);
+	if (refusal) return Response.json({ error: refusal }, { status: 403, headers: { "Cache-Control": "no-store" } });
+
 	let form: FormData;
 	try {
-		form = await readBoundedForm(request);
+		form = await readBoundedFormData(request, MAX_ATTACHMENT_BODY_BYTES, request.signal);
 	} catch (error) {
-		if (error instanceof AttachmentBodyLimitError) {
-			return Response.json({ paths: [], skipped: 0, error: "Upload is too large (max 100 MB per request)." }, { status: 413 });
-		}
-		return Response.json({ paths: [], skipped: 0, error: "Invalid upload body." }, { status: 400 });
+		return error instanceof FormBodyLimitError ? refuse(ATTACHMENT_TOO_BIG, 413) : refuse("Upload failed. Try again.", 400);
 	}
 
 	const files = form.getAll("files").filter((value): value is File => value instanceof File);
-	if (files.length === 0) return Response.json({ paths: [], skipped: 0, error: "No files in the request." }, { status: 400 });
-	if (files.length > MAX_FILES) return Response.json({ paths: [], skipped: 0, error: `Too many files (max ${MAX_FILES}).` }, { status: 413 });
+	if (files.length === 0) return refuse("No files in the request.", 400);
+	if (files.length > MAX_ATTACHMENT_FILES) return refuse(ATTACHMENT_TOO_MANY, 413);
+	if (files.reduce((total, file) => total + file.size, 0) > MAX_ATTACHMENT_BYTES) return refuse(ATTACHMENT_TOO_BIG, 413);
 
 	const relatives = relativePaths(form);
 	const dir = path.join(ATTACHMENTS_DIR, randomUUID());
-	fs.mkdirSync(dir, { recursive: true });
-
-	const paths: string[] = [];
+	const paths = new Set<string>();
 	let skipped = 0;
 	for (const [index, file] of files.entries()) {
 		try {
 			const bytes = new Uint8Array(await file.arrayBuffer());
 			if (bytes.byteLength === 0) { skipped++; continue; }
 			const relative = safeRelativePath(relatives[index] || file.name, `file-${index + 1}`);
-			paths.push(writeUpload(dir, relative, bytes));
+			const written = writeUpload(dir, relative, bytes);
+			const [top, ...rest] = relative.split("/");
+			paths.add(rest.length > 0 ? directoryReferencePath(path.join(dir, top!)) : written);
 		} catch {
 			skipped++;
 		}
 	}
-	if (paths.length === 0) return Response.json({ paths: [], skipped, error: "No readable files in the request." }, { status: 400 });
-	return Response.json({ paths, skipped });
+	if (paths.size === 0) {
+		fs.rmSync(dir, { recursive: true, force: true });
+		return refuse("No readable files to upload.", 400, skipped);
+	}
+	return Response.json({ paths: [...paths], skipped });
 }
