@@ -494,7 +494,7 @@ export interface AnswerRequest {
 	text?: string; // ask text-mode
 	thinking?: string; // the reasoning-on-the-question channel (was `note`)
 	readingThinking?: string; // the thinking-while-reading channel (check answers)
-	confidence?: number; // quiz only: 0-100 raw probability — 50 is a real coin flip, always sent (owner, 2026-10-01)
+	confidence?: number; // quiz only: 0-100 raw probability — 50 is a real coin flip; absent when the start-unset setting skipped it (owner, 2026-10-01)
 }
 
 /** The confidence slider's snap stops (owner, 2026-10-01): raw probability
@@ -523,7 +523,8 @@ export interface QuestionFormDraft {
 	thinking: string;
 	other: string;
 	text: string;
-	confidenceIndex: number;
+	/** null = no stop picked yet (Start confidence unset). */
+	confidenceIndex: number | null;
 }
 
 export interface QuestionDraft {
@@ -775,8 +776,9 @@ export function buildAnswer(qd: QuestionData, req: AnswerRequest, tool?: string)
 		base.explanation = qd.explanation;
 		base.correct = base.dontKnow ? false : isCorrect(base.answers.map((a) => a.index), qd.correctIndices ?? []);
 		// The confidence slider rides on real quiz answers only — never on
-		// "I don't know" (no answer, no probability). Clamped defensively;
-		// the dock snaps to the grid, the record accepts any integer.
+		// "I don't know" (no answer, no probability), and omitted when the
+		// learner never picked a stop (Start confidence unset). Clamped
+		// defensively; the dock snaps to the grid, the record accepts any integer.
 		if (!base.dontKnow && req.confidence !== undefined) {
 			base.confidence = Math.max(0, Math.min(100, Math.round(req.confidence)));
 		}

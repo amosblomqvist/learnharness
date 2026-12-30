@@ -1,6 +1,6 @@
 import type { CSSProperties, HTMLAttributes, KeyboardEventHandler } from "react";
 import { cn } from "@/lib/utils";
-import { CONFIDENCE_STOPS } from "@/src/core";
+import { CONFIDENCE_STOPS, DEFAULT_CONFIDENCE_INDEX } from "@/src/core";
 
 /**
  * The confidence RAIL — the slider's paint, shared by two surfaces so they
@@ -69,11 +69,14 @@ function nearestConfidenceStop(value: number): number {
 }
 
 /** The live rail. The native dock keeps its document keyboard machine; a
- * standalone caller may supply a focused-range keyboard handler instead. */
+ * standalone caller may supply a focused-range keyboard handler instead.
+ * value null = unset ("—"): an empty rail with a hidden thumb until picked. */
 export function ConfidenceControl({ label, ariaLabel, title, value, disabled, onChange, onKeyDown }: {
-	label: string; ariaLabel?: string; title?: string; value: number; disabled?: boolean;
+	label: string; ariaLabel?: string; title?: string; value: number | null; disabled?: boolean;
 	onChange: (value: number) => void; onKeyDown?: KeyboardEventHandler<HTMLInputElement>;
 }) {
+	const unset = value === null;
+	const sliderValue = value ?? CONFIDENCE_STOPS[DEFAULT_CONFIDENCE_INDEX]!;
 	return <div className={QC_CONFIDENCE_ROW}>
 		<span className={cn(QC_CONFIDENCE_LABEL, disabled ? "text-muted-foreground/50" : "text-muted-foreground")}>{label}</span>
 		<div className={cn(QC_CONFIDENCE_TRACK, disabled && "opacity-40")} data-testid="confidence-track">
@@ -81,11 +84,11 @@ export function ConfidenceControl({ label, ariaLabel, title, value, disabled, on
 			    above it. The inset is exactly half the thumb's 16px diameter. */}
 			<div aria-hidden data-testid="confidence-rail"
 				className="pointer-events-none absolute top-1/2 left-2 right-2 h-1.5 -translate-y-1/2 rounded-full border border-border"
-				style={confidenceRailStyle(value)} />
-			<input type="range" min={0} max={100} step={1} value={value} disabled={disabled}
-				aria-label={ariaLabel ?? label} aria-valuetext={`${value} percent`} title={title} data-testid="confidence-slider"
+				style={confidenceRailStyle(unset ? 0 : value)} />
+			<input type="range" min={0} max={100} step={1} value={sliderValue} disabled={disabled}
+				aria-label={ariaLabel ?? label} aria-valuetext={unset ? "Not set" : `${value} percent`} title={title} data-testid="confidence-slider"
 				onChange={event => onChange(nearestConfidenceStop(Number(event.target.value)))} onKeyDown={onKeyDown}
-				style={{ color: CONFIDENCE_COLORS[CONFIDENCE_STOPS.indexOf(value)] }}
+				style={{ color: value === null ? "transparent" : CONFIDENCE_COLORS[CONFIDENCE_STOPS.indexOf(value)] }}
 				className={cn(
 					"absolute inset-0 h-4 w-full cursor-pointer appearance-none bg-transparent outline-none",
 					"[&::-webkit-slider-runnable-track]:h-4 [&::-webkit-slider-runnable-track]:bg-transparent",
@@ -95,7 +98,7 @@ export function ConfidenceControl({ label, ariaLabel, title, value, disabled, on
 				)} />
 		</div>
 		<span data-testid="confidence-value" className={cn(QC_CONFIDENCE_VALUE, disabled && "text-muted-foreground/50")}>
-			{disabled ? "—" : `${value}%`}
+			{disabled || unset ? "—" : `${value}%`}
 		</span>
 	</div>;
 }

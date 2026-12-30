@@ -518,6 +518,17 @@ export function AppearanceSection({
 					onChange={(on) => onSectionChange({ ...appearance, adaptiveQuestions: on })}
 				/>
 			</SettingsRow>
+			<SettingsRow
+				label="Start confidence unset"
+				hint="Quiz answers require picking a confidence"
+				testid="row-start-confidence-unset"
+			>
+				<Toggle
+					checked={resolved.startConfidenceUnset}
+					label="Start confidence unset"
+					onChange={(on) => onSectionChange({ ...appearance, startConfidenceUnset: on })}
+				/>
+			</SettingsRow>
 		</>
 	);
 }
