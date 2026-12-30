@@ -90,7 +90,8 @@ Tab and Esc also have dedicated handling outside ordinary registry dispatch.
 
 ## Moving between panels
 
-The sidebar, the page and the side panel sit side by side. **Alt+Left** and
+The sidebar, the page and the side panel sit side by side, and the side panel can
+itself be split into several, each a stop of its own. **Alt+Left** and
 **Alt+Right** (⌥ on macOS) move focus one panel over. They skip a hidden panel
 without opening it, stop at the outer ones, and return to where focus last was
 in that panel. Arriving does not choose a control, so **Enter** runs the page's
@@ -130,7 +131,8 @@ and their drafts and does nothing if there are no tabs.
 
 **Mod+W** closes the active right-panel tab, just like its X, when keyboard
 focus is in the tab strip or the active tab's content (including an editor or
-side-question composer). A new press elsewhere leaves the existing window
+side-question composer). When the panel is split, that is the tab of the panel you
+are in, and **Ctrl+Tab** cycles the tabs of that panel only. A new press elsewhere leaves the existing window
 shortcut alone.
 Chrome reserves **Mod+W** for closing the browser tab; use the right-panel tab's
 X or rebind the action to an available chord in **Settings → Keyboard**.

@@ -204,7 +204,7 @@ test("what a newer build added is kept when this build saves the same page, and 
 		floating: [{ ...popup, frame: { ...frame, screen: 2 }, newer: "float" }], split: [[0], [1, 2]] };
 	const { storage, document } = browserStorage({ [KEY]: JSON.stringify({ version: 2, newer: "value", views: [{ key: SESSION, newer: "view", layout: saved }] }) });
 	const store = rightPanelLayouts(document());
-	assert.deepEqual(store.get(SESSION), { ...layout([a, native, b], [a.id, b.id, native.id]), floating: [popup] });
+	assert.deepEqual(store.get(SESSION), { ...layout([a, native, b], [a.id, b.id, native.id]), floating: [popup], newerPanels: [0] });
 	store.update(SESSION, open(c));
 	store.update(SESSION, old => ({ ...old, floating: [{ ...popup, frame: { ...frame, x: 40 } }] }));
 	store.prunePlugins((_owner, id) => id !== "notes");
@@ -622,4 +622,34 @@ test("invalid mutations do not corrupt valid stored layout", () => {
 	store.update(HOME, old => ({ ...old, active: ["plugin", "absent", "panel"] as PanelIdentity }));
 	assert.equal(store.get(HOME), snapshot);
 	assert.equal(backing.writes.length, 1);
+});
+
+test("a tab an older build floated keeps its page readable, and only storage may hold its old panel", () => {
+	const floater = { id: ["plugin-window", "owner-a", "pop"], frame: { x: 1, y: 1, width: 400, height: 300 } } as const;
+	const stored = (panel: unknown) => JSON.stringify({ version: 2, views: [{ key: HOME, layout: { ...layout([a]), floating: [{ ...floater, panel }] } }] });
+	for (const panel of [1, "newer"]) {
+		assert.deepEqual(createPanelLayoutStore(preference(stored(panel))).get(HOME), { ...layout([a]), floating: [floater] });
+		const backing = preference(stored(panel));
+		createPanelLayoutStore(backing).update(HOME, open(b));
+		assert.deepEqual(JSON.parse(backing.read()!).views[0].layout, { ...layout([a, b]), floating: [floater] }, "and saving drops it");
+	}
+	const store = createPanelLayoutStore(preference());
+	store.update(HOME, () => ({ ...layout([a]), floating: [{ ...floater, panel: 1 }] }));
+	assert.deepEqual(store.get(HOME), empty, "the app never has one");
+	assert.throws(() => updatePreference(KEY, null, stored(1)), "nor sends one");
+});
+
+test("what a newer build stored about panel 0 is kept while it has tabs, also when it is the only panel", () => {
+	const pinned = { id: 0, future: { mode: "pinned" } }, inSecond = { ...b, panel: 1 };
+	const saved = (value: object) => JSON.stringify({ version: 1, views: [{ key: HOME, layout: value }] });
+	const panels = (raw: string | null) => JSON.parse(raw!).views[0].layout.panels;
+	const one = preference(saved({ ...layout([a]), panels: [pinned] }));
+	createPanelLayoutStore(one).update(HOME, old => ({ ...open(b)(old), panels: undefined }));
+	assert.deepEqual(panels(one.read()), [pinned]);
+	const split = preference(saved({ ...layout([a, inSecond]), panels: [pinned, { id: 1 }] }));
+	createPanelLayoutStore(split).update(HOME, () => layout([a, b]));
+	assert.deepEqual(panels(split.read()), [pinned], "joined");
+	const plain = preference(saved({ ...layout([a, inSecond]), panels: [{ id: 0 }, { id: 1 }] }));
+	createPanelLayoutStore(plain).update(HOME, () => layout([a, b]));
+	assert.equal(panels(plain.read()), undefined, "and otherwise one panel is stored as before");
 });
