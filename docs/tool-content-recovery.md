@@ -20,6 +20,7 @@ Recovery must not change persisted arguments, option identities, shuffling, grad
 | Display framing | Recovered `$$` framing puts the formula and closing fence on their own lines. |
 | JSON-swallowed prefixes | In math, reconstruct control-character + complete alphabetic word only when it names a known KaTeX command, such as TAB + `ext` → `\text`. |
 | Extra command escaping | Recover known commands using original TeX context; unknown words are not invented. Preserve genuine native row separators/comments; consistently over-escaped environments establish a factor for commands **and rows**. |
+| Escaped dollar delimiters | Recover a paired inline `\$…\$` only when its content carries a known TeX command; literal-dollar prose, escaped display runs, and code spans stay untouched. |
 | Unit control spaces | Recover doubled `\\ ` before an equally escaped unit-like command (such as `\\text` or `\\Omega`) after a quantity. A short bare unit at the end of inline math needs separate evidence of the same escaping in that formula. Native environments and comments stay protected; encoded environments distinguish a control space from a row by their escaping factor. |
 | Percentages | Recover supported doubled percent escapes in numeric expressions, including at the end of display math; preserve genuine comments/rows. No blanket percent repair. |
 

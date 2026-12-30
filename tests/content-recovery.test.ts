@@ -3,6 +3,121 @@ import { test } from "node:test";
 import { repairMathForDisplay, restoreMathEscapes, transformMathDelimiters } from "../src/core/math-delims.ts";
 
 const math = String.raw;
+test("over-escaped dollar delimiters with TeX evidence reopen as inline math", () => {
+	// the weak-model dollar wobble: `$…$` authored as `\$…\$` is prose to
+	// every span reader; a known command between the pair is the evidence.
+	assert.equal(repairMathForDisplay(math`梯度 \$\nabla L\$ 指向损失上升最快的方向`), math`梯度 $\nabla L$ 指向损失上升最快的方向`);
+	assert.equal(repairMathForDisplay(math`自洽: \$\theta \leftarrow \theta\$ 成立`), math`自洽: $\theta \leftarrow \theta$ 成立`);
+	assert.equal(repairMathForDisplay(math`两个: \$\alpha\$ 与 \$\beta\$`), math`两个: $\alpha$ 与 $\beta$`);
+	const once = repairMathForDisplay(math`梯度 \$\nabla L\$ 指向`);
+	assert.equal(repairMathForDisplay(once), once);
+	// The existing doubled-command heal still applies once the span is math.
+	assert.equal(repairMathForDisplay(math`\$\\nabla L\$`), math`$\nabla L$`);
+	// Inner escaped dollars remain literal TeX dollars, not closers.
+	assert.equal(repairMathForDisplay(math`\$\text{Price: \$5}\$`), math`$\text{Price: \$5}$`);
+	assert.equal(repairMathForDisplay(math`\$x = \alpha \cdot \$5\$`), math`$x = \alpha \cdot \$5$`);
+	assert.equal(repairMathForDisplay(math`\$x = \alpha \$y\$`), math`$x = \alpha \$y$`);
+	assert.equal(repairMathForDisplay(math`\$x = \alpha \$-5\$`), math`$x = \alpha \$-5$`);
+	assert.equal(repairMathForDisplay(math`\$\alpha \$ \beta\$`), math`$\alpha \$ \beta$`);
+	assert.equal(repairMathForDisplay(math`\$\sqrt \$ 2\$`), math`$\sqrt \$ 2$`);
+	assert.equal(repairMathForDisplay(math`\$x = \alpha \$5 + \beta\$`), math`$x = \alpha \$5 + \beta$`);
+	assert.equal(repairMathForDisplay(math`\$x = \$5 + \alpha\$`), math`$x = \$5 + \alpha$`);
+	assert.equal(repairMathForDisplay(math`\$x = \$5 + \beta\$`), math`$x = \$5 + \beta$`);
+	assert.equal(repairMathForDisplay(math`\$\text{cost} = \$5 + \$10\$`), math`$\text{cost} = \$5 + \$10$`);
+	assert.equal(repairMathForDisplay(math`\$\text{cost} = \$5 + \$10 + \beta\$`), math`$\text{cost} = \$5 + \$10 + \beta$`);
+	const eightInner = math`\$\left( ` + math`\alpha \$`.repeat(8) + math` \right)\$`;
+	assert.equal(repairMathForDisplay(eightInner), math`$\left( ` + math`\alpha \$`.repeat(8) + math` \right)$`);
+	const longInner = math`\$\left( ` + "x".repeat(2100) + math` \$ + \beta \right)\$`;
+	assert.equal(repairMathForDisplay(longInner), math`$\left( ` + "x".repeat(2100) + math` \$ + \beta \right)$`);
+	assert.equal(repairMathForDisplay(math`\$\sqrt \$ \$`), math`$\sqrt \$ $`);
+	assert.equal(repairMathForDisplay(math`\$\frac{1} \$ \$`), math`$\frac{1} \$ $`);
+	// Doubled over-escaped environments become valid after command healing.
+	assert.equal(
+		repairMathForDisplay(math`\$\\begin{matrix}1&2\\end{matrix}\$`),
+		math`$\begin{matrix}1&2\end{matrix}$`,
+	);
+	// Valid adjacent pairs separated by amounts stay separate pairs.
+	assert.equal(repairMathForDisplay(math`\$\alpha\$,\$\beta\$`), math`$\alpha$,$\beta$`);
+	assert.equal(repairMathForDisplay(math`\$\alpha\$5\$\beta\$`), math`$\alpha$5$\beta$`);
+	// A soft line break is still inline math; a blank paragraph boundary is not.
+	assert.equal(repairMathForDisplay("\\$\\nabla\nf\\$"), "$\\nabla\nf$");
+});
+test("long unparseable escaped-dollar runs avoid repeated full parses", () => {
+	const source = math`\$\alpha \left( ` + math`\$ `.repeat(6000);
+	assert.equal(repairMathForDisplay(source), source);
+});
+test("repeated parseable inner-price candidates stay bounded and idempotent", () => {
+	const source = math`\$\alpha ` + math`\$5`.repeat(1000);
+	const healed = repairMathForDisplay(source);
+	assert.equal(healed, math`$\alpha ` + math`\$5`.repeat(999) + "$5");
+	assert.equal(repairMathForDisplay(healed), healed);
+});
+test("literal-dollar prose and escaped display dollars stay untouched", () => {
+	const prices = math`会员价 \$5 和 \$10`;
+	assert.equal(repairMathForDisplay(prices), prices);
+	const lone = math`仅一个 \$,无配对`;
+	assert.equal(repairMathForDisplay(lone), lone);
+	const unknown = math`\$5 和 \unknowncommand\$`;
+	assert.equal(repairMathForDisplay(unknown), unknown);
+	const display = math`\$\$\nabla f\$\$`;
+	assert.equal(repairMathForDisplay(display), display);
+	const blankLine = "\\$\\nabla\n\nf\\$";
+	assert.equal(repairMathForDisplay(blankLine), blankLine);
+	const literalThenMath = math`\$5 和 \$\nabla L\$`;
+	assert.equal(repairMathForDisplay(literalThenMath), math`\$5 和 $\nabla L$`);
+	const mixedPrices = math`\$5 和 \$\alpha\$`;
+	assert.equal(repairMathForDisplay(mixedPrices), math`\$5 和 $\alpha$`);
+	const mixedPricesOr = math`\$5 and \$10 or \$\alpha\$`;
+	assert.equal(repairMathForDisplay(mixedPricesOr), math`\$5 and \$10 or $\alpha$`);
+	const pairThenPrice = math`\$\nabla L\$ x \$5`;
+	assert.equal(repairMathForDisplay(pairThenPrice), math`$\nabla L$ x \$5`);
+	const pairThenNumber = math`\$\theta\$ 5 \$10`;
+	assert.equal(repairMathForDisplay(pairThenNumber), math`$\theta$ 5 \$10`);
+	const unbalancedOpen = math`\$5 { \$\alpha\$`;
+	assert.equal(repairMathForDisplay(unbalancedOpen), math`\$5 { $\alpha$`);
+	const unbalancedClose = math`\$5 } \$\alpha\$`;
+	assert.equal(repairMathForDisplay(unbalancedClose), math`\$5 } $\alpha$`);
+	const priceThenFormula = math`Price \$5, formula \$2\sqrt{x}\$`;
+	assert.equal(repairMathForDisplay(priceThenFormula), math`Price \$5, formula $2\sqrt{x}$`);
+	const priceThenDigitFormula = math`\$5 and \$10\alpha\$`;
+	assert.equal(repairMathForDisplay(priceThenDigitFormula), math`\$5 and $10\alpha$`);
+	const pairThenLiteralPair = math`\$\alpha\$ x \$z\$`;
+	assert.equal(repairMathForDisplay(pairThenLiteralPair), math`$\alpha$ x \$z\$`);
+	const pairThenLoneLiteral = math`\$\nabla L\$ x \$y`;
+	assert.equal(repairMathForDisplay(pairThenLoneLiteral), math`$\nabla L$ x \$y`);
+	const pairThenSpacedLone = math`\$\nabla L\$ x \$ y`;
+	assert.equal(repairMathForDisplay(pairThenSpacedLone), math`$\nabla L$ x \$ y`);
+	const pairThenSpacedPrice = math`\$\alpha\$ x \$ 5`;
+	assert.equal(repairMathForDisplay(pairThenSpacedPrice), math`$\alpha$ x \$ 5`);
+	const innerLiteralTrailingProse = math`\$\alpha \$ \beta\$ x`;
+	assert.equal(repairMathForDisplay(innerLiteralTrailingProse), math`$\alpha \$ \beta$ x`);
+	const blankBoundaryPair = math`\$\alpha\$` + "\n\nx\n\n" + math`\$z\$`;
+	assert.equal(repairMathForDisplay(blankBoundaryPair), math`$\alpha$` + "\n\nx\n\n" + math`\$z\$`);
+	const workingMath = math`$x = \$5$`;
+	assert.equal(repairMathForDisplay(workingMath), workingMath);
+	// Unescaped dollars in or adjacent to prose must not merge with healed spans.
+	const adjacentAfter = math`$x$\$\alpha\$`;
+	assert.equal(repairMathForDisplay(adjacentAfter), adjacentAfter);
+	const adjacentBefore = math`\$\alpha\$$x$`;
+	assert.equal(repairMathForDisplay(adjacentBefore), adjacentBefore);
+	const unescapedCurrency = "价格 $5 和 " + math`\$\alpha\$`;
+	assert.equal(repairMathForDisplay(unescapedCurrency), unescapedCurrency);
+	const spacedMath = math`$x$ \$\alpha\$`;
+	assert.equal(repairMathForDisplay(spacedMath), math`$x$ $\alpha$`);
+	// Adjacent legacy math spans are never merged into an adjacent dollar run.
+	const legacyAfter = math`\$\alpha\$\(\beta\)`;
+	assert.equal(repairMathForDisplay(legacyAfter), legacyAfter);
+	const legacyBefore = math`\(\beta\)\$\alpha\$`;
+	assert.equal(repairMathForDisplay(legacyBefore), legacyBefore);
+	const spacedLegacy = math`\$\alpha\$ \(\beta\)`;
+	assert.equal(repairMathForDisplay(spacedLegacy), math`$\alpha$ \(\beta\)`);
+});
+test("code spans keep over-escaped dollars literal", () => {
+	const source = "写法: `" + math`\$\theta\$` + "` 原样保留";
+	assert.equal(repairMathForDisplay(source), source);
+	const fence = "```text\n" + math`\$\theta\$` + "\n```";
+	assert.equal(repairMathForDisplay(fence), fence);
+});
 test("document paragraphs and display framing recover without interpreting n-commands as newlines", () => {
 	const source = math`First.\n\nSecond: $\nabla f\neq0$.\n\n$$\n\frac{1}{2}\n$$`;
 	assert.equal(repairMathForDisplay(source), "First.\n\nSecond: " + math`$\nabla f\neq0$.` + "\n\n$$\n" + math`\frac{1}{2}` + "\n$$");

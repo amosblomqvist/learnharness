@@ -149,8 +149,331 @@ export function healOverescapedCommands(text: string): string {
 	return text.includes("\\\\") ? mapMathContent(text, recoverCommandRuns) : text;
 }
 
+type EscapedDollar = { start: number; end: number };
+
+function hasUnescapedDollar(text: string): boolean {
+	for (let i = 0; i < text.length; i++) {
+		if (text[i] === "$" && !escaped(text, i)) return true;
+	}
+	return false;
+}
+
+function balancedTexBraces(text: string): boolean {
+	let depth = 0;
+	for (let i = 0; i < text.length; i++) {
+		if ((text[i] !== "{" && text[i] !== "}") || escaped(text, i)) continue;
+		depth += text[i] === "{" ? 1 : -1;
+		if (depth < 0) return false;
+	}
+	return depth === 0;
+}
+
+function hasKnownTexCommand(text: string): boolean {
+	for (const match of text.matchAll(/\\([A-Za-z]+)/g)) {
+		if (knownTexCommand(match[1]!)) return true;
+	}
+	return false;
+}
+
+type DollarPair = "accept" | "skip" | "reject";
+
+function canParseDollarInner(inner: string): boolean {
+	if (canParseTex(inner, false)) return true;
+	// Doubled command prefixes (for example `\\begin`/`\\end`) are recovered
+	// by the same command heal that runs after delimiter recovery.
+	return inner.includes("\\\\") && canParseTex(recoverCommandRuns(inner, false), false);
+}
+
+function validDollarPairBody(inner: string): boolean {
+	return !!inner && !/\r?\n[ \t]*\r?\n/.test(inner) && !hasUnescapedDollar(inner) &&
+		balancedTexBraces(inner) && hasKnownTexCommand(inner) && canParseDollarInner(inner);
+}
+
+const MAX_DOLLAR_PARSE_WORK = 64_000;
+
+function isInnerLiteralGap(prose: string, closer: EscapedDollar, next: EscapedDollar): boolean {
+	const gap = prose.slice(closer.end, next.start);
+	if (/^[+-]?(?:[A-Za-z]|[\d.,]+)$/.test(gap)) return true;
+	const core = gap.replace(/^[\s.,;:!?，。；：！？、]+|[\s.,;:!?，。；：！？、]+$/g, "");
+	if (!core || core === gap) return false;
+	if (hasKnownTexCommand(core)) return true;
+	return /^\\[A-Za-z]+$/.test(core) && knownTexCommand(core.slice(1));
+}
+
+const TEX_OPERATOR_COMMANDS: Record<string, true> = {
+	cdot: true, times: true, div: true, pm: true, mp: true, to: true, rightarrow: true,
+	leftarrow: true, leftrightarrow: true, Rightarrow: true, Leftarrow: true, Leftrightarrow: true,
+	le: true, leq: true, ge: true, geq: true, ne: true, neq: true, approx: true, equiv: true,
+	sim: true, simeq: true, cong: true, propto: true, in: true, notin: true, ni: true,
+	cup: true, cap: true, subset: true, supset: true, subseteq: true, supseteq: true,
+	land: true, lor: true, neg: true, oplus: true, otimes: true, setminus: true,
+};
+
+function endsWithTexOperator(prose: string, opener: EscapedDollar, closer: EscapedDollar): boolean {
+	let i = closer.start - 1;
+	while (i >= opener.end && /\s/.test(prose[i]!)) i--;
+	if (i < opener.end) return false;
+	const ch = prose[i]!;
+	if ("+-=<>*/|,;:!?&~^_".includes(ch)) return true;
+	if (!/[A-Za-z]/.test(ch)) return false;
+	let start = i;
+	while (start > opener.end && /[A-Za-z]/.test(prose[start - 1]!)) start--;
+	return start > opener.end && prose[start - 1] === "\\" && TEX_OPERATOR_COMMANDS[prose.slice(start, i + 1)] === true;
+}
+
+function hasPriceAt(prose: string, index: number): boolean {
+	let i = index;
+	if (prose[i] === "+" || prose[i] === "-") i++;
+	const ch = prose[i];
+	return ch !== undefined && ch >= "0" && ch <= "9";
+}
+
+function startsLiteralAfter(prose: string, index: number): boolean {
+	const ch = prose[index];
+	return ch !== undefined && ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") ||
+		(ch >= "0" && ch <= "9") || ch === "\\");
+}
+
+type DollarBodyState = {
+	length: number;
+	blankLine: boolean;
+	unescapedDollar: boolean;
+	braceDepth: number;
+	negativeBrace: boolean;
+	knownCommand: boolean;
+	slashes: number;
+	inWord: boolean;
+	word: string;
+	lineState: number;
+	structure: number;
+};
+
+function dollarBodyState(): DollarBodyState {
+	return {
+		length: 0, blankLine: false, unescapedDollar: false, braceDepth: 0, negativeBrace: false,
+		knownCommand: false, slashes: 0, inWord: false, word: "", lineState: 0, structure: 0,
+	};
+}
+
+function advanceDollarLineState(state: DollarBodyState, ch: string): void {
+	switch (state.lineState) {
+		case 0:
+			if (ch === "\r") state.lineState = 1;
+			else if (ch === "\n") state.lineState = 2;
+			break;
+		case 1:
+			if (ch === "\n") state.lineState = 2;
+			else if (ch === "\r") state.lineState = 1;
+			else state.lineState = 0;
+			break;
+		case 2:
+			if (ch === " " || ch === "\t") break;
+			if (ch === "\r") state.lineState = 3;
+			else if (ch === "\n") { state.blankLine = true; state.lineState = 2; }
+			else state.lineState = 0;
+			break;
+		case 3:
+			if (ch === "\n") { state.blankLine = true; state.lineState = 2; }
+			else if (ch === "\r") state.lineState = 1;
+			else state.lineState = 0;
+			break;
+	}
+}
+
+function appendDollarBody(state: DollarBodyState, text: string): void {
+	for (let i = 0; i < text.length; i++) {
+		const ch = text[i]!;
+		state.length++;
+		if (ch === "\\") {
+			if (state.inWord) {
+				if (knownTexCommand(state.word)) state.knownCommand = true;
+				state.inWord = false;
+				state.word = "";
+			}
+			state.slashes++;
+			state.structure++;
+			advanceDollarLineState(state, ch);
+			continue;
+		}
+		const hadSlash = state.slashes > 0;
+		const escapedChar = state.slashes % 2 === 1;
+		state.slashes = 0;
+		const letter = (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z");
+		if (letter) {
+			if (state.inWord) state.word += ch;
+			else if (hadSlash) {
+				state.inWord = true;
+				state.word = ch;
+			}
+		} else if (state.inWord) {
+			if (knownTexCommand(state.word)) state.knownCommand = true;
+			state.inWord = false;
+			state.word = "";
+		}
+		if (!(ch === " " || ch === "\t" || ch === "\r" || ch === "\n") && !(ch === "$" && escapedChar)) {
+			state.structure++;
+		}
+		if (ch === "$" && !escapedChar) state.unescapedDollar = true;
+		else if (!escapedChar && (ch === "{" || ch === "}" || ch === "(" || ch === ")" || ch === "[" || ch === "]")) {
+			if (ch === "{") state.braceDepth++;
+			else if (ch === "}") {
+				state.braceDepth--;
+				if (state.braceDepth < 0) state.negativeBrace = true;
+			}
+		}
+		advanceDollarLineState(state, ch);
+	}
+}
+
+function classifyEscapedDollarPair(
+	prose: string,
+	opener: EscapedDollar,
+	closer: EscapedDollar,
+	next: EscapedDollar | undefined,
+	nextStartsPair: boolean,
+	body: DollarBodyState,
+	canParse: () => boolean,
+	outerValid: () => boolean,
+): DollarPair {
+	if (body.length === 0 || body.blankLine || body.unescapedDollar) return "reject";
+	const balanced = !body.negativeBrace && body.braceDepth === 0;
+	const hasKnown = body.knownCommand || (body.inWord && knownTexCommand(body.word));
+	if (!balanced) return hasKnown ? "skip" : "reject";
+	if (!hasKnown) {
+		// Keep a plausible opener alive for a digit-followed inner price when
+		// the opener itself does not look like a literal `\$5` price.
+		if (next && hasPriceAt(prose, closer.end) && !hasPriceAt(prose, opener.end)) return "skip";
+		return "reject";
+	}
+	// A closer immediately followed by a number is a literal inner price when
+	// the current body ends with an operator/relation or the next token is
+	// also another price; this precedes the nextStartsPair guard so trailing
+	// formula text cannot be swallowed.
+	if (hasPriceAt(prose, closer.end) && next &&
+		(hasPriceAt(prose, next.end) || endsWithTexOperator(prose, opener, closer))) return "skip";
+	if (next && !nextStartsPair && hasPriceAt(prose, closer.end)) return "skip";
+	if (!canParse()) return "skip";
+	// Skip a valid closer as inner TeX content only when the next token can
+	// close the same outer pair; never look past blank lines or into prose
+	// literal dollars (`\$y` / `\$z\$`).
+	if (next && !nextStartsPair && !(hasPriceAt(prose, next.end) || startsLiteralAfter(prose, next.end)) &&
+		!/\r?\n[ \t]*\r?\n/.test(prose.slice(closer.end, next.start)) &&
+		isInnerLiteralGap(prose, closer, next) && outerValid()) return "skip";
+	return "accept";
+}
+
+/** Over-escaped inline math delimiters: a span authored as `\$…\$` is prose
+ * to every span reader — escaped dollars are not openers — so its TeX renders
+ * as raw text. Un-escape an inline `\$…\$` pair only when its content carries
+ * a known TeX command; literal-dollar prose ("会员价 \$5 和 \$10") carries no
+ * evidence and stays escaped. Inner escaped dollars stay TeX literals,
+ * escaped display runs are not split, and code spans stay isolated by the
+ * shared reader. Adjacent existing math spans (including legacy `\(...\)`
+ * delimiters) are not merged into a dollar run. Presentation only: shape
+ * parsing and saved identities keep source bytes. */
+function healOverescapedDollarDelimiters(text: string): string {
+	if (!text.includes("\\$")) return text;
+	const heal = (prose: string, beforeDollar: boolean, afterDollar: boolean): string => {
+		const tokens: EscapedDollar[] = [];
+		for (let i = 1; i < prose.length; i++) {
+			if (prose[i] === "$" && prose[i - 1] === "\\" && !escaped(prose, i - 1)) {
+				tokens.push({ start: i - 1, end: i + 1 });
+			}
+		}
+		if (tokens.length < 2) return prose;
+		// Adjacent escaped dollars are an escaped display run (`\$\$`):
+		// never pair across or partially rewrite them.
+		const display = new Array<boolean>(tokens.length).fill(false);
+		for (let i = 0; i < tokens.length;) {
+			let runEnd = i + 1;
+			while (runEnd < tokens.length && tokens[runEnd]!.start === tokens[runEnd - 1]!.end) runEnd++;
+			if (runEnd - i > 1) for (let k = i; k < runEnd; k++) display[k] = true;
+			i = runEnd;
+		}
+		const drop = new Set<number>();
+		let opener = -1;
+		let state = dollarBodyState();
+		let scannedTo = 0;
+		let failedParseVersion = -1;
+		let parseWork = 0;
+		let parseCalls = 0;
+		const setOpener = (index: number) => {
+			opener = index;
+			state = dollarBodyState();
+			scannedTo = tokens[index]!.end;
+			failedParseVersion = -1;
+			parseWork = 0;
+			parseCalls = 0;
+		};
+		const reserveParse = (innerLength: number): boolean => {
+			if (parseCalls > 0 && parseWork + innerLength > MAX_DOLLAR_PARSE_WORK) return false;
+			parseCalls++;
+			parseWork += innerLength;
+			return true;
+		};
+		for (let i = 0; i < tokens.length; i++) {
+			if (display[i]) { opener = -1; continue; }
+			if (opener < 0) { setOpener(i); continue; }
+			appendDollarBody(state, prose.slice(scannedTo, tokens[i]!.start));
+			scannedTo = tokens[i]!.start;
+			const nextIndex = i + 1;
+			const next = tokens[nextIndex];
+			const afterNext = tokens[nextIndex + 1];
+			const nextStartsPair = !!next && !display[nextIndex] && !!afterNext && !display[nextIndex + 1] &&
+				validDollarPairBody(prose.slice(next.end, afterNext.start));
+			const canParse = () => {
+				if (failedParseVersion === state.structure) return false;
+				const innerLength = tokens[i]!.start - tokens[opener]!.end;
+				if (!reserveParse(innerLength)) return false;
+				if (canParseDollarInner(prose.slice(tokens[opener]!.end, tokens[i]!.start))) return true;
+				failedParseVersion = state.structure;
+				return false;
+			};
+			const outerValid = () => {
+				if (!next) return false;
+				const innerLength = next.start - tokens[opener]!.end;
+				if (!reserveParse(innerLength)) return false;
+				return validDollarPairBody(prose.slice(tokens[opener]!.end, next.start));
+			};
+			const outcome = classifyEscapedDollarPair(
+				prose,
+				tokens[opener]!,
+				tokens[i]!,
+				next && !display[nextIndex] ? next : undefined,
+				nextStartsPair,
+				state,
+				canParse,
+				outerValid,
+			);
+			const touchesDollar = (tokens[opener]!.start === 0 && beforeDollar) ||
+				(tokens[i]!.end === prose.length && afterDollar);
+			if (outcome === "accept" && !touchesDollar) {
+				drop.add(tokens[opener]!.start);
+				drop.add(tokens[i]!.start);
+				opener = -1;
+			} else if (outcome === "accept" || outcome === "reject") setOpener(i);
+		}
+		if (!drop.size) return prose;
+		let out = "";
+		for (let i = 0; i < prose.length; i++) if (!drop.has(i)) out += prose[i];
+		return out;
+	};
+	const spans = readContentSpans(text);
+	let offset = 0;
+	return spans.map((span, index) => {
+		const start = offset; offset += span.raw.length;
+		if (span.kind !== "prose" || hasUnescapedDollar(span.raw)) return span.raw;
+		const end = start + span.raw.length;
+		const beforeMath = index > 0 && spans[index - 1]?.kind === "math";
+		const afterMath = index + 1 < spans.length && spans[index + 1]?.kind === "math";
+		const beforeDollar = beforeMath || (start > 0 && text[start - 1] === "$" && !escaped(text, start - 1));
+		const afterDollar = afterMath || (end < text.length && text[end] === "$" && !escaped(text, end));
+		return heal(span.raw, beforeDollar, afterDollar);
+	}).join("");
+}
+
 /** Presentation-only, language-independent recovery. Shape parsing, saved
  * identities, grading and model history must use the unprojected source. */
 export function repairMathForDisplay(text: string): string {
-	return healOverescapedCommands(restoreMathEscapes(recoverDocumentLayout(text)));
+	return healOverescapedCommands(restoreMathEscapes(healOverescapedDollarDelimiters(recoverDocumentLayout(text))));
 }
