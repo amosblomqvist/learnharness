@@ -69,10 +69,10 @@ import { NotesImportControl, NotesImportErrors, NotesImportFiles, NotesImportNot
 import { PluginGraphActions } from "@/components/plugin-chrome";
 import { SettingsSlider as SettingSlider, ThinSelect } from "@/components/settings/controls";
 import Link from "next/link";
-import { FileTextIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
+import { FileTextIcon, ListTreeIcon, Loader2Icon, RotateCcwIcon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
 import { graphFolderIds, graphFolderVisibleIds, incrementalLayout, propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphSnapshot } from "@/src/core";
 import { planCostLabel } from "@/components/usage-format";
-import { CLUSTER_LIGHTNESS, GraphCanvasRenderer, type GraphRenderSettings } from "./graph-canvas.ts";
+import { CLUSTER_LIGHTNESS, GraphCanvasRenderer, type GraphRenderSettings, type PhysicsTuningMode } from "./graph-canvas.ts";
 import { useAppearance } from "@/components/settings/appearance";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
@@ -94,6 +94,7 @@ import {
 	DEPTH_SPACING_RANGE,
 	DEPTH_STRENGTH_RANGE,
 	DEFAULT_RENDER_SETTINGS,
+	defaultRenderSettings,
 	EDGE_WIDTH_LADDER,
 	GRAVITY_RANGE,
 	LABEL_SIZE_LADDER,
@@ -131,6 +132,10 @@ const CAMERA_STORAGE_KEY = "lh.graph.camera.v1";
 // src/core/render-settings.ts (shared with the server store + tests).
 
 type RenderSettings = GraphRenderSettings;
+type ChangeRenderSettings = (
+	update: (current: RenderSettings) => RenderSettings,
+	physicsMode?: "reheat" | "next-drag",
+) => void;
 
 /**
  * Pure filter predicate for the search panel: a node is visible when the
@@ -434,7 +439,7 @@ function GraphSettingsControl({
 	changeSettings,
 }: {
 	settings: GraphRenderSettings;
-	changeSettings: (update: (cur: RenderSettings) => RenderSettings) => void;
+	changeSettings: ChangeRenderSettings;
 }) {
 	const [open, setOpen] = useState(false);
 	// Click anywhere outside (or Escape) closes the panel (2026-09-17) —
@@ -777,6 +782,16 @@ function GraphSettingsControl({
 									}))}
 							/>
 						</div>
+						<div className="mt-1.5 border-t pt-1.5">
+							<button
+								type="button"
+								onClick={() => changeSettings(defaultRenderSettings, "next-drag")}
+								className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-border/70 bg-background/60 px-2.5 py-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+							>
+								<RotateCcwIcon aria-hidden="true" className="size-3.5" />
+								Restore defaults
+							</button>
+						</div>
 					</div>
 				</div>
 			)}
@@ -816,7 +831,7 @@ export function GraphChromeRow({
 	onImportFiles: (files: FileList | null) => void;
 	importTriggerRef?: React.RefObject<HTMLButtonElement | null>;
 	settings: GraphRenderSettings;
-	changeSettings: (update: (cur: RenderSettings) => RenderSettings) => void;
+	changeSettings: ChangeRenderSettings;
 	/** Opens the chain table overlay (the chains-overlay plan,
 	 *  2026-09-29). */
 	onOpenChains: () => void;
@@ -994,7 +1009,10 @@ export function GraphView({
 	// (user-facing since 2026-09-13; the dev-session era is over). Loaded
 	// once after mount; every user change saves back, debounced. Defaults
 	// render until the load resolves — a fraction of a second at worst.
-	const [settings, setSettings] = useState<GraphRenderSettings>(DEFAULT_RENDER_SETTINGS);
+	const [{ settings, physicsMode }, setRenderSettings] = useState<{
+		settings: RenderSettings;
+		physicsMode: PhysicsTuningMode;
+	}>({ settings: DEFAULT_RENDER_SETTINGS, physicsMode: "at-rest" });
 	// The two nested sections, unpacked for the renderer feed effects
 	// below (same names the old session state had).
 	const regionTuning = settings.regions;
@@ -1008,9 +1026,14 @@ export function GraphView({
 	// so merely mounting never PUTs defaults over the server copy.
 	const serverLoaded = useRef(false);
 	const savePending = useRef(false);
-	const changeSettings = (update: (cur: RenderSettings) => RenderSettings) => {
+	const changeSettings: ChangeRenderSettings = (update, mode = "reheat") => {
 		userTouched.current = true;
-		setSettings(update);
+		setRenderSettings((current) => {
+			const next = update(current.settings);
+			// Keep the physics intent with the values. A batched display-only
+			// edit must not turn a reset into a manual physics edit.
+			return { settings: next, physicsMode: next.physics === current.settings.physics ? current.physicsMode : mode };
+		});
 	};
 	const saveToServer = (s: RenderSettings) => {
 		fetch("/api/graph/render-settings", {
@@ -1025,7 +1048,9 @@ export function GraphView({
 			.then((raw) => {
 				// Apply only if the user hasn't already moved a slider —
 				// if they outran the network, their change wins.
-				if (raw !== null && !userTouched.current) setSettings(sanitizeRenderSettings(raw));
+				if (raw !== null && !userTouched.current) {
+					setRenderSettings({ settings: sanitizeRenderSettings(raw), physicsMode: "at-rest" });
+				}
 			})
 			.catch(() => {
 				// server unreachable → in-memory defaults keep working
@@ -1487,19 +1512,16 @@ export function GraphView({
 		rendererRef.current?.setRegionTuning(regionTuning);
 	}, [regionTuning, isEmpty]);
 
-	// Feed #5 — physics tuning: rebuilds the live sim in place (drag pins
-	// survive; a mid-settle change re-anneals, the honest response). Same
-	// isEmpty dep as Feed #4 — see there. The initial feed to each renderer
-	// applies tuning without moving the layout, even if controls were touched
-	// before an empty/non-empty transition recreated the canvas. Subsequent
-	// user changes re-anneal; saved tuning arriving on load does not.
+	// Feed #5 — only manual physics edits on a live canvas re-anneal it.
+	// Loading a new canvas applies tuning at rest. Restore defaults leaves
+	// the simulation alone, even if a drag or settle is already underway.
 	useEffect(() => {
 		const renderer = rendererRef.current;
 		if (!renderer) return;
-		const reheat = physicsRendererRef.current === renderer && userTouched.current;
-		renderer.setPhysicsTuning(physicsTuning, reheat);
+		const mode = physicsMode === "reheat" && physicsRendererRef.current !== renderer ? "at-rest" : physicsMode;
+		renderer.setPhysicsTuning(physicsTuning, mode);
 		physicsRendererRef.current = renderer;
-	}, [physicsTuning, isEmpty]);
+	}, [physicsTuning, physicsMode, isEmpty]);
 
 	// Position the detail card: below the clicked node, flipped above near
 	// the bottom edge, clamped horizontally. Measure before paint, then keep
