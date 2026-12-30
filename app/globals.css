@@ -256,30 +256,6 @@ body {
 	}
 }
 
-/* A plugin's control beside Submit. Its width comes out of the key hint
-   first; when the hint is gone, the control wraps above Submit. */
-.lh-submit-row:has([data-plugin-submit-slot]:not([hidden]) > :not(:empty)) {
-	gap: 0;
-
-	& > .lh-submit-hint {
-		flex: 1 1 0;
-		min-width: 0;
-		overflow: hidden;
-		padding-inline-start: 0;
-		text-indent: 0.375rem;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	& > .lh-submit-actions {
-		flex: none;
-		flex-wrap: wrap;
-		justify-content: flex-end;
-		max-width: 100%;
-		padding-inline-start: 0.5rem;
-	}
-}
-
 /* Only this toolbar reflows. The queried width is the unmodified dock
    content box; neither the stacked row's height nor overhang feeds back. */
 .lh-composer-fit {

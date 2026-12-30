@@ -561,7 +561,6 @@ export interface PluginQuestionEditorProps<Q = JsonValue, I = PluginQuestionInpu
     readonly active: boolean;
     readonly answer: PluginQuestionAnswerState;
     onChange(answer: PluginQuestionAnswerState): void;
-    readonly submitRowContainer?: HTMLElement;
 }
 ```
 
@@ -572,7 +571,6 @@ export interface PluginQuestionEditorProps<Q = JsonValue, I = PluginQuestionInpu
 - [active](#pluginquestioneditorprops-active)
 - [answer](#pluginquestioneditorprops-answer)
 - [onChange](#pluginquestioneditorprops-onchange)
-- [submitRowContainer](#pluginquestioneditorprops-submitrowcontainer)
 
 ### PluginQuestionEditorProps active
 
@@ -599,17 +597,6 @@ onChange(answer: PluginQuestionAnswerState): void;
 | `answer` | `PluginQuestionAnswerState` |
 
 **Returns:** `void`.
-
-### PluginQuestionEditorProps submitRowContainer
-
-An empty element beside Submit for one small control of yours, such as "I don't
-know". It takes no space while empty, and focus in it counts as the editor.
-The app hides and removes it with the editor; disable your control when
-`active` is false. Absent in older app versions.
-
-```ts
-readonly submitRowContainer?: HTMLElement;
-```
 
 ## PluginQuestionGradingContext
 

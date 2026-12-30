@@ -5,7 +5,6 @@ import { parseHTML } from "linkedom";
 import { PluginProblemDockContent } from "../components/plugin-problem-dock.tsx";
 import { createPluginUiStore, PluginUiHost } from "../components/plugin-ui-host.tsx";
 import { mountChoiceEditor } from "./helpers/plugin-choice-editor.ts";
-import { managedSlotPlugin } from "./helpers/plugin-slot-editor.ts";
 import { PluginProblemSubmittedContent } from "../components/plugin-problem-submitted.tsx";
 import { PluginSubmissionRunner } from "../components/plugin-submission-runner.ts";
 import { capturePluginQuestionKey } from "../components/plugin-question-keys.ts";
@@ -40,7 +39,7 @@ async function dom() {
   cleanup = async () => { await act(async () => { root.unmount(); }); };
   return async (element: React.ReactNode) => { await act(async () => { root.render(element); }); };
 }
-async function fixture(options: { submitControl?: boolean; missing?: boolean; available?: boolean; ready?: boolean; prepare?: PreparePluginProblemSubmission; choiceEditor?: boolean; handleKeyDown?: (key: PluginQuestionEditorKey) => "handled" | "pass" } = {}) {
+async function fixture(options: { missing?: boolean; available?: boolean; ready?: boolean; prepare?: PreparePluginProblemSubmission; choiceEditor?: boolean; handleKeyDown?: (key: PluginQuestionEditorKey) => "handled" | "pass" } = {}) {
   const renderRoot = await dom();
   const draft: PluginProblemDraft = { submission: { status: "empty" }, thinking: "original thinking" };
   const uiStore = createPluginUiStore(), activation = new AbortController(), ui = uiStore.createUi({ signal: activation.signal });
@@ -54,7 +53,6 @@ async function fixture(options: { submitControl?: boolean; missing?: boolean; av
     }
     const textarea = container.ownerDocument.createElement("textarea"); textarea.id = "code-editor"; textarea.value = "initial code";
     textarea.addEventListener("input", () => props.onChange({ status: "ready", value: textarea.value })); container.append(textarea);
-    if (options.submitControl) { const button = container.ownerDocument.createElement("button"); button.id = "submit-control"; props.submitRowContainer!.append(button); }
     props.onChange({ status: "ready", value: "initial code" });
     return { update(value) { state.updates.push(value.active); }, focus() { textarea.focus(); }, dispose() { state.disposals++; } };
   } } };
@@ -177,7 +175,7 @@ test("native plugin problem editor composes choice widget focus and selection wi
   assert.deepEqual(calls, ["Enter"]); assert.deepEqual(f.state.inputs[0], { type: "plugin-problem-submission", problemId: snapshot.problemId, occurrence, submission: "b", thinking: "original thinking" });
   // Tab flashes the box it lands in; the boxes are told apart by their left edge.
   const boxes = [...document.querySelectorAll<HTMLElement>("[data-lh-flash-box]")];
-  assert.equal(boxes.length, 3, "the editor, the thinking field and the empty place beside Submit");
+  assert.equal(boxes.length, 2, "the editor and the thinking field");
   boxes.forEach((box, index) => { box.getBoundingClientRect = () => ({ left: index * 100, top: 0, right: index * 100 + 50, bottom: 20, width: 50, height: 20 }) as DOMRect; });
   const flashed = () => [...document.querySelectorAll<HTMLElement>(".lh-focus-flash")].map(outline => outline.style.left);
   clearFocusFlash();
@@ -334,40 +332,13 @@ test("sync and async submitted mount failures remove partial footer content and 
   }
 });
 
-test("a plugin control beside practice Submit belongs to the editor", async () => {
-  const f = await fixture({ submitControl: true });
-  const control = document.getElementById("submit-control")!, slot = f.editorProps.submitRowContainer!;
-  const press = async (key: string) => { await act(async () => { capturePluginQuestionKey({ key, target: document.activeElement, preventDefault() {} } as unknown as KeyboardEvent); }); };
-  assert.equal(slot.parentElement!.nextElementSibling, document.querySelector('[data-testid="practice-send"]'));
-  assert.equal(control.closest("[data-lh-flash-box]"), slot);
-  for (const key of ["Tab", "Escape"]) {
-    control.focus(); await press(key);
-    assert.equal(document.activeElement, document.querySelector('[data-testid="practice-thinking-field"] [data-file-path-input]'));
-  }
-  control.focus(); await press("Enter"); assert.equal(f.state.inputs.length, 1);
-  f.state.available = false; await f.render();
-  assert.equal(slot.isConnected, false); assert.equal(document.querySelector("[data-plugin-submit-slot]")!.hasAttribute("hidden"), true);
-  clearFocusFlash();
-});
-
-test("a real plugin can bind Tab in the place beside practice Submit for as long as its editor lives", async () => {
-  const f = await fixture({ missing: true }), plugin = await managedSlotPlugin();
-  try {
-    f.replaceRegistration(plugin.problem()); await f.render();
-    assert.equal(plugin.mounts.length, 1); plugin.assertBound(0);
-    f.replaceRegistration({ ...plugin.problem() }); await f.render();
-    assert.equal(plugin.mounts.length, 2); plugin.assertRetired(0); plugin.assertBound(1);
-    f.replaceRegistration(undefined); await f.render(); plugin.assertRetired(1);
-  } finally { await plugin.manager.dispose(); }
-});
-
 test("the plugin's editor scrolls with the problem, above a thinking field that stays in place", async () => {
-  await fixture({ submitControl: true });
+  await fixture();
   const areas = document.querySelectorAll("[data-dock-scroll-area]"), area = areas[0]!;
   assert.equal(areas.length, 1);
   assert.match(area.textContent!, /Public statement/);
   assert.ok(area.contains(document.getElementById("code-editor")));
-  for (const pinned of ['[data-testid="practice-thinking-field"]', '[data-testid="practice-send"]', "#submit-control"])
+  for (const pinned of ['[data-testid="practice-thinking-field"]', '[data-testid="practice-send"]'])
     assert.equal(area.contains(document.querySelector(pinned)!), false, pinned);
 });
 
