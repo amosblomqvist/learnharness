@@ -759,7 +759,7 @@ The plugin owns values and persistence; feed accepted values back through `updat
 | `mountCheckbox` | `label`, `checked`, `onChange`; optional `indeterminate`, `disabled` |
 | `mountInput` | `label`, string `value`, `onChange`; optional `type: "text" \| "number"`, `placeholder`, `min`, `max`, `step`, `disabled`, `readOnly` |
 | `mountTextarea` | `label`, string `value`, `onChange`; optional `placeholder`, `rows`, `disabled`, `readOnly` |
-| `mountDisclosure` | `label`, `expanded`, `content`, `onChange`; optional `disabled` |
+| `mountDisclosure` | `label`, `expanded`, `content`, `onChange`; optional `disabled`, `appearance: "button" \| "text"` |
 | `mountOptionList` | `label`, `mode: "single" \| "multiple"`, `options`, `selected` keys, `onChange`; optional `disabled` |
 | `mountAnsweredOptions` | `label`, `options` with explicit selected/correct flags |
 | `mountAnswerDisclosure` | `label: "Why" \| "Answer"`, `parts: [{markdown,label?,lang?,dir?}]` |
@@ -897,7 +897,10 @@ The segmented labels and disclosure trigger show visible text. Focused segmented
 radios use local arrows (and Home/End) to move and propose the new choice. A disclosure mounts
 its `PluginUiContent` only when expanded; collapse, replacement or expiry aborts the
 content's signal and runs cleanup, including late async cleanup. No persisted expansion
-or built-in Why semantics is added.
+or built-in Why semantics is added. `appearance: "text"` gives the trigger the look of the
+app's own Why section, with your label and content; use it for a section of an answered
+card. It still opens only from its own trigger, so change the label yourself (“The text”,
+“Hide the text”) when `onChange` fires.
 
 **Question option presentation.** `mountOptionList` shares the native question-row
 shell and selection marks. It accepts options with unique stable `key`, accessible

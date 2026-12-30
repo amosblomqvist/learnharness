@@ -17,6 +17,8 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collap
 import { HostMarkdown } from "./host-markdown";
 import { DisclosureLabel, DISCLOSURE_TEXT, QuestionDisclosureFrame } from "./question-transcript-presentation";
 import { LearnerAnswer } from "./thinking-block";
+import { blurAfterPointerClick } from "./focus-hygiene";
+import { TranscriptChevron, transcriptDisclosureTriggerClass } from "./transcript-entry";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible, claimPluginWidgetKeys } from "./plugin-input-focus";
 import { composingQuestionKey } from "./plugin-question-keys";
@@ -78,7 +80,10 @@ export function validateInput(props: PluginInputProps) {
 export function validateTextarea(props: PluginTextareaProps) {
 	textField(props); requireValue(props.rows === undefined || (Number.isSafeInteger(props.rows) && props.rows > 0), "rows must be a positive integer.");
 }
-export function validateDisclosure(props: PluginDisclosureProps) { control(props); bool(props.expanded, "expanded"); content(props.content); }
+export function validateDisclosure(props: PluginDisclosureProps) {
+	control(props); bool(props.expanded, "expanded"); content(props.content);
+	requireValue(props.appearance === undefined || props.appearance === "button" || props.appearance === "text", "appearance must be button or text.");
+}
 function choices(options: readonly PluginChoiceContent[]) {
 	requireValue(Array.isArray(options), "options must be an array."); const seen = new Set<string>();
 	for (const option of options) {
@@ -174,12 +179,16 @@ export function PluginTextarea({ label, value, onChange, report, disabled, readO
 	return <Textarea aria-label={label} value={value} disabled={disabled} readOnly={readOnly} rows={rows} placeholder={placeholder}
 		onChange={event => request(onChange, event.currentTarget.value, report)} />;
 }
-export function PluginDisclosure({ label, expanded, disabled, onChange, content, report, renderContent }: PluginDisclosureProps & { report: Report; renderContent: RenderContent }) {
+export function PluginDisclosure({ label, expanded, disabled, onChange, content, appearance, report, renderContent }: PluginDisclosureProps & { report: Report; renderContent: RenderContent }) {
 	return <Collapsible open={expanded} onOpenChange={next => request(onChange, next, report)} disabled={disabled}>
-		<CollapsibleTrigger asChild><Button data-plugin-disclosure-trigger="" type="button" variant="ghost" size="sm" disabled={disabled}>
-			<ChevronRightIcon aria-hidden className={cn("transition-transform", expanded && "rotate-90")} />{label}
-		</Button></CollapsibleTrigger>
-		{expanded && <CollapsibleContent>{renderContent(content)}</CollapsibleContent>}
+		<CollapsibleTrigger asChild>{appearance === "text"
+			? <button data-plugin-disclosure-trigger="" type="button" disabled={disabled} onClick={blurAfterPointerClick} className={cn(transcriptDisclosureTriggerClass, "w-fit font-medium disabled:cursor-default disabled:opacity-50")}>
+				{label}<TranscriptChevron />
+			</button>
+			: <Button data-plugin-disclosure-trigger="" type="button" variant="ghost" size="sm" disabled={disabled}>
+				<ChevronRightIcon aria-hidden className={cn("transition-transform", expanded && "rotate-90")} />{label}
+			</Button>}</CollapsibleTrigger>
+		{expanded && <CollapsibleContent className={appearance === "text" ? "mt-1.5" : undefined}>{renderContent(content)}</CollapsibleContent>}
 	</Collapsible>;
 }
 

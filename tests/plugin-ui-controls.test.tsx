@@ -226,6 +226,25 @@ test("same-turn focus uses accepted choice identities, order, selection and disa
 	});
 }));
 
+test("a text disclosure looks like the app's Why line but keeps its own label and state", () => fixture(async ({ ui, target, options }) => {
+	const text = slot(target), why = slot(target);
+	let handle!: ReturnType<PluginUi["mountDisclosure"]>;
+	await act(async () => {
+		handle = ui.mountDisclosure(text, { label: "The text", appearance: "text", expanded: false, content(node) { node.textContent = "El gato duerme."; },
+			onChange(expanded) { handle.update({ expanded, label: expanded ? "Hide the text" : "The text" }); } }, options);
+		ui.mountAnswerDisclosure(why, { label: "Why", parts: [{ markdown: "Because." }] }, options);
+	});
+	const trigger = () => text.querySelector<HTMLButtonElement>("button")!;
+	for (const name of why.querySelector("button")!.className.split(" ")) assert.ok(trigger().classList.contains(name), name);
+	await act(async () => { toggleAllDisclosures("why", false); });
+	assert.equal(text.textContent, "The text", "the Why shortcut leaves it alone");
+	handle.focus(); assert.equal(document.activeElement, trigger());
+	await act(async () => trigger().click());
+	assert.equal(text.textContent, "Hide the textEl gato duerme."); assert.equal(trigger().getAttribute("aria-expanded"), "true");
+	assert.throws(() => handle.update({ appearance: "link" as "text" }), TypeError);
+	await act(async () => { applyExpandByDefault("why", false); });
+}));
+
 for (const strict of [false, true]) test(`rich option/disclosure mounts abort and clean every generation on removal/collapse/dispose (${strict ? "StrictMode replay" : "stable production identity"})`, () => fixture(async ({ ui, target, options }) => {
 	const optionSlot = slot(target), disclosureSlot = slot(target), records: { signal: AbortSignal; cleanups: number; resolve: (cleanup: () => void) => void; node: Element }[] = [];
 	const rich: PluginUiContent = (container, signal) => {
