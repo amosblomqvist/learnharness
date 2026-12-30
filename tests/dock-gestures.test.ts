@@ -45,7 +45,7 @@ for (const action of ["fold", "open"] as const) {
 		for (const sizes of [[40, 60, 40, 35, 80, 60], [20, 40, 35, 20, 40, 35], [60, 40, 25, 30, 45, 25]]) {
 			const gate = createDockGestureGate(), region = {};
 			const times = [0, 24, 49, 164, 188, 216];
-			const decisions = sizes.map((size, idx) => gate.visit(wheel(gate, action, times[idx], size), action, region, true));
+			const decisions = times.map((time, idx) => gate.visit(wheel(gate, action, time, sizes[idx]), action, region, true));
 			assert.deepEqual(decisions, [false, false, false, false, true, false]);
 		}
 	});
