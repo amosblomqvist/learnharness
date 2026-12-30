@@ -19,6 +19,19 @@ for (const action of ["fold", "open"] as const) {
 		}
 	});
 
+	test(`${action}: tiny vertical drift cannot hide the next notch, even on a native approach`, () => {
+		const gate = createDockGestureGate(), region = {};
+		const inner = createDockInnerWheel(), arrival = createDockReturnIntent();
+		const vote = (t: number, size: number, scrollable: boolean) => {
+			const input = wheel(gate, action, t, size);
+			const owned = action === "open" ? arrival.wheel(input, scrollable, t) : inner.owns(input, scrollable);
+			return gate.visit(input, action, region, !owned);
+		};
+		assert.equal(vote(0, 100, true), false);
+		assert.equal(vote(75, 1, false), false, "tiny drift is not the second gesture");
+		assert.equal(vote(90, 100, false), true, "second notch counts even with drift just 15 ms ago");
+	});
+
 	test(`${action}: one noisy flick stays one gesture; a renewed flick can overlap its tail`, () => {
 		const gate = createDockGestureGate(), region = {};
 		let time = 0;
