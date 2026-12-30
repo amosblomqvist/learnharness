@@ -109,6 +109,7 @@ For frontend failures, inspect the actual UI, requests, console, and state. A st
 
 ```sh
 npm test               # node:test via tsx; injected engines, fixtures, fake transports
+npm run test:file -- tests/chat-dev-render.test.tsx  # chosen test files, with the same setup as npm test
 npm run typecheck      # tsc --noEmit, with a 4 GB heap limit
 npm run lint           # ESLint, including import restrictions
 npm run build          # Next production build
