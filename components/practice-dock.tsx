@@ -7,7 +7,6 @@ import { ToolContentResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
 import { joinDictation, useDictationTarget } from "@/components/dictation";
 import { useEnterSubmits } from "@/components/enter-submits";
-import { SubmitRow, type PluginSubmitSlot } from "@/components/submit-row";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { afterPathInputComposition, isPathInputComposing, PathInput } from "@/components/path-input";
@@ -51,7 +50,6 @@ export interface PracticeDockProps {
 	/** Host-owned alternative editor. The native statement/thinking/controls stay shared. */
 	customInput?: {
 		editor: ReactNode;
-		submitSlot: PluginSubmitSlot;
 		thinking: string;
 		onThinkingChange(value: string): void;
 		ready: boolean;
@@ -215,17 +213,20 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 				    question dock's — hint left, the SAME Button (h-9, px-3.5),
 				    one p-1 row. Corner radii concentric: shell 16 − m-1.5 (6) =
 				    field 10 − p-1 (4) = button 6. */}
-				<SubmitRow hint={compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"} slot={customInput?.submitSlot}>
+				<div className="flex items-center justify-between gap-2 p-1">
+					<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">
+						{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
+					</span>
 					<Button
 						type="button"
 						data-testid="practice-send"
 						disabled={(customInput ? !customInput.ready : (!thinking.trim() && !hasPendingInput && !clipboard.images.length)) || compactionRunning || preparing}
 						onClick={() => submit()}
-						className="h-9 rounded-[6px] px-3.5 text-sm font-medium"
+						className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium"
 					>
 						{customInput ? "Submit" : "Submit thinking"}
 					</Button>
-				</SubmitRow>
+				</div>
 			</div>
 			</div>
 		</div>

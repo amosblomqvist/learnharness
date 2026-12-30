@@ -81,11 +81,6 @@ export interface PluginQuestionEditorProps<Q = JsonValue, I = PluginQuestionInpu
 	readonly answer: PluginQuestionAnswerState;
 	/** Synchronous publication; stale mount publications are ignored by the host. */
 	onChange(answer: PluginQuestionAnswerState): void;
-	/** An empty element beside Submit for one small control of yours, such as "I don't
-	 * know". It takes no space while empty, and focus in it counts as the editor.
-	 * The app hides and removes it with the editor; disable your control when
-	 * `active` is false. Absent in older app versions. */
-	readonly submitRowContainer?: HTMLElement;
 }
 export type PluginQuestionEditorKey = "Tab" | "Enter" | "Shift+Enter" | "Escape";
 export interface PluginQuestionEditorHandle {
