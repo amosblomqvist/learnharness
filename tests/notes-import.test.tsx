@@ -225,7 +225,14 @@ it("file rows show ordered states, cancel waiting files, and close when idle", a
 	assert.equal(dismissed, 1);
 });
 
-it("queue keys stay local and restore only eligible focus as actions disappear", async () => {
+it("queue keys stay local and restore only eligible focus as actions disappear", async (t) => {
+	// React checks the selection while dispatching a keydown on the focused textarea.
+	const selection = Object.getOwnPropertyDescriptor(dom.window, "getSelection");
+	Object.defineProperty(dom.window, "getSelection", { configurable: true, value: () => ({ anchorNode: null, anchorOffset: 0, focusNode: null, focusOffset: 0 }) });
+	t.after(() => {
+		if (selection) Object.defineProperty(dom.window, "getSelection", selection);
+		else Reflect.deleteProperty(dom.window, "getSelection");
+	});
 	const triggerRef = React.createRef<HTMLButtonElement>();
 	const waiting = [
 		{ id: 1, path: "A/same.md", state: "waiting" },
