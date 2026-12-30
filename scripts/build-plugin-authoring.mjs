@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { spawnSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
+import { isMainModule } from "./lib/path-guard.mjs";
 import { crc32 } from "node:zlib";
 
 export const AUTHORING_DOCS = [
@@ -150,7 +150,7 @@ export function buildPluginAuthoring({ root = path.resolve(import.meta.dirname, 
 	} finally { fs.rmSync(stage, { recursive: true, force: true }); }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (isMainModule(import.meta.url)) {
 	if (process.argv.slice(2).some(argument => argument !== "--standalone")) throw Error("Usage: node scripts/build-plugin-authoring.mjs [--standalone]");
 	buildPluginAuthoring({ standalone: process.argv.includes("--standalone") });
 }

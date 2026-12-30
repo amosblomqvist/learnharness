@@ -3,7 +3,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import * as path from "node:path";
-import { fileURLToPath } from "node:url";
+import { isMainModule } from "./lib/path-guard.mjs";
 
 function runNpm(args, cwd) {
 	const npm = process.env.npm_execpath;
@@ -31,7 +31,7 @@ export function setupPlugins(root, { run = runNpm } = {}) {
 	}
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta.url)) {
 	try { setupPlugins(path.resolve(import.meta.dirname, "..")); }
 	catch (error) { console.error("[plugin-setup]", error); process.exitCode = 1; }
 }

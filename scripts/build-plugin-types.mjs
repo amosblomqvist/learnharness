@@ -5,10 +5,11 @@ import { createRequire } from "node:module";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
+import { isSameOrAncestor } from "./lib/path-guard.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const output = path.resolve(process.argv[2] ?? path.join(ROOT, "dist", "plugin-sdk"));
-if (output === ROOT || ROOT.startsWith(output + path.sep)) throw new Error("Refusing to emit API declarations over the source tree or its ancestors");
+if (isSameOrAncestor(output, ROOT)) throw new Error("Refusing to emit API declarations over the source tree or its ancestors");
 const stage = fs.mkdtempSync(path.join(os.tmpdir(), "lh-plugin-types-"));
 try {
 	const tsc = createRequire(import.meta.url).resolve("typescript/bin/tsc");
