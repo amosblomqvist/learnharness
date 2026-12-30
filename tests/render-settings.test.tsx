@@ -24,7 +24,7 @@ import type { GraphSettings } from "../src/core/index.ts";
 import { SettingsDialogBody, SettingsDialogProvider } from "../components/settings/settings-dialog.tsx";
 import { KEYBOARD_ACTIONS } from "../src/core/index.ts";
 import { DictationLanguageSetting } from "../components/dictation-language.tsx";
-import { SettingsMenuTrigger } from "../components/settings/controls.tsx";
+import { SettingsMenuTrigger, SettingsRow } from "../components/settings/controls.tsx";
 import { SubscriptionConnections } from "../components/settings/subscription-connections.tsx";
 
 function renderToStaticMarkup(node: React.ReactNode) {
@@ -101,6 +101,27 @@ describe("SettingsDialog (the designed surface, SSR)", () => {
 		assert.ok(html.includes("Loading settings…"));
 		// Modal-only doctrine: no link back to /settings anywhere in it.
 		assert.ok(!html.includes('href="/settings"'));
+	});
+
+	it("below 640px the dialog fills the screen and a dropdown replaces the nav column", () => {
+		const { document } = parseHTML(renderToStaticMarkup(<SettingsDialogBody onClose={() => {}} initialSection="graph" />));
+		const find = (id: string) => document.querySelector(`[data-testid="${id}"]`)!;
+		// w-screen, not w-full: a wider page behind the dialog must not stretch it past the device.
+		for (const name of ["max-sm:w-screen", "max-sm:max-w-none", "max-sm:h-dvh", "max-sm:max-h-none"]) {
+			assert.ok(find("settings-dialog").classList.contains(name), name);
+		}
+		assert.ok(find("settings-nav").classList.contains("max-sm:hidden"));
+		const picker = find("settings-section-picker");
+		assert.ok(picker.parentElement!.classList.contains("sm:hidden"), "the dropdown never shows beside the nav column");
+		assert.equal(picker.getAttribute("aria-label"), "Settings section");
+		assert.ok(picker.textContent!.includes("Graph"), "shows the current section");
+	});
+
+	it("below 640px a settings row can wrap a wide control under its label", () => {
+		const { document } = parseHTML(renderToStaticMarkup(<SettingsRow label="Label" testid="row"><input /></SettingsRow>));
+		const row = document.querySelector('[data-testid="row"]')!;
+		assert.ok(row.classList.contains("max-sm:flex-wrap"));
+		assert.ok(row.firstElementChild!.classList.contains("max-sm:basis-36"), "the label keeps a readable width");
 	});
 });
 

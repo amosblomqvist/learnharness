@@ -156,3 +156,23 @@ it("same-instance Settings retarget synchronously invalidates an older pending o
 	assert.equal(f.controller().isOpeningCurrent(intent), false);
 	assert.equal(f.settingsReads(), 1);
 });
+
+it("the narrow section dropdown offers every nav section and switches it; Escape closes only its menu", async () => {
+	const f = fixture(); await f.mount(); await f.open();
+	const picker = byTest("settings-section-picker");
+	const openPicker = () => act(async () => picker.click());
+	await openPicker();
+	const options = [...byTest("settings-section-picker-menu").querySelectorAll<HTMLElement>("[role='menuitemradio']")];
+	const nav = [...byTest("settings-nav").querySelectorAll("button")];
+	assert.deepEqual(options.map(option => option.querySelector("span")!.textContent), nav.map(button => button.textContent));
+	await act(async () => options.find(option => option.textContent === "Graph")!.click());
+	assert.equal(document.querySelector('[data-testid="settings-section-picker-menu"]'), null);
+	assert.equal(byTest("settings-nav-graph").getAttribute("aria-current"), "true");
+	assert.ok(picker.textContent!.includes("Graph"));
+	byTest("section-graph");
+	await openPicker(); await f.escape();
+	assert.equal(document.querySelector('[data-testid="settings-section-picker-menu"]'), null);
+	byTest("settings-dialog");
+	await f.escape();
+	assert.equal(document.querySelector('[data-testid="settings-dialog"]'), null);
+});
