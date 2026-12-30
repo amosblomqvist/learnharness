@@ -10,6 +10,7 @@ import { createProblemEditorLease, type ProblemEditorLease } from "./plugin-ques
 import { ownPluginQuestionKeys } from "./plugin-question-keys";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { flashFocus } from "./arrival-flash";
+import { revealLanded } from "./dock-switch";
 import { isInteractionScopeEligible, isShownOnPage } from "./plugin-input-focus";
 import { useEditorWidthPreference, type EditorWidthPreference } from "./plugin-editor-width";
 import { finishDictation } from "./dictation";
@@ -121,6 +122,7 @@ export function PluginProblemDockContent(props: PluginProblemDockProps & { regis
       const thinking = root.current?.querySelector<HTMLElement>('[data-testid="practice-thinking-field"] [data-file-path-input]');
       if (inEditor(document.activeElement)) thinking?.focus(); else lease.current?.focus();
       const landed = document.activeElement;
+      if (root.current) revealLanded(root.current);
       if (landed && landed !== document.body) flashFocus(landed, controller);
     },
   }), [controller]);

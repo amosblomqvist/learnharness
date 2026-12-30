@@ -13,10 +13,10 @@ Object.assign(win, {
 	cancelAnimationFrame: () => {},
 	innerHeight: 600,
 	innerWidth: 800,
-	getComputedStyle: (el: Element) => ({ overflowY: el.hasAttribute("data-dock-scroll-area") || el.hasAttribute("data-dock-viewport") ? "auto" : "visible" }),
+	getComputedStyle: (el: Element) => ({ overflowY: el.hasAttribute("data-dock-scroll-area") || el.hasAttribute("data-dock-viewport") ? "auto" : (el as HTMLElement).style.overflowY || "visible" }),
 });
 Object.assign(globalThis, { window: win, document: dom.document, HTMLElement: win.HTMLElement });
-const { captureReadingPosition, holdAcrossSwitch, restoreReadingPosition, revealFocused, scrollNearest, trackReadingPosition, visibleFocused } = await import("../components/dock-switch.ts");
+const { captureReadingPosition, holdAcrossSwitch, restoreReadingPosition, revealFocused, revealLanded, scrollNearest, trackReadingPosition, visibleFocused } = await import("../components/dock-switch.ts");
 
 type Box = { top: number; height: number; scrollHeight?: number };
 const boxes = new WeakMap<Element, Box>();
@@ -89,6 +89,47 @@ test("revealFocused: only the focused control inside the card; never scrolls pas
 	assert.equal(outside.scrollTop, 0, "an ancestor above the dock's viewport is never scrolled");
 	Reflect.deleteProperty(dom.document, "activeElement");
 	dom.document.body.replaceChildren();
+});
+
+test("revealLanded: shows an editor's box, and the caret's line when the editor is taller than the room", () => {
+	const { viewport, root, area, editor } = dock(772);
+	const outside = el("div", { top: 0, height: 100, scrollHeight: 5000 }, { "data-dock-scroll-area": "" });
+	outside.append(viewport); dom.document.body.append(outside);
+	let caret: { node: Element; box: Box } | null = null;
+	Object.defineProperty(dom.document, "activeElement", { configurable: true, get: () => editor });
+	Object.assign(dom.document, {
+		getSelection: () => ({ focusNode: caret?.node ?? null, focusOffset: 0 }),
+		createRange: () => ({ setStart() {}, getClientRects: () => {
+			const top = caret!.box.top + offset(caret!.node) - editor.scrollTop;
+			return [{ top, bottom: top + caret!.box.height, height: caret!.box.height }];
+		} }),
+	});
+	try {
+		revealLanded(root);
+		assert.equal(area.scrollTop, 500, "no caret: the box alone");
+		// 400 of code in a 300 area: its top would show, but the caret is on line 390.
+		area.scrollTop = 0; boxes.set(editor, { top: 500, height: 400 });
+		revealLanded(root);
+		assert.equal(area.scrollTop, 500 - 8, "no caret: its top");
+		const line = el("div", { top: 870, height: 20 }); editor.append(line);
+		caret = { node: line, box: { top: 870, height: 20 } };
+		revealLanded(root);
+		assert.equal(area.scrollTop, 890 - 292, "the caret's line");
+		// An editor that scrolls inside itself: 2000 of code in a 200 window at 700.
+		const inner = el("div", { top: 700, height: 200, scrollHeight: 2000 }, { "data-dock-scroll-area": "" });
+		inner.removeAttribute("data-dock-scroll-area"); inner.style.overflowY = "auto";
+		area.append(inner); inner.append(editor); boxes.set(editor, { top: 700, height: 2000 });
+		inner.scrollTop = 1500; area.scrollTop = 0;
+		caret = { node: line, box: { top: 700 + 1600, height: 20 } };
+		revealLanded(root);
+		assert.equal(area.scrollTop, 900 - 292, "the part it shows, not the length of the code");
+		assert.equal(inner.scrollTop, 1500, "the editor's own scroll is left alone");
+		assert.equal(outside.scrollTop, 0, "nothing outside the dock scrolls");
+	} finally {
+		Reflect.deleteProperty(dom.document, "activeElement");
+		Reflect.deleteProperty(dom.document, "getSelection"); Reflect.deleteProperty(dom.document, "createRange");
+		dom.document.body.replaceChildren();
+	}
 });
 
 test("only visible focus gets priority: scroll clips can hide a focused editor without blurring it", () => {
