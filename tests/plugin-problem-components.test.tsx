@@ -360,3 +360,13 @@ test("a real plugin can bind Tab in the place beside practice Submit for as long
     f.replaceRegistration(undefined); await f.render(); plugin.assertRetired(1);
   } finally { await plugin.manager.dispose(); }
 });
+
+test("the plugin's editor scrolls with the problem, above a thinking field that stays in place", async () => {
+  await fixture({ submitControl: true });
+  const areas = document.querySelectorAll("[data-dock-scroll-area]"), area = areas[0]!;
+  assert.equal(areas.length, 1);
+  assert.match(area.textContent!, /Public statement/);
+  assert.ok(area.contains(document.getElementById("code-editor")));
+  for (const pinned of ['[data-testid="practice-thinking-field"]', '[data-testid="practice-send"]', "#submit-control"])
+    assert.equal(area.contains(document.querySelector(pinned)!), false, pinned);
+});

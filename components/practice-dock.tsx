@@ -158,15 +158,16 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 			{/* The agent's half: the 'Problem' eyebrow (mirroring the quiz
 			    cards' label row — owner round, 2026-10-05) + the statement,
 			    markdown + LaTeX rendered, capped by the measured column
-			    (--dock-max-h; the old fixed 40vh cut long problems short). */}
+			    (--dock-max-h; the old fixed 40vh cut long problems short). A
+			    plugin's editor belongs to the problem and scrolls with it, so
+			    the thinking field and Submit stay in place below. */}
 			<div data-dock-scroll-area="" className="max-h-[var(--dock-max-h,40vh)] overflow-y-auto px-4 pt-3 pb-2">
 				<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Problem</div>
 				<div className="lh-prose text-[15px]">
 					<ToolContentResponse>{input.statement}</ToolContentResponse>
 				</div>
+				{customInput?.editor}
 			</div>
-
-			{customInput?.editor}
 
 			{/* The learner's half: Enter SENDS (owner round 2, 2026-10-05);
 			    Shift+Enter makes a newline — less to decide about. */}
