@@ -8,7 +8,7 @@ import { rightPanelLayouts } from "../components/right-panel-layout";
 import { keepShortcutsAcrossLaunches, shortcutsUnsaved } from "../components/saved-shortcuts";
 import { DEFAULT_STRUCTURE_FILTERS, rememberStructureFilters, structureFiltersFor } from "../components/session-structure-filters";
 import type { DesktopUIPreferences } from "../components/ui-preferences";
-import { RIGHT_PANEL_LAYOUT_KEY as key } from "../electron/right-panel-layout-codec.cjs";
+import { MAX_BYTES, readDesktopViews, readViews, RIGHT_PANEL_LAYOUT_KEY as key } from "../electron/right-panel-layout-codec.cjs";
 import { STRUCTURE_FILTERS_KEY as filtersKey } from "../electron/structure-filters-codec.cjs";
 import { SHORTCUTS_KEY as shortcutsKey } from "../electron/shortcuts-codec.cjs";
 import { actionForBinding, loadOverrides, saveOverrides, type KeymapOverrides } from "../src/core/keyboard";
@@ -226,6 +226,53 @@ test("one file holds every preference, and keeps what a newer build added to it"
 	assert.deepEqual(structureFiltersFor(second.document, "chat-two"), DEFAULT_STRUCTURE_FILTERS);
 	assert.deepEqual(rightPanelLayouts(second.document).get(view), { ...saved, visible: false });
 	assert.deepEqual(second.writes, []);
+});
+
+test("the page learns which panels hold tabs of a newer build, and can't save that", async t => {
+	const { profile, file } = scratch(t), known = { id: ["plugin", "owner", "notes"] }, newer = ["native-newer", "thing"];
+	const layout = { entries: [known, { id: newer, panel: 1, state: 1 }], recent: [known.id, newer], active: newer, visible: true, width: 400, panels: [{ id: 0 }, { id: 1, width: 400 }] };
+	const page = (value: object) => JSON.stringify({ version: 1, views: [{ key: view, layout: value }] });
+	fs.writeFileSync(file, JSON.stringify({ version: 1, values: { [key]: JSON.parse(page(layout)) } }));
+	const app = start(profile, "http://127.0.0.1:41421"), store = rightPanelLayouts(app.document);
+	const read = { entries: [known], recent: [known.id], active: known.id, visible: true, width: 400, panels: layout.panels };
+	assert.deepEqual(store.get(view), { ...read, newerPanels: [1] });
+	const before = fs.readFileSync(file, "utf8");
+	assert.throws(() => app.write(app.event, key, page({ ...read, newerPanels: [1] })), /Invalid/);
+	assert.throws(() => app.write(app.event, key, app.read(app.event, key)), /Invalid/, "nor what it was sent");
+	assert.equal(fs.readFileSync(file, "utf8"), before);
+	store.update(view, old => ({ ...old, visible: false }));
+	await tick();
+	assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).values[key].views[0].layout, { ...layout, visible: false });
+});
+
+test("a full layout of a newer build's tabs still loads and saves, though the page is sent more than is stored", async t => {
+	const { profile, file } = scratch(t), names = [..."abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"];
+	const known = ["plugin-window", "p".repeat(255), "w".repeat(128)], view = (n: number) => ["session", `s${n}`] as const;
+	// As much growth as fits: many short newer tabs, each in its own panel and the last one active.
+	const page = (n: number, count: number, id = known) => ({ key: view(n), layout: { entries: [{ id }, ...names.slice(0, count).map((name, index) => ({ id: [name], panel: index + 1 }))],
+		recent: [id, ...names.slice(0, count).map(name => [name])], active: [names[count - 1]], visible: false } });
+	const views: object[] = [], stored = () => JSON.stringify({ version: 2, views }), room = () => MAX_BYTES - stored().length;
+	while (room() > 4096) views.push(page(views.length, 62));
+	const last = views.length, short = ["plugin", "p", "w"];
+	let count = 1; while (count < 62 && JSON.stringify(page(last, count + 1, short)).length + 1 <= room()) count++;
+	views.push(page(last, count, short)); short[1] += "p".repeat(Math.min(254, room() / 2));
+	assert.ok(room() >= 0 && room() < 40, `${room()} bytes left`);
+	fs.writeFileSync(file, JSON.stringify({ version: 1, values: { [key]: { version: 2, views } } }));
+
+	const app = start(profile, "http://127.0.0.1:41421"), sent = app.read(app.event, key)!;
+	assert.ok(sent.length > MAX_BYTES + 50_000 && sent.length <= 2 * MAX_BYTES, `${sent.length} bytes sent`);
+	assert.equal(readViews(sent), undefined, "more than may be stored");
+	assert.equal(readDesktopViews(sent)!.size, views.length);
+	assert.equal(readDesktopViews(" ".repeat(2 * MAX_BYTES) + sent), undefined);
+	assert.throws(() => app.write(app.event, key, sent), /Invalid/);
+	const store = rightPanelLayouts(app.document);
+	assert.deepEqual(store.get(view(0)), { entries: [{ id: known }], recent: [known], active: known, visible: false, newerPanels: names.map((_, index) => index + 1) });
+	store.update(view(0), old => ({ ...old, visible: true }));
+	await tick();
+	const saved = JSON.parse(fs.readFileSync(file, "utf8")).values[key];
+	assert.ok(JSON.stringify(saved).length <= MAX_BYTES);
+	const { layout } = saved.views.find((item: { key: string[] }) => item.key[1] === "s0");
+	assert.equal(layout.visible, true); assert.equal(layout.entries.length, 63); assert.equal(saved.views.length, views.length);
 });
 
 test("a page there is no room for leaves the file as it was", t => {

@@ -13,6 +13,8 @@ export interface DesktopUIPreferences {
 export interface UIPreference {
 	read(): string | null | Promise<string | null>;
 	write(raw: string): void | Promise<void>;
+	/** `read` gives what the desktop app sent, which can differ from what is stored. */
+	readonly desktop?: boolean;
 	/** Saves once for all changes of this turn, where a write is costly. */
 	batch?(save: () => void): void;
 }
@@ -27,6 +29,7 @@ export function uiPreference(document: Document, key: UIPreferenceKey): UIPrefer
 	};
 
 	return {
+		desktop: true,
 		read: () => desktop.read(key),
 		write: raw => desktop.write(key, raw),
 		// Still sent before the next input or quit task.
