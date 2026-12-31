@@ -1,7 +1,7 @@
 // Renderer-owned layout preference, not a registry of live panel mounts and
 // not plugin/learner data. Only identities, ordering and geometry belong here.
 import {
-	emptyLayout, isWidth, MAX_BYTES, openedView, panelIdentityKey, parseLayout, parseViewKey, readViews, RIGHT_PANEL_LAYOUT_KEY, savedView, usedView, writeViews,
+	emptyLayout, isWidth, MAX_BYTES, openedView, panelIdentityKey, parseLayout, parseViewKey, readDesktopViews, readViews, RIGHT_PANEL_LAYOUT_KEY, savedView, usedView, writeViews,
 } from "../electron/right-panel-layout-codec.cjs";
 import type { PanelIdentity, PanelLayout, PanelViewKey, SavedView, Views } from "../electron/right-panel-layout-codec.cjs";
 import { uiPreference } from "./ui-preferences";
@@ -25,13 +25,38 @@ export interface PanelLayoutStore {
 const LEGACY_WIDTH_KEY = "lh:right-panel-width";
 const EMPTY: PanelLayout = Object.freeze({ entries: Object.freeze([]), active: null, recent: Object.freeze([]), visible: false });
 
+/** Removes panels, each leaving its width to the one left of it, or the first
+ * ones to the next, so together they stay as wide. */
+export function absorbPanels<Panel extends { readonly id: number; readonly width?: number }>(panels: readonly Panel[], keep: (id: number) => boolean): Panel[] {
+	const kept: Panel[] = [];
+	let spare = 0;
+	const widen = (panel: Panel, by: number): Panel => by && panel.width !== undefined ? { ...panel, width: panel.width + by } : panel;
+	for (const panel of panels) {
+		if (keep(panel.id)) { kept.push(widen(panel, spare)); spare = 0; }
+		else if (kept.length) kept.push(widen(kept.pop()!, panel.width ?? 0));
+		else spare += panel.width ?? 0;
+	}
+	return kept;
+}
+/** Lists exactly the panels that hold tabs, and none for just panel 0. */
+export function tidyPanels({ panels: listed, ...layout }: PanelLayout): PanelLayout {
+	if (!listed) listed = [{ id: 0 }];
+	const used = new Set([...layout.entries.map(({ panel = 0 }) => panel), ...layout.newerPanels ?? []]);
+	const all = listed.map(panel => panel.id ? panel : { id: 0, width: layout.width });
+	const kept = absorbPanels(all, id => used.has(id));
+	// The next panel to open is as wide as they were.
+	const width = (used.size ? kept.find(panel => !panel.id)?.width : all.reduce((sum, panel) => sum + (panel.width ?? 0), 0)) || layout.width;
+	for (const panel of kept) used.delete(panel.id);
+	const panels = [...kept.map(panel => panel.id ? panel : { id: 0 }), ...[...used].map(id => ({ id }))];
+	return { ...layout, ...(width !== undefined && { width }), ...((panels.length > 1 || panels[0]?.id) && { panels }) };
+}
 function filterLayout(layout: PanelLayout, keep: (id: PanelIdentity) => boolean): PanelLayout {
 	const entries = layout.entries.filter(entry => keep(entry.id));
 	const floating = layout.floating?.filter(entry => keep(entry.id));
 	if (entries.length === layout.entries.length && floating?.length === layout.floating?.length) return layout;
 	const recent = Object.freeze(layout.recent.filter(keep));
 	const { floating: previousFloating, ...previous } = layout;
-	return Object.freeze({ ...previous, entries: Object.freeze(entries), recent, active: recent.at(-1) ?? null, visible: entries.length > 0 && layout.visible,
+	return tidyPanels({ ...previous, entries: Object.freeze(entries), recent, active: recent.at(-1) ?? null, visible: entries.length > 0 && layout.visible,
 		...(floating?.length && previousFloating ? { floating: Object.freeze(floating) } : {}) });
 }
 export function createPanelLayoutStore(preference: UIPreference, legacyWidth?: number): PanelLayoutStore {
@@ -82,7 +107,7 @@ export function createPanelLayoutStore(preference: UIPreference, legacyWidth?: n
 	function change(key: PanelViewKey, mutate: (layout: PanelLayout) => PanelLayout): boolean {
 		const id = JSON.stringify(key);
 		const old = views.get(id) ?? savedView(key, EMPTY);
-		const layout = parseLayout(mutate(old.layout), key, Infinity);
+		const layout = parseLayout(mutate(old.layout), key);
 		if (!layout) return false;
 		const next = savedView(key, layout);
 		const changed = old.raw !== next.raw;
@@ -113,7 +138,7 @@ export function createPanelLayoutStore(preference: UIPreference, legacyWidth?: n
 		if (changed) { persist(); notify(); }
 	}
 	function loaded(raw?: string | null) {
-		const saved = raw === undefined ? undefined : readViews(raw);
+		const saved = raw === undefined ? undefined : preference.desktop ? readDesktopViews(raw) : readViews(raw);
 		let changed = false;
 		if (saved) {
 			views = saved;

@@ -203,7 +203,7 @@ does not destroy Settings.
 | Anchored menus/popups | Model/thinking/provider/font/language menus, context menus, plugin menus, graph/statistics panels | Owner-scoped interaction with each popup's geometry, search/arrows, outside-pointer, scroll-close and focus-return rules. |
 | Anchored content | Plugin `openPopover`, mixed top-bar More, extraction coverage, citation comment | Shared anchored geometry and scoped dismissal without menu styling or a new Tab exception. Native clients retain their private focus and commit rules. |
 | Content-area views | Chains browser, expanded diagrams/figures, expanded full plan | Main-content bounds with sidebar interaction, not viewport-modal isolation. |
-| Nonmodal right panel | Docked Side Questions, plugin companion tabs | Full-height sibling split of main column and chrome; main-body views cover only main, not companion; global modal/picker precedence unchanged. Inactive tabs or hidden panel stay mounted but hidden/inert; focused panel commands do not fall through to main submit/field cycling. |
+| Nonmodal right panel | Docked Side Questions, plugin companion tabs | Full-height sibling split of main column and chrome; main-body views cover only main, not companion; global modal/picker precedence unchanged. It can be split into panels side by side, each showing one tab. Inactive tabs or hidden panel stay mounted but hidden/inert; focused panel commands do not fall through to main submit/field cycling. |
 | Inline/noninteractive UI | Activity disclosures, notifications/update banners, drag previews | No modal interaction layer. |
 
 ### Plugin menu repeated-anchor toggle

@@ -1165,7 +1165,7 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 	margin-left: auto;
 	margin-right: -0.5rem;
 }
-.lh-electron [data-right-panel-header] > header {
+.lh-electron [data-right-panel-last] > header {
 	padding-right: calc(0.75rem + var(--lh-wco-right, 0px));
 }
 /* A visible main-column reveal means the companion is absent and the
