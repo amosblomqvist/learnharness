@@ -190,8 +190,8 @@ for (const action of ["fold", "open"] as const) {
 	});
 	test(`${action}: a substantial rise after 32ms or a renewed stroke after a 50ms pause confirms a second input`, () => {
 		for (const [times, sizes, decisions] of [
-			[[0, 12, 24, 55], [40, 60, 35, 90], [false, false, false, false]],
-			[[0, 12, 24, 56], [40, 60, 35, 90], [false, false, false, true]],
+			[[0, 12, 24, 36, 67], [40, 60, 40, 25, 90], [false, false, false, false, false]],
+			[[0, 12, 24, 36, 68], [40, 60, 40, 25, 90], [false, false, false, false, true]],
 			[[0, 12, 24, 73, 97], [40, 60, 40, 35, 80], [false, false, false, false, false]],
 			[[0, 12, 24, 74, 98], [40, 60, 40, 35, 80], [false, false, false, false, true]],
 		] as const) {
@@ -219,6 +219,12 @@ test("a fast strong packet does not turn marked momentum, small evenly spaced sa
 		[[0, 100], [12, 50], [125, 50], [137, 40]],
 		[[0, 36], [28, 38], [43, 42], [58, 45]],
 		[[0, 32], [33, 50], [66, 65], [99, 80], [115, 60]],
+		// Independent review: one delayed packet in a growing stroke
+		// and a lone early dip followed by renewed acceleration.
+		[[0, 22], [56, 35], [112, 55], [168, 72], [224, 100], [280, 120]],
+		[[0, 6], [12, 12], [24, 24], [36, 11], [68, 25], [80, 21], [92, 28], [104, 48]],
+		[[0, 42], [12, 28], [44, 60], [56, 72]],
+		[[0, 40], [50, 31], [62, 49], [74, 60]],
 		[[0, 72], [70, 58], [143, 43], [216, 30], [335, 18], [405, 9]],
 	] as const) {
 		const gate = createDockGestureGate(), region = {};

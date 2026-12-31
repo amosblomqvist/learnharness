@@ -10,7 +10,7 @@ type Action = "fold" | "open";
 type WheelSample = { deltaY: number; deltaMode: number; momentum?: boolean };
 type Burst = {
 	input: Input; direction: Action; time: number; last: number; prev: number; peak: number;
-	trough: number | null; firstAt: number; isolated: boolean; momentum: boolean; resumed: boolean;
+	trough: number | null; firstAt: number; isolated: boolean; momentum: boolean; previousGap: number;
 };
 
 // A WheelEvent has no portable contact ID. Recognize spaced notches and a
@@ -31,7 +31,10 @@ function beginsWheelInput(burst: Burst, direction: Action, sample: WheelSample, 
 	// stroke, its next packet can confirm a renewed, substantial push.
 	// A small rebound in an unmarked tail still has to stay native.
 	const renewed = size >= Math.max(8, burst.peak * 2 / 3, burst.last * 1.5);
-	if (burst.resumed && gap < 64 && renewed) return true;
+	// A lone early dip can be part of a first swipe. Accelerate only after
+	// two consecutive decelerating packets below the recorded peak.
+	const slowing = burst.prev < burst.peak && burst.last < burst.prev;
+	if (gap < 64 && renewed && (burst.previousGap >= 100 || (burst.previousGap >= 50 && slowing))) return true;
 	// Strong isolated equal wheel detents may arrive in half the time. A
 	// low-amplitude equal pixel stream at display-frame spacing is still
 	// ambiguous, so keep its original conservative interval.
@@ -39,7 +42,7 @@ function beginsWheelInput(burst: Burst, direction: Action, sample: WheelSample, 
 	// Faster confirmation also needs a prior slowing and a substantial
 	// renewed increase. A slowly accelerating first stroke or a weak bump
 	// in its tail is not a second input just because a frame was delayed.
-	if (gap >= 32 && burst.last < burst.peak && renewed) return true;
+	if (gap >= 32 && slowing && renewed) return true;
 	// Sparse, steadily shrinking packets are still one flick. An unmarked
 	// device can deliver a new swipe's first (weak) sample in that tail;
 	// its next rise confirms the new input.
@@ -72,14 +75,14 @@ export function createDockGestureGate() {
 			const size = Math.abs(sample.deltaY);
 			if (!wheel || beginsWheelInput(wheel, direction, sample, now)) {
 				wheel = { input: { source: "wheel" }, direction, time: now, last: size, prev: size,
-					peak: size, trough: null, firstAt: now, isolated: true, momentum: !!sample.momentum, resumed: false };
+					peak: size, trough: null, firstAt: now, isolated: true, momentum: !!sample.momentum, previousGap: 0 };
 			} else {
 				// Tiny vertical drift is still owned and contained, but does not
 				// erase an otherwise isolated notch between two real wheel steps.
 				wheel.isolated &&= sample.deltaMode === 0 && size <= Math.min(2, wheel.peak / 8);
 				wheel.peak = Math.max(wheel.peak, size);
 				if (size <= wheel.peak / 2) wheel.trough = Math.min(wheel.trough ?? size, size);
-				wheel.resumed = now - wheel.time >= 50;
+				wheel.previousGap = now - wheel.time;
 				wheel.time = now;
 				wheel.prev = wheel.last;
 				wheel.last = size;
