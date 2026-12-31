@@ -106,7 +106,7 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 		IS_REACT_ACT_ENVIRONMENT: true,
 		fetch: async (url: string, init?: RequestInit) => {
 			if (url === "/api/stt/token") return state.token ? (await state.token).clone() : Response.json({ token: "test-token" });
-			if (url === "/api/stt/local") return Response.json({ model: { state: "ready" } });
+			if (url.startsWith("/api/stt/local")) return Response.json({ model: { state: "ready" } });
 			if (url === "/api/keys") return Response.json({ keys: [{ id: "OPENAI_API_KEY", present: true }, { id: "GROQ_API_KEY", present: true }] });
 			if (url.startsWith("/api/stt/transcribe/")) {
 				state.uploads.push({ url, init: init! });
@@ -174,7 +174,7 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 
 afterEach(async () => { await dispose?.(); restore?.(); dispose = undefined; restore = undefined; });
 
-for (const engine of ["parakeet", "custom", "openai", "groq"] as const) {
+for (const engine of ["parakeet", "tinyasr", "custom", "openai", "groq"] as const) {
 	test(`${engine}: one batch, drained tail, immutable engine and original destination`, async () => {
 		const f = await fixture();
 		f.state.record.dictation = { engine, language: "pl", customBaseUrl: "http://localhost:8000/v1", customModel: "speech" };

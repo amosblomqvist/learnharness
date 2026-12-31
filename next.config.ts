@@ -98,6 +98,7 @@ const nextConfig: NextConfig = {
 			// Only the unbundled child loads sherpa; its native platform package
 			// must remain a real sibling directory of sherpa-onnx-node.
 			"src/server/local-stt/*.cjs",
+			"src/server/local-stt/tinyasr.wasm",
 			"node_modules/sherpa-onnx-*/**/*",
 			// Disposable built-in SQLite child, outside the server module graph.
 			"src/server/session-query/*.cjs",

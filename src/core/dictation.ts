@@ -1,6 +1,7 @@
 export const DICTATION_ENGINES = [
 	{ id: "deepgram", label: "Deepgram", keyId: "DEEPGRAM_API_KEY" },
 	{ id: "parakeet", label: "Parakeet (on-device)" },
+	{ id: "tinyasr", label: "TinyASR (on-device)" },
 	{ id: "custom", label: "Custom transcription server" },
 	{ id: "openai", label: "OpenAI", keyId: "OPENAI_API_KEY" },
 	{ id: "groq", label: "Groq", keyId: "GROQ_API_KEY" },

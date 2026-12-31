@@ -49,6 +49,7 @@ async function fixture(failRead = false) {
 		failRead,
 		keys: [] as AuthKeyStatus[],
 		selectedOverride: undefined as DictationEngineId | null | undefined,
+		localRequests: [] as string[],
 		nextWrite: undefined as Promise<Response> | undefined,
 	};
 	const previous = new Map<string, PropertyDescriptor | undefined>();
@@ -61,7 +62,8 @@ async function fixture(failRead = false) {
 		cancelAnimationFrame: clearTimeout,
 		fetch: async (url: string, init?: RequestInit) => {
 			if (url === "/api/keys") return Response.json({ keys: state.keys, providers: [] });
-			if (url === "/api/stt/local") return Response.json({ model: { id: "parakeet", label: "Parakeet", state: "missing", totalBytes: 670_000_000 } });
+			if (url.startsWith("/api/stt/local")) state.localRequests.push(`${init?.method ?? "GET"} ${url}`);
+			if (url.startsWith("/api/stt/local")) return Response.json({ model: { id: "parakeet", label: "Parakeet", state: "missing", totalBytes: 670_000_000 } });
 			if (url === "/api/settings") return state.failRead ? Response.json({}, { status: 500 }) : Response.json({ settings: state.record, dictationEngine: state.selectedOverride === undefined ? selectedDictationEngine(state.record.dictation?.engine, state.keys.some(key => key.id === "DEEPGRAM_API_KEY" && key.present)) : state.selectedOverride });
 			assert.equal(url, "/api/settings/dictation");
 			const body = JSON.parse(init!.body as string);
@@ -299,7 +301,7 @@ test("choosing Parakeet saves one engine, offers an explicit download, and locks
 	let options = byTest("dictation-engine-menu");
 	assert(options.hasAttribute("data-lh-menu-options"));
 	assert.deepEqual([...options.querySelectorAll('button')].map(option => option.dataset.testid),
-		["deepgram", "parakeet", "custom", "openai", "groq"].map(id => `dictation-engine-${id}`));
+		["deepgram", "parakeet", "tinyasr", "custom", "openai", "groq"].map(id => `dictation-engine-${id}`));
 	await key(options, "ArrowDown");
 	assert.equal(document.activeElement, byTest("dictation-engine-deepgram"));
 	await key(byTest("dictation-engine-deepgram"), "ArrowDown");
@@ -322,6 +324,26 @@ test("choosing Parakeet saves one engine, offers an explicit download, and locks
 	assert.equal(select.disabled, true);
 	const download = [...group.querySelectorAll('button')].find(button => button.textContent === "Download")!;
 	assert.equal(download.disabled, true);
+});
+
+test("TinyASR asks for a language, lists only its own, and downloads only that language's model on request", async () => {
+	const f = await fixture();
+	f.state.record.dictation = { engine: "tinyasr", language: "multi" };
+	await act(async () => { notifySettingsSaved("dictation"); });
+	const { KeysSection } = await import("../components/settings/keys-section.tsx");
+	await f.render(<KeysSection />);
+	const group = byTest("group-dictation");
+	assert.match(group.textContent!, /Choose the language you speak/);
+	assert.deepEqual(f.state.localRequests, []);
+	await click(byTest("dictation-language"));
+	assert.equal(byTest("dictation-language-multi"), null, "no automatic detection");
+	assert.equal(byTest("dictation-language-ca"), null, "Catalan has no model");
+	await click(byTest("dictation-language-fa"));
+	assert.equal(f.state.record.dictation?.language, "fa");
+	assert.match(group.textContent!, /Persian.*Download/);
+	assert.deepEqual(new Set(f.state.localRequests), new Set(["GET /api/stt/local?model=tinyasr-fa"]), "choosing a language downloads nothing");
+	await click([...group.querySelectorAll("button")].find(button => button.textContent === "Download")!);
+	assert.ok(f.state.localRequests.includes("POST /api/stt/local/model?model=tinyasr-fa"));
 });
 
 test("Groq model selection uses the same menu, and capture or an outside click dismisses it", async () => {

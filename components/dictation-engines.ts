@@ -1,6 +1,6 @@
 "use client";
 
-import { deepgramListenUrl, DICTATION_MAX_PCM_BYTES, DICTATION_ENGINES, type DictationEngineId, type DictationSettings } from "@/src/core";
+import { deepgramListenUrl, DICTATION_MAX_PCM_BYTES, DICTATION_ENGINES, tinyAsrModelId, tinyAsrPack, type DictationEngineId, type DictationSettings } from "@/src/core";
 import type { ConfirmedDictationRunConfig, DictationRunConfig } from "./dictation-preference";
 
 export const DICTATION_KEYLESS = "Dictation needs a Deepgram key";
@@ -32,7 +32,7 @@ export function dictationSetupReady(engine: DictationEngineId | null | undefined
 	keys: readonly { id: string; present: boolean }[] | null, localModelReady: boolean): boolean {
 	if (!engine || !section) return false;
 	if (engine === "custom") return Boolean(section.customBaseUrl && section.customModel);
-	if (engine === "parakeet") return localModelReady;
+	if (engine === "parakeet" || engine === "tinyasr") return localModelReady;
 	return keys?.some(key => key.id === DICTATION_KEY_IDS[engine] && key.present) === true;
 }
 
@@ -212,10 +212,12 @@ export async function startDictationSession(config: ConfirmedDictationRunConfig,
 		// Mint concurrently with mic initialization; the socket remains mic-gated.
 		return deepgramSession(config, warmTokens.mint(), events);
 	}
-	if (config.engine === "parakeet") {
-		const response = await fetch("/api/stt/local", { signal });
+	if (config.engine === "parakeet" || config.engine === "tinyasr") {
+		const pack = config.engine === "tinyasr" ? tinyAsrPack(config.language) : undefined;
+		if (config.engine === "tinyasr" && !pack) throw new DictationSetupError("Choose a dictation language for TinyASR");
+		const response = await fetch(pack ? `/api/stt/local?model=${tinyAsrModelId(pack)}` : "/api/stt/local", { signal });
 		const status = await response.json() as { model?: { state?: string } };
-		if (!response.ok || !dictationSetupReady(config.engine, config, null, status.model?.state === "ready")) throw new DictationSetupError("Download the Parakeet speech model");
+		if (!response.ok || !dictationSetupReady(config.engine, config, null, status.model?.state === "ready")) throw new DictationSetupError(`Download the ${pack ? "TinyASR" : "Parakeet"} speech model`);
 	} else if (config.engine === "custom") {
 		if (!dictationSetupReady(config.engine, config, null, false)) throw new DictationSetupError("Set up the transcription server");
 	} else {

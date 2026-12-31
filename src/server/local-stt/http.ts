@@ -1,7 +1,9 @@
 import path from "node:path";
 import { DICTATION_MODELS_DIR } from "../../../config.ts";
+import { batchDictationLanguageHint, type DictationLanguage } from "../../core/dictation.ts";
 import type { LocalSttStatus } from "../../core/local-stt.ts";
-import { createLocalSttModel, PARAKEET_V3, type LocalSttModel } from "./model.ts";
+import { tinyAsrModelId, tinyAsrPack } from "../../core/tinyasr.ts";
+import { createLocalSttModel, PARAKEET_V3, tinyAsrSpec, type LocalSttModel, type LocalSttModelSpec } from "./model.ts";
 import { createLocalTranscriber, type LocalTranscriber } from "./runtime.ts";
 
 export interface LocalSttDeps {
@@ -11,16 +13,22 @@ export interface LocalSttDeps {
 }
 
 // The gate and child must be shared across route bundles and dev reloads.
-const GLOBAL_KEY = Symbol.for("learnharness.localStt");
-function localSttDeps(): LocalSttDeps {
+function localSttDeps(spec: LocalSttModelSpec = PARAKEET_V3): LocalSttDeps {
 	const store = globalThis as unknown as Record<symbol, LocalSttDeps | undefined>;
-	return (store[GLOBAL_KEY] ??= {
-		model: createLocalSttModel({ spec: PARAKEET_V3, dir: path.join(/* turbopackIgnore: true */ DICTATION_MODELS_DIR, PARAKEET_V3.id) }),
+	return (store[Symbol.for(`learnharness.localStt.${spec.id}`)] ??= {
+		model: createLocalSttModel({ spec, dir: path.join(/* turbopackIgnore: true */ DICTATION_MODELS_DIR, spec.id) }),
 		transcriber: createLocalTranscriber(),
 	});
 }
 
 const headers = { "Cache-Control": "no-store" };
+
+/** `?model=` names a TinyASR language pack; without it the model is Parakeet. */
+export function localSttRequest<T>(request: Request, respond: (deps: LocalSttDeps) => T): T | Response {
+	const id = new URL(request.url).searchParams.get("model");
+	const spec = id === null ? PARAKEET_V3 : tinyAsrSpec(id);
+	return spec ? respond(localSttDeps(spec)) : Response.json({ error: "Unknown speech model" }, { status: 404, headers });
+}
 
 export function localSttStatusResponse(deps: LocalSttDeps = localSttDeps()): Response {
 	const status: LocalSttStatus = { model: { ...deps.model.status(), id: deps.model.spec.id, label: deps.model.spec.label } };
@@ -49,10 +57,22 @@ export async function localSttRemoveResponse(deps: LocalSttDeps = localSttDeps()
 	}
 }
 
-export async function transcribeParakeet(pcm: Uint8Array, signal: AbortSignal, deps: LocalSttDeps = localSttDeps()): Promise<string> {
+async function transcribe(pcm: Uint8Array, signal: AbortSignal, deps: LocalSttDeps, language?: string): Promise<string> {
 	signal.throwIfAborted();
 	if (deps.removal) throw new Error("Model removal is in progress");
 	const dir = deps.model.directory();
 	if (!dir) throw new Error("The on-device speech model is not downloaded");
-	return deps.transcriber.transcribe(dir, pcm, signal);
+	return deps.transcriber.transcribe(dir, pcm, signal, language);
+}
+
+export function transcribeParakeet(pcm: Uint8Array, signal: AbortSignal, deps: LocalSttDeps = localSttDeps()): Promise<string> {
+	return transcribe(pcm, signal, deps);
+}
+
+/** On-device transcription; a language selects its TinyASR pack over Parakeet. */
+export async function transcribeLocally(pcm: Uint8Array, signal: AbortSignal, language?: DictationLanguage): Promise<string> {
+	if (!language) return transcribeParakeet(pcm, signal);
+	const pack = tinyAsrPack(language);
+	if (!pack) throw new Error("TinyASR does not support this language");
+	return transcribe(pcm, signal, localSttDeps(tinyAsrSpec(tinyAsrModelId(pack))), batchDictationLanguageHint(language));
 }

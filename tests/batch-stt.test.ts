@@ -220,6 +220,16 @@ test("Parakeet receives unchanged PCM and ignores unrelated language/model setti
 	assert.deepEqual(await res.json(), { text: "language English<asr_text>offline text" });
 });
 
+test("TinyASR receives the recording's language, and a language changed since is refused", async () => {
+	const config = { ...defaults, engine: "tinyasr", language: "fa" } as const;
+	writeSettings({ version: 1, dictation: config });
+	const local = async (_audio: Uint8Array, _signal: AbortSignal, language?: string) => `heard ${language}`;
+	const res = await batchTranscriptionPost(recording(config), "tinyasr", { fetchFn: never, local });
+	assert.deepEqual(await res.json(), { text: "heard fa" });
+	writeSettings({ version: 1, dictation: { ...config, language: "en" } });
+	assert.equal((await batchTranscriptionPost(recording(config), "tinyasr", { fetchFn: never, local })).status, 409);
+});
+
 test("reject mismatched engine, malformed settings, changed relevant config, and unsupported engine before transport", async () => {
 	assert.equal((await batchTranscriptionPost(recording(), "groq", deps())).status, 400);
 	assert.equal((await batchTranscriptionPost(recording(), "deepgram", deps())).status, 404);

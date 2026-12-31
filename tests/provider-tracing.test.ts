@@ -52,6 +52,7 @@ describe("standalone JavaScript tracing exclusions and native workaround policy"
 			"node_modules/@silvia-odwyer/photon-node/**/*",
 			"node_modules/@resvg/resvg-js-*/**/*",
 			"src/server/local-stt/*.cjs",
+			"src/server/local-stt/tinyasr.wasm",
 			"node_modules/sherpa-onnx-*/**/*",
 			"src/server/session-query/*.cjs",
 			"node_modules/@earendil-works/pi-ai/dist/providers/data/**/*",

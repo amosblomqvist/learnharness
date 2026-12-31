@@ -108,7 +108,7 @@ function withPayload(test: (fixture: {
 			write(path.join(STANDALONE, manifest), metadata);
 			write(path.join(STANDALONE, binary));
 		}
-		for (const file of ["worker.cjs", "split.cjs"]) write(path.join(STANDALONE, "src/server/local-stt", file));
+		for (const file of ["worker.cjs", "split.cjs", "tinyasr.cjs", "tinyasr.wasm"]) write(path.join(STANDALONE, "src/server/local-stt", file));
 		for (const file of [
 			"package.json", "addon.js", "addon-static-import.js", "sherpa-onnx.js", "audio-tagg.js", "keyword-spotter.js",
 			"non-streaming-asr.js", "non-streaming-speaker-diarization.js", "non-streaming-speech-denoiser.js", "non-streaming-tts.js",
@@ -135,7 +135,7 @@ function linkExternal(root: string, write: (relative: string, content?: string) 
 
 describe("desktop standalone payload", () => {
 	it("refuses missing native dictation worker, addon or runtime library", () => {
-		for (const asset of ["src/server/local-stt/worker.cjs", `node_modules/${SHERPA_PLATFORM}/sherpa-onnx.node`, `node_modules/${SHERPA_PLATFORM}/${SHERPA_LIBS[0]}`]) {
+		for (const asset of ["src/server/local-stt/worker.cjs", "src/server/local-stt/tinyasr.wasm", `node_modules/${SHERPA_PLATFORM}/sherpa-onnx.node`, `node_modules/${SHERPA_PLATFORM}/${SHERPA_LIBS[0]}`]) {
 			withPayload(({ root, run }) => {
 				fs.rmSync(path.join(root, STANDALONE, asset));
 				const result = run();
