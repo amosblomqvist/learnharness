@@ -1,57 +1,22 @@
 "use client";
-/**
- * The first-run setup flow (model-slots wave, 2026-09-20, owner design
- * "A — composer CTA + send interception"): chats cannot start until the
- * user has picked all three model slots — there are no defaults for 33
- * providers. The graph view's new-session dock (the app's home, where
- * chats start) shows a "Set up your models" CTA while unconfigured;
- * submitting a topic — or sending on /chat/new — opens THIS dialog with
- * the draft preserved; Save stores the slots — the draft WAITS in the
- * composer, the learner sends it themselves (owner ruling 2026-10-09:
- * saving models must never send the message).
- *
- * STAGED BY DEPENDENCY (owner, 2026-09-20: "first keys, then models —
- * there's no point presenting the model picker before the user has set a
- * key because there are no models to pick then"):
- *   Unknown catalog — neutral loading (or error/Retry), never a key screen.
- *   Stage 1 — no keyed provider or saved selection: a SELF-CONTAINED first-key screen
- *     (zero-keys wave, owner 2026-09-25): provider picker + one key
- *     input + save via PUT /api/keys/:id. The dialog STAYS MOUNTED —
- *     saving dispatches the "keys" signal, the fetch effect re-runs on
- *     it, and the stage flips to the pickers on its own. No Settings
- *     round-trip anymore; the draft lives in the caller's state,
- *     untouched throughout.
- *   Stage 2 — Strong → Cheap → Vision pickers over the FEDERATED catalog
- *     (keyed providers only), the vision slot filtered to image-capable
- *     models, in the app's shared dropdown language (ModelMenuList).
- *     Saved disconnected selections and edits are retained internally in
- *     the exclusive provider stage. Connecting with all slots already saved
- *     closes setup; otherwise the pickers require only the missing slots.
- *     All three required (owner: no skip, no defaults); Save PUTs the
- *     models section and reports onDone(models).
- *
- * Closable without configuring (Esc/backdrop/✕) — browsing the app stays
- * possible; the GATE is the send interception, not the dialog. The
- * settings-dialog visual language: dim backdrop, border rounded-md card,
- * CMU title, z-50.
- */
+/** The composer preserves its draft throughout setup. Connecting a
+ * provider enables Next (or Done if the slots are already saved), but
+ * never advances setup or sends the draft. Model choices are explicit. */
 
 import { useEffect, useRef, useState } from "react";
-import { HostDialog } from "@/components/host-dialog";
+import { SetupDialogBody, SetupDialogFooter, SetupDialogFrame } from "@/components/setup-dialog-frame";
 import { useInteractionLayers } from "@/components/interaction-layers";
-import type React from "react";
-import { type ModelCatalogEntry, type ModelSlotName, type ModelsSettings, CUSTOM_PROVIDER } from "@/src/core";
+import { CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER, type ModelCatalogEntry, type ModelCatalogHttpResponse, type ModelSlotName, type ModelsSettings } from "@/src/core";
 import { prettyModel } from "@/components/usage-format";
 import { ModelMenuList } from "@/components/settings/model-menu";
 import { MenuShell } from "@/components/menu-shell";
-import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
+import { notifySettingsSaved } from "@/components/settings-signal";
 import { MODEL_CATALOG_LOAD_ERROR, useModelCatalog } from "@/components/model-catalog";
 import { savedSlotsConfigured } from "@/components/setup-cta";
 import { Hint } from "@/components/ui/hint";
-import { type ProviderKeyInfo, CUSTOM_PROVIDER_INFO, CustomEndpointSetup } from "@/components/settings/keys-section";
-import { ProviderMenuList } from "@/components/settings/model-menu";
+import { ProviderSections } from "@/components/settings/keys-section";
 import { ChatGPTBackgroundAccess } from "@/components/settings/chatgpt-connection";
-import { NativeSubscriptionBackgroundAccess, SubscriptionConnections } from "@/components/settings/subscription-connections";
+import { NativeSubscriptionBackgroundAccess } from "@/components/settings/subscription-connections";
 import { defaultOrderLevel, populateLevel, THINKING_LABEL } from "@/components/thinking-default";
 import { ThinkingMenuList } from "@/components/settings/model-menu";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
@@ -68,20 +33,15 @@ const SLOT_ORDER: readonly ModelSlotName[] = ["strong", "cheap", "vision"];
 /** The GET /api/models response fields the flow consumes. */
 interface ModelsBody {
 	models: ModelCatalogEntry[];
-	providers: { id: string; keyPresent: boolean }[];
 	/** The three tiers' RESOLVED pins (BYOK: NULL per unset tier) — the
 	 *  PREFILL + "needed" marks (owner, 2026-09-22): pinned tiers open
 	 *  with their pick, unpinned tiers carry the mark. */
 	slots?: Record<ModelSlotName, { model: { provider: string; id: string }; thinkingLevel?: ThinkingLevel } | null>;
 }
 
-/** Pure: which stage the flow opens at — no keyed provider = keys first
- *  (owner's dependency ordering). Exported for tests. */
-export function setupStage(
-	providers: { id: string; keyPresent: boolean }[] | null,
-): "loading" | "keys" | "pickers" {
-	if (providers === null) return "loading";
-	return providers.some((p) => p.keyPresent) ? "pickers" : "keys";
+function hasConnectedModels(catalog: ModelCatalogHttpResponse | undefined, allowClaude: boolean): boolean {
+	return !!catalog?.providers.some(provider => provider.keyPresent &&
+		(allowClaude || provider.id !== CLAUDE_CODE_PROVIDER) && catalog.models.some(model => model.provider === provider.id));
 }
 
 type ModelSelection = Pick<ModelCatalogEntry, "provider" | "id">;
@@ -115,124 +75,6 @@ export function prefillLevelFromPin(
 	return populateLevel(pin?.thinkingLevel, entry.supportedLevels);
 }
 
-/** Stage 1's pure body — exported for SSR pins (the delete/settings
- *  body pattern). The wrapper owns state + effects + the portal.
- *
- * The first-key screen (owner, zero-keys wave): provider picker (the
- * app's shared dropdown language, ProviderMenuList), one paste input,
- * Save. A save that 400s keeps the line inline (the keys section's
- * shape-gates write user-facing error text). */
-export function SetupKeysBody({
-	providers,
-	provider,
-	value,
-	saving,
-	error,
-	menuOpen,
-	onToggleMenu,
-	onCloseMenu,
-	onPick,
-	onValue,
-	onSave,
-	menuAnchor,
-	isCustom,
-	onCustomSaved,
-}: {
-	/** The full provider roster (GET /api/keys providers) — undefined
-	 *  while it loads; the picker renders an honest empty state then. */
-	providers: ProviderKeyInfo[] | undefined;
-	/** The chosen provider; null = the picker trigger reads "Pick a
-	 *  provider…". */
-	provider: ProviderKeyInfo | null;
-	value: string;
-	saving: boolean;
-	error: string | null;
-	menuOpen: boolean;
-	onToggleMenu: () => void;
-	onCloseMenu?: () => void;
-	onPick: (p: ProviderKeyInfo) => void;
-	onValue: (v: string) => void;
-	onSave: () => void;
-	/** The MenuShell anchor — wired by the wrapper (its triggerRef). */
-	menuAnchor: React.RefObject<HTMLDivElement | null>;
-	/** Chosen provider is the custom endpoint: a base URL field joins the key
-	 *  field. All three optional so plain-key callers (and tests) stay unchanged. */
-	isCustom?: boolean;
-	onCustomSaved?: () => void;
-}) {
-	return (
-		<div className="flex flex-col gap-3 px-6 py-5" data-testid="setup-stage-keys">
-			<p className="text-xs text-muted-foreground">
-				Choose your AI provider and paste its API key. You’ll pick your models next.
-			</p>
-			<div className="flex flex-col gap-2">
-				<div ref={menuAnchor} className="relative max-w-96">
-					<button
-						type="button"
-						aria-label="Provider"
-						data-testid="setup-key-provider"
-						aria-expanded={menuOpen}
-						onClick={onToggleMenu}
-						className="flex h-7 w-full items-center gap-1 rounded-sm border border-border bg-background px-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50"
-					>
-						<span className="min-w-0 flex-1 truncate text-left">{provider ? provider.label : "Pick a provider…"}</span>
-						<span aria-hidden className="text-muted-foreground">
-							▾
-						</span>
-					</button>
-					{menuOpen && (
-						<MenuShell
-							anchorRef={menuAnchor}
-							testid="setup-key-provider-menu"
-							onClose={() => { onCloseMenu?.(); return "closed"; }}
-							preferredSide="down"
-							align="left"
-							menuClass="flex w-[22rem] flex-col rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
-						>
-							<ProviderMenuList providers={providers ?? []} onPick={onPick} />
-						</MenuShell>
-					)}
-				</div>
-				{provider && (isCustom ? <CustomEndpointSetup onSaved={onCustomSaved ?? onSave} /> : (
-					<div className="flex max-w-96 flex-col gap-2">
-						<div className="flex items-center gap-2">
-							<input
-								type="text"
-								value={value}
-								onChange={(e) => onValue(e.target.value)}
-								onKeyDown={(e) => {
-									if (e.key === "Enter" && value.trim()) onSave();
-								}}
-								placeholder="Paste key…"
-								aria-label={`${provider.label} key`}
-								data-testid="setup-key-input"
-								disabled={saving}
-								autoFocus
-								className="h-7 min-w-0 flex-1 rounded-sm border border-border bg-background px-1.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-muted-foreground/50"
-							/>
-							<button
-								type="button"
-								onClick={onSave}
-								disabled={saving || !value.trim()}
-								data-testid="setup-key-save"
-								className="shrink-0 rounded-sm border border-border bg-background px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 disabled:cursor-not-allowed disabled:opacity-40"
-							>
-								{saving ? "Saving…" : "Save key"}
-							</button>
-						</div>
-					</div>
-				))}
-				{error && (
-					<p role="alert" data-testid="setup-key-error" className="text-xs text-error">
-						{error}
-					</p>
-				)}
-			</div>
-			<div className="mt-2 border-t border-border/60 pt-4"><h3 className="mb-3 font-ui text-xs text-muted-foreground">Subscriptions</h3><SubscriptionConnections setup /></div>
-		</div>
-	);
-}
-
 function prefillLevels(body: ModelsBody | undefined): Partial<Record<ModelSlotName, ThinkingLevel>> {
 	const levels: Partial<Record<ModelSlotName, ThinkingLevel>> = {};
 	for (const slot of SLOT_ORDER) {
@@ -249,6 +91,7 @@ interface SetupDialogProps {
 	onClose: () => void;
 	/** Saving never sends the caller's draft. */
 	onDone: (models: ModelsSettings) => void;
+	returnFocusFallback?: HTMLElement;
 }
 
 export function SetupDialog(props: SetupDialogProps) {
@@ -257,55 +100,26 @@ export function SetupDialog(props: SetupDialogProps) {
 	return props.open ? <OpenSetupDialog {...props} /> : null;
 }
 
-function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
+function OpenSetupDialog({ onClose, onDone, returnFocusFallback }: SetupDialogProps) {
 	const controller = useInteractionLayers();
 	const { catalog, failed, refresh } = useModelCatalog();
 	const catalogFailure = failed
 		? MODEL_CATALOG_LOAD_ERROR
 		: catalog?.providers.find((provider) => provider.catalogError)?.catalogError;
-	const providerStageSeen = useRef(false);
-	const connectionCloseRequested = useRef(false);
+	const [onProviderScreen, setOnProviderScreen] = useState(false);
+	const [lastConfigured, setLastConfigured] = useState(() => savedSlotsConfigured(catalog?.slots));
+	const [claudeReady, setClaudeReady] = useState(false);
+	const handledClaudeCheck = useRef(false);
 	const [picked, setPicked] = useState(() => prefillFromSlots(catalog?.models ?? [], catalog?.slots));
 	const [levels, setLevels] = useState(() => prefillLevels(catalog));
 	const editedSlots = useRef(new Set<ModelSlotName>());
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [openMenu, setOpenMenu] = useState<{ slot: ModelSlotName; kind: "model" | "thinking" } | null>(null);
-	// Stage 1's first-key screen (zero-keys wave): the provider roster,
-	// the chosen provider + pasted value, its busy/error pair, and its own
-	// menu-open bit (the slot menus' dismissal machinery covers it too —
-	// see the trigger testid branch below).
-	const [keyProviders, setKeyProviders] = useState<ProviderKeyInfo[] | undefined>(undefined);
-	const [keyProvider, setKeyProvider] = useState<ProviderKeyInfo | null>(null);
-	const [keyValue, setKeyValue] = useState("");
-	const [keySaving, setKeySaving] = useState(false);
-	const [keyError, setKeyError] = useState<string | null>(null);
-	const [keyMenuOpen, setKeyMenuOpen] = useState(false);
-	// Stage 1's provider-picker trigger wrapper — the shared shell's anchor.
-	// Stage 2's slot menus anchor by anchorTestid instead — see the slot
-	// MenuShell below for why a freshly attached ref cannot work there.
-	const keyTriggerRef = useRef<HTMLDivElement>(null);
-
-	// The keys signal (zero-keys wave): keys-section saves/deletes AND
-	// THIS dialog's own first-key save dispatch it; the fetch effect below
-	// re-runs on it, so saving a key widens the catalog. Incomplete saved
-	// slots advance to pickers; complete saved slots just close setup.
-	const [keysTick, setKeysTick] = useState(0);
-	useSettingsSaved((section) => {
-		if (section === "keys") setKeysTick((t) => t + 1);
-	});
-
-	useEffect(() => {
-		let cancelled = false;
-		fetch("/api/keys")
-			.then((r) => r.json())
-			.then((b: { providers?: ProviderKeyInfo[] }) => { if (!cancelled) setKeyProviders(b.providers ?? []); })
-			.catch(() => { if (!cancelled) setKeyProviders([]); });
-		return () => { cancelled = true; };
-	}, [keysTick]);
 
 	useEffect(() => {
 		if (!catalog) return;
+		setLastConfigured(savedSlotsConfigured(catalog.slots));
 		const pre = prefillFromSlots(catalog.models, catalog.slots);
 		const preLevels = prefillLevels(catalog);
 		// Fresh metadata is always used, but a response cannot reset an
@@ -326,15 +140,31 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 		});
 	}, [catalog]);
 
-	const stage = setupStage(catalog?.antigravityDiscoveryNeeded && !catalog.providers.some((provider) => provider.keyPresent) ? null : catalog?.providers ?? null);
-	const closeAfterConnection = stage === "pickers" && providerStageSeen.current && savedSlotsConfigured(catalog?.slots);
 	useEffect(() => {
-		if (stage === "keys") providerStageSeen.current = true;
-		if (closeAfterConnection && !connectionCloseRequested.current) {
-			connectionCloseRequested.current = true;
-			onClose(); // Connection recovery is not a model-settings save.
-		}
-	}, [stage, closeAfterConnection, onClose]);
+		if (!claudeReady) { handledClaudeCheck.current = false; return; }
+		if (!catalog || handledClaudeCheck.current) return;
+		// Check again can find an installation the last catalog read missed.
+		// Handle each passing check only once, even if the refresh still omits it.
+		handledClaudeCheck.current = true;
+		if (!catalog.providers.some(provider => provider.id === CLAUDE_CODE_PROVIDER && provider.keyPresent)) refresh();
+	}, [catalog, claudeReady, refresh]);
+
+	const hasModels = hasConnectedModels(catalog, true);
+	const needProvider = !!catalog && !catalog.antigravityDiscoveryNeeded && !hasModels;
+	const stage = onProviderScreen || needProvider ? "providers" : hasModels ? "pickers" : "loading";
+	// Once shown, the provider screen remains mounted across catalog reads,
+	// disconnects and reconnects. Only its confirmation can leave it.
+	if (needProvider && !onProviderScreen) setOnProviderScreen(true);
+	if (stage !== "pickers" && openMenu !== null) setOpenMenu(null);
+	const alreadyConfigured = catalog ? savedSlotsConfigured(catalog.slots) : lastConfigured;
+	const canContinue = !failed && hasConnectedModels(catalog, claudeReady);
+	const title = stage === "providers" ? "Set up your providers" : "Set up your models";
+
+	function closeMenu(restoreFocus: boolean) {
+		const trigger = controller.getTopLayer()?.anchorRef?.current ?? null;
+		setOpenMenu(null);
+		if (restoreFocus && controller.isPopupOrigin(trigger)) trigger!.focus();
+	}
 
 	// Keep setup's existing outside-pointer policy; MenuShell and HostDialog
 	// own leaf-first Escape, including while a connection dialog covers setup.
@@ -342,52 +172,19 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 		const onPointerDown = (e: PointerEvent) => {
 			if (!(e.target instanceof Element)) return;
 			const t = e.target;
-			if (keyMenuOpen && controller.isElementEligible(document.querySelector('[data-testid="setup-key-provider-menu"]'))) {
-				if (t.closest("[data-lh-menu]") || t.closest('[data-testid="setup-key-provider"]')) return;
-				setKeyMenuOpen(false);
-			}
 			if (openMenu === null) return;
-			const menuTestid = openMenu.kind === "model" ? `setup-menu-${openMenu.slot}` : `setup-thinking-menu-${openMenu.slot}`;
-			if (!controller.isElementEligible(document.querySelector(`[data-testid="${menuTestid}"]`))) return;
-			const triggerTestid =
-				openMenu.kind === "model" ? `setup-trigger-${openMenu.slot}` : `setup-thinking-${openMenu.slot}`;
-			if (t.closest("[data-lh-menu]") || t.closest(`[data-testid="${triggerTestid}"]`)) return;
+			const popup = controller.getTopLayer();
+			const trigger = popup?.anchorRef?.current;
+			const triggerTestid = openMenu.kind === "model" ? `setup-trigger-${openMenu.slot}` : `setup-thinking-${openMenu.slot}`;
+			if (!popup || trigger?.dataset.testid !== triggerTestid || !controller.isElementEligible(popup.rootRef.current)) return;
+			if (popup.rootRef.current?.contains(t) || trigger.contains(t)) return;
 			setOpenMenu(null);
 		};
 		document.addEventListener("pointerdown", onPointerDown);
 		return () => document.removeEventListener("pointerdown", onPointerDown);
-	}, [controller, openMenu, keyMenuOpen]);
-
-	// Do not briefly paint model pickers between successful connection and
-	// closing an already-configured setup. No saved model/thinking writes.
-	if (closeAfterConnection) return null;
+	}, [controller, openMenu]);
 
 	const allPicked = SLOT_ORDER.every((s) => picked[s]);
-
-	/** Stage 1's save: PUT the pasted key, dispatch the keys signal, and
-	 *  CLEAN the local key field. The fresh catalog decides whether to
-	 *  close recovery or advance to the missing model slots. Shape-gate
-	 *  400s keep their user-facing line inline. */
-	async function saveKey() {
-		if (!keyProvider || keySaving) return;
-		if (!keyValue.trim()) return;
-		setKeySaving(true);
-		setKeyError(null);
-		const res = await fetch(`/api/keys/${encodeURIComponent(keyProvider.envVar)}`, {
-						method: "PUT",
-						headers: { "content-type": "application/json" },
-						body: JSON.stringify({ value: keyValue }),
-					}).catch(() => null);
-		setKeySaving(false);
-		if (!res || !res.ok) {
-			const body = (await res?.json().catch(() => ({}))) as { error?: string } | undefined;
-			setKeyError(res ? (body?.error ?? `Save failed (${res.status})`) : "Save failed. Check your connection and try again.");
-			return;
-		}
-		setKeyProvider(null);
-		setKeyValue("");
-		notifySettingsSaved("keys");
-	}
 
 	async function save() {
 		if (!allPicked || saving) return;
@@ -417,54 +214,19 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 		onDone(models);
 	}
 
-	const keysBody = <SetupKeysBody
-		providers={keyProviders ? [...keyProviders, CUSTOM_PROVIDER_INFO] : undefined}
-		provider={keyProvider}
-		value={keyValue}
-		saving={keySaving}
-		error={keyError}
-		menuOpen={keyMenuOpen}
-		menuAnchor={keyTriggerRef}
-		isCustom={keyProvider?.id === CUSTOM_PROVIDER.id}
-		onCustomSaved={() => { setKeyProvider(null); notifySettingsSaved("keys"); }}
-		onToggleMenu={() => setKeyMenuOpen((v) => !v)}
-		onCloseMenu={() => setKeyMenuOpen(false)}
-		onPick={(p) => { setKeyProvider(p); setKeyMenuOpen(false); setKeyError(null); }}
-		onValue={setKeyValue}
-		onSave={() => void saveKey()}
-	/>;
-
-	return <HostDialog open onClose={() => { onClose(); return "closed"; }} aria-label="Set up your models"
-		backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80", "data-testid": "setup-backdrop" }}
-		frame={<div data-testid="setup-dialog"
-			className="settings-dialog-pop flex max-h-[85vh] w-[640px] max-w-[90vw] flex-col overflow-hidden rounded-md border border-border bg-card shadow-xl"
-			onClick={(e) => e.stopPropagation()} />}>
-				<header className="flex h-15 shrink-0 items-center gap-3 border-b border-border px-5">
-					<h2 className="font-title text-2xl tracking-tight">Set up your models</h2>
-					<Hint label="Close" binding="escape" side="left">
-<button
-						type="button"
-						aria-label="Close setup"
-						data-testid="setup-close"
-						onClick={onClose}
-						className="ml-auto text-muted-foreground transition-colors hover:text-foreground"
-					>
-						✕
-					</button>
-</Hint>
-				</header>
-
+	return <SetupDialogFrame title={title} testid="setup-dialog" onClose={onClose} returnFocusFallback={returnFocusFallback} cycleControls>
+			<SetupDialogBody key={stage}>
 				{catalogFailure && (
-					<p role="alert" data-testid="setup-catalog-error" className="px-6 py-3 text-sm text-foreground">
+					<p role="alert" data-testid="setup-catalog-error" className="mb-3 text-sm text-foreground">
 						{catalogFailure} <button type="button" data-testid="setup-retry" className="underline" onClick={refresh}>Retry</button>
 					</p>
 				)}
 				{stage === "loading" ? (
-					!failed && <p data-testid="setup-stage-loading" role="status" className="px-6 py-5 text-xs text-muted-foreground">Loading models…</p>
-				) : stage === "keys" ? (
-					<div className="flex flex-col px-6 py-5">{keysBody}</div>
+					!failed && <p data-testid="setup-stage-loading" role="status" className="text-xs text-muted-foreground">Loading models…</p>
+				) : stage === "providers" ? (
+					<div data-testid="setup-stage-keys"><ProviderSections setup onClaudeReady={setClaudeReady} /></div>
 				) : (
-					<div className="flex flex-col gap-4 overflow-y-auto px-6 py-5" data-testid="setup-stage-pickers">
+					<div className="flex flex-col gap-4" data-testid="setup-stage-pickers">
 						<p className="text-xs text-muted-foreground">
 							Pick the model for each tier. All three are required before chats can start.
 						</p>
@@ -494,7 +256,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 									<span className="text-xs text-muted-foreground/70">{SLOT_META[slot].roster}</span>
 									{slot !== "strong" && <><ChatGPTBackgroundAccess provider={entry?.provider} /><NativeSubscriptionBackgroundAccess provider={entry?.provider} /></>}
 									<div className="flex items-center gap-2">
-										<div className="relative flex-1">
+										<div className="relative min-w-0 flex-1">
 											<Hint label={entry ? `${entry.provider}:${entry.id}` : "Pick a model…"}>
 											<button
 												type="button"
@@ -502,7 +264,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 												data-testid={`setup-trigger-${slot}`}
 												aria-expanded={openMenu?.slot === slot && openMenu.kind === "model"}
 												onClick={() => setOpenMenu(openMenu?.slot === slot && openMenu.kind === "model" ? null : { slot, kind: "model" })}
-												className="flex h-7 min-w-40 w-full items-center gap-1 rounded-sm border border-border bg-background px-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50"
+												className="flex h-7 w-full items-center gap-1 rounded-sm border border-border bg-background px-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50"
 											>
 												<span className="min-w-0 flex-1 truncate">{entry ? prettyModel(entry.id) : "Pick a model…"}</span>
 												<span aria-hidden className="text-muted-foreground">
@@ -523,10 +285,10 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 												<MenuShell
 													anchorTestid={`setup-trigger-${slot}`}
 													testid={`setup-menu-${slot}`}
-													onClose={() => { setOpenMenu(null); return "closed"; }}
-													preferredSide="down"
-													align="left"
-													menuClass="flex w-[22rem] flex-col rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+													onClose={reason => { closeMenu(reason === "escape"); return "closed"; }}
+													onTab={() => closeMenu(true)}
+													preferredSide="down" align="left" fitViewport
+													menuClass="flex w-[22rem] max-w-[calc(100vw-1rem)] flex-col rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
 												>
 													<ModelMenuList
 														models={slotCatalog}
@@ -544,7 +306,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 																...prev,
 																[slot]: populateLevel(prev[slot], m.supportedLevels),
 															}));
-															setOpenMenu(null);
+															closeMenu(true);
 														}}
 														footer={slotCatalog && slotCatalog.length === 0 && slot === "vision" ? "No image-capable models. Add a provider key with access to a vision model." : undefined}
 													/>
@@ -574,10 +336,10 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 												<MenuShell
 													anchorTestid={`setup-thinking-${slot}`}
 													testid={`setup-thinking-menu-${slot}`}
-													onClose={() => { setOpenMenu(null); return "closed"; }}
-													preferredSide="down"
-													align="left"
-													menuClass="flex w-44 flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+													onClose={reason => { closeMenu(reason === "escape"); return "closed"; }}
+													onTab={() => closeMenu(true)}
+													preferredSide="down" align="right" fitViewport
+													menuClass="flex w-44 max-w-[calc(100vw-1rem)] flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
 												>
 													<ThinkingMenuList
 														levels={levelsForEntry.map(String)}
@@ -585,7 +347,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 														onPick={(lv) => {
 															editedSlots.current.add(slot);
 															setLevels((prev) => ({ ...prev, [slot]: lv as ThinkingLevel }));
-															setOpenMenu(null);
+															closeMenu(true);
 														}}
 													/>
 												</MenuShell>
@@ -595,19 +357,15 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 								</div>
 							);
 						})}
-						<div className="flex items-center gap-3">
-							<button
-								type="button"
-								data-testid="setup-save"
-								disabled={!allPicked || saving}
-								onClick={() => void save()}
-								className="rounded-sm border border-border bg-background px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 disabled:cursor-not-allowed disabled:opacity-40"
-							>
-								{saving ? "Saving…" : "Save models"}
-							</button>
-							{error && <p className="text-xs text-error">{error}</p>}
-						</div>
 					</div>
 				)}
-		</HostDialog>;
+			</SetupDialogBody>
+			{stage === "providers" && <SetupDialogFooter testid="setup-next" disabled={!canContinue}
+				onConfirm={() => { if (canContinue) { if (alreadyConfigured) onClose(); else setOnProviderScreen(false); } }}>
+				{alreadyConfigured ? "Done" : "Next"}
+			</SetupDialogFooter>}
+			{stage === "pickers" && <SetupDialogFooter testid="setup-save" disabled={!allPicked || saving} error={error} onConfirm={() => void save()}>
+				{saving ? "Saving…" : "Save models"}
+			</SetupDialogFooter>}
+		</SetupDialogFrame>;
 }

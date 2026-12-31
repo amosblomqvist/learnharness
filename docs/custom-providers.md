@@ -4,7 +4,7 @@ LearnHarness supports **one custom OpenAI-compatible endpoint with multiple mode
 
 ## Connect
 
-1. Open **Settings → Providers → + Add a provider → Custom endpoint**, or use the first-run provider picker.
+1. Open **Settings → Providers → + Add a provider → Custom endpoint**, or choose **+ Add a provider → Custom endpoint** in **Set up your providers**.
 2. Enter the complete API base URL, such as `http://localhost:11434/v1`. LearnHarness **does not append `/v1`**. HTTP/HTTPS and private-network addresses are supported; embedded credentials, query strings, fragments, and discovery redirects are rejected.
 3. Choose **Keyless** or **API key**. Keyless ignores saved/environment custom keys. API key uses `CUSTOM_OPENAI_API_KEY`; a real environment value overrides a saved value, and the editor identifies environment ownership.
 4. Optionally enter model IDs, separated by commas or whitespace, for servers without working model discovery.
@@ -25,6 +25,8 @@ Edit each model's pins offline:
 | Context budget | User pin → reported limit → **8192 fallback** |
 | Maximum output | User pin → reported limit → **4096 fallback** |
 | Reasoning support | User declaration → reported support |
+
+When no other recognized context limit is reported, LearnHarness uses `max_model_len` from servers such as oMLX and vLLM for the context budget only. Reconnect to the same endpoint to refresh previously discovered limits; saved pins still win for models that remain listed.
 
 Positive integer token pins are accepted, including small output limits; blank removes a pin. The editor labels reported, fallback, and pinned values. **These are request/compaction budgets, not commands to resize the backend's context.** Configure the server separately and match its active limits. Reconnecting prunes pins only to the resulting model IDs.
 

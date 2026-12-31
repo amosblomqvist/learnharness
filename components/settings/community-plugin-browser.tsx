@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { useScrollbarPadding } from "@/components/scrollbar-padding";
 import { Download, PanelRightClose, Search, X } from "lucide-react";
 import { PluginIcon } from "@/components/plugin-icon";
 import { HostDialog } from "@/components/host-dialog";
@@ -42,27 +43,6 @@ export const pluginLinkClass = "underline underline-offset-2 hover:text-foregrou
 const date = (timestamp: string) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(timestamp));
 const scrollPadding = { paddingRight: "max(0px, calc(1.25rem - var(--lh-scrollbar-width, 0px)))" };
 
-// Classic scrollbars consume layout width; overlay scrollbars consume none.
-// Keep both inside the existing right padding, without narrowing the cards
-// or shifting the content when a filter adds/removes the scrollbar.
-function useScrollbarPadding<T extends HTMLElement>() {
-	const ref = useRef<T | null>(null);
-	const attach = useCallback((element: T | null) => {
-		ref.current = element;
-		if (!element || typeof ResizeObserver === "undefined") return;
-		const measure = () => {
-			// Neither catalog scroller has a horizontal border.
-			const width = Math.max(0, element.offsetWidth - element.clientWidth);
-			const value = `${width}px`;
-			if (element.style.getPropertyValue("--lh-scrollbar-width") !== value) element.style.setProperty("--lh-scrollbar-width", value);
-		};
-		measure();
-		const observer = new ResizeObserver(measure);
-		observer.observe(element);
-		return () => { observer.disconnect(); ref.current = null; };
-	}, []);
-	return [attach, ref] as const;
-}
 export function CatalogOperationStatus({ operation }: { operation?: CatalogOperation }) {
 	return operation && operation.phase !== "success" && <p role={operation.phase === "error" ? "alert" : "status"} className={operation.phase === "error" ? "font-prose text-sm text-destructive" : "font-prose text-sm text-muted-foreground"}>{operation.message}</p>;
 }

@@ -1135,9 +1135,11 @@ See the [page-window contract](plugin-session-extension-contract.md#registered-p
 #### Right panel
 
 The nonmodal right-hand split is shared with docked native Side Questions.
-The page reflows beside it; the learner controls the width. Multiple entries have tabs;
-only the active one is interactive, and switching tabs or hiding the whole panel keeps
-its live content mounted for that visit.
+The page reflows beside it; the learner controls the width. Multiple entries have tabs,
+and the learner can drag a tab to split the panel into several side by side. Each shows
+its active tab, and only shown tabs are interactive. Switching or moving tabs, or hiding
+the whole panel, keeps live content mounted for that visit, so size content to its
+container rather than to the window.
 
 - **Registered (recommended for ordinary panels):** `ctx.registerSidePanel({id, title, mount})`
   during activation gives the host a factory with a stable identity. Registration alone
