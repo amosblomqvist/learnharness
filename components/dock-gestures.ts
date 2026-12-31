@@ -13,6 +13,8 @@ type Burst = {
 	trough: number | null; firstAt: number; isolated: boolean; momentum: boolean; previousGap: number; declines: number;
 };
 
+const tinyDrift = (size: number, peak: number) => size <= Math.min(2, peak / 8);
+
 // A WheelEvent has no portable contact ID. Recognize spaced notches and a
 // new acceleration after a swipe has faded, rather than waiting for its last
 // pixel (or counting every event in a swipe). Times are original event times.
@@ -79,13 +81,18 @@ export function createDockGestureGate() {
 		commit, finish,
 		wheel(now: number, direction: Action, sample: WheelSample): Input {
 			const size = Math.abs(sample.deltaY);
-			if (!wheel || beginsWheelInput(wheel, direction, sample, now)) {
+			// A just-consumed swipe can rebound by a pixel in the opposite
+			// direction after the morph. Keep that tail with its input; a real
+			// reversal, a quantified notch or a fresh input after idle is free.
+			const rebound = wheel && wheel.input === committed && direction !== wheel.direction
+				&& sample.deltaMode === 0 && now - wheel.time < DOCK_WHEEL_IDLE_MS && tinyDrift(size, wheel.peak);
+			if (!wheel || (!rebound && beginsWheelInput(wheel, direction, sample, now))) {
 				wheel = { input: { source: "wheel" }, direction, time: now, last: size, prev: size,
 					peak: size, trough: null, firstAt: now, isolated: true, momentum: !!sample.momentum, previousGap: 0, declines: 0 };
 			} else {
 				// Tiny vertical drift is still owned and contained, but does not
 				// erase an otherwise isolated notch between two real wheel steps.
-				wheel.isolated &&= sample.deltaMode === 0 && size <= Math.min(2, wheel.peak / 8);
+				wheel.isolated &&= sample.deltaMode === 0 && tinyDrift(size, wheel.peak);
 				wheel.peak = Math.max(wheel.peak, size);
 				if (size <= wheel.peak / 2) wheel.trough = Math.min(wheel.trough ?? size, size);
 				wheel.previousGap = now - wheel.time;

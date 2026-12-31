@@ -282,3 +282,15 @@ test("one eligible edge gesture commits immediately, but the same input or its m
 		assert.equal(gate.commit(finger), false);
 	}
 });
+
+test("a tiny opposite drift after the committing wheel cannot immediately undo the fold", () => {
+	const gate = createDockGestureGate(), region = {};
+	assert.equal(gate.visit(wheel(gate, "fold", 0), "fold", region, true), false);
+	assert.equal(gate.visit(wheel(gate, "fold", 300), "fold", region, true), true);
+	assert.ok(gate.consumed(wheel(gate, "open", 445, 1)), "one pixel is still the committing input");
+	assert.equal(gate.commit(wheel(gate, "open", 450, 1)), false);
+	assert.equal(gate.commit(wheel(gate, "open", 460, 2)), false);
+	assert.equal(gate.commit(wheel(gate, "open", 468, 32)), true, "a deliberate reverse impulse remains immediate");
+	assert.equal(gate.commit(wheel(gate, "fold", 480, 1)), false, "closing direction has the same drift guard");
+	assert.equal(gate.commit(wheel(gate, "fold", 488, 1, 1)), true, "a real one-line reverse notch is immediate");
+});
