@@ -319,8 +319,8 @@ for (const action of ["fold", "open"] as const) {
 			const first = wheel(gate, action, 0, 3, mode);
 			if (action === "open") arrival.wheel(first, true, 0);
 			else inner.owns(first, true);
-			for (const t of [17, 34, 51]) assert.equal(wheel(gate, action, t, 3, mode), first);
-			assert.notEqual(wheel(gate, action, 79, 3, mode), first);
+			for (const t of [17, 34, 51, 68, 85, 102, 119, 136]) assert.equal(wheel(gate, action, t, 3, mode), first);
+			assert.notEqual(wheel(gate, action, 164, 3, mode), first);
 		}
 	});
 }

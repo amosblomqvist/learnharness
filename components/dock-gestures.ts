@@ -48,7 +48,7 @@ function beginsWheelInput(burst: Burst, direction: Action, sample: WheelSample, 
 	// Strong isolated equal wheel detents may arrive in half the time. A
 	// low-amplitude equal pixel stream at display-frame spacing is still
 	// ambiguous, so keep its original conservative interval.
-	if (burst.isolated && size === burst.peak && now - burst.firstAt >= (size >= 32 ? 28 : 56)) return true;
+	if (sample.deltaMode === 0 && burst.isolated && size === burst.peak && now - burst.firstAt >= (size >= 32 ? 28 : 56)) return true;
 	// Faster confirmation also needs a prior slowing and a substantial
 	// renewed increase. A slowly accelerating first stroke or a weak bump
 	// in its tail is not a second input just because a frame was delayed.
