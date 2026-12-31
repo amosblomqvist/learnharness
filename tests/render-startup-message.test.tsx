@@ -59,7 +59,15 @@ function fixture({ dismissSaved = true } = {}) {
 	};
 }
 const dialog = () => document.querySelector('[role="dialog"]');
-afterEach(async () => { await act(async () => root?.unmount()); root = undefined; restore?.(); restore = undefined; });
+afterEach(async () => {
+	await act(async () => root?.unmount());
+	root = undefined;
+	// A closed dialog returns focus in a zero-delay timer. Every fake page shares one HTMLElement prototype, so left
+	// pending it would move focus in the next test's page.
+	await new Promise(resolve => setTimeout(resolve, 0));
+	restore?.();
+	restore = undefined;
+});
 
 for (const method of ["button", "header button", "escape", "backdrop"]) it(`shows one accessible dialog and persists explicit ${method} dismissal`, async () => {
 	const f = fixture();

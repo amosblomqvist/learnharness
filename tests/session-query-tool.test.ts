@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
+import type { AgentBuildOptions } from "../src/agent/teacher-agent.ts";
+import type { PluginSessionKindPrompt } from "../src/core/plugins.ts";
 import type { SessionGrepResult, SessionQueryResult } from "../src/core/session-evidence.ts";
 import { createQuerySessionsTool } from "../src/agent/tools/query-sessions.ts";
 import { assistedPractice, cuedCheck, legacyRecall, newSession } from "./helpers/session-query-fixtures.ts";
@@ -15,7 +17,9 @@ const { chatStore } = await import("../src/store/chats.ts");
 const { jobStore } = await import("../src/store/jobs.ts");
 const { writeSettings } = await import("../src/store/settings.ts");
 const { createProberAgent, createTeacherAgent, createPracticeAgent } = await import("../src/agent/teacher-agent.ts");
-const { composeSideChatInstructions } = await import("../src/agent/side-chat.ts");
+const { composeSideChatInstructions, streamSideAnswer } = await import("../src/agent/side-chat.ts");
+const { SAVED_SESSION_EVIDENCE_SEGMENT } = await import("../src/agent/prompt-segments.ts");
+const { promptOverrides } = await import("../src/store/prompt-overrides.ts");
 const { runResearcherAgent } = await import("../src/agent/subagents/researcher.ts");
 const { querySavedSessions, grepSavedSessions, savedSessionMemory } = await import("../src/server/session-query/evidence.ts");
 const { handleChatInput } = await import("../src/server/chat-handler.ts");
@@ -130,10 +134,88 @@ test("all main agents keep current-evidence doctrine and gate both memory tools 
 	assert.doesNotMatch(bare.state.systemPrompt, savedEvidence);
 });
 
-test("side and research worker prompts do not inherit main-session evidence doctrine", async () => {
+test("plugin main phases receive the default evidence tools and honor the ordinary per-tool delta", () => {
+	const teaching = chatStore.createChat("Bound teaching", "fixture:tutor", { shape: "teaching", recordKindId: "graph" });
+	const practice = chatStore.createChat("Bound practice", "fixture:drill", { shape: "practice", recordKindId: "graph" });
+	const faux = createFauxCore({});
+	const engine = { model: faux.getModel(), streamFn: faux.streamSimple };
+	const cases: [string, boolean | undefined, Record<string, boolean>, readonly string[]][] = [
+		["absent toggle and delta", undefined, {}, memoryTools],
+		["ON and affirmative delta", true, { query_sessions: true, grep_sessions: true }, memoryTools],
+		["query removed", true, { query_sessions: false }, ["grep_sessions"]],
+		["grep removed", true, { grep_sessions: false }, ["query_sessions"]],
+		["both removed", true, { query_sessions: false, grep_sessions: false }, []],
+		["user OFF beats phase true", false, { query_sessions: true, grep_sessions: true }, []],
+	];
+	for (const phase of ["prober", "teacher", "practice"] as const) {
+		const chat = phase === "practice" ? practice : teaching;
+		const build = (options: AgentBuildOptions) => phase === "prober"
+			? createProberAgent({ ...proberContext, chatId: chat.id }, options)
+			: phase === "teacher" ? createTeacherAgent(undefined, options)
+				: createPracticeAgent({ chatId: chat.id, chatStore }, options);
+		const nativeOrder = build({ engine, chatId: chat.id, sessionMemory: savedSessionMemory }).state.tools.map(tool => tool.name);
+		for (const [label, enabled, toolDelta, expected] of cases) {
+			const reserved: string[][] = [];
+			const agent = build({ engine, chatId: chat.id, sessionMemory: savedSessionMemory,
+				toolToggles: enabled === undefined ? undefined : { query_sessions: enabled },
+				sessionKind: { id: chat.kind!, prompts: { [phase]: "Fixture main doctrine" }, tools: { [phase]: toolDelta } },
+				pluginContributions: (_context, names) => { reserved.push([...names]); return { instructions: [], tools: [] }; },
+			});
+			const expectedNames = nativeOrder.filter(name => !memoryTools.includes(name) || expected.includes(name));
+			assert.deepEqual(agent.state.tools.map(tool => tool.name), expectedNames, `${phase}: ${label}`);
+			assert.match(agent.state.systemPrompt, /Fixture main doctrine/);
+			assert.equal(savedEvidence.test(agent.state.systemPrompt), expected.length === 2, `${phase}: guidance describes both tools`);
+			assert.equal(reserved.length, 1);
+			assert.ok(memoryTools.every(name => reserved[0]!.includes(name)), `${phase}: hidden names stay reserved`);
+		}
+	}
+});
+
+test("plugin ordered prompts only reference evidence explicitly and both prompt forms honor availability and overrides", () => {
+	const segment = SAVED_SESSION_EVIDENCE_SEGMENT;
+	const override = "Fixture saved-session override";
+	const faux = createFauxCore({});
+	const engine = { model: faux.getModel(), streamFn: faux.streamSimple };
+	const chat = chatStore.createChat("Bound recipe", "fixture:recipe", { shape: "teaching", recordKindId: "graph" });
+	const before = [{ text: "Before" }], after = [{ text: "After" }];
+	const recipe = [...before, { segment }, ...after];
+	const recipeWithoutEvidence = [...before, ...after];
+	const joined = "Before\n\n---\n\nAfter";
+	const build = (prompt: PluginSessionKindPrompt, options: Partial<AgentBuildOptions> = {}, delta: Record<string, boolean> = {}) =>
+		createTeacherAgent(undefined, { engine, chatId: chat.id, sessionMemory: savedSessionMemory, ...options,
+			sessionKind: { id: chat.kind!, prompts: { teacher: prompt }, tools: { teacher: delta } },
+		});
+	promptOverrides.writeOverride(segment, override);
+	try {
+		const promptSwitches = { [segment]: true };
+		assert.match(build("String shorthand").state.systemPrompt, savedEvidence, "source guidance joins the normal shared appendix");
+		assert.ok(build("String shorthand", { promptSwitches }).state.systemPrompt.includes(override));
+		assert.equal(build(recipeWithoutEvidence, { promptSwitches }).state.systemPrompt, joined, "no new fragment appears in an ordered recipe");
+		assert.match(build(recipe).state.systemPrompt, /^Before\n\n---\n\n## Evidence from saved sessions[\s\S]+\n\n---\n\nAfter$/);
+		assert.equal(build(recipe, { promptSwitches }).state.systemPrompt, `Before\n\n---\n\n${override}\n\n---\n\nAfter`);
+		assert.equal(build(recipe, { promptSwitches }, { grep_sessions: false }).state.systemPrompt, joined);
+		assert.equal(build(recipe, { promptSwitches, toolToggles: { query_sessions: false } }).state.systemPrompt, joined);
+		for (const isolated of [{ tools: {} }, { chatId: undefined }, { sessionMemory: undefined }]) {
+			const agent = build(recipe, { ...isolated, promptSwitches });
+			assert.equal(agent.state.systemPrompt, joined);
+			assert.ok(!agent.state.tools.some(tool => memoryTools.includes(tool.name)));
+		}
+	} finally { promptOverrides.deleteOverride(segment); }
+});
+
+test("side and research worker tool registries and prompts do not inherit main-session evidence", async () => {
 	const side = composeSideChatInstructions();
 	assert.doesNotMatch(side, currentEvidence);
 	assert.doesNotMatch(side, savedEvidence);
+	const sideFaux = createFauxCore({});
+	sideFaux.setResponses([fauxAssistantMessage("Offline side answer.")]);
+	const sideResult = await streamSideAnswer({ turns: [{ role: "user", text: "A side question." }], instructions: side,
+		chatId: newSession.id, engine: { model: sideFaux.getModel(), streamFn: (model, context, opts) => {
+			assert.ok(!getCurrentTools(context.messages).some(tool => memoryTools.includes(tool.name)));
+			return sideFaux.streamSimple(model, context, opts);
+		} },
+	});
+	assert.equal(sideResult.text, "Offline side answer.");
 	const faux = createFauxCore({});
 	faux.setResponses([fauxAssistantMessage("Offline research result.")]);
 	const result = await runResearcherAgent("Synthetic research task", {
@@ -159,4 +241,18 @@ test("running queries see fresh saves and original side and practice evidence", 
 	const extra = chatStore.createChat("Added after the previous SQL call");
 	const fresh = await querySavedSessions(`SELECT title FROM sessions WHERE session_id='${extra.id}'`);
 	assert.deepEqual(fresh.rows, [[extra.title]]);
+});
+
+test("default tool entitlement does not add plugin chats to the saved-evidence corpus", async () => {
+	const needle = "Fixture plugin transcript must not be indexed";
+	const bound = chatStore.createChat(needle, "fixture:private", { shape: "teaching", recordKindId: "graph" });
+	const messages = [{ role: "user" as const, id: "msg_plugin_only", timestamp: 1, content: needle }];
+	chatStore.saveMessages(bound.id, messages);
+	// Exercise both exclusion gates: a v3 bound chat and a pre-binding v2
+	// plugin-kind chat with otherwise eligible native evidence.
+	const legacyId = "chat_legacy_plugin_kind";
+	await writeFile(path.join(chats, `${legacyId}.json`), JSON.stringify({ ...bound, id: legacyId, version: 2, sessionKindBinding: undefined, messages }));
+	const query = await querySavedSessions(`SELECT session_id FROM sessions WHERE title='${needle}'`);
+	assert.deepEqual(query.rows, []);
+	assert.deepEqual((await grepSavedSessions({ pattern: needle })).hits, []);
 });

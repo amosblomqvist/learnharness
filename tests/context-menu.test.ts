@@ -100,7 +100,7 @@ it("the real app window (main.cjs createWindow) pops the menu for a misspelled w
 			if (id === "node:fs") return { readFileSync: () => "{}", mkdirSync() {}, appendFileSync() {} };
 			return mainRequire(id);
 		},
-		process: { argv: [], env: {}, platform: "win32", on() {}, stdout: { write() {} } },
+		process: { argv: [], env: {}, platform: "win32", on() {}, stdout: { write() {}, on() {} } },
 		__dirname: path.dirname(mainFile), URL,
 		setInterval() {}, setTimeout() {},
 	});

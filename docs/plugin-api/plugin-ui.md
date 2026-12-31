@@ -22,6 +22,8 @@
 - [PluginDictationHandle](#plugindictationhandle)
 - [PluginDictationProps](#plugindictationprops)
 - [PluginDisclosureProps](#plugindisclosureprops)
+- [PluginDockableWidgetOptions](#plugindockablewidgetoptions)
+- [PluginFloatingWindowProps](#pluginfloatingwindowprops)
 - [PluginFocusableWidgetHandle](#pluginfocusablewidgethandle)
 - [PluginHighlightCodeProps](#pluginhighlightcodeprops)
 - [PluginHighlightCodeResult](#pluginhighlightcoderesult)
@@ -889,6 +891,78 @@ content: PluginUiContent;
 ```ts
 disabled?: boolean;
 ```
+
+## PluginDockableWidgetOptions
+
+Public SDK type, exported as `PluginDockableWidgetOptions`. Import with `import type`; the SDK has no runtime exports.
+
+Opening-time options for a covering surface or floating window only.
+
+```ts
+export interface PluginDockableWidgetOptions extends PluginWidgetOptions {
+    dockable?: boolean;
+}
+```
+
+**Related types:** [PluginWidgetOptions](plugin-ui.md#pluginwidgetoptions).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [dockable](#plugindockablewidgetoptions-dockable)
+
+### PluginDockableWidgetOptions dockable
+
+Opt in to the host's Pin control when the owning page can show its right panel. Defaults to false.
+
+```ts
+dockable?: boolean;
+```
+
+## PluginFloatingWindowProps
+
+Public SDK type, exported as `PluginFloatingWindowProps`. Import with `import type`; the SDK has no runtime exports.
+
+A page-owned nonmodal window with host drag, resize and close controls.
+
+```ts
+export interface PluginFloatingWindowProps {
+    title: string;
+    content: PluginUiContent;
+    onClose?: () => void | Promise<void>;
+}
+```
+
+**Related types:** [PluginUiContent](plugin-ui.md#pluginuicontent).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [title](#pluginfloatingwindowprops-title)
+- [content](#pluginfloatingwindowprops-content)
+- [onClose](#pluginfloatingwindowprops-onclose)
+
+### PluginFloatingWindowProps title
+
+Accessible name and visible window caption. Also labels the tab when pinned.
+
+```ts
+title: string;
+```
+
+### PluginFloatingWindowProps content
+
+```ts
+content: PluginUiContent;
+```
+
+### PluginFloatingWindowProps onClose
+
+User close only, not an asynchronous veto.
+
+```ts
+onClose?: () => void | Promise<void>;
+```
+
+**Returns:** `void \| Promise<void>`.
 
 ## PluginFocusableWidgetHandle
 
@@ -2160,14 +2234,16 @@ export interface PluginUi {
     openMenu(anchor: HTMLElement, props: PluginMenuProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginMenuProps>;
     openPopover(anchor: HTMLElement, props: PluginPopoverProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginPopoverProps>;
     openDialog(props: PluginDialogProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginDialogProps>;
-    openSurface(props: PluginSurfaceProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
-    openSurface(target: PluginSurfaceTarget, props: PluginSurfaceProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
+    openSurface(props: PluginSurfaceProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
+    openSurface(target: PluginSurfaceTarget, props: PluginSurfaceProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
+    openFloatingWindow(props: PluginFloatingWindowProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginFloatingWindowProps>;
+    openFloatingWindow(target: PluginSurfaceTarget, props: PluginFloatingWindowProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginFloatingWindowProps>;
     openSidePanel(props: PluginSidePanelProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSidePanelProps>;
     openSidePanel(target: PluginSurfaceTarget, props: PluginSidePanelProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSidePanelProps>;
 }
 ```
 
-**Related types:** [PluginAnsweredOptionsProps](plugin-ui.md#pluginansweredoptionsprops), [PluginBadgeProps](plugin-ui.md#pluginbadgeprops), [PluginButtonProps](plugin-ui.md#pluginbuttonprops), [PluginCheckboxProps](plugin-ui.md#plugincheckboxprops), [PluginComposerProps](plugin-ui.md#plugincomposerprops), [PluginConfidencePickerProps](plugin-ui.md#pluginconfidencepickerprops), [PluginConfidenceReadoutProps](plugin-ui.md#pluginconfidencereadoutprops), [PluginDialogProps](plugin-ui.md#plugindialogprops), [PluginDictationHandle](plugin-ui.md#plugindictationhandle), [PluginDictationProps](plugin-ui.md#plugindictationprops), [PluginDisclosureProps](plugin-ui.md#plugindisclosureprops), [PluginFocusableWidgetHandle](plugin-ui.md#pluginfocusablewidgethandle), [PluginHighlightCodeProps](plugin-ui.md#pluginhighlightcodeprops), [PluginHighlightCodeResult](plugin-ui.md#pluginhighlightcoderesult), [PluginInputProps](plugin-ui.md#plugininputprops), [PluginKnowledgePickerProps](plugin-ui.md#pluginknowledgepickerprops), [PluginMarkdownProps](plugin-ui.md#pluginmarkdownprops), [PluginMenuProps](plugin-ui.md#pluginmenuprops), [PluginModelPickerProps](plugin-ui.md#pluginmodelpickerprops), [PluginOptionListProps](plugin-ui.md#pluginoptionlistprops), [PluginPopoverProps](plugin-ui.md#pluginpopoverprops), [PluginSelectProps](plugin-ui.md#pluginselectprops), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidePanelProps](plugin-ui.md#pluginsidepanelprops), [PluginSliderProps](plugin-ui.md#pluginsliderprops), [PluginStandardComposerProps](plugin-ui.md#pluginstandardcomposerprops), [PluginSurfaceProps](plugin-ui.md#pluginsurfaceprops), [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget), [PluginTextareaProps](plugin-ui.md#plugintextareaprops), [PluginThinkingPickerProps](plugin-ui.md#pluginthinkingpickerprops), [PluginToggleProps](plugin-ui.md#plugintoggleprops), [PluginTreeProps](plugin-tree.md#plugintreeprops), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [PluginWidgetOptions](plugin-ui.md#pluginwidgetoptions), [PluginWorkerResultProps](plugin-ui.md#pluginworkerresultprops).
+**Related types:** [PluginAnsweredOptionsProps](plugin-ui.md#pluginansweredoptionsprops), [PluginBadgeProps](plugin-ui.md#pluginbadgeprops), [PluginButtonProps](plugin-ui.md#pluginbuttonprops), [PluginCheckboxProps](plugin-ui.md#plugincheckboxprops), [PluginComposerProps](plugin-ui.md#plugincomposerprops), [PluginConfidencePickerProps](plugin-ui.md#pluginconfidencepickerprops), [PluginConfidenceReadoutProps](plugin-ui.md#pluginconfidencereadoutprops), [PluginDialogProps](plugin-ui.md#plugindialogprops), [PluginDictationHandle](plugin-ui.md#plugindictationhandle), [PluginDictationProps](plugin-ui.md#plugindictationprops), [PluginDisclosureProps](plugin-ui.md#plugindisclosureprops), [PluginDockableWidgetOptions](plugin-ui.md#plugindockablewidgetoptions), [PluginFloatingWindowProps](plugin-ui.md#pluginfloatingwindowprops), [PluginFocusableWidgetHandle](plugin-ui.md#pluginfocusablewidgethandle), [PluginHighlightCodeProps](plugin-ui.md#pluginhighlightcodeprops), [PluginHighlightCodeResult](plugin-ui.md#pluginhighlightcoderesult), [PluginInputProps](plugin-ui.md#plugininputprops), [PluginKnowledgePickerProps](plugin-ui.md#pluginknowledgepickerprops), [PluginMarkdownProps](plugin-ui.md#pluginmarkdownprops), [PluginMenuProps](plugin-ui.md#pluginmenuprops), [PluginModelPickerProps](plugin-ui.md#pluginmodelpickerprops), [PluginOptionListProps](plugin-ui.md#pluginoptionlistprops), [PluginPopoverProps](plugin-ui.md#pluginpopoverprops), [PluginSelectProps](plugin-ui.md#pluginselectprops), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidePanelProps](plugin-ui.md#pluginsidepanelprops), [PluginSliderProps](plugin-ui.md#pluginsliderprops), [PluginStandardComposerProps](plugin-ui.md#pluginstandardcomposerprops), [PluginSurfaceProps](plugin-ui.md#pluginsurfaceprops), [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget), [PluginTextareaProps](plugin-ui.md#plugintextareaprops), [PluginThinkingPickerProps](plugin-ui.md#pluginthinkingpickerprops), [PluginToggleProps](plugin-ui.md#plugintoggleprops), [PluginTreeProps](plugin-tree.md#plugintreeprops), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [PluginWidgetOptions](plugin-ui.md#pluginwidgetoptions), [PluginWorkerResultProps](plugin-ui.md#pluginworkerresultprops).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -2202,6 +2278,7 @@ export interface PluginUi {
 - [openPopover](#pluginui-openpopover)
 - [openDialog](#pluginui-opendialog)
 - [openSurface](#pluginui-opensurface) — 2 signatures/variants
+- [openFloatingWindow](#pluginui-openfloatingwindow) — 2 signatures/variants
 - [openSidePanel](#pluginui-opensidepanel) — 2 signatures/variants
 
 ### PluginUi registerEditorTabHandler
@@ -2716,13 +2793,13 @@ an overlay handle. Page leave/hide expires it, not a later page after awaits.
 A missing live boundary throws; already-aborted signals return inert handles first.
 
 ```ts
-openSurface(props: PluginSurfaceProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
+openSurface(props: PluginSurfaceProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
 ```
 
 | Parameter | Type |
 | --- | --- |
 | `props` | `PluginSurfaceProps` |
-| `options` | `PluginWidgetOptions` |
+| `options` | `PluginDockableWidgetOptions` |
 
 **Returns:** `PluginWidgetHandle<PluginSurfaceProps>`.
 
@@ -2732,16 +2809,45 @@ not revive on re-entry. Missing/expired targets throw unless already aborted;
 covered bodies stay mounted, with host-owned stacking/interaction/focus.
 
 ```ts
-openSurface(target: PluginSurfaceTarget, props: PluginSurfaceProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
+openSurface(target: PluginSurfaceTarget, props: PluginSurfaceProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
 ```
 
 | Parameter | Type |
 | --- | --- |
 | `target` | `PluginSurfaceTarget` |
 | `props` | `PluginSurfaceProps` |
-| `options` | `PluginWidgetOptions` |
+| `options` | `PluginDockableWidgetOptions` |
 
 **Returns:** `PluginWidgetHandle<PluginSurfaceProps>`.
+
+### PluginUi openFloatingWindow
+
+Open a resizable floating window owned by the active page.
+
+```ts
+openFloatingWindow(props: PluginFloatingWindowProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginFloatingWindowProps>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `props` | `PluginFloatingWindowProps` |
+| `options` | `PluginDockableWidgetOptions` |
+
+**Returns:** `PluginWidgetHandle<PluginFloatingWindowProps>`.
+
+Open a floating window on the exact live page identified by target.
+
+```ts
+openFloatingWindow(target: PluginSurfaceTarget, props: PluginFloatingWindowProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginFloatingWindowProps>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `target` | `PluginSurfaceTarget` |
+| `props` | `PluginFloatingWindowProps` |
+| `options` | `PluginDockableWidgetOptions` |
+
+**Returns:** `PluginWidgetHandle<PluginFloatingWindowProps>`.
 
 ### PluginUi openSidePanel
 

@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
 import { Conversation, ConversationContent, ConversationEmptyState } from "@/components/ai-elements/conversation";
 import { Composer } from "@/components/composer";
 import { DictationBar, joinDictation, useDictation } from "@/components/dictation";
+import { DictationNotice } from "@/components/dictation-notice";
 import { useFieldCycle } from "@/components/field-cycle";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
@@ -19,7 +20,10 @@ import { ComposerActions, NodePickerControl } from "@/components/composer-action
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { SessionStarter } from "@/components/start-session";
 import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
-import type { ChatSettings, GraphSnapshot } from "@/src/core";
+import type { ChatKind, ChatSettings, GraphSnapshot, PluginSessionKindId, PluginSessionShape } from "@/src/core";
+import { isPluginSessionKindId } from "@/src/core";
+import { graphPicksFor, sessionKindOf } from "@/components/session-kind-catalog";
+import { useKindCatalog } from "@/components/session-kind-icon";
 
 /** The draft's pick set (owner round 10): the SAME shape the home pick
  *  bar lifts — resolved nodes as the learner SAW them at pick time. */
@@ -48,12 +52,15 @@ const DOCK = "mx-auto w-full max-w-[46rem] px-4";
 export async function startDraftSession(
 	text: string,
 	fetchLike: typeof fetch,
-	mode?: "practice",
+	mode?: "practice" | PluginSessionKindId,
 	picks?: readonly DraftPick[],
 	starter = new SessionStarter(),
 	settingsIdentity?: string,
 	files: readonly File[] = [],
 	signal?: AbortSignal,
+	/** Whether the picks ride the create: native practice always; a plugin
+	 *  kind only when it offers graph picks (graphPicksFor). */
+	graphPicks = mode === "practice",
 ): Promise<string | null> {
 	const t = text.trim();
 	if (!t && !files.length) return null;
@@ -61,10 +68,9 @@ export async function startDraftSession(
 	// from the pick bar creates its session WITH the graph context — the
 	// same contract as the home screen's practice send (the marker with
 	// [id] name: statement lines, target validation's truth set).
+	// A practice-shaped plugin kind that records to the graph takes the same picks.
 	return starter.start(
-		mode === "practice"
-			? { title: t, kind: "practice", ...(picks && picks.length > 0 ? { graphContext: { propositions: picks } } : {}) }
-			: { title: t },
+		mode ? { title: t, kind: mode, ...(graphPicks && picks && picks.length > 0 ? { graphContext: { propositions: picks } } : {}) } : { title: t },
 		fetchLike,
 		settingsIdentity,
 		files,
@@ -84,25 +90,34 @@ export function DraftShell({
 	onSend,
 	startError = false,
 	setupCta,
+	inputRef,
 	mode = "teach",
 	picks = [],
 	onOpenPicker,
 	onClearPicks,
 	overlay,
+	pluginKind,
+	graphPicks = mode === "practice" && !pluginKind,
 }: {
 	busy: boolean;
 	text: string;
 	onChange: (v: string) => void;
 	onSend: (captureImages?: CaptureClipboardSubmission) => void;
 	startError?: boolean;
-	/** The practice draft (owner, 2026-10-04): ?mode=practice — the
-	 *  created session carries kind:"practice" and the copy changes
-	 *  (the practice agent opens; no probing). */
-	mode?: "teach" | "practice";
+	/** Draft presentation follows the chosen kind's shape. */
+	mode?: "teach" | "practice" | "free";
+	/** Whether the draft offers knowledge-graph picks: native practice, and
+	 *  practice-shaped plugin kinds that record to the graph (graphPicksFor). */
+	graphPicks?: boolean;
+	/** A plugin session kind's draft (stage C, owner C3): titled "New
+	 *  <label> session" while available; read-only with the stage-B notice
+	 *  while its plugin is disabled or missing. Its shape arrives as `mode`. */
+	pluginKind?: { label: string | null; pluginName: string; available: boolean };
 	/** The first-run CTA (fix wave chunk B): the same "Set up your models"
 	 *  affordance home carries, rendered above the draft shell — passed by
 	 *  NewSession, which owns the configured state and the SetupDialog. */
 	setupCta?: ReactNode;
+	inputRef?: RefObject<HTMLDivElement | null>;
 	/** THE PICK BAR (owner round 10): the SAME pill the home screen
 	 *  carries above its composer — dashed "Pick nodes" when empty,
 	 *  count + Clear when picked. The draft screen has
@@ -122,7 +137,7 @@ export function DraftShell({
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const frameRef = useRef<HTMLDivElement>(null);
 	const panelRef = useRef<HTMLElement>(null);
-	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === "/chat/new", viewKey: `/chat/new:${mode === "practice" ? "practice" : "teach"}`, bodyRef, frameRef, panelRef, panelView: ["draft", mode === "practice" ? "practice" : "teaching"] });
+	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === "/chat/new", viewKey: `/chat/new:${mode}`, bodyRef, frameRef, panelRef, panelView: ["draft", mode === "teach" ? "teaching" : mode] });
 	const chromeStyle = useSurfaceChromeStyle(surfaceTarget);
 	// Voice dictation (STT wave, 2026-09-17): finals append at the end of the
 	// draft text (via the parent's onChange — the truth lives there); the
@@ -147,24 +162,25 @@ export function DraftShell({
 	 * re-render cannot eat the dictated tail. */
 	const handleSend = (captureImages?: CaptureClipboardSubmission) => {
 		if (dictation.active) {
-			// Failed transcription stays visible in the dictation bar, with the draft intact.
+			// The notice keeps the failure visible, with the draft intact.
 			void dictation.finish().then(() => onSend(captureImages), () => {});
 			return;
 		}
 		onSend(captureImages);
 	};
 	/* Run end focuses the composer (owner, 2026-10-01): the hands are on
-	 * the keyboard from the stop — falling edge of `active` only. */
-	const composerInputRef = useRef<HTMLDivElement>(null);
+	 * the keyboard from the stop. An asynchronous failure leaves focus alone. */
+	const localInputRef = useRef<HTMLDivElement>(null);
+	const composerInputRef = inputRef ?? localInputRef;
 	const dictationWasActiveRef = useRef(false);
 	useEffect(() => {
 		if (dictation.active) {
 			dictationWasActiveRef.current = true;
 		} else if (dictationWasActiveRef.current) {
 			dictationWasActiveRef.current = false;
-			if (isInteractionScopeEligible(composerInputRef.current, controller)) composerInputRef.current!.focus();
+			if (!dictation.error && isInteractionScopeEligible(composerInputRef.current, controller)) composerInputRef.current!.focus();
 		}
-	}, [dictation.active, controller]);
+	}, [dictation.active, dictation.error, controller, composerInputRef]);
 	return (
 		/* CHROME-LESS CREATION SURFACE (owner round 11, 2026-10-05): the
 		 * drafts join home's register — no TopBar, no title (the serif title
@@ -174,7 +190,7 @@ export function DraftShell({
 		 * orientation. The chain picker then owns the column top exactly
 		 * like the graph view's — no stacked bars. */
 		<div ref={frameRef} data-page-frame="" className="flex h-dvh min-w-0">
-			<div className="relative flex min-w-0 flex-1">
+			<div data-lh-panel="main" className="relative flex min-w-0 flex-1">
 			{/* Window-drag strip — deliberately FIRST in the DOM (the mask
 			    law: no-drag subtraction resolves by DOM order, so every
 			    carved control later in the tree subtracts correctly). */}
@@ -188,25 +204,33 @@ export function DraftShell({
 						<Conversation className="h-full min-w-0 flex-1" initial="instant">
 							<ConversationContent className="min-h-full gap-0 p-0">
 								<ConversationEmptyState
-									title={mode === "practice" ? "New practice session" : "New session"}
+									title={pluginKind ? (pluginKind.available && pluginKind.label ? `New ${pluginKind.label} session` : "New session") : mode === "practice" ? "New practice session" : "New session"}
 									description={
-										mode === "practice"
-											? "Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem."
-											: "The teacher will open by probing what you already know."
+										mode === "free" ? undefined
+											: mode === "teach" ? "The teacher will open by probing what you already know."
+											: graphPicks
+												? "Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem."
+												: "Describe what you want to practice, or bring your own problem."
 									}
 								/>
 							</ConversationContent>
 						</Conversation>
 						<div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
 						<div className="bg-background pb-4">
-							<div className={DOCK}>
+							<div data-dictation-scope="" className={DOCK}>
+								<DictationNotice {...dictation} />
 								<ComposerActions
-									picker={(picks.length > 0 || mode === "practice") && (
+									picker={(picks.length > 0 || graphPicks) && (
 										<NodePickerControl count={picks.length} onOpen={onOpenPicker} onClear={onClearPicks} />
 									)}
 									setup={setupCta}
 								/>
 								{startError && <p role="alert" className="pointer-events-auto mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
+								{pluginKind && !pluginKind.available ? (
+									<p role="status" data-testid="session-kind-unavailable" className="pointer-events-auto rounded-sm border border-border bg-card px-4 py-3 font-ui text-sm text-muted-foreground">
+										This kind of session needs the &ldquo;{pluginKind.pluginName}&rdquo; plugin, which is disabled or not installed.
+									</p>
+								) : (
 								<div data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
 									<Composer
 										busy={false}
@@ -223,9 +247,10 @@ export function DraftShell({
 										// input (owner refinement round, 2026-09-24) — no lesson has
 										// started yet, so the composer must not read like one is in
 										// flight.
-										placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
+										placeholder={mode === "free" ? "Ask anything…" : mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
 									/>
 								</div>
+								)}
 								<StatsBar
 									dictationSlot={<DictationBar dictation={dictation} disabled={busy} />}
 									turns={[]}
@@ -251,8 +276,29 @@ export function DraftShell({
 	);
 }
 
-export function NewSession({ initialConfigured, mode = "teach" }: { initialConfigured: boolean; mode?: "teach" | "practice" }) {
+/** A plugin kind's draft facts: label and availability, plus its shape and
+ *  record while available. */
+export interface DraftKind { label: string | null; pluginName: string; available: boolean; shape?: PluginSessionShape; record?: string }
+export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
+	initialConfigured: boolean;
+	mode?: ChatKind;
+	/** Plugin kinds: the server's first-paint resolution (page.tsx). */
+	initialKind?: DraftKind;
+}) {
 	const router = useRouter();
+	const kindCatalog = useKindCatalog();
+	const pluginKindId = isPluginSessionKindId(mode) ? mode as PluginSessionKindId : null;
+	// The live catalog wins once it has loaded (plugins-changed reloads it);
+	// before that, the server's resolution paints the first frame.
+	const liveKind = pluginKindId ? sessionKindOf(kindCatalog, pluginKindId) : undefined;
+	const pluginKind: DraftKind | undefined = !pluginKindId ? undefined
+		: !kindCatalog.ready ? initialKind ?? { label: null, pluginName: pluginKindId.split(":")[0]!, available: false }
+		: liveKind ? { label: liveKind.label, pluginName: liveKind.pluginName, available: true, shape: liveKind.shape ?? "teaching", record: liveKind.record }
+		: { label: null, pluginName: initialKind?.pluginName ?? pluginKindId.split(":")[0]!, available: false };
+	// The draft's shape and pick offer: native practice, or the plugin kind's
+	// listing (an unavailable kind reads as teaching).
+	const shape = mode === "practice" ? "practice" : pluginKind?.shape ?? "teaching";
+	const graphPicks = graphPicksFor(mode, pluginKind?.available ? pluginKind : undefined);
 	const [text, setText] = useState("");
 	/* The draft MIRROR ("nothing gets lost" round, 2026-10-01): the shell's
 	 * finish-first send calls THIS send after the dictation flush — which
@@ -302,9 +348,11 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 	// the learner sends the draft themselves.
 	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
 	const [setupOpen, setSetupOpen] = useState(false);
+	const composerInputRef = useRef<HTMLDivElement>(null);
 
+	const kindAvailable = pluginKind?.available ?? true;
 	const send = useCallback((captureImages?: CaptureClipboardSubmission) => {
-		if (startingRef.current) return;
+		if (startingRef.current || !kindAvailable) return;
 		const draft = textRef.current.trim();
 		const files = captureImages?.().files ?? [];
 		if (!draft && !files.length) return;
@@ -331,8 +379,8 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 		startingRef.current = start;
 		setBusy(true);
 		setStartError(false);
-		void startDraftSession(draft, fetch, mode === "practice" ? "practice" : undefined, mode === "practice" ? picksRef.current : undefined,
-			starterRef.current, JSON.stringify(catalog?.slots.strong), files, start.signal)
+		void startDraftSession(draft, fetch, mode === "practice" || pluginKindId ? (pluginKindId ?? "practice") : undefined, graphPicks ? picksRef.current : undefined,
+			starterRef.current, JSON.stringify(catalog?.slots.strong), files, start.signal, graphPicks)
 			.then((target) => {
 				start.signal.throwIfAborted();
 				if (target) router.push(target);
@@ -343,7 +391,7 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 				setBusy(false);
 				if (!start.signal.aborted) setStartError(true);
 			});
-	}, [router, configured, zeroKeys, catalog, mode]);
+	}, [router, configured, zeroKeys, catalog, mode, pluginKindId, kindAvailable, graphPicks]);
 
 	return (
 		<>
@@ -353,7 +401,9 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 				text={text}
 				onChange={applyText}
 				onSend={send}
-				mode={mode}
+				mode={shape === "teaching" ? "teach" : shape}
+				graphPicks={graphPicks}
+				pluginKind={pluginKind}
 				picks={picks}
 				onOpenPicker={openPicker}
 				onClearPicks={() => applyPicks([])}
@@ -382,6 +432,7 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 						}}
 					/>
 				}
+				inputRef={composerInputRef}
 				setupCta={
 					zeroKeys ? (
 						<ZeroKeysPill inline onOpen={() => setSetupOpen(true)} />
@@ -399,10 +450,9 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 					)
 				}
 			/>
-			{/* First-run setup: the send interception's landing surface — stage
-			    1 is the self-contained first-key screen (zero-keys wave). */}
 			<SetupDialog
 				open={setupOpen}
+				returnFocusFallback={composerInputRef.current ?? undefined}
 				onClose={() => setSetupOpen(false)}
 				onDone={() => {
 					setSetupOpen(false);

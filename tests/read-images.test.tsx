@@ -1,4 +1,5 @@
 import React, { act, useRef, useState } from "react";
+import { keyboardFocus } from "./helpers/keyboard-focus.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createRoot } from "react-dom/client";
@@ -68,7 +69,7 @@ test("legacy native READ bytes survive JSON reload and transcript compaction wit
 test("binding thumbnails adds nothing to the projected transcript or a plugin's session snapshot", () => {
 	const messages = [call, result];
 	const transcript = projectView(messages);
-	const source = { sessionId: "read-fixture", kind: "teaching", title: "Synthetic record", messages, transcript,
+	const source = { sessionId: "read-fixture", kind: "teaching", sessionKindId: "teach", title: "Synthetic record", messages, transcript,
 		status: "ready", reconciliation: "ready", busy: false, compacting: false, phase: "teach", contextTokens: null,
 		queuedSteers: [], composer: { text: "" }, input: { type: "unavailable", expanded: false, revealed: false },
 	} as const;
@@ -155,7 +156,8 @@ test("only native, local raster data reaches a READ preview", () => {
 
 test("only the opened READ trace mounts previews and launches the shared viewer", async () => {
 	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
-	const globals = { window: dom.window, document: dom.document, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true };
+	const globals = { window: dom.window, document: dom.document, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement,
+		ResizeObserver: class { observe() {} disconnect() {} }, IS_REACT_ACT_ENVIRONMENT: true };
 	const previous = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 	Object.assign(globalThis, globals);
 	const restoreDom = installModalDom(dom);
@@ -224,6 +226,7 @@ test("only the opened READ trace mounts previews and launches the shared viewer"
 		const waitingCheck = () => { leakedActivation++; };
 		document.addEventListener("keydown", waitingCheck);
 		try {
+			keyboardFocus(summary, dom.window);
 			assert.equal((await key(summary, "Enter")).defaultPrevented, false);
 			assert.equal((await key(thumbnail, " ")).defaultPrevented, false);
 			assert.equal(leakedActivation, 0, "native activation stays in the READ trace, not the waiting check");

@@ -1,6 +1,9 @@
 "use client";
 
-import { ChevronRight } from "lucide-react";
+import { mouseFocusedControl } from "../enter-submits";
+import { OverlayScrollArea } from "@/components/overlay-scroll";
+import { composingQuestionKey } from "@/components/plugin-question-keys";
+import { TranscriptChevron, TranscriptSummary } from "@/components/transcript-entry";
 import { useMemo, useState, type KeyboardEvent } from "react";
 import type { ArtifactPartProps, LhViewPart } from "@/src/core";
 import { storedReadContent, toolResultImages } from "../stored-read-images";
@@ -61,15 +64,31 @@ export function ToolCallCard({ part }: ArtifactPartProps) {
 	return <ToolCallTrace key={tool === "read" ? JSON.stringify([part.toolCallId, arg]) : undefined} part={part} tool={tool} arg={arg} />;
 }
 
-/** Tab remains the app's field-cycle shortcut. Walk the opened READ previews
- * locally from its summary instead, without sending keys to a waiting check. */
-function readTraceKey(event: KeyboardEvent<HTMLDetailsElement>) {
-	if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-	const summary = event.currentTarget.querySelector("summary");
+/** Tab remains the app's field-cycle shortcut. Right/Left move between
+ * the summary and open payloads; Up/Down in a payload scroll it natively.
+ * READ retains its existing Up/Down path from the summary to its previews. */
+function toolTraceKey(event: KeyboardEvent<HTMLDetailsElement>, hasReadImage: boolean) {
+	if (event.defaultPrevented || composingQuestionKey(event) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+	const details = event.currentTarget;
+	const summary = details.querySelector("summary");
 	if (!summary) return;
-	const controls = [summary, ...event.currentTarget.querySelectorAll("button")];
+	const inPayload = event.target instanceof Element && event.target.hasAttribute("data-tool-payload");
+	if (details.open && (event.target === summary || inPayload) && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+		const controls = [summary, ...details.querySelectorAll<HTMLElement>("[data-tool-payload]")];
+		const index = controls.findIndex(control => control === event.target);
+		const next = controls[index + (event.key === "ArrowRight" ? 1 : -1)];
+		if (next) {
+			event.preventDefault();
+			event.stopPropagation();
+			next.focus();
+		}
+		return;
+	}
+	if (!hasReadImage || inPayload) return;
+	const controls = [summary, ...details.querySelectorAll("button")];
 	const index = controls.findIndex(control => control === event.target);
 	if (index < 0) return;
+	if (event.key === "Enter" && mouseFocusedControl(event.nativeEvent)) return;
 	if (event.key === "Enter" || event.key === " ") {
 		event.stopPropagation(); // Keep native activation for the focused summary/button.
 		return;
@@ -90,59 +109,46 @@ function ToolCallTrace({ part: p, tool, arg }: { part: ToolCallPart; tool: strin
 	const out = outputText(p.output) ?? (images.length > 0
 		? readContent?.flatMap(block => block?.type === "text" && typeof block.text === "string" ? [block.text] : []).join("\n") || null
 		: null);
+	const hasPayload = p.input != null || out != null || typeof p.errorText === "string";
+	const shortcuts = [hasPayload ? "ArrowRight" : "", images.length > 0 ? "ArrowDown ArrowUp" : ""].filter(Boolean).join(" ");
 	return (
 		<details
 			data-testid="tool-call-card"
 			data-tool={tool}
-			className="group my-1 w-full max-w-2xl select-none"
+			className="group w-full max-w-2xl select-none"
 			onToggle={tool === "read" ? event => { if (event.target === event.currentTarget) setOpen(event.currentTarget.open); } : undefined}
-			onKeyDown={hasReadImage ? readTraceKey : undefined}
+			onKeyDown={event => toolTraceKey(event, hasReadImage)}
 		>
-			<summary aria-keyshortcuts={images.length > 0 ? "ArrowDown ArrowUp" : undefined}
-				className="flex cursor-pointer list-none items-center gap-2 text-xs text-muted-foreground [&::-webkit-details-marker]:hidden">
+			<TranscriptSummary aria-keyshortcuts={shortcuts || undefined}>
 				<span className={`font-medium uppercase tracking-wide ${failed ? "text-error" : ""}`}>
 					{tool}
 				</span>
 				{arg && <span className="truncate">{arg}</span>}
-				<ChevronRight className="size-3 shrink-0 opacity-50 transition-transform group-open:rotate-90" />
-			</summary>
-			<div className="mt-2 space-y-2 rounded-xl border bg-card p-3 text-xs">
-				{p.input != null && (
-					<div>
-						<div className="mb-1 font-medium uppercase tracking-wide text-muted-foreground">
-							Input
+				<TranscriptChevron />
+			</TranscriptSummary>
+			<div className="mt-2 space-y-2 text-xs">
+				{hasPayload && <div className="grid w-fit max-w-full gap-2">
+					{p.input != null && <ToolPayload kind="Input">{JSON.stringify(p.input, null, 2)}</ToolPayload>}
+					{typeof p.errorText === "string" ? (
+						<div className="min-w-0">
+							<div className="mb-1 font-medium uppercase tracking-wide text-error">Error</div>
+							<ToolPayload kind="Error">{p.errorText}</ToolPayload>
 						</div>
-						<pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed">
-							{JSON.stringify(p.input, null, 2)}
-						</pre>
-					</div>
-				)}
-				{typeof p.errorText === "string" ? (
-					<div>
-						<div className="mb-1 font-medium uppercase tracking-wide text-muted-foreground">
-							Error
-						</div>
-						<pre className="whitespace-pre-wrap break-all font-mono text-[11px] text-error">
-							{p.errorText}
-						</pre>
-					</div>
-				) : out != null ? (
-					<div>
-						<div className="mb-1 font-medium uppercase tracking-wide text-muted-foreground">
-							Output
-						</div>
-						<pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed">
-							{out}
-						</pre>
-					</div>
-				) : (
-					p.state !== "output-available" && (
-						<div className="text-muted-foreground italic">running…</div>
-					)
-				)}
+					) : out != null ? <ToolPayload kind="Output">{out}</ToolPayload> : null}
+				</div>}
+				{p.errorText == null && out == null && p.state !== "output-available" && <div className="text-(--lh-transcript-quiet) italic">running…</div>}
 				{images.length > 0 && <SubmittedImages images={images}
 					labels={images.map((_, index) => images.length === 1 ? filename : `${filename} (${index + 1})`)} />}
 			</div>
 		</details>
 	);
+}
+
+function ToolPayload({ kind, children }: { kind: "Input" | "Output" | "Error"; children: string }) {
+	return <OverlayScrollArea role="region" aria-label={`Tool ${kind.toLowerCase()}`} data-tool-payload="" tabIndex={0}
+		aria-keyshortcuts="ArrowLeft ArrowRight"
+		areaClassName={`lh-tool-payload min-w-0 flex-none overflow-hidden ${kind === "Input" ? "max-h-32" : "max-h-64"}`}
+		className={`select-text outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring ${kind === "Error" ? "text-error" : "text-(--lh-transcript-quiet)"}`}>
+		<pre className="whitespace-pre-wrap wrap-anywhere p-1.5 font-mono text-[11px] leading-relaxed">{children}</pre>
+	</OverlayScrollArea>;
 }
