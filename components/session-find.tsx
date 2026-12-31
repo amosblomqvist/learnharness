@@ -1,7 +1,7 @@
 "use client";
 
 import { mouseFocusedControl } from "./enter-submits";
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { ChevronDownIcon, ChevronUpIcon, SearchIcon, XIcon } from "lucide-react";
 import { kbdEventForAction, stepSessionMatch } from "@/src/core";
 import {
@@ -76,6 +76,8 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 	history?: {
 		renderFrom: number;
 		loadMore: () => void;
+		begin?: () => void;
+		finish?: () => void;
 		loadButton?: RefObject<HTMLButtonElement | null>;
 		restoreLoadFocus?: () => void;
 	};
@@ -102,6 +104,10 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 	const loadMore = history?.loadMore;
 	const historyLoadButton = history?.loadButton;
 	const restoreLoadFocus = history?.restoreLoadFocus;
+	const beginHistory = history?.begin, finishHistory = history?.finish;
+	useLayoutEffect(() => {
+		if (open && query) beginHistory?.();
+	}, [open, query, beginHistory]);
 
 	const discardIndex = useCallback(() => {
 		cancelSearch.current?.();
@@ -113,6 +119,7 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 
 	const close = useCallback(() => {
 		discardIndex();
+		finishHistory?.();
 		setReady(false);
 		setOpen(false);
 		const previous = previousFocus.current;
@@ -123,7 +130,7 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 			&& isInteractionScopeEligible(scopeRef.current, controller)) {
 			restoreLoadFocus?.();
 		}
-	}, [controller, discardIndex, restoreLoadFocus, scopeRef]);
+	}, [controller, discardIndex, finishHistory, restoreLoadFocus, scopeRef]);
 
 	useEffect(() => {
 		const onFind = () => {

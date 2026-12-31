@@ -8,10 +8,10 @@ import { afterEach, describe, it } from "node:test";
 import { parseHTML } from "linkedom";
 import type { Root } from "react-dom/client";
 import type { StickToBottomContext } from "use-stick-to-bottom";
-import { FILL_BATCH_PARTS, INITIAL_RECENT_PARTS, historyWindow, initialRenderFrom, nextRenderFrom, useHistoryViewport, useProgressiveHistory } from "../components/progressive-history.ts";
+import { afterFind, FILL_BATCH_PARTS, INITIAL_RECENT_PARTS, historyWindow, initialRenderFrom, nextRenderFrom, useHistoryViewport, useProgressiveHistory } from "../components/progressive-history.ts";
 import { createSessionFindIndex } from "../components/session-find-dom.ts";
 import { useCitationSourceReveal } from "../components/citation-source.ts";
-import { historyTargetIndex } from "../components/session-navigation.tsx";
+import { historyTarget } from "../components/session-navigation.tsx";
 import { firstSourceTextParts, messageAnchorId, type LhViewMessage, type TutorCitation } from "../src/core/index.ts";
 
 const { window, document } = parseHTML("<html><body></body></html>");
@@ -50,8 +50,8 @@ it("reveals unmounted Plan anchors for later prose and steps without text", () =
 	];
 	assert.equal(initialRenderFrom(messages), 2);
 	const first = firstSourceTextParts(messages);
-	for (const target of ["mixed", "plan:mixed-t1", "legacy"]) assert.equal(historyTargetIndex(messages, first, target), 1);
-	for (const target of ["ask", "plan:mixed-t0", "missing"]) assert.equal(historyTargetIndex(messages, first, target), -1);
+	for (const target of ["mixed", "plan:mixed-t1", "legacy"]) assert.equal(historyTarget(messages, first, target)?.index, 1);
+	for (const target of ["ask", "plan:mixed-t0", "missing"]) assert.equal(historyTarget(messages, first, target), null);
 });
 
 let state: ReturnType<typeof useProgressiveHistory>;
@@ -116,6 +116,26 @@ describe("progressive history", () => {
 		const steps: number[] = [];
 		for (let from = first; from > 0; from = nextRenderFrom(syl, from)) steps.push(from);
 		assert.deepEqual(steps, [21, 17, 15, 13, 11, 8, 7, 2, 1]);
+	});
+
+	it("restores manual history, retaining an old viewport without keeping the whole suffix", async () => {
+		const history = Array.from({ length: 150 }, (_, i) => row(String(i), 3));
+		await render(history);
+		await act(async () => { state.loadOlder(); });
+		const before = state.renderFrom;
+		await act(async () => { state.beginFind(); state.revealMessage(0); });
+		assert.equal(state.renderFrom, 0);
+		await act(async () => { state.finishFind(2, 5); });
+		assert.equal(state.renderFrom, 0);
+		assert.deepEqual(state.gap, { start: 10, end: before });
+		await act(async () => { state.loadFollowing(); });
+		assert.equal(state.gap?.start, 14);
+		await act(async () => { state.beginFind(); });
+		assert.equal(state.gap, undefined);
+		await act(async () => { state.finishFind(2, 5); });
+		assert.deepEqual(state.gap, { start: 14, end: before });
+		assert.deepEqual(afterFind(history, { from: before }, 145, 149), { from: before });
+		assert.deepEqual(afterFind(history, { from: before }, -1, -1), { from: before });
 	});
 
 	it("keeps the initial window until explicit demand", async () => {

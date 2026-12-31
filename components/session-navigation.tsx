@@ -8,10 +8,14 @@ import { ARRIVAL_MS } from "./arrival-flash";
 
 /** Mirror both anchor kinds rendered by Chat: individual prose blocks,
  * including later Plan targets, and legacy steps without any prose. */
-export function historyTargetIndex(messages: readonly LhViewMessage[], first: ReadonlyMap<string, string>, target: string): number {
-	return messages.findIndex(message => message.role === "assistant" && message.parts.some(part =>
-		part.type === "text" ? sourceTextJumpId(part, first) === target
-			: part.type === "step-start" && part.sourceMessageId === target && !first.has(target)));
+export function historyTarget(messages: readonly LhViewMessage[], first: ReadonlyMap<string, string>, target: string) {
+	for (const [index, message] of messages.entries()) {
+		if (message.role !== "assistant") continue;
+		const part = message.parts.findIndex(p => p.type === "text" ? sourceTextJumpId(p, first) === target
+			: p.type === "step-start" && p.sourceMessageId === target && !first.has(target));
+		if (part >= 0) return { index, part };
+	}
+	return null;
 }
 
 export type SessionScrollContext = Pick<StickToBottomContext, "scrollRef" | "stopScroll">;

@@ -97,8 +97,9 @@ import { pluginQuestionNeedsReveal, pluginQuestionOccurrenceKey, type PluginSave
 import { questionRendererMatches } from "./plugin-question-slots";
 import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
-import { historyWindow, useHistoryViewport, useProgressiveHistory } from "@/components/progressive-history";
-import { historyTargetIndex, jumpToSessionTarget, resolveOverviewTarget, scrollSessionTarget, SessionMessageNavigation } from "@/components/session-navigation";
+import { historyUnits, unitForPart } from "@/components/history-units";
+import { findReadingPosition, historyWindow, useHistoryViewport, useProgressiveHistory } from "@/components/progressive-history";
+import { historyTarget, jumpToSessionTarget, resolveOverviewTarget, scrollSessionTarget, SessionMessageNavigation } from "@/components/session-navigation";
 import type { OverviewDestination } from "./session-overview-model";
 import { SessionStructureTab, useSessionStructureFilters, useSessionStructurePanel } from "./session-structure-panel";
 import { SelectionToolbar } from "@/components/selection-toolbar";
@@ -391,7 +392,6 @@ export function Chat({
 	// turn stream is the VERBATIM AgentEvent passthrough the server emits.
 	const { canonicalMessages, reconciliation, reconcile, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, replayDemoIds, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, questionImageDraft, saveQuestionDraft, status, evaluating, error, stop, clearError, resumeStream, setReattachSettled } =
 		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, pluginRecordBoundPractice, kindAdmission: pluginSessionKind ? kindAdmission : undefined, selectedModel });
-	const { renderFrom, loadOlder: prependHistory, revealMessage } = useProgressiveHistory(messages);
 
 	const controller = useOptionalInteractionLayers();
 	const sessionFindScopeRef = useRef<HTMLDivElement | null>(null);
@@ -458,6 +458,8 @@ export function Chat({
 	const sourceTextParts = useMemo(() => firstSourceTextParts(messages), [messages]);
 	const newestTurnFrom = newestLearnerTurnFrom(messages);
 	const sideEntries = useMemo(() => sideEntryPoints(nativeMessages, messages), [nativeMessages, messages]);
+	const layout = useMemo(() => historyUnits(messages, sideEntries), [messages, sideEntries]);
+	const { renderFrom, gap, loadOlder: prependHistory, loadFollowing, revealMessage, beginFind, finishFind } = useProgressiveHistory(layout.units);
 
 	// The reattach settled terminal → the sync-and-continue seam (below).
 	setReattachSettled(() => reattachSettledRef.current());
@@ -471,7 +473,7 @@ export function Chat({
 	const [turnInFlight, setTurnInFlight] = useState(initiallyInFlight ?? false);
 	const restoredDemos = useRestoredDemoPanels(canonicalMessages, nativeMessages,
 		!turnInFlight && status === "ready" && reconciliation === "ready", surfaceTarget);
-	const { rows: visibleRows, totalCount } = historyWindow(transcriptRows, renderFrom, messages.length, restoredDemos);
+	const { rows: visibleRows, totalCount } = historyWindow(transcriptRows, layout.units[renderFrom]?.index ?? 0, messages.length, restoredDemos);
 
 	// Session title: click-to-rename (owner, 2026-09-17). Clicking the header
 	// title opens edit mode with everything selected — typing replaces, arrows
@@ -1209,13 +1211,24 @@ export function Chat({
 		scrollElement: transcriptElement, scrollContext: scrollContextRef,
 		loadButton: loadOlderButton, renderFrom, prepend: prependHistory,
 	});
-	const revealSourceMessage = useCallback((sourceId: string): boolean => {
-		const index = historyTargetIndex(messages, sourceTextParts, sourceId);
-		if (index < 0 || index >= renderFrom) return false;
+	const closeFindHistory = useCallback(() => {
 		cancelPendingAnchor();
-		revealMessage(index);
+		const position = findReadingPosition(transcriptColumnRef.current, transcriptElement);
+		flushSync(() => finishFind(position?.first ?? -1, position?.last ?? -1));
+		if (position?.anchor.isConnected && transcriptElement) {
+			transcriptElement.scrollTop += position.anchor.getBoundingClientRect().top - position.top;
+			ignoreScrollEventAt(transcriptElement.scrollTop);
+		}
+	}, [cancelPendingAnchor, finishFind, transcriptElement, ignoreScrollEventAt]);
+	const revealSourceMessage = useCallback((sourceId: string): boolean => {
+		const target = historyTarget(messages, sourceTextParts, sourceId);
+		if (!target) return false;
+		const unit = unitForPart(layout, target.index, target.part);
+		if (unit >= renderFrom && (!gap || unit < gap.start || unit >= gap.end)) return false;
+		cancelPendingAnchor();
+		revealMessage(unit);
 		return true;
-	}, [messages, sourceTextParts, renderFrom, cancelPendingAnchor, revealMessage]);
+	}, [messages, sourceTextParts, layout, renderFrom, gap, cancelPendingAnchor, revealMessage]);
 	const [citationEdit, setCitationEdit] = useState<CitationEditTarget | null>(null);
 	const lastCiteInputRef = useRef<HTMLElement | null>(null);
 	const citeInput = useCallback(() => {
@@ -1356,7 +1369,7 @@ export function Chat({
 		scrollRef: scrollContextRef,
 		currentChatId: chatId,
 		navigate: navigateToCitation,
-		renderFrom,
+		renderFrom: gap ? `${renderFrom}:${gap.start}:${gap.end}` : renderFrom,
 		onMissingTarget: revealSourceMessage,
 		onJumpScroll: ignoreScrollEventAt,
 	});
@@ -1997,18 +2010,23 @@ export function Chat({
 		const transcript = context?.scrollRef.current;
 		if (!context || !transcript) return;
 		let target = resolveOverviewTarget(transcript, destination);
-		if (!target && renderFrom > 0) {
+		if (!target && (renderFrom > 0 || gap)) {
 			// The outline covers the full session. Mount its exact occurrence
 			// before jumping, without expanding unrelated earlier rows.
-			const index = messages.findIndex((row, i) => i < renderFrom &&
-				(overviewId(row) === destination.id || row.parts.some(part => overviewId(part) === destination.id)));
-			if (index < 0) return;
+			let unit = -1;
+			for (const [index, row] of messages.entries()) {
+				const part = row.parts.findIndex(p => overviewId(p) === destination.id);
+				if (part < 0 && overviewId(row) !== destination.id) continue;
+				unit = unitForPart(layout, index, Math.max(0, part));
+				break;
+			}
+			if (unit < 0) return;
 			cancelPendingAnchor();
-			flushSync(() => revealMessage(index));
+			flushSync(() => revealMessage(unit));
 			target = resolveOverviewTarget(transcript, destination);
 		}
 		if (target) jumpToSessionTarget(target, transcript, context, ignoreScrollEventAt);
-	}, [messages, overviewId, renderFrom, cancelPendingAnchor, revealMessage, ignoreScrollEventAt]);
+	}, [messages, layout, overviewId, renderFrom, gap, cancelPendingAnchor, revealMessage, ignoreScrollEventAt]);
 	const transcriptPluginActions = useMemo((): TranscriptPluginActionScope | undefined => {
 		if (!pluginManager || !surfaceTarget) return;
 		const actions = pluginSnapshot.plugins.flatMap(plugin => plugin.phase === "active" && plugin.info.enabled
@@ -2096,12 +2114,12 @@ export function Chat({
 		}
 	};
 
-	const renderAssistantEntries = (m: LhViewMessage, teach: number | null, liveTail: boolean, groupKey: string): TranscriptEntry[] => {
+	const renderAssistantEntries = (m: LhViewMessage, teach: number | null, liveTail: boolean, groupKey: string, start: number, end: number): TranscriptEntry[] => {
 		const side = sideEntries.get(m.id);
 		const entries: TranscriptEntry[] = [];
 		const teachingCut = (source: LhViewMessage | LhViewPart): TranscriptEntry => ({ key: "teach", kind: "cut", node: <PhaseDivider phase="teach" />,
 			rail: true, descriptor: describeEntry(source, "notice", "teaching") });
-		if (teach === -1) entries.push(teachingCut(m));
+		if (teach === -1 && start === 0) entries.push(teachingCut(m));
 		let thoughts: { key: TranscriptEntry["key"]; stepKey?: TranscriptEntry["key"]; text: string; streaming: boolean; part: LhViewPart }[] = [];
 		let anchors: TranscriptEntry[] = [];
 		let sourceId: string | undefined;
@@ -2155,13 +2173,14 @@ export function Chat({
 			segmentStart = entries.length;
 		};
 
-		for (const [pi, part] of m.parts.entries()) {
+		for (let pi = start; pi < end; pi++) {
+			const part = m.parts[pi]!;
 			if (part.type === "step-start") {
 				sourceId = part.sourceMessageId;
 				sourceStepKey = transcriptIds.part(part) ?? pi;
 				// Structural anchors do not split a reasoning run. The side
 				// control and Teaching cut keep their native segment positions.
-				const segment = side?.get(pi);
+				const segment = pi === start && start > 0 ? undefined : side?.get(pi);
 				if (segment || teach === pi) flushThinking();
 				if (sourceId && !sourceTextParts.has(sourceId)) add({ key: `anchor:${sourceStepKey}`, kind: "anchor", node: <span id={messageAnchorId(sourceId)} data-transcript-anchor="" /> });
 				if (segment) attachSide(segment);
@@ -2180,21 +2199,23 @@ export function Chat({
 			for (const entry of renderAssistantPart(part, transcriptIds.part(part) ?? part.id ?? pi)) add(entry);
 		}
 		flushThinking(true);
-		const tailSegment = side?.get(m.parts.length);
+		const tailSegment = side?.get(end);
 		if (tailSegment) attachSide(tailSegment);
 		return entries;
 	};
 
-	const renderTranscriptMessage = (m: LhViewMessage, index?: number): TranscriptGroup => {
+	const renderTranscriptMessage = (m: LhViewMessage, index: number | undefined, unit?: number, teach: number | null = null): TranscriptGroup => {
 		const mi = index ?? -1;
-		const key = transcriptIds.group(m, mi);
+		const groupKey = transcriptIds.group(m, mi);
+		const bounds = unit === undefined ? undefined : layout.units[unit];
+		const start = bounds?.start ?? 0, end = bounds?.end ?? m.parts.length;
+		const key = start ? `step:${JSON.stringify([groupKey, transcriptIds.part(m.parts[start]!) ?? start])}` : groupKey;
 		const older = mi < newestTurnFrom ? "" : undefined;
 		if (m.role !== "user") {
 			// Teaching first begins at the node-tagged quiz's provider step,
 			// not above the earlier PlanBlock if both are in the same group.
-			const teach = transcriptTeachingCut(m, mi, phases);
 			return {
-				key, actionRail: m.role === "assistant", entries: renderAssistantEntries(m, teach, status === "streaming" && mi === messages.length - 1, key),
+				key, actionRail: m.role === "assistant", entries: renderAssistantEntries(m, teach, status === "streaming" && mi === messages.length - 1 && end === m.parts.length, groupKey, start, end),
 				wrap: (nodes, visible) => <Message from="assistant" className="lh-transcript-flow lh-transcript-assistant" data-transcript-row={visible ? "" : undefined}
 					data-older-transcript-row={visible ? older : undefined} data-transcript-anchor={visible ? undefined : ""}>
 					{/* Clip, not hidden: a hidden row is a scroll container and would pin an open Thinking toggle in place. */}
@@ -2262,6 +2283,27 @@ export function Chat({
 		if (!learnerText.trim() && !learnerImages.length) learner.entries[0]!.descriptor = undefined;
 		return learner;
 	};
+
+	const groups: TranscriptGroup[] = [];
+	let gapButton = false;
+	for (const row of visibleRows) {
+		const { message, index } = row;
+		if (index === undefined) { groups.push(renderTranscriptMessage(message, index)); continue; }
+		const keep = row.replayAnchor || restoredDemos.has(message.id);
+		const end = layout.offsets[index + 1]!;
+		const teach = transcriptTeachingCut(message, index, phases);
+		for (let unit = keep ? layout.offsets[index]! : Math.max(renderFrom, layout.offsets[index]!); unit < end; unit++) {
+			if (gap && unit >= gap.start && unit < gap.end && !keep) continue;
+			if (gap && unit >= gap.end && !gapButton) {
+				gapButton = true;
+				groups.push({ key: "history:following", entries: [{ key: "load", kind: "cut", node:
+					<button type="button" onClick={loadFollowing} data-session-find-exclude="" className="self-center rounded-sm px-2 py-1 font-ui text-xs text-muted-foreground hover:text-foreground focus-visible:outline-primary">
+						Load following messages
+					</button> }] });
+			}
+			groups.push({ ...renderTranscriptMessage(message, index, unit, teach), historyUnit: unit });
+		}
+	}
 
 	const transcriptTail: TranscriptEntry[] = [];
 	if (totalCount === 0 && !busy) transcriptTail.push({ key: "empty", kind: "block", node: <ConversationEmptyState
@@ -2431,7 +2473,7 @@ export function Chat({
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
 
-				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} history={{ renderFrom, loadMore: loadOlder, loadButton: loadOlderButton, restoreLoadFocus }} />
+				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} history={{ renderFrom, loadMore: loadOlder, begin: beginFind, finish: closeFindHistory, loadButton: loadOlderButton, restoreLoadFocus }} />
 				<div ref={sessionFindScopeRef} data-page-main-body="" className="lh-chat-session-layout relative flex min-h-0 flex-1">
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
 					<SessionMessageNavigation onMissingTarget={revealSourceMessage} onJumpScroll={ignoreScrollEventAt} />
@@ -2445,7 +2487,7 @@ export function Chat({
 									Load earlier messages
 								</button>
 							)}
-							{renderTranscriptFlow([...visibleRows.map(({ message, index }) => renderTranscriptMessage(message, index)), { key: "session-tail:", entries: transcriptTail }], transcriptPluginActions)}
+							{renderTranscriptFlow([...groups, { key: "session-tail:", entries: transcriptTail }], transcriptPluginActions)}
 						</div>
 
 						{/* The dock's reserved tail (DockOverlay reports its height):

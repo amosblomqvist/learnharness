@@ -128,7 +128,7 @@ export function useCitationSourceReveal({
 	scrollRef: RefObject<SessionScrollContext | null>;
 	currentChatId: string;
 	navigate: (href: string) => void;
-	renderFrom: number;
+	renderFrom: number | string;
 	onMissingTarget: (messageId: string) => boolean;
 	onJumpScroll: (scrollTop: number) => void;
 }): (citation: TutorCitation) => RevealPlan {

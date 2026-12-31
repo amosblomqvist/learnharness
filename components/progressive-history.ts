@@ -14,14 +14,14 @@ import type { StickToBottomContext } from "use-stick-to-bottom";
 export const INITIAL_RECENT_PARTS = 40;
 export const FILL_BATCH_PARTS = 10;
 
-type Weighted = { parts: readonly unknown[] };
-const weight = (message: Weighted | undefined) => Math.max(1, message?.parts.length ?? 1);
+type Weighted = { parts: readonly unknown[] } | { weight: number };
+const weight = (message: Weighted) => "weight" in message ? message.weight : Math.max(1, message.parts.length);
 
-/** Walk back until the budget is covered, keeping each message whole. */
+/** Walk back until the budget is covered, keeping each render unit whole. */
 function walkBack(messages: readonly Weighted[], end: number, budget: number): number {
 	let from = end;
 	let covered = 0;
-	while (from > 0 && covered < budget) covered += weight(messages[--from]);
+	while (from > 0 && covered < budget) covered += weight(messages[--from]!);
 	return from;
 }
 
@@ -43,21 +43,84 @@ export function historyWindow<T extends { message: { id: string }; index?: numbe
 	return { rows, startIndex, totalCount };
 }
 
+type Window = { from: number; gap?: { start: number; end: number } };
+const includes = (w: Window, i: number) => i >= w.from && (!w.gap || i < w.gap.start || i >= w.gap.end);
+
+function walkForward(units: readonly Weighted[], start: number, budget: number): number {
+	let end = start, covered = 0;
+	while (end < units.length && covered < budget) covered += weight(units[end++]!);
+	return end;
+}
+
+/** Release Find-only mounts. Preserve the reader's actual viewport, not
+ * just the first hit: the learner may have navigated or scrolled since. */
+export function afterFind(units: readonly Weighted[], before: Window, first: number, last: number): Window {
+	if (first < 0 || last < first || (includes(before, first) && includes(before, last)
+		&& !(before.gap && first < before.gap.start && last >= before.gap.end))) return before;
+	const tail = before.gap?.end ?? before.from;
+	const from = walkBack(units, first, FILL_BATCH_PARTS);
+	const end = walkForward(units, last + 1, FILL_BATCH_PARTS);
+	return end < tail ? { from, gap: { start: end, end: tail } } : { from: Math.min(from, tail) };
+}
+
 export function useProgressiveHistory(messages: readonly Weighted[]) {
-	const [from, setFrom] = useState(() => initialRenderFrom(messages));
-	const renderFrom = from < messages.length ? from : initialRenderFrom(messages);
-	const messagesRef = useRef(messages);
-	messagesRef.current = messages;
+	const [window, setWindow] = useState<Window>(() => ({ from: initialRenderFrom(messages) }));
+	const renderFrom = window.from < messages.length ? window.from : initialRenderFrom(messages);
+	const list = useRef(messages);
+	list.current = messages;
+	const checkpoint = useRef<Window | null>(null);
+	const current = useRef<Window>(window);
+	current.current = window;
 	const loadOlder = useCallback(() => {
-		setFrom((current) => {
-			const list = messagesRef.current;
-			return nextRenderFrom(list, current < list.length ? current : initialRenderFrom(list));
-		});
+		setWindow(w => ({ ...w, from: nextRenderFrom(list.current, w.from < list.current.length ? w.from : initialRenderFrom(list.current)) }));
 	}, []);
 	const revealMessage = useCallback((index: number) => {
-		if (index >= 0) setFrom((current) => Math.min(current, index));
+		if (index >= 0) setWindow(w => {
+			if (includes(w, index)) return w;
+			if (w.gap && index >= w.gap.start) return afterFind(list.current, { from: w.gap.end }, index, index);
+			return { ...w, from: Math.min(w.from, index) };
+		});
 	}, []);
-	return { renderFrom, loadOlder, revealMessage };
+	const loadFollowing = useCallback(() => setWindow(w => {
+		if (!w.gap) return w;
+		const start = walkForward(list.current, w.gap.start, FILL_BATCH_PARTS);
+		return start < w.gap.end ? { ...w, gap: { ...w.gap, start } } : { from: w.from };
+	}), []);
+	const beginFind = useCallback(() => {
+		if (checkpoint.current) return;
+		checkpoint.current = current.current;
+		if (current.current.gap) setWindow(w => ({ from: w.from }));
+	}, []);
+	const finishFind = useCallback((first: number, last: number) => {
+		const before = checkpoint.current;
+		checkpoint.current = null;
+		if (before) setWindow(afterFind(list.current, before, first, last));
+	}, []);
+	return { renderFrom, gap: window.gap, loadOlder, loadFollowing, revealMessage, beginFind, finishFind };
+}
+
+/** Read layout only when closing an actual search. Both binary searches
+ * use the ordered painted entries; do not measure the whole lesson. */
+export function findReadingPosition(column: Element | null, scroller: HTMLElement | null) {
+	if (!scroller || !column || !scroller.clientHeight) return null;
+	const rows = column.querySelectorAll<HTMLElement>("[data-history-unit]");
+	const rect = scroller.getBoundingClientRect();
+	const top = rect.top + scroller.clientTop, bottom = top + scroller.clientHeight;
+	const firstAt = (past: (r: DOMRect) => boolean) => {
+		let lo = 0, hi = rows.length;
+		while (lo < hi) {
+			const mid = (lo + hi) >>> 1;
+			if (past(rows[mid]!.getBoundingClientRect())) hi = mid;
+			else lo = mid + 1;
+		}
+		return lo;
+	};
+	const start = firstAt(r => r.bottom > top);
+	const anchor = rows[start];
+	if (!anchor || anchor.getBoundingClientRect().top >= bottom) return null;
+	const end = Math.max(start, firstAt(r => r.top >= bottom) - 1);
+	return { anchor, top: anchor.getBoundingClientRect().top, first: Number(anchor.dataset.historyUnit),
+		last: Number(rows[end]!.dataset.historyUnit) };
 }
 
 const LOAD_OLDER_DISTANCE = 160;
