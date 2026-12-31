@@ -185,6 +185,13 @@ it("revoking a device ends its stream and invalidates its token", async () => {
   assert.equal((await fetch(base)).status, 404); assert.equal((await fetch(`${base}state`)).status, 404);
   assert.equal(JSON.parse(fs.readFileSync(path.join(f.directory, "tablet.json"), "utf8")).devices.length, 0);
 });
+it("remembers when a tablet was last seen across a restart", async () => {
+  const f = await running(); const { base } = await paired(f);
+  await new Promise(resolve => setTimeout(resolve, 5));
+  await (await events(`${base}events`)).next();
+  const seen = f.server.status().devices[0]!; assert.ok(seen.lastSeen > seen.createdAt);
+  assert.equal(f.make().status().devices[0]!.lastSeen, seen.lastSeen);
+});
 it("rate-limits repeated bad tokens and bad pairing codes", async () => {
   const f = await running();
   const statuses: number[] = [];

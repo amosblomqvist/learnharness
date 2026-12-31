@@ -6,7 +6,7 @@ import { DEFAULT_SETTINGS, parseColorChange, parseImageScaleChange, parseSetting
   type Settings } from "./settings.ts";
 import { acceptedPoseKeys } from "./poses.ts";
 import { TABLET_HTML, TABLET_MANIFEST } from "./tablet-html.ts";
-import { parseTabletChange } from "./tablet-protocol.ts";
+import { parseRevoke, parseTabletChange } from "./tablet-protocol.ts";
 import { TabletServer } from "./tablet-server.ts";
 
 /** Replaced at build time by the bundled tablet page; absent when running from source in tests. */
@@ -58,11 +58,7 @@ export function activate(ctx: PluginBackendContext): () => void {
     ctx.handle("tablet-status", async () => { assertActive(); await tabletReady; return tablet.status(); }),
     ctx.handle("tablet-set", async input => { assertActive(); await tabletReady; return tablet.configure(parseTabletChange(input)); }),
     ctx.handle("tablet-pair", async () => { assertActive(); await tabletReady; return tablet.pair(); }),
-    ctx.handle("tablet-revoke", input => {
-      assertActive();
-      if (!input || typeof input !== "object" || Array.isArray(input) || typeof (input as { id?: unknown }).id !== "string") throw new Error("Expected a device id.");
-      return tablet.revoke((input as { id: string }).id);
-    }),
+    ctx.handle("tablet-revoke", input => { assertActive(); return tablet.revoke(parseRevoke(input)); }),
     ctx.handle("tablet-publish", input => { assertActive(); return tablet.publish(input); }),
   ];
   const set = ctx.handle("set-ink-color", input => { assertActive(); return persist(parseColorChange(input)); });

@@ -339,6 +339,7 @@ export class TabletServer {
       set.add(response); this.clients.set(device.id, set);
       response.write(`data: ${JSON.stringify(this.mirror ? this.snapshot(this.mirror) : { type: "none" } satisfies TabletEvent)}\n\n`);
       device.lastSeen = Date.now();
+      try { this.save(); } catch { /* only "Last seen" in Settings would be old after a restart */ }
       this.notify();
       request.on("close", () => { set.delete(response); if (!set.size && this.clients.get(device.id) === set) this.clients.delete(device.id); this.notify(); });
       return;

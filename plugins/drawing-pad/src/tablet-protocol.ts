@@ -1,7 +1,8 @@
 import type { Point, Stroke } from "./strokes.ts";
 
 /** Wire types shared by the desktop pad, the plugin backend and the tablet page.
- * Everything that crosses a process boundary is validated here, never trusted. */
+ * Everything that reaches the backend, from a tablet or the desktop pad, is validated here, never trusted.
+ * What the backend sends to its own pages is not checked again. */
 export const TABLET_DEFAULT_PORT = 47831;
 export const MIN_TABLET_PORT = 1024;
 export const MAX_TABLET_PORT = 65535;
@@ -164,6 +165,11 @@ export function parsePort(value: unknown): number {
 }
 export function portError(value: unknown): string | undefined {
   try { parsePort(value); return undefined; } catch (error) { return (error as Error).message; }
+}
+export function parseRevoke(value: unknown): string {
+  const input = record(value, "Tablet to remove");
+  exactKeys(input, ["id"], "tablet to remove");
+  return parseId(input.id);
 }
 export function parseTabletChange(value: unknown): { enabled?: boolean; port?: number } {
   const input = record(value, "Tablet setting");

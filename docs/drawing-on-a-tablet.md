@@ -22,7 +22,7 @@ The computer and the tablet must reach each other: the same Wi-Fi, or both on [T
 - Draw with a pen, a rubber-tip pen or a finger. **Pen** and **Eraser** switch tools; the eraser removes whole strokes, like on the computer.
 - **Undo** and **Clear** work on the shared drawing, from either device. Clear can be undone.
 - Two fingers move and zoom the page. Zoom changes only what the tablet shows, not the drawing.
-- Once you draw with a pen that the tablet recognises, only that pen draws: one finger then moves the page, and a palm resting on the screen is ignored. The tablet remembers this. To draw with a rubber-tip pen or a finger again, remove the tablet and pair it again.
+- Once you draw with a pen that the tablet recognises, only that pen draws: one finger then moves the page. A resting palm never leaves marks, but it can move the page if it lands while the pen is away. The tablet remembers this. To draw with a rubber-tip pen or a finger again, remove the tablet and pair it again.
 - A tablet can't tell a palm from a rubber-tip pen, so keep your hand off the screen when you use one.
 - The question appears on the tablet when **Settings → Drawing Pad → Show question** is on. It is a picture taken on the computer, so it can look softer than on a high-density screen, especially when zoomed in.
 

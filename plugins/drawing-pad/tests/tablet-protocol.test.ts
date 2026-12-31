@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { parseOp, parsePort, parsePublish, parseStroke, parseTabletChange } from "../src/tablet-protocol.ts";
+import { parseOp, parsePort, parsePublish, parseRevoke, parseStroke, parseTabletChange } from "../src/tablet-protocol.ts";
 
 const point = { x: 1, y: 2, pressure: 0.5 };
 const meta = { draftId: 1, width: 670, height: 300, pixelRatio: 2, color: "#ffffff", backgroundColor: "rgb(24, 24, 27)", hasBackground: true, anchored: false, theme: { background: "#141414", foreground: "#e6e6e6", muted: "#8d8d8d", border: "#434343" } };
@@ -48,4 +48,8 @@ it("bounds the port and rejects an empty tablet change", () => {
   assert.deepEqual(parseTabletChange({ enabled: true }), { enabled: true });
   assert.deepEqual(parseTabletChange({ port: 50000, enabled: false }), { port: 50000, enabled: false });
   for (const bad of [{}, { enabled: "yes" }, { port: 80 }, { other: 1 }, null, []]) assert.throws(() => parseTabletChange(bad));
+});
+it("accepts only an id when removing a tablet", () => {
+  assert.equal(parseRevoke({ id: "a93bccbce266bc85" }), "a93bccbce266bc85");
+  for (const bad of [null, [], {}, { id: 1 }, { id: "../x" }, { id: "a", other: 1 }]) assert.throws(() => parseRevoke(bad));
 });

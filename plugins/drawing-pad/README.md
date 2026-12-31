@@ -168,8 +168,8 @@ a tablet's browser opens as a second pen for the open pad. User guide:
 - **Storage.** `tablet.json` holds `{enabled, port, devices}`, separate from `settings.json`,
   whose shape is unchanged. A missing or unreadable file means off.
 - **Code.** [`tablet-server.ts`](src/tablet-server.ts) (listener, pairing, relay),
-  [`tablet-protocol.ts`](src/tablet-protocol.ts) (validation of everything that crosses a
-  boundary), [`tablet-link.ts`](src/tablet-link.ts) (desktop side),
+  [`tablet-protocol.ts`](src/tablet-protocol.ts) (validation of everything that reaches
+  the backend), [`tablet-link.ts`](src/tablet-link.ts) (desktop side),
   [`tablet-setup.ts`](src/tablet-setup.ts) and [`tablet-qr.ts`](src/tablet-qr.ts) (Settings),
   [`tablet-page.ts`](src/tablet-page.ts), [`tablet-model.ts`](src/tablet-model.ts) and
   [`tablet-html.ts`](src/tablet-html.ts) (the page). The build bundles the page and embeds it
