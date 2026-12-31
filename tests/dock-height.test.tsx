@@ -171,7 +171,7 @@ function Fixture({ expanded = true, practice = false, enabled = true, inspected,
 	useLayoutEffect(() => { if (blockRef.current) inspected?.(blockRef.current); });
 	return <><div ref={scrollRef} data-part="column" /><div ref={blockRef} data-part="block" data-inset={inset}>
 		<div ref={viewportRef} data-part="viewport"><div ref={bodyRef} data-part="body">
-			<div ref={shellRef} data-part="shell"><div ref={statusRef} data-part="status" /><div ref={contentRef} data-part="content" key={practice ? "practice" : "question"}>
+			<div ref={shellRef} data-part="shell">{practice && <div ref={statusRef} data-part="status" />}<div ref={contentRef} data-part="content" key={practice ? "practice" : "question"}>
 				{practice ? <PracticeDock problemCallId="p1" input={{ statement: "Long practice problem" }} expanded={expanded} onExpand={() => {}} onSubmit={() => {}} />
 					: <QuestionDock toolName="probe" toolCallId="q1" input={{ question: "Long teaching question", options: [{ label: "A" }, { label: "B" }], correctAnswer: "A", explanation: "A is correct." }} expanded={expanded} dictationClaim={false} onExpand={() => {}} onSubmit={() => {}} />}
 			</div></div>
@@ -232,7 +232,7 @@ describe("measured question/practice DOM and observer lifecycle", () => {
 	});
 	it("re-budgets overflowing Practice thinking before choosing which region scrolls", async () => {
 		const oldStyle = globalThis.getComputedStyle;
-		globalThis.getComputedStyle = el => ({ ...oldStyle(el), lineHeight: "24px" });
+		globalThis.getComputedStyle = el => ({ ...oldStyle(el), lineHeight: "24px", marginBottom: el.hasAttribute("data-dock-problem-label") ? "4px" : "0px" });
 		try {
 			await withFixture(async (host, render) => {
 				await render({ practice: true });
@@ -240,6 +240,9 @@ describe("measured question/practice DOM and observer lifecycle", () => {
 				const viewport = part(host, "viewport");
 				const content = part(host, "content");
 				const thinking = host.querySelector<HTMLElement>('[data-testid="practice-thinking-field"] [role="textbox"]')!;
+				const label = host.querySelector<HTMLElement>("[data-dock-problem-label]")!;
+				Object.defineProperty(label, "getBoundingClientRect", { value: () => ({ height: 16 }) });
+				const readableProblemHeight = 12 + 16 + 4 + 3 * 24; // padding, label, its margin, reading lines
 				// Simulate the height of a long draft under the current CSS max
 				// and 64px min. Keep dimensions live when the observer writes a cap.
 				const thinkingHeight = () => Math.max(64, Number.parseFloat(block.style.getPropertyValue("--dock-thinking-max-h")) || 0);
@@ -258,7 +261,7 @@ describe("measured question/practice DOM and observer lifecycle", () => {
 				await measureAt(510);
 				assert.equal(viewport.style.overflowY, "visible", "shrinking the column must not leave the whole dock scrolling on a stale field height");
 				assert.ok(thinkingHeight() < 256);
-				assert.ok(Number.parseFloat(block.style.getPropertyValue("--dock-max-h")) >= 84, "the long problem still has three lines plus padding");
+				assert.ok(Number.parseFloat(block.style.getPropertyValue("--dock-max-h")) >= readableProblemHeight, "the label and its margin do not consume a reading line");
 
 				const beforeChrome = thinkingHeight();
 				chrome += 40; // e.g. a pasted image preview above the editor
@@ -272,13 +275,18 @@ describe("measured question/practice DOM and observer lifecycle", () => {
 				await measureAt(510);
 				assert.equal(thinkingHeight(), beforeNotice - 40, "the notice takes space from the draft, not the Submit row");
 				assert.equal(viewport.style.overflowY, "visible");
-				assert.ok(Number.parseFloat(block.style.getPropertyValue("--dock-max-h")) >= 84);
+				assert.ok(Number.parseFloat(block.style.getPropertyValue("--dock-max-h")) >= readableProblemHeight);
 
 				sizes.status = 0;
 				await measureAt(510);
 				assert.equal(thinkingHeight(), beforeNotice, "clearing the notice returns its space to the draft");
-				await measureAt(300);
-				assert.equal(viewport.style.overflowY, "auto", "the whole dock scrolls when even the editor minimum and the readable problem cannot both fit");
+				// 92 outside + 162 fixed + 64 minimum input + 104 readable problem.
+				await measureAt(422);
+				assert.equal(thinkingHeight(), 64);
+				assert.equal(viewport.style.overflowY, "visible");
+				assert.equal(block.style.getPropertyValue("--dock-max-h"), `${readableProblemHeight}px`);
+				await measureAt(421);
+				assert.equal(viewport.style.overflowY, "auto", "scroll the whole dock when the visible label would cut into the reserved prose");
 				assert.equal(block.style.getPropertyValue("--dock-max-h"), "none");
 			});
 		} finally { globalThis.getComputedStyle = oldStyle; }
@@ -403,7 +411,7 @@ describe("measured question/practice DOM and observer lifecycle", () => {
 		await withFixture(async (host, render) => {
 			await render();
 			const elements = { column: part(host, "column"), block: part(host, "block"), viewport: part(host, "viewport"),
-				body: part(host, "body"), shell: part(host, "shell"), status: part(host, "status"), content: part(host, "content") };
+				body: part(host, "body"), shell: part(host, "shell"), status: host.querySelector<HTMLElement>('[data-part="status"]'), content: part(host, "content") };
 			assert.deepEqual(syncDockHeight(elements, true), syncDockHeight(elements, true));
 		});
 	});

@@ -57,7 +57,7 @@ interface DockHeightElements {
 	viewport: HTMLElement;
 	body: HTMLElement;
 	shell: HTMLElement;
-	status: HTMLElement;
+	status: HTMLElement | null;
 	content: HTMLElement;
 }
 
@@ -122,16 +122,23 @@ export function syncDockHeight(elements: DockHeightElements, expanded: boolean) 
 	// into sharing the column's measured height with its problem statement.
 	const question = expanded ? content.querySelector<HTMLElement>(DOCK_HEIGHT_REGION) : null;
 	const thinking = question ? content.querySelector<HTMLElement>("[data-dock-thinking-height]") : null;
+	const problemLabel = thinking ? question?.querySelector<HTMLElement>("[data-dock-problem-label]") : null;
 	const height = (el: HTMLElement) => el.getBoundingClientRect().height;
 	const shellStyle = getComputedStyle(shell);
+	// The Problem label scrolls with the statement, but still occupies space
+	// above its first line. Keep it outside the three-line reading allowance.
+	const labelStyle = problemLabel ? getComputedStyle(problemLabel) : null;
+	const labelHeight = problemLabel && labelStyle
+		? height(problemLabel) + pixels(labelStyle.marginTop) + pixels(labelStyle.marginBottom)
+		: 0;
 	const measure = (): DockHeightMeasurements => ({
 		columnHeight: column.clientHeight,
 		outsideHeight: Math.max(height(block) - height(viewport), 0),
 		beforeShellHeight: Math.max(height(body) - height(shell), 0),
 		shellBorderHeight: pixels(shellStyle.borderTopWidth) + pixels(shellStyle.borderBottomWidth),
-		contentHeight: height(content) + height(status),
+		contentHeight: height(content) + (status ? height(status) : 0),
 		questionHeight: question ? height(question) : null,
-		questionPaddingHeight: question ? regionChrome(question) : 0,
+		questionPaddingHeight: question ? regionChrome(question) + labelHeight : 0,
 		questionMinContentHeight: question ? minContentHeight(question) : 0,
 		...(question ? { questionNaturalHeight: naturalRegionHeight(question, height(question)) } : {}),
 	});
@@ -198,7 +205,7 @@ export function useDockHeight({
 		const shell = shellRef.current;
 		const status = statusRef.current;
 		const content = contentRef.current;
-		if (!column || !block || !viewport || !body || !shell || !status || !content) return;
+		if (!column || !block || !viewport || !body || !shell || !content) return;
 		onScrollbarInset(Math.round((column.offsetWidth - column.clientWidth) / 2));
 		if (enabled) syncDockHeight({ column, block, viewport, body, shell, status, content }, expanded);
 		else {

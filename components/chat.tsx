@@ -3389,7 +3389,7 @@ export function DockOverlay({
 						/>
 					)}
 					<div ref={shellRef} data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
-						<div ref={statusRef} className="flow-root">{preparationStatus}</div>
+						{mode.startsWith("practice:") ? <div ref={statusRef} className="flow-root">{preparationStatus}</div> : preparationStatus}
 						{/* Include descendant margins (notably practice thinking's
 						    bottom margin) in the natural content measurement. */}
 						<div
