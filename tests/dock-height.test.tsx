@@ -461,6 +461,14 @@ describe("wheel routing — question, short-window content, then transcript", ()
 			surface.dataset.clientHeight = surface.dataset.scrollHeight = "180";
 			assert.equal(hasDockScrollbar(block), false, "resize returns to single fold");
 		}
+		// CodeMirror and other plugin editors scroll a parent of the editable node.
+		const editor = document.createElement("div");
+		editor.innerHTML = '<div contenteditable="true"></div>';
+		editor.style.overflowY = "auto";
+		editor.dataset.clientHeight = "100";
+		editor.dataset.scrollHeight = "300";
+		block.append(editor);
+		assert.equal(hasDockScrollbar(block), true, "also double-fold from padding outside a scrollable editor");
 	});
 
 	it("keeps native wheel input in the question and then the whole-content viewport", () => {

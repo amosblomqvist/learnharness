@@ -307,8 +307,9 @@ function scrollsVertically(el: HTMLElement) {
  * short-window outer viewport. A stable gutter alone is not a scrollbar. */
 export function hasDockScrollbar(block: HTMLElement) {
 	if (scrollsVertically(block)) return true;
-	for (const area of block.querySelectorAll<HTMLElement>(`[data-dock-viewport], ${SCROLL_AREA}, textarea, [contenteditable=true]`)) {
-		if (scrollsVertically(area)) return true;
+	// Plugin editors may scroll a wrapper rather than the editable node.
+	for (const area of block.querySelectorAll<HTMLElement>(`[data-dock-viewport], ${SCROLL_AREA}, textarea, [contenteditable]`)) {
+		if (isInsideScrollContainer(area, block)) return true;
 	}
 	return false;
 }
