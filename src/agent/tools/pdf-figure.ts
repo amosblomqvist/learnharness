@@ -46,10 +46,17 @@ function checkPdfFile(stat: Stats): void {
 	if (stat.size > MAX_PDF_FIGURE_BYTES) throw new Error(PDF_FIGURE_SIZE_ERROR);
 }
 
+/** The authorized source was already missing at the first stat, not during a later read or parse. */
+export class MissingPdfFigureFileError extends Error {}
+
 /** Read at most the checked size plus one byte, including if the file grows
  * during the read. Owned storage can be handed directly to pdfjs. */
 async function readPdfFigureFile(absolute: string, signal?: AbortSignal): Promise<Uint8Array> {
-	checkPdfFile(await fs.stat(absolute));
+	const stat = await fs.stat(absolute).catch((error: NodeJS.ErrnoException) => {
+		if (error.code === "ENOENT") throw new MissingPdfFigureFileError(`Cannot open PDF ${absolute}: no such file`, { cause: error });
+		throw error;
+	});
+	checkPdfFile(stat);
 	signal?.throwIfAborted();
 	const handle = await fs.open(absolute, "r");
 	try {
@@ -88,6 +95,7 @@ async function openFigurePdf(rawPath: string, page: number, signal?: AbortSignal
 		opened = await openPdfBytes(await readPdfFigureFile(path, signal), signal);
 	} catch (error) {
 		signal?.throwIfAborted();
+		if (error instanceof MissingPdfFigureFileError) throw error;
 		const reason = (error as NodeJS.ErrnoException).code === "ENOENT" ? "no such file" : error instanceof Error ? error.message : String(error);
 		throw new Error(`Cannot open PDF ${path}: ${reason}`);
 	}

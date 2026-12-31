@@ -19,6 +19,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 // tool. The fixed, in-page module list serves no arbitrary disk paths.
 const files = {
 	"./ui-preferences": "components/ui-preferences.ts",
+	"../electron/ui-preference-values.cjs": "electron/ui-preference-values.cjs",
 	"./right-panel-layout": "components/right-panel-layout.ts",
 	"./right-panel-state": "components/right-panel-state.ts",
 	"../electron/right-panel-layout-codec.cjs": "electron/right-panel-layout-codec.cjs",
@@ -39,6 +40,7 @@ const probe = `(() => {
 		const modules = { ${moduleSources.join(",\n")} };
 		const instances = new Map();
 		function require(id) {
+			if (id.startsWith('./') && id.endsWith('.cjs')) id = '../electron/' + id.slice(2);
 			if (instances.has(id)) return instances.get(id).exports;
 			if (!Object.hasOwn(modules, id)) throw Error('Unexpected proof module: ' + id);
 			const module = { exports: {} }; instances.set(id, module);
@@ -81,7 +83,7 @@ const probe = `(() => {
 			for (const intent of before.entries) attach(intent, false);
 			if (phase === 'open') {
 				attach(native, true);
-				panel.setPreferredWidth(360, false); panel.setPreferredWidth(400, false); panel.setPreferredWidth(441);
+				panel.setWidths(new Map([[0, 360]]), false); panel.setWidths(new Map([[0, 400]]), false); panel.setWidths(new Map([[0, 441]]));
 			} else if (phase === 'hide') panel.hide();
 			else if (phase === 'close') panel.getSnapshot().entries.find(entry => entry.id === 'native-side-question')?.close();
 			return { origin: location.origin, before, after: panel.getLayout(), other: store.get(otherKey),
@@ -159,21 +161,29 @@ try {
 	const tab = (id, width) => ({ entries: [{ id }], active: id, recent: [id], visible: false, width });
 	const reading = tab(["plugin", "scratch-plugin", "reading"], 418);
 	const untouched = tab(["plugin", "scratch-plugin", "notes"], 347);
-	await writeFile(profileFile, JSON.stringify({ version: 1, values: { [layoutKey]: { version: 1, views: [
-		{ key: ["session", "scratch-session"], layout: reading }, { key: ["draft", "practice"], layout: untouched },
+	// What a newer build would have added, at every level of the file.
+	const newer = { note: "from a newer build" }, newerPage = { key: ["inbox"], layout: { newer } };
+	const newerTab = { ...reading.entries[0], newer };
+	// And a tab of a kind this build doesn't know, in a panel of its own.
+	const newerKind = { id: ["native-newer", "thing"], panel: 1, newer }, split = width => ({ width, panels: [{ id: 0 }, { id: 1, width }] });
+	await writeFile(profileFile, JSON.stringify({ version: 1, newer, values: { "lh:newer-preference": newer, [layoutKey]: { version: 1, newer, views: [
+		newerPage, { key: ["session", "scratch-session"], newer, layout: { ...reading, ...split(418), entries: [newerTab, newerKind], recent: [newerKind.id, ...reading.recent], newer } }, { key: ["draft", "practice"], layout: untouched },
 	] } } }));
 	const native = { id: ["native-side-question"], nativeThread: { threadId: "side-a", segmentId: "earlier" } };
-	const expectedOpen = { entries: [...reading.entries, native], active: native.id, recent: [...reading.recent, native.id], visible: true, width: 441 };
+	// The page is told only which panel that tab is in. It shows that panel's space
+	// as part of the one beside it, so together they are as wide as was chosen.
+	const seen = width => ({ ...split(width), newerPanels: [1] });
+	const expectedOpen = { entries: [...reading.entries, native], active: native.id, recent: [...reading.recent, native.id], visible: true, ...seen(441 / 2) };
 	const open = await run(first, "open", launcher);
 	assert.equal(open.liveActive, "native-side-question", "cold explicit open must be synchronous");
 	const hide = await run(second, "hide", launcher);
 	assert.deepEqual(hide.before, expectedOpen, "cold open was committed before normal quit");
-	assert.deepEqual(open.before, reading);
+	assert.deepEqual(open.before, { ...reading, ...seen(418) });
 	assert.deepEqual(open.after, expectedOpen);
 	assert.deepEqual(hide.after, { ...expectedOpen, visible: false });
 	const close = await run(first, "close", launcher);
 	assert.deepEqual(close.before, hide.after);
-	assert.deepEqual(close.after, { ...reading, width: 441 });
+	assert.deepEqual(close.after, { ...reading, ...seen(441 / 2) });
 	const last = await run(second, "read", launcher);
 	assert.deepEqual(last.before, close.after);
 	for (const proof of [open, hide, close, last]) assert.deepEqual(proof.other, untouched, "an untouched view must survive every restart and write");
@@ -184,10 +194,13 @@ try {
 	assert.deepEqual(open.shortcutsBefore, {});
 	for (const proof of [hide, close]) assert.deepEqual(proof.shortcutsBefore, chosen, "changed shortcuts survive restarts and origins");
 	assert.deepEqual(last.shortcutsBefore, {}, "a reset survives too, though this origin had held the shortcuts");
-	const views = JSON.parse(await readFile(profileFile, "utf8")).values[layoutKey].views;
-	assert.deepEqual(views.find(view => view.key[0] === "session").layout, close.after);
+	const file = JSON.parse(await readFile(profileFile, "utf8")), { views } = file.values[layoutKey];
+	const session = views.find(view => view.key[0] === "session");
+	assert.deepEqual(session, { key: session.key, layout: { ...reading, ...split(441 / 2), entries: [newerTab, newerKind], recent: [newerKind.id, ...reading.recent], newer }, newer });
+	assert.deepEqual(views.find(view => view.key[0] === "inbox"), newerPage);
+	for (const kept of [file.newer, file.values["lh:newer-preference"], file.values[layoutKey].newer]) assert.deepEqual(kept, newer);
 	assert.deepEqual(views.find(view => view.key[0] === "draft").layout, untouched);
-	console.log("Real Electron: cold synchronous open, hide and close survived immediate normal quit across origins; unrelated view unchanged; Structure filters survived per session; changed shortcuts and their reset survived.");
+	console.log("Real Electron: cold synchronous open, hide and close survived immediate normal quit across origins; unrelated view unchanged; Structure filters survived per session; changed shortcuts and their reset survived; everything a newer build had added was kept, and its tab's panel kept its place and width.");
 } finally {
 	await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))));
 	await rm(scratch, { recursive: true, force: true, maxRetries: 5 });

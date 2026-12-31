@@ -49,6 +49,8 @@ export type DirectMcpCallbacks = ToolCallHooks & {
 	onToolResponse?(sent: boolean): void;
 	/** Uncertain transport/observer failures revoke admission and require native-run invalidation. */
 	onTransportFailure?(error: Error): void;
+	/** Authenticated tool work or a protocol fault observed after admission closed. */
+	onInactiveToolActivity?(): void;
 	/** After revoking call admission and sending the stopping tool's real MCP response, cancel the ACP prompt. */
 	onStop?(): void;
 };
@@ -327,6 +329,10 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 	let currentTurn: Turn | undefined;
 	let admitted = false;
 	let closed = false;
+	// Retirement may still observe authenticated requests after endTurn has
+	// drained and forgotten the handler. This single-turn token never reopens.
+	let onInactiveToolActivity: (() => void) | undefined;
+	const noteInactiveToolActivity = () => { if (!closed) onInactiveToolActivity?.(); };
 
 	const notifySetup = () => { for (const check of setupWaiters) check(); };
 	const failSetup = (message: string) => {
@@ -414,9 +420,11 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 		// waiting behind another call. A replaced handler must never receive it.
 		const turn = currentTurn;
 		const isActive = () => turn !== undefined && currentTurn === turn && turn.accepting && !turn.controller.signal.aborted;
+		const observeIfInactive = () => { if (!beforeAdmission && !isActive()) noteInactiveToolActivity(); };
 		const failTransport = (message: string) => {
 			if (beforeAdmission) failSetup(message);
 			else if (turn && isActive()) failTurn(turn, new Error(message));
+			else noteInactiveToolActivity();
 		};
 		// Even a malformed request can affect the run via failTransport.
 		// Check after reading the body, immediately before classifying it.
@@ -457,6 +465,7 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 			(rpc.id !== undefined && (!isRpcId(rpc.id) || rpc.id === null))) {
 			reject("invalidEnvelope");
 			if (!isObject(rpc) || rpc.method === "tools/call" || typeof rpc.method !== "string") failTransport("Invalid Antigravity MCP request envelope");
+			else observeIfInactive();
 			sendJson(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } });
 			return;
 		}
@@ -496,6 +505,7 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 		if (method === "tools/list") {
 			if ((rpc.params !== undefined && !params) || params?.cursor !== undefined) {
 				reject("invalidListParams");
+				observeIfInactive();
 				invalidParams("Invalid MCP tools/list parameters");
 				return;
 			}
@@ -506,6 +516,7 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 			return;
 		}
 		if (method !== "tools/call") {
+			observeIfInactive();
 			sendJson(res, 200, { jsonrpc: "2.0", id, error: { code: -32601, message: `Method not found: ${method}` } });
 			return;
 		}
@@ -513,6 +524,7 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 		catch { res.destroy(); return; }
 		if (!turn || !isActive()) {
 			reject("inactive");
+			observeIfInactive();
 			callError("No active LearnHarness turn");
 			return;
 		}
@@ -562,6 +574,7 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 			} catch { res.destroy(); return; }
 			if (!isActive() || signal.aborted) {
 				reject("queuedAborted");
+				observeIfInactive();
 				callError("Operation aborted");
 				return;
 			}
@@ -642,6 +655,7 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 			if (pendingSetupRequests !== 0) throw new Error("LearnHarness MCP setup requests still pending");
 			if (JSON.stringify(nextTools.map(toMcpTool)) !== registryJson) throw new Error("LearnHarness MCP tool registry changed after session setup");
 			admitted = true;
+			onInactiveToolActivity = callbacks.onInactiveToolActivity;
 			log("mcp.admission", { registryTools, listRequests, listResponses });
 			currentTurn = {
 				tools: new Map(nextTools.map((tool) => [tool.name, tool])), callbacks,
