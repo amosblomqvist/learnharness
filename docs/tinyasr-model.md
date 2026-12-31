@@ -6,7 +6,9 @@ TinyASR is off until you choose it under **Settings → Providers → Dictation*
 
 TinyASR recognizes one language at a time and does not detect it. Speech in another language is left out of the text, so a recording that switches languages loses the parts in the other one.
 
-Inference runs in the same isolated child process as Parakeet, as WebAssembly on one CPU thread; the child exits when idle. On a laptop with a Core i5-13500H, a recording takes roughly a quarter of its length to transcribe.
+Text appears in the message box while you speak, about a second behind on a laptop with a Core i5-13500H. The unfinished sentence is rewritten as more of it is heard. You can type elsewhere in the box meanwhile. If you change the unfinished sentence itself, your version stays and later speech is added after it. **Esc** removes the recording's text. A question shown by a plugin receives the text after you stop.
+
+Inference runs in the same isolated child process as Parakeet, as WebAssembly on one CPU thread, which stays mostly busy while you speak; the child exits when idle. If live recognition fails during a recording, the whole recording is transcribed after you stop.
 
 ## Attribution and licensing
 

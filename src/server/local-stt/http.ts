@@ -1,7 +1,7 @@
 import path from "node:path";
 import { DICTATION_MODELS_DIR } from "../../../config.ts";
 import { batchDictationLanguageHint, type DictationLanguage } from "../../core/dictation.ts";
-import type { LocalSttStatus } from "../../core/local-stt.ts";
+import type { LivePiece, LiveText, LocalSttStatus } from "../../core/local-stt.ts";
 import { tinyAsrModelId, tinyAsrPack } from "../../core/tinyasr.ts";
 import { createLocalSttModel, PARAKEET_V3, tinyAsrSpec, type LocalSttModel, type LocalSttModelSpec } from "./model.ts";
 import { createLocalTranscriber, type LocalTranscriber } from "./runtime.ts";
@@ -57,22 +57,33 @@ export async function localSttRemoveResponse(deps: LocalSttDeps = localSttDeps()
 	}
 }
 
-async function transcribe(pcm: Uint8Array, signal: AbortSignal, deps: LocalSttDeps, language?: string): Promise<string> {
+function modelDirectory(signal: AbortSignal, deps: LocalSttDeps): string {
 	signal.throwIfAborted();
 	if (deps.removal) throw new Error("Model removal is in progress");
 	const dir = deps.model.directory();
 	if (!dir) throw new Error("The on-device speech model is not downloaded");
-	return deps.transcriber.transcribe(dir, pcm, signal, language);
+	return dir;
 }
 
-export function transcribeParakeet(pcm: Uint8Array, signal: AbortSignal, deps: LocalSttDeps = localSttDeps()): Promise<string> {
-	return transcribe(pcm, signal, deps);
+export async function transcribeParakeet(pcm: Uint8Array, signal: AbortSignal, deps: LocalSttDeps = localSttDeps()): Promise<string> {
+	return deps.transcriber.transcribe(modelDirectory(signal, deps), pcm, signal);
+}
+
+function tinyAsrDeps(language: DictationLanguage): LocalSttDeps {
+	const pack = tinyAsrPack(language);
+	if (!pack) throw new Error("TinyASR does not support this language");
+	return localSttDeps(tinyAsrSpec(tinyAsrModelId(pack)));
 }
 
 /** On-device transcription; a language selects its TinyASR pack over Parakeet. */
 export async function transcribeLocally(pcm: Uint8Array, signal: AbortSignal, language?: DictationLanguage): Promise<string> {
 	if (!language) return transcribeParakeet(pcm, signal);
-	const pack = tinyAsrPack(language);
-	if (!pack) throw new Error("TinyASR does not support this language");
-	return transcribe(pcm, signal, localSttDeps(tinyAsrSpec(tinyAsrModelId(pack))), batchDictationLanguageHint(language));
+	const deps = tinyAsrDeps(language);
+	return deps.transcriber.transcribe(modelDirectory(signal, deps), pcm, signal, batchDictationLanguageHint(language));
+}
+
+/** TinyASR text while the learner is still speaking. */
+export async function transcribeLive(pcm: Uint8Array, signal: AbortSignal, language: DictationLanguage, piece: LivePiece): Promise<LiveText> {
+	const deps = tinyAsrDeps(language);
+	return deps.transcriber.live(modelDirectory(signal, deps), pcm, signal, batchDictationLanguageHint(language)!, piece);
 }

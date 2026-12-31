@@ -3,6 +3,7 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { FilePathChip } from "./file-path-chip";
+import { isDictationRewrite } from "./live-dictation";
 import { CitationChip } from "./citation-chip";
 import { actionForBinding, eventBinding, kbdEventForAction } from "@/src/core";
 import { cn } from "../lib/utils";
@@ -345,10 +346,12 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 				// prefix update keeps its existing selection and undo behavior.
 				const trimmed = current.trimEnd();
 				const dictationAppend = !!next && (!current || (next.startsWith(`${trimmed} `) && next.length > trimmed.length + 1));
-				if (dictationAppend || (next && next.startsWith(current))) history.push(previous);
+				const rewriting = isDictationRewrite(current, next);
+				if (rewriting) { /* part of the dictation already in the history */ }
+				else if (dictationAppend || (next && next.startsWith(current))) history.push(previous);
 				else history.reset();
 				const focused = document.activeElement === root;
-				appendCaretOnFocus = dictationAppend && !focused;
+				appendCaretOnFocus = (dictationAppend || (rewriting && appendCaretOnFocus)) && !focused;
 				const selection = saved.anchor === current.length && saved.focus === current.length
 					? { anchor: next.length, focus: next.length } : clampPathSelection(next, saved);
 				current = next;

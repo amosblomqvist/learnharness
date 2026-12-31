@@ -9,11 +9,13 @@ import { useDictationLanguage } from "@/components/dictation-preference";
 import { publishRecording, setDictationActive } from "@/components/dictation-state";
 import { dispatchFocusedPluginShortcut } from "@/components/plugin-input-focus";
 import { DictationSetupError, DictationTransportError, startDictationSession, warmDeepgram, type DictationSession } from "@/components/dictation-engines";
+import { forgetLive, settleLive, writeLive } from "@/components/live-dictation";
+export { joinDictation } from "@/components/live-dictation";
 export { isDictationActive } from "@/components/dictation-state";
 export { DICTATION_KEYLESS, WARM_TOKEN_TTL_MS, createWarmMinter, type WarmMinter } from "@/components/dictation-engines";
 
-/** Shared recorder: one mic, a fixed destination, meter-only feedback, and
- * one deferred append. Engine sessions own transport and transcription, never
+/** Shared recorder: one mic and a fixed destination. Text arrives in one
+ * append after Stop, or from a live engine as it is heard. Engine sessions own transport and transcription, never
  * the input. The generation guard retires every pending await on cancellation.
  * Preserve the warmed audio graph and the owner's meter tuning. */
 const METER_FLOOR_DB = -50;
@@ -82,12 +84,12 @@ let dictationFinisher: (() => Promise<void>) | null = null;
 export function finishDictation(): Promise<void> {
 	return dictationFinisher ? dictationFinisher() : Promise.resolve();
 }
-export function joinDictation(current: string, final: string): string {
-	return current ? current.replace(/\s+$/, "") + " " + final : final;
-}
+/** Plugin code receives finished text only, never a sentence still changing. */
+const finishedTextOnly = new WeakSet<(text: string) => unknown>();
 export function usePluginQuestionDictationTarget(append: (text: string) => void | Promise<void>, claimed: boolean) {
 	useEffect(() => {
 		if (!claimed) return;
+		finishedTextOnly.add(append);
 		questionTarget = append;
 		return () => {
 			if (questionTarget === append) {
@@ -182,7 +184,9 @@ export function useDictation({ append, destination = "primary", disabled = false
 		sourceRef.current = null;
 	}, []);
 
-	/** Tear down once; preserve finalized streaming words even on failure. */
+	/** Tear down once; preserve finalized streaming words even on failure.
+	 * Live text already in the draft stays there on failure and unmount; an
+	 * empty result (a cancel, or silence) removes it. */
 	const cleanup = useCallback((text = "", failure?: { error: unknown }, warmNext = true) => {
 		const endGen = ++genRef.current;
 		const wasOwner = recordingOwner === owner;
@@ -196,10 +200,11 @@ export function useDictation({ append, destination = "primary", disabled = false
 		let deliveryFailure = appendPendingRef.current;
 		if (deliveryFailure) failure = { error: new DOMException("Dictation transcript delivery canceled", "AbortError") };
 		appendPendingRef.current = false;
-		if (text && !deliveryFailure) {
-			try { appended = (destinationRef.current?.append ?? appendRef.current)(text); }
+		if (!deliveryFailure && (text || (wasOwner && !failure && warmNext))) {
+			try { appended = settleLive(destinationRef.current?.append ?? appendRef.current, text); }
 			catch (error) { failure = { error }; deliveryFailure = true; }
 		}
+		if (wasOwner) forgetLive();
 		const complete = (failed?: { error: unknown }) => {
 			if (endGen !== genRef.current) return;
 			appendPendingRef.current = false;
@@ -259,7 +264,9 @@ export function useDictation({ append, destination = "primary", disabled = false
 
 	const start = useCallback(async (destination?: DictationDestination) => {
 		if (disabledRef.current || phaseRef.current !== "idle") return;
-		const target = destination ?? { id: "main", append: primary ? questionTarget ?? appendRef.current : (text: string) => appendRef.current(text) };
+		// Through the ref: a field may pass a new closure over its draft on every render.
+		const latest = (text: string) => appendRef.current(text);
+		const target = destination ?? { id: "main", append: primary ? questionTarget ?? latest : latest };
 		if (recordingOwner !== null && recordingOwner !== owner) {
 			// Report on the mic that was pressed, not the last destination.
 			setDestinationId(target.id); setSetupRequest(null); setError(DICTATION_ACTIVE_ELSEWHERE);
@@ -280,6 +287,9 @@ export function useDictation({ append, destination = "primary", disabled = false
 			const session = await startDictationSession(config, {
 				ready: () => { if (gen === genRef.current && phaseRef.current === "connecting") setPhase("recording"); },
 				limit: () => { if (gen === genRef.current) stop(); },
+				live: ({ text, settled }) => {
+					if (gen === genRef.current && primary && !finishedTextOnly.has(target.append)) void writeLive(target.append, text, settled);
+				},
 			}, controller.signal);
 			if (gen !== genRef.current) { session.cancel(); return; }
 			sessionRef.current = session;
@@ -357,7 +367,6 @@ export function useDictation({ append, destination = "primary", disabled = false
 	return { phase, destinationId, toggleFor, finishFor, error, setupRequest, levelRef, active: phase !== "idle", toggle, stop, finish, cancel, clearError, controlRef };
 }
 
-/** The meter is the only live recording feedback. */
 export function DictationBar({ dictation, disabled = false }: { dictation: Dictation; disabled?: boolean }) {
 	const { phase, levelRef, toggle, active, blocked, controlRef } = dictation;
 	const [levels, setLevels] = useState<number[]>(() => new Array(METER_CELLS).fill(0));

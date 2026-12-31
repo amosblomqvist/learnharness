@@ -1,7 +1,8 @@
 "use client";
 
-import { deepgramListenUrl, DICTATION_MAX_PCM_BYTES, DICTATION_ENGINES, tinyAsrModelId, tinyAsrPack, type DictationEngineId, type DictationSettings } from "@/src/core";
+import { deepgramListenUrl, DICTATION_MAX_PCM_BYTES, DICTATION_ENGINES, tinyAsrModelId, tinyAsrPack, type DictationEngineId, type DictationSettings, type LivePiece, type LiveText } from "@/src/core";
 import type { ConfirmedDictationRunConfig, DictationRunConfig } from "./dictation-preference";
+import { liveSession } from "./live-dictation";
 
 export const DICTATION_KEYLESS = "Dictation needs a Deepgram key";
 export const WARM_TOKEN_TTL_MS = 3 * 60_000;
@@ -57,7 +58,7 @@ export interface DictationSession {
 	cancel(): void;
 	result: Promise<string>;
 }
-interface SessionEvents { ready(): void; limit(): void }
+interface SessionEvents { ready(): void; limit(): void; /** Text so far, from an engine that hears while the learner speaks. */ live?(text: LiveText): void }
 
 /** A terminal streaming failure can still carry finalized speech. Unlike
  * cancel, transport failure must deliver these words before rejecting Finish. */
@@ -205,6 +206,16 @@ function batchSession(config: DictationRunConfig, events: SessionEvents): Dictat
 	};
 }
 
+async function sendLivePiece(config: DictationRunConfig, pcm: Int16Array, piece: LivePiece, signal: AbortSignal): Promise<LiveText> {
+	const response = await fetch(`/api/stt/transcribe/${config.engine}`, {
+		method: "POST", headers: { "Content-Type": "application/octet-stream", "x-dictation-config": encodeURIComponent(JSON.stringify(config)), "x-dictation-live": JSON.stringify(piece) },
+		body: pcm as Int16Array<ArrayBuffer>, signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
+	});
+	const body = await response.json() as Partial<LiveText>;
+	if (!response.ok || typeof body.text !== "string" || typeof body.settled !== "number") throw new Error("Live transcription failed");
+	return { text: body.text, settled: body.settled };
+}
+
 /** Refuse missing setup before opening the mic. No other engine is tried. */
 export async function startDictationSession(config: ConfirmedDictationRunConfig, events: SessionEvents, signal: AbortSignal): Promise<DictationSession> {
 	if (config.engine === "deepgram") {
@@ -226,5 +237,8 @@ export async function startDictationSession(config: ConfirmedDictationRunConfig,
 		if (!response.ok || !Array.isArray(body.keys)) throw new Error("Could not check dictation credentials");
 		if (!dictationSetupReady(config.engine, config, body.keys, false)) throw new DictationSetupError(`Dictation needs ${config.engine === "openai" ? "an OpenAI" : "a Groq"} API key`);
 	}
-	return batchSession(config, events);
+	const whole = batchSession(config, events);
+	return config.engine === "tinyasr"
+		? liveSession((pcm, piece, liveSignal) => sendLivePiece(config, pcm, piece, liveSignal), text => events.live?.(text), whole)
+		: whole;
 }

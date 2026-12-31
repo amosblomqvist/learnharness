@@ -42,9 +42,9 @@ function audible(samples, start, end) {
 	return false;
 }
 
-async function transcribe(dir, pcm, language) {
+async function transcribe(dir, pcm, language, live) {
 	if (!(pcm instanceof Uint8Array) || pcm.byteLength % 2 || pcm.byteLength > MAX_BYTES) throw new Error("Invalid on-device audio size");
-	if (language) return require("./tinyasr.cjs").transcribeTinyAsr(dir, pcm, language);
+	if (language) return require("./tinyasr.cjs").transcribeTinyAsr(dir, pcm, language, live);
 	const samples = pcm16ToFloat32(pcm);
 	const parts = [];
 	for (const [start, end] of splitAtQuietPoints(samples, SAMPLE_RATE)) {
@@ -65,11 +65,12 @@ function reply(message) {
 }
 process.on("message", async (message) => {
 	if (!message || message.type !== "transcribe") return;
-	const { id, dir, pcm, language } = message;
+	const { id, dir, pcm, language, live } = message;
 	if (busy) return reply({ id, error: "On-device dictation is busy" });
 	busy = true;
 	try {
-		reply({ id, text: await transcribe(dir, pcm, language) });
+		const result = await transcribe(dir, pcm, language, live);
+		reply({ id, ...(live ? result : { text: result }) });
 	} catch (error) {
 		reply({ id, error: error instanceof Error ? error.message : String(error) });
 	} finally {

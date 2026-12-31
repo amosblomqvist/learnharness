@@ -29,32 +29,66 @@ function start(dir) {
 		wasm.tinyasr_load(asr, asrBytes, vad, vadBytes, error, ERROR_BYTES)));
 	if (!model) throw new Error(`Could not load the speech model: ${read(error)}`);
 
-	return (samples, language) => {
-		const job = withBytes(Buffer.from(`${language}\0`), (code) => wasm.tinyasr_file_new(model, code, 0, error, ERROR_BYTES));
+	const create = (language, make) => {
+		const job = withBytes(Buffer.from(`${language}\0`), make);
 		if (!job) throw new Error(read(error));
+		return job;
+	};
+	/** `join` marks text written without a space before it (Chinese, Thai, …). */
+	const write = (text, words) => words.reduce((all, word) => all + (word.join || !all ? "" : " ") + word.text, text);
+	const push = (samples, use) => {
+		for (let at = 0; at < samples.length; at += CHUNK) withBytes(samples.subarray(at, at + CHUNK), (pcm, bytes) => use(pcm, bytes / 4));
+	};
+
+	function recording(samples, language) {
+		const job = create(language, (code) => wasm.tinyasr_file_new(model, code, 0, error, ERROR_BYTES));
 		let text = "";
-		const drain = () => {
-			for (let at; (at = wasm.tinyasr_file_next(job));) {
-				// `join` marks text written without a space before it (Chinese, Thai, …).
-				for (const word of JSON.parse(read(at))) text += (word.join || !text ? "" : " ") + word.text;
-			}
-		};
-		for (let at = 0; at < samples.length; at += CHUNK) {
-			withBytes(samples.subarray(at, at + CHUNK), (pcm, bytes) => wasm.tinyasr_file_push(job, pcm, bytes / 4));
-			drain();
-		}
+		const drain = () => { for (let at; (at = wasm.tinyasr_file_next(job));) text = write(text, JSON.parse(read(at))); };
+		push(samples, (pcm, count) => { wasm.tinyasr_file_push(job, pcm, count); drain(); });
 		wasm.tinyasr_file_finish(job);
 		drain();
 		wasm.tinyasr_file_free(job);
 		return text.trim();
-	};
+	}
+
+	let current = null;
+	/** The next piece of a recording in progress. Text up to `settled` is final;
+	 * the engine may still rewrite the rest as it hears more of the sentence. */
+	function live(samples, language, { id, offset, last }) {
+		if (offset === 0) {
+			if (current) wasm.tinyasr_session_free(current.job);
+			current = null;
+			current = { id, received: 0, settled: "", text: "",
+				job: create(language, (code) => wasm.tinyasr_session_new(model, code, wasm.tinyasr_clock(), 0, 0, error, ERROR_BYTES)) };
+		}
+		// Another recording took over, or this process restarted in between.
+		if (current?.id !== id || current.received !== offset) throw new Error("Live dictation was interrupted");
+		const session = current;
+		const hear = (events) => {
+			for (const event of JSON.parse(read(events))) {
+				if (event.type === "commit") session.text = session.settled = write(session.settled, event.words);
+				else if (event.type === "partial") session.text = write(session.settled, [...event.open, ...event.tail]);
+			}
+		};
+		push(samples, (pcm, count) => hear(wasm.tinyasr_session_push(session.job, pcm, count)));
+		session.received += samples.length;
+		if (last) {
+			hear(wasm.tinyasr_session_finish(session.job));
+			wasm.tinyasr_session_free(session.job);
+			current = null;
+		}
+		return { text: session.text, settled: last ? session.text.length : session.settled.length };
+	}
+	return { recording, live };
 }
 
-/** Synchronous: the parent cancels by killing this process. */
-function transcribeTinyAsr(dir, pcm, language) {
+/** Synchronous: the parent cancels by killing this process. Resolves a whole
+ * recording to its text, or with `live` one piece to the text so far. */
+function transcribeTinyAsr(dir, pcm, language, live) {
 	try {
-		if (loaded?.dir !== dir) loaded = { dir, run: start(dir) };
-		return loaded.run(pcm16ToFloat32(pcm), language);
+		if (loaded?.dir !== dir) loaded = { dir, engine: start(dir) };
+		const samples = pcm16ToFloat32(pcm);
+		return live ? loaded.engine.live(samples, language, live) : loaded.engine.recording(samples, language);
 	} catch (error) {
 		// A trap leaves the instance unusable; the next clip starts a new one.
 		loaded = null;
