@@ -10,7 +10,7 @@ type Action = "fold" | "open";
 type WheelSample = { deltaY: number; deltaMode: number; momentum?: boolean };
 type Burst = {
 	input: Input; direction: Action; time: number; last: number; prev: number; peak: number;
-	trough: number | null; firstAt: number; isolated: boolean; momentum: boolean; previousGap: number;
+	trough: number | null; firstAt: number; isolated: boolean; momentum: boolean; previousGap: number; declines: number;
 };
 
 // A WheelEvent has no portable contact ID. Recognize spaced notches and a
@@ -20,9 +20,9 @@ function beginsWheelInput(burst: Burst, direction: Action, sample: WheelSample, 
 	if (sample.momentum) return false;
 	const gap = now - burst.time, size = Math.abs(sample.deltaY);
 	if (burst.momentum || direction !== burst.direction || gap >= DOCK_WHEEL_IDLE_MS) return true;
-	// Line/page steps are already quantized. In pixel mode, a pair of
-	// isolated equal steps is a useful detent signal, independent of OS scale.
-	if (sample.deltaMode !== 0 && gap >= 16) return true;
+	// Line/page deltas have units, not necessarily whole detents. Equal
+	// isolated steps can be recognized quickly; a decreasing stream cannot.
+	if (sample.deltaMode !== 0 && burst.isolated && size === burst.peak && gap >= 16) return true;
 	// A few unmarked pixels can be the lead-in to a stroke or quantized
 	// jitter at the end of one, not a second action. OS line/page steps
 	// and the explicit return from marked inertia keep their own rules.
@@ -33,7 +33,7 @@ function beginsWheelInput(burst: Burst, direction: Action, sample: WheelSample, 
 	const renewed = size >= Math.max(8, burst.peak * 2 / 3, burst.last * 1.5);
 	// A lone early dip can be part of a first swipe. Accelerate only after
 	// two consecutive decelerating packets below the recorded peak.
-	const slowing = burst.prev < burst.peak && burst.last < burst.prev;
+	const slowing = burst.declines >= 2;
 	if (gap < 64 && renewed && (burst.previousGap >= 100 || (burst.previousGap >= 50 && slowing))) return true;
 	// Strong isolated equal wheel detents may arrive in half the time. A
 	// low-amplitude equal pixel stream at display-frame spacing is still
@@ -62,20 +62,26 @@ export function createDockGestureGate() {
 	let armed: { input: Input; action: Action; owner: object } | null = null;
 	let committed: Input | null = null;
 	const mayVote = (input: Input) => committed !== input && !(wheel?.input === input && wheel.momentum);
+	// Native arrival is filtered by the caller. A fresh edge action commits
+	// at most once regardless of how many wheel/touch packets it emits.
+	const commit = (input: Input) => {
+		if (!mayVote(input)) return false;
+		armed = null; committed = input; return true;
+	};
 	// A non-cancelable packet at a contained native edge may finish a pair,
 	// not manufacture a first vote from a tail already in flight.
 	const finish = (input: Input, action: Action, owner: object) => {
-		if (!mayVote(input) || !armed || armed.input === input || armed.input.source !== input.source
+		if (!armed || armed.input === input || armed.input.source !== input.source
 			|| armed.action !== action || armed.owner !== owner) return false;
-		armed = null; committed = input; return true;
+		return commit(input);
 	};
 	return {
-		finish,
+		commit, finish,
 		wheel(now: number, direction: Action, sample: WheelSample): Input {
 			const size = Math.abs(sample.deltaY);
 			if (!wheel || beginsWheelInput(wheel, direction, sample, now)) {
 				wheel = { input: { source: "wheel" }, direction, time: now, last: size, prev: size,
-					peak: size, trough: null, firstAt: now, isolated: true, momentum: !!sample.momentum, previousGap: 0 };
+					peak: size, trough: null, firstAt: now, isolated: true, momentum: !!sample.momentum, previousGap: 0, declines: 0 };
 			} else {
 				// Tiny vertical drift is still owned and contained, but does not
 				// erase an otherwise isolated notch between two real wheel steps.
@@ -84,6 +90,7 @@ export function createDockGestureGate() {
 				if (size <= wheel.peak / 2) wheel.trough = Math.min(wheel.trough ?? size, size);
 				wheel.previousGap = now - wheel.time;
 				wheel.time = now;
+				wheel.declines = size < wheel.last ? wheel.declines + 1 : 0;
 				wheel.prev = wheel.last;
 				wheel.last = size;
 				wheel.momentum = !!sample.momentum;

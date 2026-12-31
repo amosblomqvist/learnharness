@@ -236,3 +236,49 @@ test("a fast strong packet does not turn marked momentum, small evenly spaced sa
 		assert.equal(gate.visit(wheel(gate, "open", time, size, 0, true), "open", region, true), false);
 	}
 });
+
+for (const action of ["fold", "open"] as const) {
+	test(`${action}: decaying line and page deltas are one input, even on native arrival`, () => {
+		for (const mode of [1, 2]) {
+			const gate = createDockGestureGate(), region = {};
+			const inner = createDockInnerWheel(), arrival = createDockReturnIntent();
+			for (const [i, size] of [4, 3.8, 3.3, 2.4, 1.3, 0.7].entries()) {
+				const t = i * 16;
+				const input = wheel(gate, action, t, size, mode);
+				const native = action === "open" ? arrival.wheel(input, i === 0, t) : inner.owns(input, i === 0);
+				assert.ok(native, "the weaker packet still belongs to the native approach");
+				assert.equal(gate.visit(input, action, region, !native), false);
+			}
+			const direct = wheel(gate, action, 350, 4, mode);
+			assert.equal(gate.visit(direct, action, region, true), true);
+			gate.reset();
+			assert.equal(gate.visit(wheel(gate, action, 0, 0.75, mode), action, region, true), false);
+			assert.equal(gate.visit(wheel(gate, action, 16, 0.75, mode), action, region, true), true,
+				"equal isolated fractional detents still qualify at 16 ms");
+		}
+	});
+	test(`${action}: a new acceleration must follow consecutive decreases, not an old peak`, () => {
+		for (const times of [[0, 12, 24, 36, 68], [0, 12, 24, 74, 98]]) {
+			const gate = createDockGestureGate(), region = {};
+			const sizes = [100, 70, 90, 80, 130];
+			for (const [i, t] of times.entries()) {
+				assert.equal(gate.visit(wheel(gate, action, t, sizes[i]!), action, region, true), false);
+			}
+		}
+	});
+}
+
+test("one eligible edge gesture commits immediately, but the same input or its momentum cannot toggle twice", () => {
+	for (const action of ["open", "fold"] as const) {
+		const gate = createDockGestureGate();
+		const momentum = wheel(gate, action, 0, 100, 0, true);
+		assert.equal(gate.commit(momentum), false);
+		const direct = wheel(gate, action, 12, 100);
+		assert.equal(gate.commit(direct), true);
+		assert.equal(gate.commit(wheel(gate, action, 24, 80)), false);
+		assert.equal(gate.commit(wheel(gate, action, 40, 35, 0, true)), false);
+		const finger = gate.touch();
+		assert.equal(gate.commit(finger), true);
+		assert.equal(gate.commit(finger), false);
+	}
+});

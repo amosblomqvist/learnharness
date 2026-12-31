@@ -293,15 +293,24 @@ export function dockTouchGesture() {
 			if (verticalSample && Math.abs(start.y - touch.clientY) > Math.abs(start.x - touch.clientX)) start.vertical = true;
 			return { deltaY: verticalSample ? deltaY : 0, vertical: start.vertical };
 		},
-		towardBottom(event: TouchEvent) {
-			const sample = current(event);
-			if (!sample) return false;
-			const { touch, start } = sample;
-			const dy = start.y - touch.clientY;
-			return dy > 8 && dy > Math.abs(start.x - touch.clientX);
-		},
 		reset,
 	};
+}
+
+function scrollsVertically(el: HTMLElement) {
+	if (el.clientHeight <= 0 || el.scrollHeight <= el.clientHeight) return false;
+	const { overflowY, visibility } = getComputedStyle(el);
+	return /^(auto|scroll)$/.test(overflowY) && visibility !== "hidden" && visibility !== "collapse";
+}
+
+/** Count actual dock overflow, including the other question column and the
+ * short-window outer viewport. A stable gutter alone is not a scrollbar. */
+export function hasDockScrollbar(block: HTMLElement) {
+	if (scrollsVertically(block)) return true;
+	for (const area of block.querySelectorAll<HTMLElement>(`[data-dock-viewport], ${SCROLL_AREA}, textarea, [contenteditable=true]`)) {
+		if (scrollsVertically(area)) return true;
+	}
+	return false;
 }
 
 /** Overlay and transcript are siblings. Keep native scrolling in an actual
@@ -310,8 +319,7 @@ export function dockTouchGesture() {
 function* scrollContainers(target: EventTarget | null, boundary: HTMLElement | null) {
 	const element = target instanceof Element ? target : target && "parentElement" in target ? target.parentElement as Element | null : null;
 	for (let n = element; n && n !== boundary; n = parentThroughShadow(n)) {
-		if (!(n instanceof HTMLElement) || !/^(auto|scroll)$/.test(getComputedStyle(n).overflowY)) continue;
-		if (n.scrollHeight - n.clientHeight < 2) continue;
+		if (!(n instanceof HTMLElement) || !scrollsVertically(n)) continue;
 		yield n;
 	}
 }

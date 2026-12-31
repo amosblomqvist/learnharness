@@ -45,7 +45,7 @@ import { useEnterSubmits } from "@/components/enter-submits";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { dockStateKey } from "@/components/dock-state-key";
 import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, updateOpeningPromptAfterImageRemoval, OPENING_IMAGES_LOST, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
-import { canScrollInside, DOCK_FADE_PX, dockEventTarget, dockTouchGesture, dockScrollOwner, forwardDockWheel, isDockScrollKey, useDockHeight, verticalDockWheel } from "@/components/dock-height";
+import { canScrollInside, DOCK_FADE_PX, dockEventTarget, dockTouchGesture, dockScrollOwner, forwardDockWheel, hasDockScrollbar, isDockScrollKey, useDockHeight, verticalDockWheel } from "@/components/dock-height";
 import { createDockGestureGate, createDockInnerWheel, createDockReturnIntent, DOCK_COLLAPSE_DIST, DOCK_WHEEL_IDLE_MS } from "@/components/dock-gestures";
 import { createDockMorph, createDockWidthMorph } from "@/components/dock-morph";
 import { useAppearance } from "@/components/settings/appearance";
@@ -185,6 +185,7 @@ const MARGIN_MIN_W = 220;
 // Scrollbar/keyboard navigation still uses the established position threshold;
 // wheel/touch requests instead use distinct gestures at the edge.
 const EXPAND_DIST = 16;
+const reduceDockMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 
 /**
  * Server-sync channel for artifact renderers: the CENTRAL jobs poll in Chat
@@ -3230,9 +3231,9 @@ export function DockOverlay({
 	// same kind of motion".)
 	const expandIntentRef = useRef(false);
 	const intentTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
-	const resetDockGestureRef = useRef<() => void>(() => {});
-	const suppressFoldDuringReveal = () => {
-		resetDockGestureRef.current();
+	const prepareDockRevealRef = useRef<(opening: boolean) => void>(() => {});
+	const suppressFoldDuringReveal = (explicitOpening = false) => {
+		prepareDockRevealRef.current(explicitOpening);
 		expandIntentRef.current = true;
 		clearTimeout(intentTimerRef.current);
 		intentTimerRef.current = setTimeout(() => {
@@ -3243,10 +3244,13 @@ export function DockOverlay({
 			expandIntentRef.current = false;
 		});
 	};
+	const expandDock = () => {
+		setExpanded(true);
+		void suppressFoldDuringReveal(true);
+	};
 	const expandAndReveal = () => {
 		setRevealed(true); // the teach-check invitation was accepted (W5)
-		setExpanded(true);
-		void suppressFoldDuringReveal();
+		expandDock();
 	};
 	const expandAndRevealRef = useRef(expandAndReveal);
 	expandAndRevealRef.current = expandAndReveal;
@@ -3274,6 +3278,12 @@ export function DockOverlay({
 		const physicallyAtEnd = () => distance() <= 2;
 		const canReveal = () => !expandedRef.current && pendingRef.current && (!requiresRevealRef.current || revealedRef.current);
 		const gate = createDockGestureGate();
+		// A second edge gesture protects a scrollable dock from folding while
+		// it is being read. A short dock folds directly, and reopening is
+		// always direct after a native arrival has released the scrollport.
+		const voteToFold = (input: ReturnType<typeof gate.touch>, owner: object, boundary: HTMLElement) =>
+			(boundary === overlay && owner !== el || hasDockScrollbar(root))
+				? gate.visit(input, "fold", owner, true) : gate.commit(input);
 		const innerWheel = createDockInnerWheel();
 		const returnIntent = createDockReturnIntent();
 		// The spacer follows the actual animated geometry. The committing
@@ -3326,7 +3336,8 @@ export function DockOverlay({
 				if (!animating) {
 					foldingGeometryRef.current = null;
 					offer(root.getBoundingClientRect().height);
-					expandIntentRef.current = false;
+					// An explicit reveal owns its own scroll-to-bottom promise.
+					if (!current.revealRequested) expandIntentRef.current = false;
 					clearTransfer();
 				} else transferFrame = requestAnimationFrame(finishTransfer);
 				return;
@@ -3355,25 +3366,27 @@ export function DockOverlay({
 			}
 			transferFrame = requestAnimationFrame(finishTransfer);
 		};
-		const fold = () => {
+		const beginTransfer = (opening: boolean, explicitReveal = false) => {
 			foldingGeometryRef.current = mode;
-			transfer = { opening: false, expectedTop: el.scrollTop,
-				committed: false, cancelled: false, revealRequested: false };
+			// A clicked/keyboard reveal shares the painted reserve, NOT the
+			// gesture's bottom-anchor writes. Its normal reveal scroll owns those.
+			transfer = { opening, expectedTop: el.scrollTop, committed: false,
+				cancelled: explicitReveal, revealRequested: explicitReveal };
+			if (!transferFrame) transferFrame = requestAnimationFrame(finishTransfer);
+		};
+		const fold = () => {
+			beginTransfer(false);
 			clearTimeout(intentTimerRef.current);
 			expandIntentRef.current = false;
 			stopScroll();
 			setExpanded(false);
-			if (!transferFrame) transferFrame = requestAnimationFrame(finishTransfer);
 		};
 		const unfold = () => {
-			foldingGeometryRef.current = mode;
-			transfer = { opening: true, expectedTop: el.scrollTop,
-				committed: false, cancelled: false, revealRequested: false };
+			beginTransfer(true);
 			clearTimeout(intentTimerRef.current);
 			expandIntentRef.current = true;
 			setRevealed(true);
 			setExpanded(true);
-			if (!transferFrame) transferFrame = requestAnimationFrame(finishTransfer);
 		};
 		const touchGesture = dockTouchGesture();
 		let contact: ReturnType<typeof gate.touch> | null = null;
@@ -3402,11 +3415,11 @@ export function DockOverlay({
 			// Focusing the newly revealed input does not navigate the transcript.
 			if (event.currentTarget !== overlay || !transfer?.opening) cancelTransferForNavigation();
 		};
-		resetDockGestureRef.current = () => {
+		prepareDockRevealRef.current = explicitOpening => {
 			resetGesture();
-			// A genuine reveal can supersede an uncommitted fold. Unlike
-			// mere scroll cancellation, that makes waiting unnecessary.
-			if (transfer) transfer.revealRequested = true;
+			if (explicitOpening && !expandedRef.current) beginTransfer(true, true);
+			// A genuine reveal can supersede an uncommitted fold.
+			else if (transfer) transfer.revealRequested = true;
 		};
 		const reopenAtEdge = () => {
 			if ((!transfer || transfer.cancelled) && !expandedRef.current && pendingRef.current && atEdge()
@@ -3451,6 +3464,9 @@ export function DockOverlay({
 				return true;
 			}
 			const target = dockEventTarget(event);
+			// Gecko can choose legacy pixel units if deltaY is read before
+			// deltaMode. Capture the native unit before testing the axes.
+			const deltaMode = event.deltaMode;
 			const vertical = verticalDockWheel(event);
 			if (!vertical) {
 				// A sideways packet can finish a pixel of native alignment.
@@ -3460,11 +3476,16 @@ export function DockOverlay({
 				return true;
 			}
 			const up = event.deltaY < 0;
-			const input = gate.wheel(event.timeStamp, up ? "fold" : "open", event);
+			const input = gate.wheel(event.timeStamp, up ? "fold" : "open", {
+				deltaMode, deltaY: event.deltaY, momentum: "momentum" in event && event.momentum === true,
+			});
 			if (gate.consumed(input)) { consumeWheel(event); return true; }
 			const inside = canScrollInside(target, boundary, event.deltaY);
 			const owner = dockScrollOwner(target, boundary) ?? el;
-			if (boundary === overlay && innerWheel.owns(input, inside)) {
+			if (innerWheel.owns(input, inside)) {
+				// A code block (or other nested transcript scroller) also owns
+				// its whole native approach; its tail is not a fresh edge input.
+				if (boundary !== overlay) { nativeScrollAt = now; gate.disarm(); return false; }
 				// Native arrival (including a final packet that lands precisely
 				// on top) is gesture one. Contain its momentum at that edge.
 				if (up && pendingRef.current && expandedRef.current) gate.visit(input, "fold", owner, false);
@@ -3472,8 +3493,6 @@ export function DockOverlay({
 				if (!inside) consumeWheel(event);
 				return true;
 			}
-			if (boundary !== overlay) innerWheel.reset();
-			if (inside) { gate.disarm(); return false; }
 			if (!pendingRef.current) return false;
 			if (ownsTransitionEdge(boundary)) { consumeWheel(event); return true; }
 			if (!up) {
@@ -3483,14 +3502,13 @@ export function DockOverlay({
 				const native = returnIntent.wheel(input, !physicallyAtEnd() || !!transfer, now);
 				if (native || transfer) {
 					nativeScrollAt = now;
-					gate.visit(input, "open", owner, false);
 					return !event.cancelable && boundary === overlay;
 				}
 				// An uncancelable last pixel can still align natively. Don't let
 				// its scroll event take the separate keyboard/scrollbar reveal path.
 				if (!event.cancelable) { nativeScrollAt = now; returnIntent.nativeScroll(now); }
 				consumeWheel(event);
-				if (gate.visit(input, "open", owner, true)) unfold();
+				if (gate.commit(input)) unfold();
 				return true;
 			}
 			returnIntent.reset();
@@ -3508,7 +3526,7 @@ export function DockOverlay({
 				return !event.cancelable && boundary === overlay;
 			}
 			consumeWheel(event);
-			if (gate.visit(input, "fold", owner, true)) fold();
+			if (voteToFold(input, owner, boundary)) fold();
 			return true;
 		};
 		// Nested controls see their wheel first; consumed edge gestures do
@@ -3576,15 +3594,14 @@ export function DockOverlay({
 			if (up && expandedRef.current && (canPull() || boundary === overlay) && !transfer) {
 				if (!event.cancelable) return;
 				event.preventDefault(); touchHeld = true;
-				if (gate.visit(contact, "fold", owner, true)) fold();
+				if (voteToFold(contact, owner, boundary)) fold();
 			} else if (!up && canReveal()) {
 				if (returnIntent.touch(!physicallyAtEnd() || !!transfer || !event.cancelable, now) || transfer) {
 					nativeScrollAt = now;
-					gate.visit(contact, "open", owner, false);
 					return;
 				}
 				event.preventDefault(); touchHeld = true;
-				if (gate.visit(contact, "open", owner, true)) unfold();
+				if (gate.commit(contact)) unfold();
 			} else {
 				gate.disarm();
 				if (touchHeld && event.cancelable) event.preventDefault();
@@ -3596,6 +3613,12 @@ export function DockOverlay({
 		const listeners = new AbortController();
 		const passive = { passive: true, signal: listeners.signal };
 		const active = { passive: false, signal: listeners.signal };
+		// Normal chat has no dock to fold. Leave its transcript scrolling
+		// native instead of installing blocking wheel/touchmove handlers.
+		if (!pendingRef.current) {
+			overlay.addEventListener("wheel", onDockWheel, active);
+			return () => { listeners.abort(); resetGesture(); clearTransfer(); prepareDockRevealRef.current = () => {}; };
+		}
 		el.addEventListener("scroll", onScroll, passive);
 		transcript.addEventListener("wheel", onTranscriptWheel as EventListener, active);
 		el.addEventListener("wheel", onBareScrollportWheel, { ...active, capture: true });
@@ -3607,10 +3630,14 @@ export function DockOverlay({
 			region.addEventListener("touchcancel", cancelTouch, passive);
 			region.addEventListener("pointerdown", onPointerDown, passive);
 		}
+		// Editing in the sibling dock interrupts a pending wheel pair. Capture
+		// input as well as keydown for IME/paste, without claiming either event.
+		overlay.addEventListener("keydown", gate.disarm, { ...passive, capture: true });
+		overlay.addEventListener("input", gate.disarm, { ...passive, capture: true });
 		overlay.addEventListener("wheel", onDockWheel, active);
 		window.addEventListener("blur", resetGesture, passive);
 		document.addEventListener("visibilitychange", resetGesture, passive);
-		return () => { listeners.abort(); resetGesture(); clearTransfer(); resetDockGestureRef.current = () => {}; };
+		return () => { listeners.abort(); resetGesture(); clearTransfer(); prepareDockRevealRef.current = () => {}; };
 	}, [scrollRef, stopScroll, chatId, mode, onReserveFrame, offer]);
 
 	// The settled block height (gradient excluded), offered to the spacer.
@@ -3635,7 +3662,7 @@ export function DockOverlay({
 	useIsoLayoutEffect(() => {
 		if (prevExpandedForFadeRef.current === expanded) return;
 		prevExpandedForFadeRef.current = expanded;
-		if (foldingGeometryRef.current === mode && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+		if (reduceDockMotion()) return;
 		contentRef.current?.animate(
 			[{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "translateY(0)" }],
 			{ duration: 160, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
@@ -3651,16 +3678,13 @@ export function DockOverlay({
 		// The private controller owns only this shell's height animation. Late
 		// child layout can retarget an opening over its remaining original time;
 		// closing and ordinary typing retain their existing behavior.
-		const gestureFold = foldingGeometryRef.current === mode;
-		heightMorphRef.current?.layout(el, stateKey, ownsDock && expanded, measureBlock,
-			gestureFold && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : undefined);
+		heightMorphRef.current?.layout(el, stateKey, ownsDock && expanded, measureBlock, reduceDockMotion() ? 0 : undefined);
 	});
 	// The width morph (adaptive question layout): AFTER the height morph has
 	// measured its natural target at the final width; same duration/easing.
 	useIsoLayoutEffect(() => {
 		const el = dockRef.current;
-		if (el) widthMorphRef.current?.layout(el, adaptedW ?? DOCK_W, measureBlock,
-			foldingGeometryRef.current === mode && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : undefined);
+		if (el) widthMorphRef.current?.layout(el, adaptedW ?? DOCK_W, measureBlock, reduceDockMotion() ? 0 : undefined);
 	});
 
 	return (
@@ -3749,17 +3773,14 @@ export function DockOverlay({
 									onLayout={setQuestionLayout}
 								/>
 							) : pluginPractice ? (
-								<PluginProblemDockContent {...pluginPractice} viewReader={customViewReader} widthPreference={widthPreference} registration={problemRegistration} expanded={expanded} onExpand={() => { setExpanded(true); void suppressFoldDuringReveal(); }} />
+								<PluginProblemDockContent {...pluginPractice} viewReader={customViewReader} widthPreference={widthPreference} registration={problemRegistration} expanded={expanded} onExpand={expandDock} />
 							) : practice ? (
 								<PracticeDock
 									viewReader={practiceViewReader}
 									problemCallId={practice.toolCallId}
 									input={practice.input as { statement: string }}
 									expanded={expanded}
-									onExpand={() => {
-										setExpanded(true);
-										void suppressFoldDuringReveal();
-									}}
+									onExpand={expandDock}
 									onSubmit={onSubmitThinking}
 									onPrepareSubmission={onPrepareThinking}
 									hasPendingInput={pendingThinkingInput}

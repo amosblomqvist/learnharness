@@ -27,6 +27,7 @@ Object.assign(globalThis, {
 		borderBottomWidth: el.dataset.part === "shell" ? "1px" : "0px",
 		paddingTop: el.hasAttribute("data-dock-scroll-area") ? "12px" : "0px",
 		paddingBottom: "0px",
+		visibility: el.style.visibility || "visible",
 		overflowY: el.style.overflowY || (el.classList.contains("overflow-y-auto") ? "auto" : "visible"),
 	}),
 });
@@ -35,7 +36,7 @@ Object.assign(globalThis, {
 // dock import would select the hook's SSR effect before this setup ever runs.
 const { QuestionDock } = await import("../components/question-dock.tsx");
 const { PracticeDock } = await import("../components/practice-dock.tsx");
-const { dockHeightBudget, minContentHeight, regionChrome, syncDockHeight, useDockHeight, forwardDockWheel, isDockScrollKey, dockTouchGesture } = await import("../components/dock-height.ts");
+const { dockHeightBudget, minContentHeight, regionChrome, syncDockHeight, useDockHeight, hasDockScrollbar, forwardDockWheel, isDockScrollKey, dockTouchGesture } = await import("../components/dock-height.ts");
 
 const normal = {
 	columnHeight: 900, outsideHeight: 60, beforeShellHeight: 0,
@@ -407,18 +408,19 @@ describe("intent to return to the dock", () => {
 		const touch = (identifier: number, x: number, y: number) => ({ identifier, clientX: x, clientY: y });
 		const event = (...touches: ReturnType<typeof touch>[]) => ({ touches, defaultPrevented: false }) as unknown as TouchEvent;
 		gesture.start(event(touch(1, 100, 100)));
-		assert.equal(gesture.towardBottom(event(touch(1, 200, 80))), false);
-		assert.equal(gesture.towardBottom(event(touch(1, 104, 85))), true);
-		gesture.start(event(touch(1, 100, 100), touch(2, 200, 200)));
-		assert.equal(gesture.towardBottom(event(touch(2, 200, 80))), false);
+		assert.deepEqual(gesture.move(event(touch(1, 200, 80))), { deltaY: 0, vertical: false });
 		gesture.start(event(touch(1, 100, 100)));
-		assert.equal(gesture.towardBottom(event(touch(2, 100, 50))), false);
+		assert.deepEqual(gesture.move(event(touch(1, 104, 85))), { deltaY: 15, vertical: true });
+		gesture.start(event(touch(1, 100, 100), touch(2, 200, 200)));
+		assert.equal(gesture.move(event(touch(2, 200, 80))), null);
+		gesture.start(event(touch(1, 100, 100)));
+		assert.equal(gesture.move(event(touch(2, 100, 50))), null);
 		gesture.start(event(touch(1, 100, 100)));
 		gesture.reset();
-		assert.equal(gesture.towardBottom(event(touch(1, 100, 50))), false);
+		assert.equal(gesture.move(event(touch(1, 100, 50))), null);
 		gesture.start(event(touch(1, 100, 100)));
-		assert.equal(gesture.towardBottom({ ...event(touch(1, 100, 50)), defaultPrevented: true }), false);
-		assert.equal(gesture.towardBottom(event(touch(1, 100, 50))), false, "canceled plugin gesture is not revived");
+		assert.equal(gesture.move({ ...event(touch(1, 100, 50)), defaultPrevented: true }), null);
+		assert.equal(gesture.move(event(touch(1, 100, 50))), null, "canceled plugin gesture is not revived");
 		gesture.start(event(touch(1, 100, 100)));
 		assert.deepEqual(gesture.move(event(touch(1, 101, 105))), { deltaY: -5, vertical: true });
 		assert.deepEqual(gesture.move(event(touch(1, 102, 125))), { deltaY: -20, vertical: true });
@@ -436,6 +438,31 @@ describe("intent to return to the dock", () => {
 });
 
 describe("wheel routing — question, short-window content, then transcript", () => {
+	it("needs two folding gestures only while an actual dock surface overflows vertically", () => {
+		const block = document.createElement("div");
+		block.innerHTML = '<div data-dock-viewport><div data-dock-scroll-area></div><div data-dock-scroll-area></div></div>';
+		const surfaces = [block, ...block.querySelectorAll<HTMLElement>("div")];
+		for (const surface of surfaces) {
+			surface.style.overflowY = "auto";
+			surface.dataset.scrollHeight = surface.dataset.clientHeight = "100";
+		}
+		assert.equal(hasDockScrollbar(block), false, "CSS auto or a reserved gutter is not overflow");
+		for (const surface of surfaces) {
+			surface.dataset.scrollHeight = "180";
+			assert.equal(hasDockScrollbar(block), true, "also recognize the outer block, viewport and second column");
+			surface.style.visibility = "hidden";
+			assert.equal(hasDockScrollbar(block), false, "an invisible panel can still have layout dimensions");
+			surface.style.visibility = "visible";
+			surface.style.overflowY = "hidden";
+			assert.equal(hasDockScrollbar(block), false, "clipped is not scrollable");
+			surface.style.overflowY = "auto";
+			surface.dataset.clientHeight = "0";
+			assert.equal(hasDockScrollbar(block), false, "a hidden surface has no scrollbar");
+			surface.dataset.clientHeight = surface.dataset.scrollHeight = "180";
+			assert.equal(hasDockScrollbar(block), false, "resize returns to single fold");
+		}
+	});
+
 	it("keeps native wheel input in the question and then the whole-content viewport", () => {
 		const root = document.createElement("div");
 		root.innerHTML = '<div data-viewport style="overflow-y:auto"><div data-question style="overflow-y:auto"><span>text</span></div></div>';
