@@ -30,7 +30,7 @@ import {
 	pluginQuestionResultMatches, selectedPracticeHistoryOf, isSelectedPracticeSubmission,
 } from "./native-messages.ts";
 import { readPluginQuestionMessageAnnotation, readPluginQuestionAnswer, readPluginQuestionCancellation } from "./plugin-questions.ts";
-import { readPluginProblemSnapshot, readPluginProblemSubmission, pluginProblemById, createPluginProblemResultCheck } from "./plugin-problems.ts";
+import { readPluginProblemSnapshot, readPluginProblemSubmission, pluginProblemById } from "./plugin-problems.ts";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import type { QuestionAnswerData, QuestionKind } from "./question-core.ts";
 import { answeredOptionLetters, answerForPresentation } from "./answer-presentation.ts";
@@ -50,8 +50,6 @@ export interface MarkdownContext {
 	learnerRecord?: boolean;
 	/** The preceding matching call per result, never a later reuse of its id. */
 	answeredInputs?: ReadonlyMap<ToolResultMessage, Record<string, unknown>>;
-	/** Check the saved result position in this one learner-record export. */
-	hasPluginProblemResult?: ReturnType<typeof createPluginProblemResultCheck>;
 	selectedPractice?: NonNullable<ReturnType<typeof selectedPracticeHistoryOf>>;
 }
 
@@ -76,11 +74,7 @@ function markdownContext(messages: ReadonlyArray<LhMessage>, learnerRecord?: boo
 			}
 		}
 	}
-	return {
-		messages, calls, failedOutputCalls: failedOutputCallIds(messages), learnerRecord, answeredInputs,
-		selectedPractice: selectedPracticeHistoryOf(messages) ?? undefined,
-		...(learnerRecord ? { hasPluginProblemResult: createPluginProblemResultCheck(messages) } : {}),
-	};
+	return { messages, calls, failedOutputCalls: failedOutputCallIds(messages), learnerRecord, answeredInputs, selectedPractice: selectedPracticeHistoryOf(messages) ?? undefined };
 }
 
 /** solvedWithHints → "Solved with hints" — the outcome enum reads as prose. */
@@ -219,14 +213,8 @@ function optionBody(answer: SavedAnswer | undefined, kind: QuestionKind, input: 
 	return body;
 }
 
-/** Full exports pass the known position and reuse their lookup. Single-message
- * callers can omit both without changing which saved result owns the exercise. */
-function hasLearnerPluginResult(ctx: MarkdownContext, result: ToolResultMessage, index = ctx.messages.findIndex(message => message === result)): boolean {
-	return ctx.messages[index] === result && (ctx.hasPluginProblemResult ?? createPluginProblemResultCheck(ctx.messages))(index);
-}
-
 /** One tool result's learner-visible outcome, rendered as body lines. */
-function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext, resultIndex?: number): { heading: string; body: BodyLine[] } {
+function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { heading: string; body: BodyLine[] } {
 	const learnerRecord = ctx?.learnerRecord === true;
 	const pluginAnswer = readPluginQuestionAnswer(result.details);
 	const cancellation = readPluginQuestionCancellation(result.details);
@@ -294,9 +282,7 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext, result
 	}
 
 	const pluginProblem = readPluginProblemSnapshot((result.details as { pluginProblem?: unknown } | undefined)?.pluginProblem);
-	if (pluginProblem && ctx && (learnerRecord
-		? pluginProblem.protocolVersion === 1 && hasLearnerPluginResult(ctx, result, resultIndex)
-		: pluginProblemById(ctx.messages, pluginProblem.problemId))) {
+	if (pluginProblem && ctx && pluginProblemById(ctx.messages, pluginProblem.problemId)) {
 		return { heading: "Problem", body: [pluginProblem.input.statement] };
 	}
 	if (ctx !== undefined && result.toolName === PRACTICE_PROBLEM_TOOL) {
@@ -357,22 +343,17 @@ export function messageMarkdown(
 	mid: string,
 	anchors = true,
 	ctx?: MarkdownContext,
-	messageIndex?: number,
 ): string | null {
 	const role = (message as { role?: string }).role;
 	const learnerRecord = ctx?.learnerRecord === true;
 	const anchor = (anchors ? ` · ${mid}` : "") + (learnerRecord ? ` · ${formattedTime(message.timestamp)}` : "");
 	const parts: string[] = [];
-	// Whole-session renders already have the physical position. Direct renders
-	// can recover it, but never trust a supplied index for a different message.
-	const savedPosition = () => messageIndex === undefined ? (ctx?.messages.indexOf(message) ?? -1)
-		: ctx?.messages[messageIndex] === message ? messageIndex : -1;
 
 	if (message.role === "custom" && message.customType === "selected-practice-dismissed") {
-		if (ctx?.selectedPractice?.dismissals.has(savedPosition())) parts.push(`### Dismissed${anchor}\n\nThe learner dismissed the problem.`);
+		if (ctx?.selectedPractice?.dismissals.has(ctx.messages.indexOf(message))) parts.push(`### Dismissed${anchor}\n\nThe learner dismissed the problem.`);
 	} else if (message.role === "custom" && message.customType === "plugin-problem-submission") {
 		const selected = isSelectedPracticeSubmission(message, ctx?.selectedPractice ?? null);
-		const submitted = selected ? ctx?.selectedPractice?.admittedAttempts.get(savedPosition())?.data : readPluginProblemSubmission(message.details);
+		const submitted = selected ? ctx?.selectedPractice?.admittedAttempts.get(ctx.messages.indexOf(message))?.data : readPluginProblemSubmission(message.details);
 		if (submitted) parts.push(`### Learner${anchor}\n\n\`\`\`json\n${JSON.stringify({ submission: submitted.submission, thinking: submitted.thinking, ...(!selected && submitted.processing ? { processing: submitted.processing } : {}) }, null, 2)}\n\`\`\``);
 	} else if (learnerRecord && message.role === "custom" && message.customType === "practice-thinking") {
 		const text = (message.details as { text?: unknown } | null)?.text;
@@ -396,10 +377,10 @@ export function messageMarkdown(
 		const result = message as ToolResultMessage;
 		if (result.isError || result.toolName === SEND_TO_USER_TOOL) return null; // retry context or output ack, not learning evidence
 		if (message.lhPracticePose || message.lhPracticeClose) {
-			const visible = ctx?.selectedPractice?.publicResults.get(savedPosition());
+			const visible = ctx?.selectedPractice?.publicResults.get(ctx.messages.indexOf(message));
 			return visible ? `### ${visible.kind}${anchor}\n\n${citationsToReadableText(visible.statement)}` : null;
 		}
-		const { heading, body } = toolResultBody(result, ctx, messageIndex);
+		const { heading, body } = toolResultBody(result, ctx);
 		const rendered = learnerRecord
 			? body.map(line => typeof line === "string" ? citationsToReadableText(line) : quotedMarkdown(line.quotedText, line.preserveTabStops)).join("\n\n")
 			: citationsToReadableText(body.join("\n\n"));
@@ -424,8 +405,8 @@ export function sessionMarkdown(
 	if (opts.title !== undefined && opts.title.length > 0) blocks.push(`# ${opts.title}`);
 	if (opts.learnerRecord && opts.createdAt !== undefined) blocks.push(`**Created:** ${formattedTime(opts.createdAt)}`);
 	const ctx = markdownContext(messages, opts.learnerRecord);
-	for (const [index, message] of messages.entries()) {
-		const block = messageMarkdown(message, (message as { id?: string }).id ?? "", opts.anchors ?? true, ctx, index);
+	for (const message of messages) {
+		const block = messageMarkdown(message, (message as { id?: string }).id ?? "", opts.anchors ?? true, ctx);
 		if (block !== null) blocks.push(block);
 	}
 	return blocks.join("\n\n");

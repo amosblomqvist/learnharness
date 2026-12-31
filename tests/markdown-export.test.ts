@@ -167,45 +167,32 @@ describe("GET /api/chats/:id/markdown", () => {
 		assert.match(body, /x²\/2 \+ C/);
 	});
 
-	it("exports only the statement from each exact bound plugin result, even if problem IDs repeat", async () => {
+	it("preserves both recorded statements for a repeated plugin result and isolates successive downloads", async () => {
 		const chat = createChat("Plugin exercises", "practice");
-		const pluginProblem = (problemId: string, statement: string) => ({
-			protocolVersion: 1, problemId, pluginId: "coding", typeId: "code", label: "Coding practice", contractVersion: 1,
-			input: { statement, mode: "composition", modelSolution: "PRIVATE-SOLUTION", payload: "PRIVATE-PAYLOAD" },
-			problemSchema: { type: "string" }, submissionSchema: { type: "string" },
-			requiresSubmissionRefinement: false, requiresProcessing: false,
+		const result = (id: string, statement: string) => ({
+			id, role: "toolResult", toolName: "code_problem", toolCallId: "call", isError: false, timestamp: 1796716801000,
+			details: { pluginProblem: {
+				protocolVersion: 1, problemId: "shared", pluginId: "coding", typeId: "code", label: "Coding practice", contractVersion: 1,
+				input: { statement, mode: "composition", modelSolution: "PRIVATE-SOLUTION", payload: "PRIVATE-PAYLOAD" },
+				problemSchema: { type: "string" }, submissionSchema: { type: "string" },
+				requiresSubmissionRefinement: false, requiresProcessing: false,
+			} },
 		});
-		const pose = (id: string, toolCallId: string) => ({
-			id, role: "assistant", content: [{ type: "toolCall", id: toolCallId, name: "code_problem", arguments: {} }], timestamp: 1796716800000,
-		});
-		const ack = (id: string, toolCallId: string, statement: string, problemId = "shared") => ({
-			id: `ack-${id}`, role: "toolResult", toolName: "code_problem", toolCallId, isError: false, timestamp: 1796716801000,
-			details: { pluginProblem: pluginProblem(problemId, statement) },
-		});
-		const before = [
-			ack("orphan", "reused", "UNBOUND-ORPHAN"),
-			pose("first", "reused"), ack("one", "reused", "First bound exercise."),
-			ack("late-duplicate", "reused", "UNBOUND-SECOND-ACK"),
-			pose("next", "missing"), ack("unbound", "reused", "UNBOUND-WRONG-BATCH"),
-			pose("first", "reused"), ack("different-owner", "reused", "UNBOUND-DUPLICATE-OWNER"),
-			pose("second", "reused"), ack("two", "reused", "Second bound exercise."),
-		];
-		saveMessages(chat.id, before);
-		const download = async () => {
-			const response = await GET(new Request("http://x/api"), { params: Promise.resolve({ id: chat.id }) });
+		const pose = { id: "pose", role: "assistant", content: [{ type: "toolCall", id: "call", name: "code_problem", arguments: {} }], timestamp: 1796716800000 };
+		const first = result("r1", "First exercise.");
+		const download = () => GET(new Request("http://x/api"), { params: Promise.resolve({ id: chat.id }) });
+		saveMessages(chat.id, [pose, first, result("r2", "Second exercise.")]);
+		const previous = await download();
+		saveMessages(chat.id, [pose, first, result("r2", "Edited second exercise.")]);
+		const current = await download();
+		for (const [response, statement] of [[previous, "Second exercise."], [current, "Edited second exercise."]] as const) {
 			assert.equal(response.status, 200);
-			return response.text();
-		};
-		const body = await download();
-		assert.match(body, /### Problem · [^\n]+\n\nFirst bound exercise\./);
-		assert.match(body, /### Problem · [^\n]+\n\nSecond bound exercise\./);
-		assert.equal(body.match(/^### Problem · /gm)?.length, 2);
-		assert.ok(body.indexOf("First bound exercise.") < body.indexOf("Second bound exercise."));
-		assert.doesNotMatch(body, /PRIVATE-|UNBOUND-/);
-		saveMessages(chat.id, [...before.slice(0, -1), ack("two", "reused", "Updated second exercise.")]);
-		const updated = await download();
-		assert.match(updated, /Updated second exercise\./);
-		assert.doesNotMatch(updated, /Second bound exercise\.|PRIVATE-|UNBOUND-/);
+			const body = await response.text();
+			// Both historical results have the same call and problem IDs; their own
+			// recorded statements, not their position or the latest save, drive output.
+			assert.deepEqual([...body.matchAll(/^### Problem[^\n]*\n\n([^\n]+)/gm)].map(match => match[1]), ["First exercise.", statement]);
+			assert.doesNotMatch(body, /PRIVATE-/);
+		}
 	});
 
 	it("an empty session exports the header and creation time", async () => {

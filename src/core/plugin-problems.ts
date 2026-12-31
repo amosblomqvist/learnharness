@@ -383,41 +383,6 @@ export function pluginProblemById(messages: readonly LhMessage[], problemId: str
   return null;
 }
 
-/**
- * Each check names the physical result's index, not its problem ID or
- * tool call ID. The same saved ID in a different batch is not evidence that
- * this result owns that statement. Reuse the walk only within one export.
- */
-export function createPluginProblemResultCheck(messages: readonly LhMessage[]): (resultIndex: number) => boolean {
-  const found = new Set<number>();
-  const results = boundProblemResults(messages);
-  return resultIndex => {
-    if (found.has(resultIndex)) return true;
-    // Keep the iterator open for later results without retaining contracts.
-    for (let next = results.next(); !next.done; next = results.next()) {
-      found.add(next.value);
-      if (next.value === resultIndex) return true;
-    }
-    return false;
-  };
-}
-
-function* boundProblemResults(messages: readonly LhMessage[]): Generator<number> {
-  const owners = new Set<string>();
-  for (const [index, owner] of messages.entries()) {
-    // The occurrence lookup always uses the first assistant with this ID.
-    // Later duplicates cannot bind to a different result batch.
-    if (owner.role !== "assistant" || owners.has(owner.id)) continue;
-    owners.add(owner.id);
-    if (!Array.isArray(owner.content)) continue;
-    for (const call of owner.content) {
-      if (call.type !== "toolCall") continue;
-      const resultIndex = problemResultAfterCall(messages, index, call.id, call.name);
-      if (resultIndex !== null && problemSnapshotData(messages[resultIndex]) !== undefined) yield resultIndex;
-    }
-  }
-}
-
 /** Associate only the actual result batch belonging to this physical call occurrence.
  * Pose ACKs persist in practice, so no second annotation/stream-ledger protocol is needed.
  */
@@ -436,21 +401,12 @@ export function pluginProblemForCall(messages: readonly LhMessage[], occurrence:
     }
   }
   // Preserve the v1 lookup and result format for additive poses.
-  const resultIndex = problemResultAfterCall(messages, mi, call.id, call.name);
-  const snapshot = resultIndex === null ? null : readPluginProblemSnapshot(problemSnapshotData(messages[resultIndex]));
-  return snapshot?.protocolVersion === 1 ? snapshot : null;
-}
-
-function problemSnapshotData(message: LhMessage | undefined): unknown {
-  return (message?.role === "toolResult" ? message.details as { pluginProblem?: unknown } | undefined : undefined)?.pluginProblem;
-}
-
-function problemResultAfterCall(messages: readonly LhMessage[], ownerIndex: number, callId: string, toolName: string): number | null {
-  for (let index = ownerIndex + 1; index < messages.length; index++) {
+  for (let index = mi + 1; index < messages.length; index++) {
     const result = messages[index]!;
     if (result.role === "assistant") break;
-    if (result.role === "toolResult" && result.toolCallId === callId && result.toolName === toolName) {
-      return result.isError ? null : index;
+    if (result.role === "toolResult" && result.toolCallId === call.id && result.toolName === call.name) {
+      const snapshot = result.isError ? null : readPluginProblemSnapshot((result.details as { pluginProblem?: unknown } | undefined)?.pluginProblem);
+      return snapshot?.protocolVersion === 1 ? snapshot : null;
     }
   }
   return null;

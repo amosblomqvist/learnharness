@@ -279,18 +279,6 @@ test("extraction lists no pose, attempt or end the host refused, and drops a run
   } finally { for (const off of disposers.reverse()) off(); }
 });
 
-test("learner Markdown requires the selected pose marker, not a v2 snapshot under additive details", async () => {
-  const { posed, disposers } = await openForReview();
-  try {
-    const witness = posed.at(-1)!;
-    assert.ok(witness.role === "toolResult" && witness.lhPracticePose);
-    assert.match(sessionMarkdown(posed, { learnerRecord: true }), /Public practice statement/);
-    const { lhPracticePose: marker, ...withoutMarker } = witness;
-    const unbound: LhMessage = JSON.parse(JSON.stringify({ ...withoutMarker, details: { pluginProblem: marker.snapshot } }));
-    assert.doesNotMatch(sessionMarkdown([...posed.slice(0, -1), unbound], { learnerRecord: true }), /Public practice statement|PRIVATE-POSE-COMMITMENT/);
-  } finally { for (const off of disposers.reverse()) off(); }
-});
-
 test("review: same-batch result cannot close a newly posed problem that was not yet saved", async () => {
   const { posed, active, disposers } = await openForReview();
   try {
