@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import type { ViewReaderRef, NativeQuestionViewState } from "./session-view-readers";
 import { ArrowDownIcon, ChevronRightIcon, PlayIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -221,6 +221,8 @@ export interface QuestionDockProps {
 	layoutRequest?: QuestionLayoutRequest | null;
 	/** Reports the solved layout (null when off or unmounted). */
 	onLayout?: (layout: QuestionLayout | null) => void;
+	/** Optional dock-level pin toggle owned by DockOverlay. */
+	pinControl?: ReactNode;
 }
 
 export function QuestionDock({
@@ -245,6 +247,7 @@ export function QuestionDock({
 	workingRef,
 	layoutRequest,
 	onLayout,
+	pinControl,
 }: QuestionDockProps) {
 	// The probe-phase names (owner, 2026-10-09) canonicalize onto their
 	// teach twins for every dock concern — parse dispatch, labels, kinds:
@@ -308,6 +311,7 @@ export function QuestionDock({
 					compactionRunning={compactionRunning}
 					layoutRequest={layoutRequest}
 					onLayout={onLayout}
+					pinControl={pinControl}
 				/>
 			</div>
 		</>
@@ -404,6 +408,7 @@ function QuestionDockForm({
 	workingRef,
 	layoutRequest,
 	onLayout,
+	pinControl,
 }: Omit<QuestionDockProps, "expanded" | "onExpand" | "reveal">) {
 	const kind = toolQuestionKind(toolName);
 	const controller = useOptionalInteractionLayers();
@@ -1176,10 +1181,11 @@ function QuestionDockForm({
 						<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">
 								{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
 						</span>
+						{pinControl}
 						<Button
 							type="submit"
 							disabled={!canSubmit || compactionRunning || preparing}
-							className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium"
+							className={cn(!pinControl && "ml-auto", "h-9 rounded-[6px] px-3.5 text-sm font-medium")}
 						>
 							Submit answer
 						</Button>

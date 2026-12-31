@@ -44,6 +44,7 @@ import { ChatSessionComposer } from "@/components/composer";
 import { useEnterSubmits } from "@/components/enter-submits";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { dockStateKey } from "@/components/dock-state-key";
+import { DockPinButton, readDockPinned, writeDockPinned } from "@/components/dock-pin";
 import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, updateOpeningPromptAfterImageRemoval, OPENING_IMAGES_LOST, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { forwardDockWheel, useDockHeight } from "@/components/dock-height";
 import { createDockMorph, createDockWidthMorph } from "@/components/dock-morph";
@@ -2776,6 +2777,22 @@ export function shouldStampGeometryMute(nextH: number, prevH: number, pending: b
 	return pending && nextH > prevH + 1;
 }
 
+/**
+ * Scroll-collapse rule for DockOverlay: an expanded question or practice dock
+ * folds into its slim bar when the learner leaves the bottom past COLLAPSE_DIST,
+ * unless they pinned the answer box open (or a reveal scroll is in flight).
+ * Pure for tests.
+ */
+export function shouldFoldOnScroll(s: {
+	distanceFromBottom: number;
+	expanded: boolean;
+	expandIntent: boolean;
+	isAtBottom: boolean;
+	pinned: boolean;
+}): boolean {
+	return s.expanded && !s.pinned && !s.expandIntent && !s.isAtBottom && s.distanceFromBottom > COLLAPSE_DIST;
+}
+
 /** Reports the transcript's scroll element once StickToBottom attaches it
  *  (its ref lands after first render, like SessionMessageNavigation's). */
 function TranscriptElementReporter({ onElement }: { onElement: (element: HTMLElement | null) => void }) {
@@ -2926,6 +2943,15 @@ export function DockOverlay({
 	// revealed, the normal collapse machine rules apply untouched.
 	const [revealed, setRevealed] = useState(false);
 	const revealPending = requiresReveal && !revealed;
+	const [pinned, setPinned] = useState(false);
+	const pinnedRef = useRef(pinned);
+	pinnedRef.current = pinned;
+	useEffect(() => {
+		if (readDockPinned()) {
+			pinnedRef.current = true;
+			setPinned(true);
+		}
+	}, []);
 
 	const pendingId = pluginQuestion ? pluginQuestionOccurrenceKey(pluginQuestion.occurrence) : unreadablePlugin ? "unreadable-plugin-question" : pending?.key ?? null;
 	const readingInputRef = useRef<HTMLDivElement>(null);
@@ -3259,6 +3285,28 @@ export function DockOverlay({
 	};
 	const expandAndRevealRef = useRef(expandAndReveal);
 	expandAndRevealRef.current = expandAndReveal;
+	const togglePin = useCallback(() => {
+		const next = !pinnedRef.current;
+		pinnedRef.current = next;
+		setPinned(next);
+		writeDockPinned(next);
+		// Unpinning while already scrolled away from the bottom restores the
+		// position-based fold rule immediately instead of waiting for a scroll tick.
+		if (!next && pendingRef.current) {
+			const el = scrollRef.current;
+			const d = el ? el.scrollHeight - el.clientHeight - el.scrollTop : 0;
+			if (shouldFoldOnScroll({
+				distanceFromBottom: d,
+				expanded: expandedRef.current,
+				expandIntent: expandIntentRef.current,
+				isAtBottom: atBottomRef.current,
+				pinned: false,
+			})) {
+				setExpanded(false);
+			}
+		}
+	}, [scrollRef]);
+	const pinControl = <DockPinButton pinned={pinned} onToggle={togglePin} className="ml-auto" />;
 	// ENTER OPENS THE WAITING CHECK (owner, keyboard round 2026-10-06):
 	// while a question waits with the dock CLOSED — behind its reveal
 	// invitation or collapsed by scroll — Enter is never dead. Any live
@@ -3289,8 +3337,14 @@ export function DockOverlay({
 				// INTENT-GATED FOLD (owner ruling, 2026-10-05): distance alone
 				// folded on stick-to-bottom's catch-up transients; a real fold
 				// needs the distance AND stick-to-bottom agreeing the learner
-				// left the bottom.
-				if (d > COLLAPSE_DIST && !expandIntentRef.current && !atBottomRef.current) setExpanded(false);
+				// left the bottom (and the dock not pinned open).
+				if (shouldFoldOnScroll({
+					distanceFromBottom: d,
+					expanded: expandedRef.current,
+					expandIntent: expandIntentRef.current,
+					isAtBottom: atBottomRef.current,
+					pinned: pinnedRef.current,
+				})) setExpanded(false);
 			} else if (d < EXPAND_DIST) {
 				// Teach checks stay collapsed until the learner opens them (W5): the
 				// at-bottom auto-expand would pop the form over the teaching.
@@ -3397,7 +3451,7 @@ export function DockOverlay({
 							className={mode === initialModeRef.current ? "flow-root" : "flow-root dock-variant"}
 						>
 							{pluginQuestion && pluginDraft ? (
-								<PluginQuestionDockContent viewReader={customViewReader} widthPreference={widthPreference} registration={questionRegistration} snapshot={pluginQuestion} chatId={chatId} draft={pluginDraft} expanded={expanded} reveal={revealPending} onExpand={expandAndReveal} ready={pluginReady} available={pluginAvailable} dismissOnly={pluginDismissOnly} readOnly={pluginReadOnly} reconciliation={reconciliation} readingRef={readingInputRef} onMicAvailable={onPluginMicAvailable} send={onPluginSend} dismiss={onPluginDismiss} prepareSubmission={onPreparePluginQuestion} />
+								<PluginQuestionDockContent viewReader={customViewReader} widthPreference={widthPreference} registration={questionRegistration} snapshot={pluginQuestion} chatId={chatId} draft={pluginDraft} expanded={expanded} reveal={revealPending} onExpand={expandAndReveal} ready={pluginReady} available={pluginAvailable} dismissOnly={pluginDismissOnly} readOnly={pluginReadOnly} reconciliation={reconciliation} readingRef={readingInputRef} onMicAvailable={onPluginMicAvailable} send={onPluginSend} dismiss={onPluginDismiss} prepareSubmission={onPreparePluginQuestion} pinControl={pinControl} />
 							) : unreadablePlugin ? (
 								<div className="px-4 py-3">
 									{reconciliation === "syncing" && <p role="status" className="text-sm text-muted-foreground">Preparing question…</p>}
@@ -3426,9 +3480,10 @@ export function DockOverlay({
 									compactionRunning={compactionRunning}
 									layoutRequest={layoutRequest}
 									onLayout={setQuestionLayout}
+									pinControl={pinControl}
 								/>
 							) : pluginPractice ? (
-								<PluginProblemDockContent {...pluginPractice} viewReader={customViewReader} widthPreference={widthPreference} registration={problemRegistration} expanded={expanded} onExpand={() => { setExpanded(true); void suppressFoldDuringReveal(); }} />
+								<PluginProblemDockContent {...pluginPractice} viewReader={customViewReader} widthPreference={widthPreference} registration={problemRegistration} expanded={expanded} onExpand={() => { setExpanded(true); void suppressFoldDuringReveal(); }} pinControl={pinControl} />
 							) : practice ? (
 								<PracticeDock
 									viewReader={practiceViewReader}
@@ -3445,6 +3500,7 @@ export function DockOverlay({
 									preparing={preparing || pluginReadOnly}
 									onEscape={dictationCancel}
 									compactionRunning={compactionRunning}
+									pinControl={pinControl}
 								/>
 							) : (
 								composer
