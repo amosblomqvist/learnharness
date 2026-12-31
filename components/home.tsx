@@ -19,9 +19,10 @@ import { SidebarToggle, SidebarToggleSpacer } from "@/components/sidebar";
 import { StatsBar } from "@/components/stats-bar";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { Composer } from "@/components/composer";
-import { SessionStarter } from "@/components/start-session";
+import { RefresherOfferRow, useRefresherOffer } from "@/components/refresher-offer";
+import { SessionStarter, type SessionCreation } from "@/components/start-session";
 import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
-import type { ChatKind, TurnUsage } from "@/src/core";
+import { refresherOpening, refresherTitle, type ChatKind, type TurnUsage } from "@/src/core";
 import { MenuShell } from "@/components/menu-shell";
 import { PluginMountPoint, usePlugins } from "@/components/plugins";
 import { SessionKindIcon } from "@/components/session-kind-icon";
@@ -243,6 +244,32 @@ export function Home({
 		const t = topicRef.current.trim();
 		const files = captureImages?.().files ?? [];
 		if (!t && !files.length) return;
+		// The map context (owner, 2026-10-04): picks in EITHER mode ride
+		// the CREATION as graphContext — the server writes a
+		// graph-context marker as message[0] (a separate custom message
+		// before the learner's first user message, propositions + the
+		// chains among them); the prompt stays the learner's own words.
+		// Picks are graph-only (stage C, C2): a plugin record's
+		// sessions start from the learner's words alone.
+		await openSession({
+			title: t,
+			...(mode !== "teach" ? { kind: mode } : {}),
+			...(onGraph && practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
+		}, files);
+	};
+	const refresher = useRefresherOffer();
+	const startRefresher = async () => {
+		const { offer } = refresher;
+		if (!offer || startingRef.current) return;
+		await openSession({
+			title: refresherTitle(offer),
+			prompt: refresherOpening(offer),
+			kind: "practice",
+			graphContext: { propositions: offer.ideas },
+		}, [], (chatId) => refresher.respond(offer, "started", chatId));
+	};
+	/** Create the session and go there. `created` runs before navigation. */
+	const openSession = async (body: SessionCreation, files: readonly File[], created?: (chatId: string) => Promise<void>) => {
 		// Unconfigured: the send INTERCEPTS into the setup flow (the draft
 		// stays in the textarea; the learner sends it after Save).
 		if (!configured) {
@@ -270,18 +297,9 @@ export function Home({
 		setBusy(true);
 		setStartError(false);
 		try {
-			// The map context (owner, 2026-10-04): picks in EITHER mode ride
-			// the CREATION as graphContext — the server writes a
-			// graph-context marker as message[0] (a separate custom message
-			// before the learner's first user message, propositions + the
-			// chains among them); the prompt stays the learner's own words.
-			// Picks are graph-only (stage C, C2): a plugin record's
-			// sessions start from the learner's words alone.
-			const target = await starterRef.current.start({
-				title: t,
-				...(mode !== "teach" ? { kind: mode } : {}),
-				...(onGraph && practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
-			}, fetch, JSON.stringify(catalog?.slots.strong), files, start.signal);
+			const target = await starterRef.current.start(body, fetch, JSON.stringify(catalog?.slots.strong), files, start.signal);
+			start.signal.throwIfAborted();
+			await created?.(target.slice("/chat/".length));
 			start.signal.throwIfAborted();
 			router.push(target);
 		} catch {
@@ -381,6 +399,16 @@ export function Home({
 							)
 						)}
 					/>
+					{/* Hidden while a draft exists: starting would leave it behind. */}
+					{onGraph && refresher.offer && !topic.trim() && !dictation.active && (
+						<RefresherOfferRow
+							offer={refresher.offer}
+							disabled={busy}
+							onStart={() => void startRefresher()}
+							onLater={() => void refresher.respond(refresher.offer!, "later")}
+							onStop={() => void refresher.respond(refresher.offer!, "stopped")}
+						/>
+					)}
 					{startError && <p role="alert" className="mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
 					<div data-attachment-composer="" className="rounded-2xl border bg-card shadow-lg">
 						<Composer

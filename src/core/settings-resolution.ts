@@ -246,6 +246,7 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 			// The RENDERING switch (owner, 2026-10-06): display-only — gates
 			// the home's main view (canvas vs chains), never the data.
 			rendering: graph.rendering ?? FACTORY_SETTINGS.graph.rendering,
+			refreshers: graph.refreshers ?? FACTORY_SETTINGS.graph.refreshers,
 			// The chunk budget (extraction-UX redesign, 2026-09-24): absent
 			// (pre-redesign record, fresh install) resolves to the factory
 			// 4096; the sanitizer has already clamped/floored any stored value.

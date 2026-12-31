@@ -33,6 +33,7 @@ import type {
 	NotesSource,
 	PluginSessionKindId,
 } from "./contracts.ts";
+import type { RefresherResponse } from "./refreshers.ts";
 import type { UserSettings } from "./settings.ts";
 import type { Theme, ThemeFile } from "./themes.ts";
 
@@ -190,6 +191,12 @@ export interface CoverageLedger {
 	/** THE DESTRUCTIVE SEAM for coverage (session/source deletion):
 	 *  atomically replace the whole ledger; [] writes an empty file. */
 	rewrite(entries: CoverageEntry[]): void;
+}
+
+/** Append-only learner responses to refresher offers. */
+export interface RefresherResponseStore {
+	append(response: RefresherResponse): void;
+	read(): RefresherResponse[];
 }
 
 /** Separate from graph ledgers and source identity, for future shared views. */

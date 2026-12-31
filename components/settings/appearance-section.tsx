@@ -590,6 +590,13 @@ export function GraphSection({
 					onChange={(on) => onSectionChange({ ...graph, rendering: on })}
 				/>
 			</SettingsRow>
+			<SettingsRow label="Refreshers" hint="Offer short practice about a week after a lesson" testid="graph-row-refreshers">
+				<Toggle
+					checked={graph?.refreshers ?? true}
+					label="refreshers enabled"
+					onChange={(on) => onSectionChange({ ...graph, refreshers: on })}
+				/>
+			</SettingsRow>
 			<SettingsRow
 				label="Extraction chunk budget"
 				hint={`${resolved.extractionChunkTokens} tok`}
