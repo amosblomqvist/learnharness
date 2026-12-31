@@ -18,39 +18,8 @@ import { useInteractionLayers, type InteractionLayersController } from "../compo
 import { usePlugins } from "../components/plugins.tsx";
 import { mountPluginChrome, pluginInfo } from "./helpers/plugin-chrome.tsx";
 import { waitForPluginIcon } from "./helpers/plugin-icon.ts";
+import { selectionDom } from "./helpers/selection-dom.ts";
 import type { PluginFrontendContext, PluginSelection } from "../src/core/plugins.ts";
-import type { parseHTML } from "linkedom";
-
-/** Linkedom supplies actual markup/events, not browser Selection geometry.
- * This shim models offsets in the test's text nodes, never captures preset
- * DTOs: the real captureSelection/readSourceText path still runs. */
-function selectionDom(dom: ReturnType<typeof parseHTML>) {
-	const doc = dom.document;
-	const rect = { left: 4, top: 4, right: 20, bottom: 16, width: 16, height: 12, x: 4, y: 4, toJSON() {} };
-	const range = (start?: Node, from = 0, end = start, to = from, between: Node[] = []) => ({
-		startContainer: start!, startOffset: from, endContainer: end!, endOffset: to,
-		get commonAncestorContainer() { return this.startContainer === this.endContainer ? this.startContainer : doc.body; },
-		cloneRange() { return range(this.startContainer, this.startOffset, this.endContainer, this.endOffset, between); },
-		intersectsNode(node: Node) {
-			return [this.startContainer, ...between, this.endContainer].some(point => node === point || node.contains(point));
-		},
-		setStart(node: Node, offset: number) { this.startContainer = node; this.startOffset = offset; },
-		setEnd(node: Node, offset: number) { this.endContainer = node; this.endOffset = offset; },
-		setStartBefore(node: Node) { this.setStart(node.parentNode!, Array.from(node.parentNode!.childNodes).indexOf(node as ChildNode)); },
-		selectNodeContents(node: Node) { this.setStart(node, 0); this.setEnd(node, node.textContent?.length ?? 0); },
-		toString() { return this.startContainer.textContent?.slice(this.startOffset, this.endOffset) ?? ""; },
-		getBoundingClientRect() { return rect; }, getClientRects() { return [rect]; },
-	});
-	let selected: ReturnType<typeof range> | null = null;
-	const selection = { get rangeCount() { return selected ? 1 : 0; }, get isCollapsed() { return !selected; }, getRangeAt() { return selected!; }, removeAllRanges() { selected = null; } };
-	Object.assign(dom.window, { getSelection: () => selection });
-	Object.assign(doc, { createRange: () => range() });
-	const old = globalThis.getComputedStyle;
-	const style = (element: Element) => ({ ...old(element), overflowX: "visible", overflowY: "visible", userSelect: "text" });
-	Object.assign(globalThis, { getComputedStyle: style, NodeFilter: { ...globalThis.NodeFilter, SHOW_TEXT: 4 } });
-	Object.assign(dom.window, { getComputedStyle: style });
-	return { select(node: Node, from: number, to: number, end = node, ...between: Node[]) { selected = range(node, from, end, to, between); }, clear: () => { selected = null; }, selected: () => selected?.toString() ?? "" };
-}
 
 it("the real shared toolbar admits only current selection/page/action, owns local keys and closes immediately without clearing a newer selection", async () => {
 	let ctx!: PluginFrontendContext, controller!: InteractionLayersController, dom!: ReturnType<typeof selectionDom>;
@@ -67,7 +36,7 @@ it("the real shared toolbar admits only current selection/page/action, owns loca
 			nativeSelectionAction({ id: "ask", name: "Ask", icon: Quote, onSelect() { nativeRuns++; return true; } })];
 		return <><div ref={bodyRef} hidden={!active}>
 			<div ref={setViewport} tabIndex={-1} data-testid="transcript"><p data-learner-passage="">Learner text</p><p data-source-message-id="m1">Alpha beta gamma</p><p data-source-message-id="m2">Another message</p><p data-source-message-id="c_live">Streaming</p></div>
-			<SelectionToolbar viewport={viewport} pageTarget={target} actions={selectionActionsFor(core, snapshot.plugins, manager, { sessionId: "lesson", kind: "teaching", surfaceTarget: target })} />
+			<SelectionToolbar viewport={viewport} pageTarget={target} actions={selectionActionsFor(core, snapshot.plugins, manager, { sessionId: "lesson", sessionKindId: "teach", shape: "teaching", surfaceTarget: target })} />
 		</div><aside data-right-panel=""><button data-testid="panel-control" onKeyDown={() => { outsideKeys++; }}>Panel</button></aside></>;
 	}
 	const f = await mountPluginChrome({ activate(value) {
@@ -190,7 +159,7 @@ it("passes the same pasteable block Markdown and selector to real Ask, Cite and 
 		return <div ref={bodyRef}>
 			<div ref={setViewport} tabIndex={-1}><div data-source-message-id="m1"><MessageResponse>{markdown}</MessageResponse></div></div>
 			<div ref={composer} id="citation-composer" />
-			<SelectionToolbar viewport={viewport} pageTarget={target} actions={selectionActionsFor(core, snapshot.plugins, manager, { sessionId: "lesson", kind: "teaching", surfaceTarget: target })} />
+			<SelectionToolbar viewport={viewport} pageTarget={target} actions={selectionActionsFor(core, snapshot.plugins, manager, { sessionId: "lesson", sessionKindId: "teach", shape: "teaching", surfaceTarget: target })} />
 			{saved.length > 0 && <CitationActionsContext.Provider value={{ openSource: citation => shown.push(resolveCitationRange(viewport!, citation.messageId, citation)) }}>
 				<SideThreadBody state={{ threadId: "side", segmentId: "m1", answering: false, streamText: "", mode: "panel", anchor: { kind: "composer" }, messages: [
 					{ id: "question", role: "user", text: "Why?", at: "", quotes: saved.map(q => q.text), quoteCitations: saved.map(serializeCitation) },
@@ -224,6 +193,7 @@ it("passes the same pasteable block Markdown and selector to real Ask, Cite and 
 		assert.equal(passage.text, wanted);
 		assert.equal(cited.text, wanted);
 		assert.equal(pluginRun.text, wanted);
+		assert.equal(pluginRun.markdown, wanted);
 		const { start, end: stop, prefix, suffix } = cited;
 		assert.deepEqual(passage.selector, { start, end: stop, prefix, suffix });
 		assert.deepEqual(pluginRun.selector, passage.selector);

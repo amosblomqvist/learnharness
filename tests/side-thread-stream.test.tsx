@@ -172,7 +172,7 @@ test("restores an exact existing earlier conversation with a fresh list and atta
 	const staleList = deferred<Response>();
 	f.list(() => staleList.promise);
 	await f.notify();
-	await act(async () => f.side.leavePanel());
+	await act(async () => f.side.leave());
 	assert.equal(f.requests[2]!.options?.signal?.aborted, true);
 	assert.equal(f.side.state, null);
 	const staleThread = { ...savedThread, messages: [] };
@@ -194,7 +194,7 @@ test("restores the exact older blank dock without resurrecting its unsent passag
 		f.side.saveDraft(blankIdentity.threadId, "In-memory only");
 	});
 	assert.equal(stateOf()?.pendingPassage?.text, "Selected text");
-	await act(async () => f.side.leavePanel());
+	await act(async () => f.side.leave());
 	assert.equal(stateOf(), null);
 	assert.equal(await f.restore(blankIdentity), "restored");
 	assert.deepEqual(stateOf(), { ...blankIdentity, messages: [], answering: false, streamText: "", mode: "panel", restored: true, anchor: { kind: "composer" } });
@@ -202,8 +202,12 @@ test("restores the exact older blank dock without resurrecting its unsent passag
 	assert.equal(f.requests.length, 2, "blank restoration creates no server thread or attach");
 	await act(async () => f.side.float());
 	assert.equal(stateOf()?.restored, undefined);
-	await act(async () => f.side.leavePanel());
-	assert.equal(stateOf()?.mode, "popover", "floating is outside dock cleanup");
+	await act(async () => f.side.leave());
+	assert.equal(stateOf(), null, "page cleanup also detaches the floating companion");
+	const frame = { x: 10, y: 30, width: 420, height: 240 };
+	await act(async () => assert.equal(await f.side.restoreFloating(blankIdentity, new AbortController().signal, frame), "restored"));
+	assert.deepEqual(stateOf(), { ...blankIdentity, messages: [], answering: false, streamText: "", mode: "popover", restored: true,
+		anchor: { kind: "composer" }, initialFrame: frame });
 	await act(async () => f.side.open({ sourceMessageId: "next", anchor: { kind: "composer" } }));
 	assert.equal(stateOf()?.threadId, "side_next"); assert.equal(stateOf()?.mode, "popover");
 });
@@ -244,7 +248,7 @@ test("aborted and superseded restorations cannot reopen a dock after learner act
 		if (invalidate === "abort") controller.abort();
 		if (invalidate === "open") await act(async () => f.side.open({ anchor: { kind: "composer" }, sourceMessageId: "next" }));
 		if (invalidate === "close") await act(async () => f.side.close());
-		if (invalidate === "leave") await act(async () => f.side.leavePanel());
+		if (invalidate === "leave") await act(async () => f.side.leave());
 		if (invalidate === "newer") {
 			f.list(() => listed());
 			assert.equal(await f.restore(blankIdentity), "restored");
@@ -293,7 +297,7 @@ test("page cleanup detaches a successfully admitted dock even before React commi
 	f.attach(() => lateAttach.promise);
 	await act(async () => {
 		assert.equal(await f.side.restorePanel(savedIdentity, new AbortController().signal), "restored");
-		f.side.leavePanel();
+		f.side.leave();
 	});
 	assert.equal(f.side.state, null);
 	assert.equal(f.requests.at(-1)!.options?.signal?.aborted, true);

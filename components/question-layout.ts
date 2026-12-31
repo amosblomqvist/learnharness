@@ -196,21 +196,20 @@ export function rootRem(doc: Document | undefined = typeof document === "undefin
 }
 
 /** The question card's geometry at a root font size (px): the dock
- *  container's width (46rem), its horizontal chrome (px-4 padding + the
+ *  container's width (46rem), its horizontal chrome (dock padding + the
  *  shell's 1px borders), the card's default inner width (the container less
  *  that) and the column floor (owner: half the default card, 23rem). */
-export function questionCardGeometry(rem = 16) {
-	const chrome = 2 * rem + 2;
+export function questionCardGeometry(rem = 16, dockPadding = 2 * rem) {
+	const chrome = dockPadding + 2;
 	return { container: 46 * rem, chrome, base: 46 * rem - chrome, floor: 23 * rem };
 }
 
-/** The widest the dock container may grow (px): the Transcript width
- *  setting (rem; null = Full) or, at Full, the bottom block less 1rem — the
- *  transcript's px-6 and the dock's px-4 differ by 0.5rem per side, so the
- *  card's shell then lines up with the transcript's text. */
+/** Cap adaptive widening by the selected transcript width and by the
+ *  bottom block less 1rem. These limits never shrink the base dock: when
+ *  the block is narrow, the base already fills it. */
 export function dockContainerMax(blockWidth: number, rem: number, transcriptMaxWidth: number | null): number {
 	const cap = transcriptMaxWidth === null ? Infinity : transcriptMaxWidth * rem;
-	return Math.min(cap, blockWidth - rem);
+	return Math.max(Math.min(46 * rem, blockWidth), Math.min(cap, blockWidth - rem));
 }
 
 /** Everything a solved layout's measurements depend on besides content and

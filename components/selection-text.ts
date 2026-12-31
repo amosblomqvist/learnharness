@@ -11,7 +11,7 @@ import { citationTextMatches, createTextSelector, findCitationText, type TextSel
 export const SOURCE_ATTRIBUTE = "data-source-message-id";
 
 const NON_CONTENT = "button, input, textarea, select, [role=button], [contenteditable], [hidden], [aria-hidden=true], script, style, template, noscript";
-const EXCLUDED = `${NON_CONTENT}, svg`;
+const SOURCE_NON_CONTENT = `${NON_CONTENT}, svg`;
 const BLOCKS = new Set(["ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DD", "DIV", "DL", "DT", "FIGCAPTION", "FIGURE", "FOOTER", "H1", "H2", "H3", "H4", "H5", "H6", "HEADER", "HR", "LI", "MAIN", "NAV", "OL", "P", "PRE", "SECTION", "TABLE", "TD", "TH", "TR", "UL"]);
 const LEGACY_TEX = 'annotation[encoding="application/x-tex"]';
 
@@ -26,6 +26,10 @@ export type BoundaryPoint = { node: Node; offset: number };
 
 function isFormula(element: Element): boolean {
 	return element.classList.contains("katex");
+}
+
+function isDisplayFormula(element: Element): boolean {
+	return !!element.parentElement?.closest(".katex-display");
 }
 
 function isBlock(element: Element): boolean {
@@ -73,10 +77,10 @@ function projectSourceText(sources: readonly Element[], markdownBlocks: boolean)
 		const element = node as Element;
 		if (isFormula(element)) {
 			const tex = element.getAttribute("data-tex") ?? element.querySelector(LEGACY_TEX)?.textContent;
-			if (tex) add(element, element.parentElement?.closest(".katex-display") ? `$$${tex}$$` : `$${tex}$`, true);
+			if (tex) add(element, isDisplayFormula(element) ? `$$${tex}$$` : `$${tex}$`, true);
 			return;
 		}
-		if (element.matches(EXCLUDED)) return;
+		if (element.matches(SOURCE_NON_CONTENT)) return;
 		const md = markdownBlocks ? element.getAttribute("data-selection-markdown") : null;
 		if (md) {
 			lineBreak(2);
@@ -160,14 +164,19 @@ export function chunkPoint(chunks: readonly TextChunk[], offset: number, side: "
 // ─── browser-only: live selections and ranges ────────────────────────────────
 
 export interface CapturedSelection {
+	viewport: Element;
 	messageId: string;
 	range: Range;
+	/** Only rich reconstruction consults the original selection before the
+	 * legacy projection tightens it past excluded content at the ends. */
+	originalRange?: Range;
 	selector: TextSelector;
 }
 
+type QuoteIdentity = Pick<CapturedSelection, "messageId" | "selector">;
 /** Compare detached identity, not the live Range object (which the browser
  * can adjust when nodes change). A later selection must never retarget a click. */
-export function sameSelection(a: CapturedSelection, b: CapturedSelection): boolean {
+export function sameSelection(a: QuoteIdentity, b: QuoteIdentity): boolean {
 	return a.messageId === b.messageId && a.selector.text === b.selector.text && a.selector.start === b.selector.start &&
 		a.selector.end === b.selector.end && a.selector.prefix === b.selector.prefix && a.selector.suffix === b.selector.suffix;
 }
@@ -200,9 +209,7 @@ function touchesMarkdownText(block: Element, range: Range): boolean {
 	return false;
 }
 
-export function captureSelection(viewport: Element, selection: Selection | null): CapturedSelection | null {
-	if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
-	const range = selection.getRangeAt(0).cloneRange();
+function projectSelection(viewport: Element, range: Range) {
 	if (!viewport.contains(range.startContainer) || !viewport.contains(range.endContainer)) return null;
 	const startElement = range.startContainer.nodeType === 1 ? (range.startContainer as Element) : range.startContainer.parentElement;
 	// The start decides the source, like T3; a selection that begins outside
@@ -240,11 +247,102 @@ export function captureSelection(viewport: Element, selection: Selection | null)
 	const start: BoundaryPoint = first.node === range.startContainer ? { node: first.node, offset: range.startOffset } : { node: first.node, offset: 0 };
 	const end: BoundaryPoint = last.node === range.endContainer ? { node: last.node, offset: range.endOffset } : { node: last.node, offset: last.end - last.start };
 	const selector = selectorFromBoundaries(text, chunks, start, end);
-	if (!selector) return null;
+	return selector && { messageId, selector, text, chunks, sources, selected, first, last, start, end };
+}
+
+export function captureSelection(viewport: Element, selection: Selection | null): CapturedSelection | null {
+	if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
+	const range = selection.getRangeAt(0).cloneRange();
+	const projected = projectSelection(viewport, range);
+	if (!projected) return null;
+	const { first, last, start, end, messageId, selector } = projected;
 	const tight = range.cloneRange();
 	if (first.atomic) tight.setStartBefore(first.node); else tight.setStart(start.node, start.offset);
 	if (last.atomic) tight.setEndAfter(last.node); else tight.setEnd(end.node, end.offset);
-	return { messageId, range: tight, selector };
+	return { viewport, messageId, range: tight, originalRange: range, selector };
+}
+
+type SelectedContent = { node: Node; value: string } & (
+	{ kind: "text" | "markdown-block" } | { kind: "formula"; display: boolean }
+);
+
+const RICH_NON_CONTENT = `${SOURCE_NON_CONTENT}, img, iframe, object, embed, video, audio, source, [data-streamdown="code-block-header"]`;
+
+// The UA hides every direct child of a closed details except its first
+// summary element. Descendants can still report visible computed styles.
+function isClosedDetailsBody(node: Node): boolean {
+	const parent = node.parentElement;
+	return !!parent?.matches("details:not([open])") && parent.querySelector(":scope > summary") !== node;
+}
+
+/** Recognize hidden styles, including Streamdown's screen-reader clipping,
+ * without mistaking offscreen scroller content for hidden text. */
+function isHiddenForSelectionMarkdown(element: Element): boolean {
+	const style = element.ownerDocument.defaultView?.getComputedStyle(element);
+	return !!style && (style.userSelect === "none" || style.display === "none" ||
+		style.visibility === "hidden" || style.visibility === "collapse" ||
+		style.opacity === "0" || style.contentVisibility === "hidden" ||
+		style.clipPath === "inset(50%)" || style.clip === "rect(0px, 0px, 0px, 0px)");
+}
+
+export function excludesSelectionMarkdown(element: Element): boolean {
+	return element.matches(RICH_NON_CONTENT) || isClosedDetailsBody(element) || isHiddenForSelectionMarkdown(element);
+}
+
+/** Native Streamdown link safety renders a label as a button. It is not in
+ * the legacy quote, so a selected label cannot claim a rich match either.
+ * Check text slices, not whether the Range touches the button element. */
+function selectsUnprojectedLink(sources: Element[], selected: TextChunk[], range: Range): boolean {
+	const atomic = selected.filter(chunk => chunk.atomic);
+	for (const source of sources) {
+		for (const link of source.querySelectorAll('button[data-streamdown="link"]')) {
+			if (!range.intersectsNode(link) || atomic.some(chunk => chunk.node.contains(link))) continue;
+			const walker = link.ownerDocument.createTreeWalker(link, 4 /* SHOW_TEXT */);
+			for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+				if (!selectableSlice({ node: text, start: 0, end: (text as Text).length }, range, true)) continue;
+				let node: Node | null = text;
+				for (; node; node = node.parentElement) {
+					if (isClosedDetailsBody(node) || (node.nodeType === 1 && isHiddenForSelectionMarkdown(node as Element))) break;
+				}
+				if (!node) return true;
+			}
+		}
+	}
+	return false;
+}
+
+/** The rich serializer uses the same content and boundaries as the quote.
+ * A live Range may move after capture: revalidate even identical quote text
+ * at a different location before letting the serializer see it. */
+export function selectedContent(capture: CapturedSelection): { sources: Element[]; parts: SelectedContent[] } | null {
+	const projected = projectSelection(capture.viewport, capture.range);
+	if (!projected || !sameSelection(projected, capture)) return null;
+	const { chunks, selected, sources, text, first, last, start, end } = projected;
+	// The legacy quote is a contiguous text slice. Don't claim a rich match
+	// if it crosses a chunk the browser couldn't select (e.g. user-select: none).
+	if (chunks.indexOf(last) - chunks.indexOf(first) + 1 !== selected.length) return null;
+	// Validate the projected chunks themselves, not all DOM inside their
+	// range. In particular, formula/block internals are not projected chunks.
+	const checked = new Set<Node>();
+	for (const chunk of selected) {
+		for (let node: Node | null = chunk.node; node && !checked.has(node); node = node.parentElement) {
+			if (node.nodeType === 1 ? excludesSelectionMarkdown(node as Element) : isClosedDetailsBody(node)) return null;
+			checked.add(node);
+		}
+	}
+	if (selectsUnprojectedLink(sources, selected, capture.originalRange ?? capture.range)) return null;
+	return { sources, parts: selected.map(chunk => {
+		const { node } = chunk;
+		if (chunk.atomic === "markdown-block") return { node, kind: "markdown-block", value: text.slice(chunk.start, chunk.end) };
+		if (chunk.atomic) {
+			const display = isDisplayFormula(node as Element);
+			const delimiter = display ? 2 : 1;
+			return { node, kind: "formula", display, value: text.slice(chunk.start + delimiter, chunk.end - delimiter) };
+		}
+		const from = chunk === first ? start.offset : 0;
+		const to = chunk === last ? end.offset : chunk.end - chunk.start;
+		return { node, kind: "text", value: text.slice(chunk.start + from, chunk.start + to) };
+	}) };
 }
 
 type RangePoints = { start: BoundaryPoint; end: BoundaryPoint };

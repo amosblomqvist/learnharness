@@ -3,22 +3,38 @@
 import { useLayoutEffect, useReducer, useState } from "react";
 import { XIcon } from "lucide-react";
 import { claimClipboardImages, ClipboardImageDraft, type ClipboardImage } from "./clipboard-images";
+import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { useSessionMermaid } from "./session-overlay";
 
 /** Native field owners choose the draft lifetime; the hook only binds the
  * eligible editor, rendering and acknowledgment to that draft. */
-export function useLearnerImageClipboard(enabled: boolean, owner?: ClipboardImageDraft) {
+export function useLearnerImageClipboard(enabled: boolean, owner?: ClipboardImageDraft, onRemove?: () => void) {
 	const controller = useOptionalInteractionLayers();
 	const [local] = useState(() => new ClipboardImageDraft());
 	const draft = owner ?? local;
 	const [, refresh] = useReducer(n => n + 1, 0);
+	const [hidden, setHidden] = useState<{ draft: ClipboardImageDraft; ids: ReadonlySet<number> }>();
+	const captureFrom = (source: ClipboardImageDraft): ReturnType<CaptureClipboardSubmission> => {
+		const captured = source.capture(refresh);
+		const preview = { draft: source, ids: captured.ids };
+		const restore = () => setHidden(current => current === preview ? undefined : current);
+		return {
+			files: captured.files,
+			// Retain the original order, full attachment budget and opening
+			// handoff until the ACK. A refusal just shows the originals again.
+			hide: () => { if (captured.files.length) setHidden(preview); },
+			restore,
+			accepted: () => { captured.accepted(); restore(); },
+		};
+	};
 	return {
-		images: draft.images,
+		images: hidden?.draft === draft ? draft.images.filter(image => !hidden.ids.has(image.id)) : draft.images,
 		notice: draft.notice,
-		capture: () => draft.capture(refresh),
-		remove: (id: number) => { draft.remove(new Set([id])); refresh(); },
+		capture: () => captureFrom(draft),
+		captureFrom,
+		remove: (id: number) => { draft.remove(new Set([id])); onRemove?.(); refresh(); },
 		onPasteImages(event: ClipboardEvent) {
 			if (enabled && isInteractionScopeEligible(event.currentTarget as HTMLElement, controller)) {
 				claimClipboardImages(event, files => { draft.add(files); refresh(); });

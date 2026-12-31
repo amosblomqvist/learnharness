@@ -61,12 +61,13 @@ it("registered entries restore exact view and order, selected tab, hidden state 
 		await f.open(f.beta);
 		await f.open(f.alpha);
 		assert.deepEqual(f.mounts.map(m => m.id), ["alpha", "beta"], "open is idempotent per view");
+		assert.deepEqual(f.mounts.map(m => m.root.closest("[data-plugin-shortcut-view]")?.getAttribute("data-plugin-shortcut-view")), ["alpha", "beta"]);
 		const panel = f.panel(), original = panel.getSnapshot();
 		assert.deepEqual(original.entries.map(e => e.identity), [a, b]);
 		assert.deepEqual(original.entries.find(e => e.id === original.active)?.identity, a);
 		assert.equal(f.mounts[0]?.context.surface, "plugin-view");
 		assert.equal(f.mounts[0]?.context.surfaceTarget, findCurrentSurfaceBoundary(document)?.target);
-		await act(async () => { panel.setPreferredWidth(516); panel.hide(); });
+		await act(async () => { panel.setWidths(new Map([[0, 516]])); panel.hide(); });
 		const remembered = f.layout();
 		assert.deepEqual(remembered, { entries: [{ id: a }, { id: b }], recent: [b, a], active: a, visible: false, width: 516 });
 		await f.enter("second");
@@ -108,6 +109,41 @@ it("registered entries restore exact view and order, selected tab, hidden state 
 	} finally { await f.close(); }
 });
 
+it("a failed pin does not publish an attachment or change hidden panel intent, order, or layout", async () => {
+	const storage = new Map<string, string>();
+	const f = await fixture(storage);
+	try {
+		await f.open(f.alpha); await f.open(f.beta); await f.open(f.alpha);
+		const panel = f.panel();
+		const lifetime = panel.getPageLifetime(); assert.ok(lifetime);
+		let publishes = 0;
+		await act(async () => {
+			panel.setWidths(new Map([[0, 512]]));
+			panel.hide();
+			const before = panel.getSnapshot(), persisted = storage.get(storageKey);
+			const layout = panel.getLayout(), motion = panel.region.hasAttribute("data-right-panel-motion");
+			const stop = panel.subscribe(() => { publishes++; });
+			const root = document.createElement("div");
+			panel.region.append(root);
+			try {
+				assert.throws(() => panel.attachPin({ id: "pin", root, title: "Pin", opener: null, close() {}, unpin() {} }, lifetime, () => {
+					assert.equal(panel.getSnapshot(), before, "a pending move is not a published tab");
+					throw new Error("Deliberate move failure");
+				}), /Deliberate move failure/);
+				assert.equal(panel.getSnapshot(), before);
+				assert.equal(panel.getLayout(), layout);
+				assert.equal(storage.get(storageKey), persisted);
+				assert.equal(panel.region.hasAttribute("data-right-panel-motion"), motion);
+				assert.equal(publishes, 0);
+			} finally { stop(); root.remove(); }
+			panel.setNarrow(true); panel.setNarrow(false);
+			assert.equal(panel.getSnapshot().visible, false, "unchanged wantsVisible must not resurrect the panel");
+			assert.equal(panel.getSnapshot().active, before.active);
+			assert.deepEqual(panel.getSnapshot().entries.map(e => e.identity), [a, b]);
+		});
+	} finally { await f.close(); }
+});
+
 it("old ad hoc API remains ephemeral and can update and dispose without opting in", async () => {
 	const storage = new Map();
 	const f = await fixture(storage);
@@ -135,7 +171,7 @@ it("failed restored mount keeps intent, does not retry until a new view entry or
 		assert.deepEqual(f.layout().entries, [{ id: a }]);
 		assert.equal(f.panel().getSnapshot().entries.length, 0);
 		assert.equal(f.panel().getSnapshot().visible, false);
-		await act(async () => f.panel().setPreferredWidth(440));
+		await act(async () => f.panel().setWidths(new Map([[0, 440]])));
 		assert.equal(f.mounts.length, 1, "unrelated publishes do not retry failed mount");
 		fail = false;
 		await f.enter("second"); await f.enter("first");

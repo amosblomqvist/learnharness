@@ -35,6 +35,11 @@ export type AcpMcpServerConfig = {
 };
 
 export type DirectMcpCallbacks = ToolCallHooks & {
+	/** The host's current saved-work authority, not the native client's identity token. */
+	/** A native steering write may have uncertain delivery. Hold the call
+	 * before validation, execution, or a reply until the write resolves. */
+	waitForAuthority?(): Promise<void> | undefined;
+	assertCurrent?(): void;
 	/** Record the raw call before preparation, and supply the issuing message/context for Pi's hooks. */
 	onToolStart(toolCall: ToolCall): MaybePromise<{ assistantMessage: AssistantMessage; context: AgentContext }>;
 	onToolUpdate?(toolCall: ToolCall, partialResult: AgentToolResult<unknown>): MaybePromise<void>;
@@ -44,6 +49,8 @@ export type DirectMcpCallbacks = ToolCallHooks & {
 	onToolResponse?(sent: boolean): void;
 	/** Uncertain transport/observer failures revoke admission and require native-run invalidation. */
 	onTransportFailure?(error: Error): void;
+	/** Authenticated tool work or a protocol fault observed after admission closed. */
+	onInactiveToolActivity?(): void;
 	/** After revoking call admission and sending the stopping tool's real MCP response, cancel the ACP prompt. */
 	onStop?(): void;
 };
@@ -138,7 +145,9 @@ async function executeToolCall(
 	// An observer failing to record a tool call is not a retryable tool
 	// failure: the host transcript may be incomplete. Let the server revoke
 	// native admission rather than silently continue with an error result.
+	callbacks.assertCurrent?.();
 	const { assistantMessage, context } = await callbacks.onToolStart(toolCall);
+	callbacks.assertCurrent?.();
 	let outcome: AgentToolCallOutcome;
 	try {
 		signal.throwIfAborted();
@@ -148,9 +157,13 @@ async function executeToolCall(
 		// inside that runner, not just before we invoke it.
 		const guardedTool: AgentTool<any, any> = {
 			...tool,
-			...(tool.prepareArguments ? { prepareArguments: (args: unknown) => tool.prepareArguments!(args) } : {}),
+			...(tool.prepareArguments ? { prepareArguments: (args: unknown) => {
+				callbacks.assertCurrent?.();
+				return tool.prepareArguments!(args);
+			} } : {}),
 			execute: (...args) => {
 				signal.throwIfAborted();
+				callbacks.assertCurrent?.();
 				return tool.execute(...args);
 			},
 		};
@@ -161,16 +174,21 @@ async function executeToolCall(
 			signal,
 			beforeToolCall: async (hookContext, hookSignal) => {
 				signal.throwIfAborted();
+				callbacks.assertCurrent?.();
 				return callbacks.beforeToolCall?.(hookContext, hookSignal);
 			},
 			afterToolCall: async (hookContext, hookSignal) => {
 				signal.throwIfAborted();
+				callbacks.assertCurrent?.();
 				return callbacks.afterToolCall?.(hookContext, hookSignal);
 			},
 			onUpdate: (partialResult) => {
 				if (signal.aborted) return;
 				const update = Promise.resolve().then(() => {
-					if (!signal.aborted) return callbacks.onToolUpdate?.(toolCall, partialResult);
+					if (!signal.aborted) {
+						callbacks.assertCurrent?.();
+						return callbacks.onToolUpdate?.(toolCall, partialResult);
+					}
 				});
 				// Pi awaits these after execute returns. Handle early rejection
 				// immediately as well (execute may still be pending on abort).
@@ -311,6 +329,10 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 	let currentTurn: Turn | undefined;
 	let admitted = false;
 	let closed = false;
+	// Retirement may still observe authenticated requests after endTurn has
+	// drained and forgotten the handler. This single-turn token never reopens.
+	let onInactiveToolActivity: (() => void) | undefined;
+	const noteInactiveToolActivity = () => { if (!closed) onInactiveToolActivity?.(); };
 
 	const notifySetup = () => { for (const check of setupWaiters) check(); };
 	const failSetup = (message: string) => {
@@ -398,14 +420,32 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 		// waiting behind another call. A replaced handler must never receive it.
 		const turn = currentTurn;
 		const isActive = () => turn !== undefined && currentTurn === turn && turn.accepting && !turn.controller.signal.aborted;
+		const observeIfInactive = () => { if (!beforeAdmission && !isActive()) noteInactiveToolActivity(); };
 		const failTransport = (message: string) => {
 			if (beforeAdmission) failSetup(message);
 			else if (turn && isActive()) failTurn(turn, new Error(message));
+			else noteInactiveToolActivity();
 		};
+		// Even a malformed request can affect the run via failTransport.
+		// Check after reading the body, immediately before classifying it.
+		const held = () => turn?.callbacks.waitForAuthority?.();
 		let rpc: unknown;
 		try {
-			rpc = JSON.parse(await readBody(req));
+			const body = await readBody(req);
+			const wait = held();
+			if (wait) {
+				await wait;
+				try { turn?.callbacks.assertCurrent?.(); }
+				catch { res.destroy(); return; }
+			}
+			rpc = JSON.parse(body);
 		} catch (error) {
+			const wait = held();
+			if (wait) {
+				await wait;
+				try { turn?.callbacks.assertCurrent?.(); }
+				catch { res.destroy(); return; }
+			}
 			if (error instanceof RequestBodyTooLarge) {
 				reject("bodyLimit");
 				failTransport("Antigravity MCP request body too large");
@@ -425,6 +465,7 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 			(rpc.id !== undefined && (!isRpcId(rpc.id) || rpc.id === null))) {
 			reject("invalidEnvelope");
 			if (!isObject(rpc) || rpc.method === "tools/call" || typeof rpc.method !== "string") failTransport("Invalid Antigravity MCP request envelope");
+			else observeIfInactive();
 			sendJson(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } });
 			return;
 		}
@@ -464,6 +505,7 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 		if (method === "tools/list") {
 			if ((rpc.params !== undefined && !params) || params?.cursor !== undefined) {
 				reject("invalidListParams");
+				observeIfInactive();
 				invalidParams("Invalid MCP tools/list parameters");
 				return;
 			}
@@ -474,11 +516,15 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 			return;
 		}
 		if (method !== "tools/call") {
+			observeIfInactive();
 			sendJson(res, 200, { jsonrpc: "2.0", id, error: { code: -32601, message: `Method not found: ${method}` } });
 			return;
 		}
+		try { turn?.callbacks.assertCurrent?.(); }
+		catch { res.destroy(); return; }
 		if (!turn || !isActive()) {
 			reject("inactive");
+			observeIfInactive();
 			callError("No active LearnHarness turn");
 			return;
 		}
@@ -521,8 +567,14 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 		if (res.destroyed) onDisconnect();
 		const toolCall: ToolCall = { type: "toolCall", id: `agy_${randomUUID()}`, name, arguments: args as JsonObject };
 		const work = turn.tail.then(async () => {
+			try {
+				const held = turn.callbacks.waitForAuthority?.();
+				if (held) await held;
+				turn.callbacks.assertCurrent?.();
+			} catch { res.destroy(); return; }
 			if (!isActive() || signal.aborted) {
 				reject("queuedAborted");
+				observeIfInactive();
 				callError("Operation aborted");
 				return;
 			}
@@ -532,6 +584,7 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 			let shouldStop = false;
 			try {
 				const outcome = await executeToolCall(turn, tool, toolCall, signal);
+				turn.callbacks.assertCurrent?.();
 				callOutcomes++;
 				if (signal.aborted) callAborted++;
 				else if (!outcome.isError) callOk++;
@@ -544,10 +597,14 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 				// A clean pose closes admission immediately, but don't abort
 				// the response that the native runtime still needs to receive.
 				if (shouldStop) turn.accepting = false;
-				sent = reply(toMcpResult(outcome)) && await responseFinished(res, turn.controller.signal);
+				const response = toMcpResult(outcome);
+				turn.callbacks.assertCurrent?.();
+				sent = reply(response) && await responseFinished(res, turn.controller.signal);
 				if (sent) callResponses++;
 				if (!sent && !turn.controller.signal.aborted) failTurn(turn, new Error("Antigravity MCP tool response was not delivered"));
 			} catch (error) {
+				try { turn.callbacks.assertCurrent?.(); }
+				catch { res.destroy(); return; }
 				reject("observerOrResponseFailure");
 				failTurn(turn, error);
 				throw error;
@@ -598,6 +655,7 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 			if (pendingSetupRequests !== 0) throw new Error("LearnHarness MCP setup requests still pending");
 			if (JSON.stringify(nextTools.map(toMcpTool)) !== registryJson) throw new Error("LearnHarness MCP tool registry changed after session setup");
 			admitted = true;
+			onInactiveToolActivity = callbacks.onInactiveToolActivity;
 			log("mcp.admission", { registryTools, listRequests, listResponses });
 			currentTurn = {
 				tools: new Map(nextTools.map((tool) => [tool.name, tool])), callbacks,

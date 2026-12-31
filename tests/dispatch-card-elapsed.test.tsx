@@ -129,7 +129,7 @@ describe("DispatchCard elapsed timer", () => {
 		assert.ok(dom.document.querySelector('[data-testid="dispatch-settled"]'));
 	});
 
-	it("starts ticking with the current elapsed time when a pending job arrives", async (t) => {
+	it("starts ticking with the current elapsed time when a running job arrives", async (t) => {
 		const startMs = Date.parse("2026-11-29T12:00:00.000Z");
 		const clock = setupClock(t, startMs);
 		const { dom, root, cleanup } = setupDom();
@@ -143,8 +143,8 @@ describe("DispatchCard elapsed timer", () => {
 			);
 		});
 		const card = () => dom.document.querySelector('[data-testid="dispatch-card"]');
-		assert.ok(dom.document.querySelector('[data-testid="dispatch-pending"]'));
-		assert.doesNotMatch(card()!.textContent!, /· \d+s/);
+		assert.match(dom.document.querySelector('[data-testid="dispatch-unavailable"]')!.textContent!, /Status unavailable/);
+		assert.equal(card(), null);
 		assert.equal(clock.active.size, 0);
 		await clock.advanceSeconds(5);
 
@@ -155,7 +155,7 @@ describe("DispatchCard elapsed timer", () => {
 				</JobsContext.Provider>,
 			);
 		});
-		assert.equal(dom.document.querySelector('[data-testid="dispatch-pending"]'), null);
+		assert.equal(dom.document.querySelector('[data-testid="dispatch-unavailable"]'), null);
 		assert.match(card()!.textContent!, /· 5s/);
 		assert.equal(clock.active.size, 1);
 		await clock.advanceSeconds(2);
@@ -177,7 +177,10 @@ describe("DispatchCard elapsed timer", () => {
 		});
 		const card = dom.document.querySelector('[data-testid="dispatch-card"]');
 		assert.ok(card);
-		assert.doesNotMatch(card.textContent!, /·/);
+		assert.doesNotMatch(card.textContent!, /· \d+s\b/);
+		const progress = card.querySelector('[data-testid="dispatch-activity-line"]');
+		assert.equal(progress?.parentElement, card, "progress shares the worker's row");
+		assert.equal(progress?.textContent, "· building interactive demo");
 		assert.equal(clock.active.size, 0);
 	});
 

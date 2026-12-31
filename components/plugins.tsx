@@ -9,6 +9,7 @@ import { createPluginUiStore, PluginUiHost } from "@/components/plugin-ui-host";
 import { BUILTIN_MERMAID_LANGUAGE, reservedToolRendererNames } from "@/components/plugin-renderers";
 import { rightPanelLayouts } from "./right-panel-layout";
 import { openRegisteredSidePanel } from "./right-panel-restoration";
+import { closeRegisteredPageWindow, openRegisteredPageWindow } from "./registered-page-windows";
 
 const EMPTY: PluginSnapshot = { plugins: [], codeBlocks: [], toolRenderers: [], directory: "", conflicts: [], loading: true, refreshing: false };
 const emptySubscribe = () => () => {};
@@ -21,6 +22,11 @@ export function createPluginWindowOwner(host: PluginHost) {
 	const uiStore = createPluginUiStore();
 	const manager = new PluginFrontendManager({ ...host, createUi: host.createUi ?? uiStore.createUi,
 		openRegisteredSidePanel: host.openRegisteredSidePanel ?? openRegisteredSidePanel,
+		openRegisteredPageWindow: host.openRegisteredPageWindow ?? ((source, target) => openRegisteredPageWindow(uiStore, source, target)),
+		closeRegisteredPageWindow: host.closeRegisteredPageWindow ?? closeRegisteredPageWindow,
+		prunePageWindowIntents: host.prunePageWindowIntents ?? (keep => {
+			if (typeof document !== "undefined") rightPanelLayouts(document).prunePageWindows(keep);
+		}),
 		pruneSidePanelIntents: host.pruneSidePanelIntents ?? (keep => {
 			if (typeof document !== "undefined") rightPanelLayouts(document).prunePlugins(keep);
 		}),
@@ -139,6 +145,6 @@ export function PluginMountPoint({ pluginId, mount, label }: { pluginId: string;
 	}, [manager, pluginId, mount]);
 	return <>
 		{error && <p role="alert" className="px-3 py-2 text-xs text-destructive">{label}: {error}</p>}
-		<div ref={container} aria-label={label} className="flex min-h-0 min-w-0 flex-1 flex-col" />
+		<div ref={container} data-plugin-mount="" aria-label={label} className="flex min-h-0 min-w-0 flex-1 flex-col" />
 	</>;
 }

@@ -11,6 +11,7 @@ import { ChatGPTBackgroundAccess, ChatGPTConnection, ChatGPTUIProvider, CHATGPT_
 import { SettingsDialogBody } from "../components/settings/settings-dialog.tsx";
 import { KeysSection } from "../components/settings/keys-section.tsx";
 import { ModelControl } from "../components/model-picker.tsx";
+import { AUTH_KEYS } from "../src/core/auth-keys.ts";
 import type { ChatGPTStatus, ChatGPTControlBridge } from "../src/core/index.ts";
 import { completedWithin } from "./completion.ts";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
@@ -91,26 +92,43 @@ test("Providers has five ordered sections including External CLI; unknown variab
   if (url === "/api/claude-code") return Response.json({ state: "not-found", version: null, minimumVersion: "2.1.259" });
   if (url === "/api/settings") return Response.json({ settings: { version: 1, dictation: { engine: "deepgram" } }, dictationEngine: "deepgram" });
   assert.equal(url, "/api/keys");
-  return Response.json({ providers: [{ id: "openai", envVar: "OPENAI_API_KEY", label: "OpenAI" }], keys: [{ id: "FUTURE_VAR", info: null, present: true, masked: "…abcd", source: "file", shadowedByEnv: false }] });
+  return Response.json({ providers: [{ id: "openai", envVar: "OPENAI_API_KEY", label: "OpenAI" }], keys: [
+   { id: "OPENAI_API_KEY", info: null, present: true, masked: "••••••••ab12", source: "env", shadowedByEnv: false },
+   { id: "TAVILY_API_KEY", info: AUTH_KEYS.find(k => k.id === "TAVILY_API_KEY"), present: true, masked: "••••••••ab12", source: "file", shadowedByEnv: false },
+   { id: "FUTURE_VAR", info: null, present: true, masked: "••••••••abcd", source: "file", shadowedByEnv: false }] });
  };
  fixture(); await mount(<KeysSection />);
  const headings = [...document.querySelectorAll('[data-testid^="group-"] > p')].map((el) => el.textContent);
- assert.deepEqual(headings, ["Model API keys", "Subscriptions", "External CLI", "Dictation", "Search"]);
+ assert.deepEqual(headings, ["Subscriptions", "External CLI", "Model API keys", "Dictation", "Search"]);
  const claude = byTest("claude-code-installation"), agy = byTest("antigravity-installation");
  assert(claude.closest('[data-testid="group-external-cli"]'));
  assert.equal(agy.parentElement, claude.parentElement);
  assert.equal(claude.nextElementSibling, agy);
  assert.equal(agy.className, claude.className, "native provider rows have the same spacing and no separator");
  assert(byTest("key-deepgram_api_key").closest('[data-testid="group-dictation"]'));
- assert(byTest("key-tavily_api_key").closest('[data-testid="group-search"]'));
- assert(byTest("key-brave_api_key").closest('[data-testid="group-search"]'));
- assert(byTest("key-exa_api_key").closest('[data-testid="group-search"]'));
- assert(byTest("key-firecrawl_api_key").closest('[data-testid="group-search"]'));
- assert(byTest("key-ollama_api_key").closest('[data-testid="group-search"]'));
+ const envRow = byTest("key-openai_api_key");
+ assert.match(byTest("key-openai_api_key-env-explanation").textContent!, /Read-only here: set by the OPENAI_API_KEY environment variable/);
+ assert.equal(envRow.querySelector("a, button, input"), null);
+ const savedSearch = byTest("key-tavily_api_key");
+ assert(savedSearch.closest('[data-testid="group-search"]'));
+ assert.equal(byTest("key-tavily_api_key-status").textContent, "••••••••ab12");
+ assert.equal(savedSearch.querySelector("a[href]"), null, "hide the key link once set");
+ assert.equal(byTest("key-tavily_api_key-delete"), null);
+ await click(byTest("key-tavily_api_key-field"));
+ assert(byTest("key-tavily_api_key-delete"));
+ assert.equal(byTest("key-tavily_api_key-save"), null);
+ await click(byTest("key-tavily_api_key-cancel"));
+ for (const id of ["brave", "exa", "firecrawl", "ollama", "deepseek_search"]) assert.equal(byTest(`key-${id}_api_key`), null);
+ await click(byTest("add-search-provider"));
+ assert.equal(byTest("provider-option-TAVILY_API_KEY"), null);
+ await click(byTest("provider-option-DEEPSEEK_SEARCH_API_KEY"));
+ assert(byTest("key-deepseek_search_api_key").closest('[data-testid="group-search"]'));
+ assert.equal(byTest("key-deepseek_search_api_key-input").getAttribute("placeholder"), "Paste key…");
+ assert.match(byTest("key-deepseek_search_api_key").textContent!, /sent to DeepSeek and billed to your DeepSeek account/);
  assert(!document.querySelector('[data-testid="key-ollama_base_url"]'));
  assert(byTest("unknown-FUTURE_VAR").closest('[data-testid="group-provider-keys"]'));
  assert(byTest("group-unknown-keys").parentElement?.lastElementChild === byTest("group-unknown-keys"));
- assert.equal(byTest("unknown-FUTURE_VAR").textContent, "FUTURE_VAR…abcd"); assert(!byTest("unknown-FUTURE_VAR").querySelector("input, button"));
+ assert.equal(byTest("unknown-FUTURE_VAR-status").textContent, "••••••••abcd"); assert(!byTest("unknown-FUTURE_VAR").querySelector("input, button"));
 });
 
 test("disconnected row uses shared Connect action; initial default is ON; cancel discards draft without OAuth/global mutation", async () => {

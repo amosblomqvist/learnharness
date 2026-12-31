@@ -20,7 +20,7 @@ it("generated plugin API declarations are portable and usable as type-only impor
 		fs.symlinkSync(path.join(root, "node_modules"), path.join(home, "node_modules"), "dir");
 		const consumer = path.join(home, "consumer.mts");
 		fs.writeFileSync(consumer, `
-import type { PluginBackendContext, PluginFrontendContext, PluginActionShortcut, PluginSelection, PluginSelectionAction, PluginAgentTool, PluginMarkdownProps, PluginHighlightCodeProps, PluginHighlightCodeResult, PluginBadgeProps, GraphNode, GraphSnapshot } from "./api/index.d.ts";
+import type { PluginBackendContext, PluginFrontendContext, PluginActionShortcut, PluginSelection, PluginSelectionAction, PluginTranscriptEntryAction, PluginTranscriptEntryActionRegistration, PluginAgentTool, PluginMarkdownProps, PluginHighlightCodeProps, PluginHighlightCodeResult, PluginBadgeProps, GraphNode, GraphSnapshot } from "./api/index.d.ts";
 declare const backend: PluginBackendContext;
 declare const frontend: PluginFrontendContext;
 declare const container: HTMLElement;
@@ -144,6 +144,31 @@ frontend.refreshActions(); unregisterSelection();
 frontend.registerSelectionAction({ id:"bad", name:"Bad", visible:async () => true, run() {} });
 // @ts-expect-error No result-controlled keep-open behavior.
 frontend.registerSelectionAction({ id:"bad", name:"Bad", run: () => false });
+const transcriptAction: PluginTranscriptEntryAction = {
+  id: "read-entry",
+  button(entry) {
+    // @ts-expect-error Predicates cannot read entry text.
+    entry.text;
+    // @ts-expect-error Entry metadata is readonly.
+    entry.id = "another";
+    return entry.kind === "message" ? { label: "Read", icon: "volume-2", disabled: entry.streaming } : null;
+  },
+  run(context) {
+    const text: string | undefined = context.text;
+    frontend.ui.openSidePanel(context.surfaceTarget, { title:"Read", content: container }, { signal: context.signal });
+    // @ts-expect-error No live DOM, anchor or whole-view snapshot.
+    context.view;
+    // @ts-expect-error No internal tool input.
+    context.entry.input;
+    void text;
+  },
+};
+const transcript: PluginTranscriptEntryActionRegistration = frontend.registerTranscriptEntryAction(transcriptAction);
+transcript.refresh(); transcript.refresh("entry"); transcript.dispose();
+// @ts-expect-error Button presentation is synchronous.
+frontend.registerTranscriptEntryAction({ id:"async", button: async () => ({ label:"Read" }), run() {} });
+// @ts-expect-error A button requires a label even when icon-only.
+frontend.registerTranscriptEntryAction({ id:"unlabeled", button: () => ({ icon:"volume-2" }), run() {} });
 // @ts-expect-error No implicit global scope.
 const missingScope: PluginActionShortcut = { defaultBinding:"mod+j" };
 // @ts-expect-error Only native session kinds are accepted.

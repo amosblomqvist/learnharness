@@ -14,7 +14,7 @@ const initialLayout: Layout = { available: Infinity, rem: 16, natural: [] };
 
 /** The active tab never overflows. Other entries retain their original order
  * and mounted content; the More menu is just another way to select one. */
-export function RightPanelTabs({ state, entries, active }: { state: RightPanelState; entries: readonly RightPanelEntry[]; active: string | null }) {
+export function RightPanelTabs({ state, column, entries, active }: { state: RightPanelState; column: number; entries: readonly RightPanelEntry[]; active: string | null }) {
 	const interaction = useInteractionLayers();
 	const strip = useRef<HTMLDivElement>(null);
 	const probes = useRef<HTMLDivElement>(null);
@@ -43,7 +43,7 @@ export function RightPanelTabs({ state, entries, active }: { state: RightPanelSt
 				const focused = element.ownerDocument.activeElement;
 				const focusedId = (focused as Element | null)?.closest?.<HTMLElement>("[data-right-panel-tab-slot]")?.dataset.rightPanelTabSlot;
 				const menu = interaction.getSnapshot().some(layer => layer.anchorRef?.current === more.current && !!more.current);
-				if ((focusedId && !after.visible.has(focusedId)) || menu || (focused === more.current && !after.hidden.length)) state.retireHeaderFocus();
+				if ((focusedId && !after.visible.has(focusedId)) || menu || (focused === more.current && !after.hidden.length)) state.retireHeaderFocus(column);
 			}
 			last.current = { available, rem, natural };
 			setLayout(last.current);
@@ -55,7 +55,7 @@ export function RightPanelTabs({ state, entries, active }: { state: RightPanelSt
 		window.addEventListener("resize", measure);
 		void element.ownerDocument.fonts?.ready.then(measure);
 		return () => { live = false; observer?.disconnect(); window.removeEventListener("resize", measure); };
-	}, [state, interaction, signature, active]);
+	}, [state, interaction, column, signature, active]);
 	useLayoutEffect(() => { state.completeTabFocus(); });
 	useEffect(() => { if (!fit.hidden.length) setMenuOpen(false); }, [fit.hidden.length]);
 	useEffect(() => {
@@ -87,9 +87,15 @@ export function RightPanelTabs({ state, entries, active }: { state: RightPanelSt
 					style={{ minWidth: fit.minWidth }}>
 					<span aria-hidden="true" className={`invisible block whitespace-nowrap px-2 text-xs ${reserve ? "pr-8" : ""}`}>{entry.title}</span>
 					<button id={`${state.region.id}-tab-${entry.id}`} role="tab" aria-selected={selected} aria-controls={entry.root.id}
-						data-right-panel-tab={entry.id} tabIndex={selected ? 0 : -1} type="button" title={entry.title}
+						aria-keyshortcuts={entry.focusContent ? "ArrowDown" : undefined} data-right-panel-tab={entry.id} tabIndex={selected ? 0 : -1} type="button" title={entry.title}
 						className={`absolute inset-0 flex min-w-0 items-center rounded-md px-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 ${reserve ? "pr-8" : "group-hover:pr-8 group-focus-within:pr-8"}`}
 						onClick={() => state.select(entry.id)} onKeyDown={event => {
+							if (selected && event.key === "ArrowDown" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && entry.focusContent?.()) {
+								event.preventDefault(); event.stopPropagation();
+								return;
+							}
+							// Modified arrows belong to the app's shortcuts.
+							if (event.altKey || event.ctrlKey || event.metaKey) return;
 							const count = entries.length;
 							const next = event.key === "ArrowLeft" ? (index + count - 1) % count : event.key === "ArrowRight" ? (index + 1) % count : event.key === "Home" ? 0 : event.key === "End" ? count - 1 : -1;
 							if (next < 0) return;

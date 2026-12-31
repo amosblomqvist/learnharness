@@ -1,6 +1,7 @@
 'use strict';
 
-// Selectively adapted from ts-fsrs 5.2.3 (FSRS-6), MIT, Open Spaced Repetition.
+// Selectively adapted from ts-fsrs 5.2.3 (FSRS-6) with the 5.3.1 (PR #315)
+// learning-step fix, MIT, Open Spaced Repetition.
 // See ../FSRS-LICENSE.txt. No Date prototype extensions or runtime dependencies.
 const W = Object.freeze([
   0.212, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194,
@@ -120,8 +121,7 @@ function interval(stability, settings) {
 function learningInfo(schedule, rating, settings) {
   const steps = schedule.state === 2 || schedule.state === 3
     ? settings.relearningSteps : settings.learningSteps;
-  let step = schedule.learning_steps || 0;
-  if (schedule.state === 1 && rating >= 3) step += 1;
+  const step = schedule.learning_steps || 0;
   if (steps.length === 0 || step >= steps.length) return { minutes: 0, step: 0 };
   if (schedule.state === 2) return { minutes: steps[step], step: 0 };
   if (rating === 1) return { minutes: steps[0], step: 0 };

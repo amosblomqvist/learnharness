@@ -2,7 +2,10 @@ import type { AnswerRequest, ChatInput, PluginSubmission, PluginSubmissionImages
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { MAX_IMPORT_BODY_BYTES } from "@/lib/notes-import-limits";
 
-export type CaptureClipboardSubmission = () => { files: readonly File[]; accepted(): void };
+export type CaptureClipboardSubmission = () => { files: readonly File[]; hide(): void; restore(): void; accepted(): void };
+
+/** A refusal keeps both attempts' work, in the order it was entered. */
+export const restoreSubmittedText = (sent: string, newer: string) => sent && newer ? `${sent}\n\n${newer}` : sent || newer;
 export interface BuiltinSubmissionCapture {
 	question: QuestionData;
 	capture(): AnswerRequest;
@@ -10,7 +13,8 @@ export interface BuiltinSubmissionCapture {
 	captureImages?: CaptureClipboardSubmission;
 }
 export type PrepareBuiltinSubmission = (capture: BuiltinSubmissionCapture) => void;
-export type PrepareThinkingSubmission = (capture: () => string, onAccepted: (captured: string) => void, captureImages?: CaptureClipboardSubmission) => void;
+export type RestoreClearedThinking = (settled: () => void) => void;
+export type PrepareThinkingSubmission = (capture: () => string, clear: (captured: string) => RestoreClearedThinking | void, captureImages?: CaptureClipboardSubmission) => void;
 export type PreparePluginProblemSubmission = (capture: () => Extract<ChatInput, { type: "plugin-problem-submission" }>, isCurrent: () => boolean, onAccepted: () => void) => Promise<boolean>;
 export type PreparePluginQuestionSubmission = (capture: () => Extract<ChatInput, { type: "plugin-question-answer" }>, isCurrent: () => boolean) => Promise<boolean>;
 export function submissionImages(input: Extract<PluginSubmission, { type: "answer" | "plugin-question-answer" }>, channels: readonly string[]): PluginSubmissionImages | undefined {
