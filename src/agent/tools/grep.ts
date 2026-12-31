@@ -30,9 +30,6 @@ import { resolvePolicy } from "./file-access.ts";
 
 const DEFAULT_LIMIT = 100;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
-const EARLY_FILE_LIMIT = 32;
-const EARLY_PROBE_GRACE = 4;
-const EARLY_SKIP_LIMIT = 32;
 
 const grepInput = Type.Object({
 	pattern: Type.String({ minLength: 1, description: "Search pattern (regex or literal string)" }),
@@ -74,32 +71,32 @@ export const grepTool: AgentTool<typeof grepInput> = {
 		let timedOut = false;
 		let scanTimedOut = false;
 		let aborted = false;
-		function scanDone(elapsed: number): boolean {
-			aborted ||= signal?.aborted === true;
-			if (aborted || matchCount >= effectiveLimit) return true;
-			scanTimedOut ||= elapsed > WALK_TIMEOUT_MS;
-			return scanTimedOut;
+		// Exhaustion is only partial if there is another eligible file to start.
+		function outOfScanTime(elapsed: number): boolean {
+			if (elapsed <= WALK_TIMEOUT_MS) return false;
+			scanTimedOut = true;
+			return true;
 		}
 
 		type Candidate = { filePath: string; searchPath: string; isDirectory: boolean };
-		async function scanFile({ filePath, searchPath, isDirectory }: Candidate): Promise<"scanned" | "skipped"> {
+		async function scanFile({ filePath, searchPath, isDirectory }: Candidate): Promise<void> {
 			let fileStat;
 			try {
 				fileStat = await fs.stat(filePath);
 			} catch {
-				return "skipped";
+				return;
 			}
-			if (signal?.aborted || fileStat.size > MAX_FILE_BYTES) return "skipped";
-			if (await isBinaryFile(filePath).catch(() => true) || signal?.aborted) return "skipped";
+			if (signal?.aborted || fileStat.size > MAX_FILE_BYTES) return;
+			if (await isBinaryFile(filePath).catch(() => true) || signal?.aborted) return;
 
 			let content: string;
 			try {
 				content = await fs.readFile(filePath, { encoding: "utf-8", signal });
 			} catch {
-				return "skipped";
+				return;
 			}
 			// A read can settle successfully at the same time as cancellation.
-			if (signal?.aborted) return "skipped";
+			if (signal?.aborted) return;
 			const lines = content.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
 			const rel = multiRoot ? filePath : isDirectory
 				? path.relative(searchPath, filePath).split(path.sep).join("/")
@@ -118,67 +115,54 @@ export const grepTool: AgentTool<typeof grepInput> = {
 					}
 				}
 			}
-			return "scanned";
 		}
 
-		// In a single root, probe the first candidates in the original
-		// visit order. Skipped files (binary, >2 MB, or unreadable) do not
-		// count against the text-probe pace, and a small grace window
-		// (EARLY_PROBE_GRACE) applies before falling back to collect-then-scan
-		// without rereading any file.
-		const mayScanEarly = roots.length === 1 && !multiRoot;
+		// Stream a single directory in walk order. Restricted union searches still
+		// validate every root before scanning any of the collected candidates.
+		const stream = roots.length === 1 && !multiRoot;
 		const files: Candidate[] = [];
 		const deadline = Date.now() + WALK_TIMEOUT_MS;
 		let readTime = 0;
-		let probed = 0;
-		let skipped = 0;
 		for (const searchPath of roots) {
 			let stat;
 			try { stat = await fs.stat(searchPath); }
 			catch {
-				if (scanDone(readTime)) break;
+				if (signal?.aborted) break;
 				throw new Error(`Path not found: ${searchPath}`);
 			}
 			if (!stat.isDirectory()) files.push({ filePath: searchPath, searchPath, isDirectory: false });
 			else {
 				const result = await walkFiles(searchPath, async (filePath) => {
-					if (scanDone(readTime)) return true;
 					if (input.glob && !matchGlob(path.relative(searchPath, filePath).split(path.sep).join("/"), input.glob)) return false;
 					const candidate = { filePath, searchPath, isDirectory: true };
-					const offPace = probed >= EARLY_PROBE_GRACE && matchCount * EARLY_FILE_LIMIT < probed * effectiveLimit;
-					if (!mayScanEarly || probed >= EARLY_FILE_LIMIT || skipped >= EARLY_SKIP_LIMIT || offPace) {
+					if (!stream) {
 						files.push(candidate);
 						return false;
 					}
+					if (outOfScanTime(readTime)) return true;
 					const started = Date.now();
-					const outcome = await scanFile(candidate);
+					await scanFile(candidate);
 					readTime += Math.max(0, Date.now() - started);
-					if (outcome === "scanned") probed++;
-					else skipped++;
-					return scanDone(readTime);
+					return signal?.aborted === true || matchCount >= effectiveLimit;
 				}, signal, {
 					policy, deadline,
 					// Time spent reading belongs to the separate scan budget.
-					now: mayScanEarly ? () => Date.now() - readTime : undefined,
+					now: stream ? () => Date.now() - readTime : undefined,
 				});
 				timedOut ||= result.timedOut;
 				aborted ||= result.aborted;
 			}
-			if (timedOut || scanDone(readTime)) break;
+			if (timedOut || aborted || signal?.aborted) break;
 		}
 
 		const scanStarted = Date.now();
-		if (!scanDone(readTime)) {
-			for (const candidate of files) {
-				await scanFile(candidate);
-				// Include a completed read in the partial search, but do not
-				// start another. Check even when this was the last file.
-				if (scanDone(readTime + Math.max(0, Date.now() - scanStarted))) break;
-			}
+		for (const candidate of files) {
+			if (aborted || signal?.aborted || matchCount >= effectiveLimit || outOfScanTime(Date.now() - scanStarted)) break;
+			await scanFile(candidate);
 		}
 
 		const finish = (body: string): string => notices.length ? `${body}\n\n[${notices.join(". ")}]` : body;
-		if (aborted) {
+		if (aborted || signal?.aborted) {
 			return finish(outLines.length > 0
 				? `${capOutput(outLines).content}\n\n[search aborted — partial results]`
 				: "Search aborted before any results.");

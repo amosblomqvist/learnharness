@@ -95,11 +95,11 @@ test("aborting between files yields the same partial result contract", async t =
 	assert.equal(output, `${read[0]}:2: needle on a line\n\n[search aborted — partial results]`);
 });
 
-for (const mode of ["direct", "early directory", "fallback directory"] as const) {
+for (const mode of ["direct", "directory", "directory after misses"] as const) {
 	test(`abort wins over the last successful read (${mode})`, async t => {
 		const folder = path.join(home, `last-abort-${mode.replace(" ", "-")}`);
 		await fs.mkdir(folder);
-		const count = mode === "fallback directory" ? 5 : 1;
+		const count = mode === "directory after misses" ? 5 : 1;
 		for (let i = 0; i < count; i++) await fs.writeFile(path.join(folder, `${i}.txt`), "original text");
 		const abort = new AbortController();
 		let reads = 0;
@@ -116,29 +116,76 @@ for (const mode of ["direct", "early directory", "fallback directory"] as const)
 	});
 }
 
-for (const text of ["needle", "not a match"] as const) {
-	test(`last direct read reports exhausted scan budget (${text})`, async t => {
-		const file = path.join(home, `last-budget-${text.replaceAll(" ", "-")}.txt`);
-		await fs.writeFile(file, text);
-		let now = 100;
-		t.mock.method(Date, "now", () => now);
-		intercept(t, "readFile", async (name, forward) => {
-			const result = await forward();
-			if (name === file) now += WALK_TIMEOUT_MS + 1;
-			return result;
+for (const mode of ["direct", "directory", "multi-root"] as const) {
+	for (const text of ["needle", "not a match"] as const) {
+		test(`a completed search is not a timeout, even when its final read crosses the deadline (${mode}, ${text})`, async t => {
+			const folder = path.join(home, `last-budget-${mode}-${text.replaceAll(" ", "-")}`);
+			await fs.mkdir(folder);
+			const file = path.join(folder, "notes.txt");
+			await fs.writeFile(file, text);
+			if (mode === "multi-root") {
+				const empty = path.join(home, `${path.basename(folder)}-empty`);
+				await fs.mkdir(empty);
+				setFileAccessPolicy(() => ({ restricted: true, folders: [empty, folder] }));
+				t.after(() => setFileAccessPolicy(() => ({ restricted: false, folders: [] })));
+			}
+			let now = 100;
+			t.mock.method(Date, "now", () => now);
+			intercept(t, "readFile", async (name, forward) => {
+				const content = await forward();
+				if (name === file) now += WALK_TIMEOUT_MS + 1;
+				return content;
+			});
+			const label = mode === "multi-root" ? file : "notes.txt";
+			assert.equal(await matches({ path: mode === "direct" ? file : mode === "directory" ? folder : undefined }),
+				text === "needle" ? `${label}:1: needle` : "No matches found");
 		});
-		assert.equal(await matches({ path: file }), text === "needle"
-			? "last-budget-needle.txt:1: needle\n\n[search timed out after 10s — partial results, narrow the directory]"
-			: "Search timed out after 10s with no matches yet. Narrow the search to a subdirectory.");
-	});
+	}
 }
 
-for (const mode of ["direct", "early directory", "fallback directory"] as const) {
+test("multi-root search stops before a queued candidate if the scan budget ran out", async t => {
+	const a = await tree("queued-budget-a", 1);
+	const b = await tree("queued-budget-b", 1);
+	const first = path.join(a, "Branch-1", "notes.md");
+	setFileAccessPolicy(() => ({ restricted: true, folders: [a, b] }));
+	t.after(() => setFileAccessPolicy(() => ({ restricted: false, folders: [] })));
+	let now = 100;
+	const reads: string[] = [];
+	t.mock.method(Date, "now", () => now);
+	intercept(t, "readFile", async (name, forward) => {
+		const content = await forward();
+		if (typeof name === "string" && (name.startsWith(a + path.sep) || name.startsWith(b + path.sep))) {
+			reads.push(name);
+			now += WALK_TIMEOUT_MS + 1;
+		}
+		return content;
+	});
+	assert.equal(await matches({}), `${first}:2: needle on a line\n\n[search timed out after 10s — partial results, narrow the directory]`);
+	assert.deepEqual(reads, [first]);
+});
+
+test("glob-excluded files remaining after a slow final candidate do not cause a timeout", async t => {
+	const folder = await tree("last-glob-candidate", 3);
+	const siblings = await fs.readdir(folder);
+	const first = path.join(folder, siblings[0]!, "notes.md");
+	const eligible = path.join(folder, siblings[0]!, "only.txt");
+	await fs.rename(first, eligible);
+	let now = 100;
+	t.mock.method(Date, "now", () => now);
+	intercept(t, "readFile", async (name, forward) => {
+		const content = await forward();
+		if (name === eligible) now += WALK_TIMEOUT_MS + 1;
+		return content;
+	});
+	assert.equal(await matches({ path: folder, glob: "*.txt" }), `${relative(folder, eligible)}:2: needle on a line`);
+});
+
+for (const mode of ["direct", "directory", "directory after misses"] as const) {
 	test(`the final read that supplies all requested matches is not a partial timeout (${mode})`, async t => {
 		const folder = path.join(home, `limit-and-budget-${mode.replace(" ", "-")}`);
 		await fs.mkdir(folder);
-		// Four non-matches move a sparse directory out of the early scan.
-		const finalRead = mode === "fallback directory" ? 5 : 1;
+		// Cover a late limit as well as a hit on the first candidate.
+		const finalRead = mode === "directory after misses" ? 5 : 1;
 		for (let i = 0; i < finalRead; i++) await fs.writeFile(path.join(folder, `${i}.txt`), "no match");
 		let now = 100;
 		let reads = 0;
@@ -157,7 +204,7 @@ for (const mode of ["direct", "early directory", "fallback directory"] as const)
 	});
 }
 
-test("sparse fallback reads each file once and keeps real depth-first encounter order", async t => {
+test("a sparse search reads each file once and keeps real depth-first encounter order", async t => {
 	const folder = await tree("sparse", 13);
 	const siblings = await fs.readdir(folder);
 	const ordered = siblings.map(name => path.join(folder, name, "notes.md"));
@@ -241,8 +288,8 @@ test("restricted multi-root search still validates later roots before its first 
 	await assert.rejects(() => matches({ limit: 1 }), { message: `Path not found: ${b}` });
 });
 
-test("scan timeout right before fallback stops walking immediately", async t => {
-	const folder = await tree("timeout-before-fallback", 12);
+test("a real scan timeout stops at the next unscanned candidate", async t => {
+	const folder = await tree("timeout-next-candidate", 12);
 	let now = 100;
 	let reads = 0;
 	const visited: string[] = [];
@@ -263,7 +310,7 @@ test("scan timeout right before fallback stops walking immediately", async t => 
 		"Search timed out after 10s with no matches yet. Narrow the search to a subdirectory.",
 	);
 	assert.equal(reads, 4);
-	assert.equal(visited.length, 5, "stop after the read that used the remaining scan budget, without entering its sibling");
+	assert.equal(visited.length, 6, "discover the first unscanned candidate, without reading it or walking later siblings");
 });
 
 test("skipped binary files do not disable early stopping", async t => {
@@ -288,23 +335,19 @@ test("skipped binary files do not disable early stopping", async t => {
 	assert.equal(visited.length, 4);
 });
 
-test("leading non-matching text file within grace window does not disable early stopping", async t => {
-	const folder = path.join(home, "leading-miss");
-	await fs.mkdir(folder);
-	const body = Array.from({ length: 100 }, () => "needle on a line").join("\n");
-	for (let i = 1; i <= 12; i++) {
-		const dir = path.join(folder, `Branch-${i}`);
-		await fs.mkdir(dir);
-		await fs.writeFile(path.join(dir, "00-readme.md"), "preface without target\n");
-		await fs.writeFile(path.join(dir, "notes.md"), body);
-	}
-	const visited: string[] = [];
-	intercept(t, "readdir", (name, forward) => {
-		if (typeof name === "string" && (name === folder || name.startsWith(folder + path.sep))) visited.push(name);
-		return forward();
+for (const misses of [1, 5, 33]) {
+	test(`a match after ${misses} misses still avoids walking the remaining siblings`, async t => {
+		const folder = await tree(`late-hit-${misses}`, misses + 8);
+		const siblings = await fs.readdir(folder);
+		const ordered = siblings.map(name => path.join(folder, name, "notes.md"));
+		for (const file of ordered.slice(0, misses)) await fs.writeFile(file, "no match");
+		const visited: string[] = [];
+		intercept(t, "readdir", (name, forward) => {
+			if (typeof name === "string" && (name === folder || name.startsWith(folder + path.sep))) visited.push(name);
+			return forward();
+		});
+		assert.equal(await matches({ path: folder, limit: 1 }),
+			`${relative(folder, ordered[misses]!)}:2: needle on a line\n\n[1 matches limit reached]`);
+		assert.equal(visited.length, misses + 2, "visit only the root, misses, and the matching sibling");
 	});
-	const output = await matches({ path: folder, limit: 100 });
-	assert.ok(output.endsWith("\n\n[100 matches limit reached]"));
-	assert.equal(visited.length, 2);
-});
-
+}
