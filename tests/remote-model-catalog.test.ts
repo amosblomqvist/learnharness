@@ -6,6 +6,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { normalizeContext } from "@earendil-works/pi-ai";
 import { AUTH_PROVIDER_ENV_VARS } from "../src/core/auth-keys.ts";
+import type { ModelCatalogHttpRefreshResponse } from "../src/core/contracts/model-catalog-http.ts";
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "lh-manual-catalog-"));
 const snapshot = path.join(scratch, "model-catalog.json");
@@ -288,5 +289,112 @@ test("Pi 1.7.0 compat flags validate cleanly for Google and Mistral feeds and re
 	} finally {
 		delete process.env.GEMINI_API_KEY;
 		delete process.env.MISTRAL_API_KEY;
+	}
+});
+
+test("Google feed flags must agree with Pi's inference and never enter the v1 snapshot", async (t) => {
+	process.env.GEMINI_API_KEY = "synthetic-gemini-key";
+	try {
+		const model = {
+			...row, provider: "google", api: "google-generative-ai", baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+			thinkingLevelMap: { off: null, high: "high" },
+		};
+		const level = { ...model, id: "gemini-4-flags-test", compat: { thinkingConfig: "level", requiresToolCallId: true, supportsStrictMode: true } };
+		const budget = { ...model, id: "gemini-2.5-flags-test", compat: { thinkingConfig: "budget", requiresToolCallId: false, supportsStrictMode: false } };
+		// Pi infers both behaviors from the ID and would drive these incorrectly.
+		const wrongThinking = { ...model, id: "gemini-codename-thinking", compat: { thinkingConfig: "level" } };
+		const wrongToolCalls = { ...model, id: "gemini-codename-tools", compat: { requiresToolCallId: true } };
+		const wrongNoToolIds = { ...model, id: "gemini-4-no-tool-ids", compat: { requiresToolCallId: false } };
+		let shard: unknown[] = [wrongThinking, level, wrongToolCalls, budget, wrongNoToolIds];
+		t.mock.method(globalThis, "fetch", async (url: URL) => {
+			assert.equal(url.href, "https://pi.dev/api/models/providers/google?types=chat");
+			return Response.json(shard);
+		});
+
+		assert.equal(await refreshModelCatalog(), "updated");
+		const legacyRows = [level, budget].map((imported) => ({ ...imported, compat: { supportsStrictMode: imported.compat.supportsStrictMode } }));
+		const live = legacyRows.map(({ id }) => piEngineForSpec({ provider: "google", id }).model);
+		assert.deepEqual(live.map(({ compat }) => compat), legacyRows.map(({ compat }) => compat));
+		for (const skipped of [wrongThinking, wrongToolCalls, wrongNoToolIds]) assert.equal(piModels().getModel("google", skipped.id), undefined);
+		const [restoredLevel, restoredBudget] = startupModels(scratch, legacyRows);
+		assert.deepEqual([restoredLevel.compat, restoredBudget.compat], legacyRows.map(({ compat }) => compat));
+
+		const saved = fs.readFileSync(snapshot, "utf-8");
+		shard = legacyRows;
+		assert.equal(await refreshModelCatalog(), "unchanged", "the flagged feed produced the same v1 snapshot as an old-format feed");
+		assert.equal(fs.readFileSync(snapshot, "utf-8"), saved);
+		for (const compat of [{ thinkingConfig: "unknown" }, { requiresToolCallId: "true" }]) {
+			shard = [{ ...level, id: "gemini-4-bad-flags", compat }];
+			await assert.rejects(refreshModelCatalog());
+			assert.equal(fs.readFileSync(snapshot, "utf-8"), saved);
+			assert.deepEqual(legacyRows.map(({ id }) => piModels().getModel("google", id)), live);
+		}
+
+		// The feed's accepted wire fields are still invalid in a v1 file.
+		const persisted = JSON.parse(saved);
+		persisted.providers.google.push({ ...level, id: "gemini-4-flags-on-disk" });
+		const invalidSnapshotDir = path.join(scratch, "invalid-snapshot");
+		fs.mkdirSync(invalidSnapshotDir);
+		fs.writeFileSync(path.join(invalidSnapshotDir, "model-catalog.json"), JSON.stringify(persisted));
+		assert.deepEqual(startupModels(invalidSnapshotDir, [level, baseten]), [null, null]);
+	} finally {
+		delete process.env.GEMINI_API_KEY;
+	}
+});
+
+test("a Go key can refresh both OpenCode shards without importing incompatible Zen models", async (t) => {
+	process.env.OPENCODE_API_KEY = "synthetic-opencode-go-key";
+	try {
+		const zen = {
+			...row, provider: "opencode", api: "google-generative-ai", baseUrl: "https://opencode.ai/inference/google/v1beta",
+		};
+		// The route and compat claims reported in #1791; all other model metadata is synthetic.
+		const helium = { ...zen, id: "gemini-helium", type: "chat", compat: { thinkingConfig: "level", requiresToolCallId: true, supportsStrictMode: true } };
+		const compatible = { ...zen, id: "gemini-4-zen-test", compat: { thinkingConfig: "level", requiresToolCallId: true } };
+		const go = {
+			...row, id: "deepseek-v4.1-flash-fast", provider: "opencode-go",
+			api: "openai-completions", baseUrl: "https://opencode.ai/inference/go/openai/v1",
+		};
+		const pendingGo = { ...go, id: "test-go-pending" };
+		const requests: string[] = [];
+		let malformed = false;
+		t.mock.method(globalThis, "fetch", async (url: URL, init: RequestInit) => {
+			assert.equal(init.credentials, "omit");
+			assert.equal(new Headers(init.headers).has("Authorization"), false);
+			requests.push(url.href);
+			switch (url.href) {
+				case "https://pi.dev/api/models/providers/opencode?types=chat":
+					return Response.json([malformed ? { ...helium, compat: { requiresToolCallId: "true" } } : helium, compatible]);
+				case "https://pi.dev/api/models/providers/opencode-go?types=chat":
+					return Response.json([malformed ? pendingGo : go]);
+				default: throw new Error(`Unexpected catalog request: ${url.href}`);
+			}
+		});
+		const { POST } = await import("../app/api/models/route.ts");
+		const updated = await POST();
+		assert.equal(updated.status, 200);
+		assert.deepEqual(requests.sort(), [
+			"https://pi.dev/api/models/providers/opencode-go?types=chat",
+			"https://pi.dev/api/models/providers/opencode?types=chat",
+		]);
+		const { outcome, catalog } = await updated.json() as ModelCatalogHttpRefreshResponse;
+		assert.equal(outcome, "updated");
+		for (const { id, provider } of [go, compatible]) assert.ok(catalog.models.some((m) => m.provider === provider && m.id === id));
+		assert.equal(catalog.models.some((m) => m.provider === helium.provider && m.id === helium.id), false);
+		const [restoredGo, restoredZen, restoredHelium] = startupModels(scratch, [go, compatible, helium]);
+		assert.equal(restoredGo.id, go.id);
+		assert.equal(restoredZen.id, compatible.id);
+		assert.equal(restoredHelium, null);
+
+		const saved = fs.readFileSync(snapshot, "utf-8");
+		malformed = true;
+		const failed = await POST();
+		assert.equal(failed.status, 502);
+		assert.deepEqual(await failed.json(), { error: "Model catalog refresh failed" });
+		assert.equal(fs.readFileSync(snapshot, "utf-8"), saved);
+		assert.ok(piModels().getModel(go.provider, go.id));
+		assert.equal(piModels().getModel(pendingGo.provider, pendingGo.id), undefined);
+	} finally {
+		delete process.env.OPENCODE_API_KEY;
 	}
 });
