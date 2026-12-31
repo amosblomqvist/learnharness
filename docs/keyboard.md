@@ -76,9 +76,9 @@ redoes a composer edit. Rebinding Why frees **Mod+Y** for composer redo.
 Reset, and Reset all controls. Only the shortcuts you changed are saved, on this
 device and not in the learning-data settings file. A browser keeps them in
 localStorage (`lh:keymap`). The desktop app keeps them in
-`ui-preferences-shortcuts.json` in its profile folder, because its localStorage
-starts empty on each launch; if that file is damaged, shortcuts are the defaults
-and the file is left as it is. While the file can't be read or written, Settings →
+`ui-preferences.json` in its profile folder, because its localStorage starts
+empty on each launch; if they can't be read there, shortcuts are the defaults and
+the file is left as it is. While they can't be read or written, Settings →
 Keyboard says that changes will be lost on restart. Contextual
 question keys are shown as **Fixed — part of this screen**, not rebindable.
 While a question is using **1–9**, Space or the arrows, those go to the question
@@ -90,7 +90,8 @@ Tab and Esc also have dedicated handling outside ordinary registry dispatch.
 
 ## Moving between panels
 
-The sidebar, the page and the side panel sit side by side. **Alt+Left** and
+The sidebar, the page and the side panel sit side by side, and the side panel can
+itself be split into several, each a stop of its own. **Alt+Left** and
 **Alt+Right** (⌥ on macOS) move focus one panel over. They skip a hidden panel
 without opening it, stop at the outer ones, and return to where focus last was
 in that panel. Arriving does not choose a control, so **Enter** runs the page's
@@ -130,7 +131,8 @@ and their drafts and does nothing if there are no tabs.
 
 **Mod+W** closes the active right-panel tab, just like its X, when keyboard
 focus is in the tab strip or the active tab's content (including an editor or
-side-question composer). A new press elsewhere leaves the existing window
+side-question composer). When the panel is split, that is the tab of the panel you
+are in, and **Ctrl+Tab** cycles the tabs of that panel only. A new press elsewhere leaves the existing window
 shortcut alone.
 Chrome reserves **Mod+W** for closing the browser tab; use the right-panel tab's
 X or rebind the action to an available chord in **Settings → Keyboard**.
@@ -194,6 +196,19 @@ open question's thinking field, else the message box, and focus stays where it
 is. Native Side Questions retain their own close, Enter and dictation behavior.
 The separator uses Left/Right to resize.
 
+If the engine isn't ready, Dictate or **Mod+D** opens **Set up dictation**.
+Tab moves through the dialog; Escape closes it after any open menu or editor
+has handled its own Escape. **Done** closes setup without starting a recording.
+Other dictation failures leave focus in place and do not change the usual Tab
+cycle. Press **Mod+D** to try again.
+
+On Graph or quiet Home, **Down** from the **Extract files** button or neutral
+main-panel focus enters the import list when it has a Cancel or Close button.
+**Up/Down** and **Home/End** move between its buttons. **Space** activates the
+focused button, and **Enter** does too once you've moved to it by keyboard.
+**Esc** returns to Extract files without changing the queue. Tab still cycles
+fields as usual.
+
 With eligible tutor text selected and the selection toolbar visible, plain Tab from
 the transcript (or neutral document focus) enters its first enabled action. Left/Right,
 Up/Down and Home/End move between enabled native and plugin buttons; Enter/Space
@@ -203,16 +218,16 @@ precedence; focused fields and the right panel retain their own bindings.
 
 ## Enter and submission
 
-- In the **chat composer**, **question answer/thinking fields**, and **practice
-  thinking field**, **Enter submits**; **Shift+Enter** inserts a newline;
-  **Mod+Enter** also submits. Select questions still need a valid selection,
-  Other answer or I don't know, as applicable. Chat and opening messages,
+- In the **chat composer**, **question answer/thinking fields** (including
+  **Other…**), and **practice thinking field**, **Enter submits**;
+  **Shift+Enter** inserts a newline; **Mod+Enter** also submits. Select questions
+  still need a valid selection, Other answer or I don't know, as applicable.
+  Chat and opening messages,
   text answers and native practice thinking can submit text, pasted images, or both.
   Submission is disabled during compaction.
 - The composer's action follows its state: send text/images (or steer a running
   turn), Stop when busy with no sendable content, or **Next problem** when empty
   in the practice pause.
-- The single-line **Other…** answer submits on Enter, including Shift+Enter.
 - Search and menu fields keep their Enter.
 
 ### Enter from elsewhere on the page
@@ -318,6 +333,11 @@ File-path attachment chips and drag-and-drop keep their existing behavior.
   **↓** focuses that button, **Enter** activates it, and **↑** or activation
   returns focus to search. Menus without a search field instead move button focus
   with wrapping **↑/↓**, support **Home/End**, and use native **Enter** activation.
+- **Move to folder…:** open it from a sidebar session's right-click menu. Focus
+  stays in the folder search; **↑/↓** highlight results without wrapping. With a
+  query, **Enter** chooses the highlighted result or the first match. With an
+  empty search, **Enter** does nothing until you highlight a destination. **Esc**
+  closes the picker without moving the session.
 - **Find (Mod+F):** in the graph, focuses node search; with the chains view
   open, focuses that view's search instead. In a session, opens a
   literal, case-insensitive search of displayed session text, including offscreen

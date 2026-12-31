@@ -102,7 +102,7 @@ function field(selector = "[data-file-path-input]") { return document.querySelec
 async function type(text: string, selector?: string) {
 	await act(async () => { const editor = field(selector); editor.textContent = text; editor.dispatchEvent(new window.Event("input", { bubbles: true })); });
 }
-function expectFailure() { assert.ok(document.querySelector(`[aria-label="Dictation failed: ${error}"]`)); }
+function expectFailure() { assert.equal(document.querySelector('[data-testid="dictation-error-notice"] [role="alert"]')?.textContent, error); }
 async function submitForm(button: HTMLButtonElement) {
 	assert.equal(button.disabled, false);
 	await act(async () => { button.closest("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); });
@@ -143,7 +143,7 @@ test("DraftShell retains salvaged speech without implicitly sending an incomplet
 		await submitForm(send());
 		await f.settle(Response.json({ text: "salvaged words" }));
 		assert.equal(field().textContent, "typed topic salvaged words");
-		assert.ok(document.querySelector('[aria-label^="Dictation failed: Audio capture did not finish"]'));
+		assert.match(document.querySelector('[data-testid="dictation-error-notice"] [role="alert"]')?.textContent ?? "", /Audio capture did not finish/);
 		assert.deepEqual(sent, []);
 		await submitForm(send());
 		assert.deepEqual(sent, ["typed topic salvaged words"]);
