@@ -77,6 +77,7 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 		nextRead: undefined as Promise<Response> | undefined,
 		nextWrite: undefined as Promise<Response> | undefined,
 		nextMic: undefined as Promise<{ getTracks: () => { stop: () => void }[] }> | undefined,
+		token: null as Promise<Response> | null,
 		readFails: false,
 		deepgramReady: true,
 		readCacheModes: [] as RequestCache[],
@@ -104,7 +105,7 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 		WebSocket: Socket, AudioContext: AudioGraph, AudioWorkletNode: Worklet,
 		IS_REACT_ACT_ENVIRONMENT: true,
 		fetch: async (url: string, init?: RequestInit) => {
-			if (url === "/api/stt/token") return Response.json({ token: "test-token" });
+			if (url === "/api/stt/token") return state.token ? (await state.token).clone() : Response.json({ token: "test-token" });
 			if (url === "/api/stt/local") return Response.json({ model: { state: "ready" } });
 			if (url === "/api/keys") return Response.json({ keys: [{ id: "OPENAI_API_KEY", present: true }, { id: "GROQ_API_KEY", present: true }] });
 			if (url.startsWith("/api/stt/transcribe/")) {
@@ -363,7 +364,7 @@ test("removing a legacy Deepgram key in another window leaves no engine selected
 	assert.equal(f.state.captures, 0);
 	assert.equal(Socket.all.length, 0);
 	assert.match(f.dictation.error!, /Choose a dictation engine/);
-	assert.equal(f.dictation.setupRow, "dictation");
+	assert.ok(f.dictation.setupRequest);
 });
 
 test("no engine chosen and no Deepgram key cannot open a mic or socket", async () => {
@@ -372,7 +373,24 @@ test("no engine chosen and no Deepgram key cannot open a mic or socket", async (
 	assert.equal(f.state.captures, 0);
 	assert.equal(Socket.all.length, 0);
 	assert.match(f.dictation.error!, /Choose a dictation engine/);
-	assert.equal(f.dictation.setupRow, "dictation");
+	assert.ok(f.dictation.setupRequest);
+});
+
+test("a Deepgram key lost during start retires pending permission before offering setup", async () => {
+	const f = await fixture();
+	const token = deferred<Response>();
+	const mic = deferred<{ getTracks: () => { stop: () => void }[] }>();
+	f.state.token = token.promise;
+	f.state.nextMic = mic.promise;
+	await f.mount();
+	await act(async () => { f.dictation.toggle(); });
+	assert.equal(f.state.captures, 1);
+	assert.equal(f.dictation.phase, "connecting");
+	await act(async () => { token.resolve(Response.json({}, { status: 503 })); });
+	assert.equal(f.dictation.phase, "idle");
+	assert.ok(f.dictation.setupRequest);
+	await act(async () => { mic.resolve({ getTracks: () => [{ stop() { f.state.stops++; } }] }); });
+	assert.equal(f.state.stops, 1); assert.equal(Socket.all.length, 0);
 });
 
 test("side recording has a fixed destination, and main finish never waits for or stops it", async () => {

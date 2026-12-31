@@ -22,8 +22,9 @@
  * top-right corner, revealed on hover — copying the SOURCE (table → GFM,
  * ordinary code → text, Mermaid and plugin blocks → Markdown fences,
  * math → TeX with display delimiters). Hover doesn't shift layout; the icon
- * lives in dead corner space or outside the plugin mount. Mermaid also gets
- * an EXPAND icon (opens the session overlay) when a chat page is mounted.
+ * lives in dead corner space or outside the plugin mount. Mermaid and TikZ
+ * also get an EXPAND icon (opens the session overlay) when a chat page is
+ * mounted.
  */
 
 import { cloneElement, createContext, isValidElement, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";

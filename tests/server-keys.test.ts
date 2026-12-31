@@ -87,7 +87,7 @@ describe("boot fill-gap + precedence", () => {
 		const row = keyStatuses().find((s) => s.id === "OPENROUTER_API_KEY")!;
 		assert.equal(row.source, "env");
 		assert.ok(row.shadowedByEnv, "file value differs from the env value");
-		assert.equal(row.masked, `…${ENV_OWNED.slice(-4)} (${ENV_OWNED.length} chars)`);
+		assert.equal(row.masked, `••••••••${ENV_OWNED.slice(-4)}`);
 		assert.equal(authStore.authVars().OPENROUTER_API_KEY, "sk-or-v1-filefilefile", "file copy untouched");
 		assert.equal(externalCliEnv().OPENROUTER_API_KEY, ENV_OWNED, "external CLIs retain launch-env ownership");
 	});

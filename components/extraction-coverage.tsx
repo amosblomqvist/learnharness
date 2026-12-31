@@ -41,6 +41,7 @@ export interface SessionCoverage {
 	running: boolean;
 	lastFoldedAt: string | null;
 	lastError?: string | null;
+	setupHint?: string;
 	/** Plugin session kinds only: the record the session extracts into. */
 	record?: { id: string | null; label: string | null; chunkTokens: number | null; available: boolean; extraction?: boolean };
 }
@@ -80,6 +81,8 @@ async function fetchCoverage(chatId: string): Promise<SessionCoverage | null> {
  *  failure → no ring. */
 export interface GraphRead {
 	enabled: boolean;
+	/** graph.rendering — also read by the sidebar logo's label (#1076). */
+	rendering: boolean;
 	chunkTokens: number;
 }
 
@@ -91,7 +94,7 @@ export async function fetchGraphRead(): Promise<GraphRead | null> {
 		if (!res.ok) return null;
 		const body = (await res.json()) as { settings?: Parameters<typeof resolveSettings>[0] };
 		const graph = resolveSettings(body.settings ?? null).graph;
-		return { enabled: graph.enabled, chunkTokens: graph.extractionChunkTokens };
+		return { enabled: graph.enabled, rendering: graph.rendering, chunkTokens: graph.extractionChunkTokens };
 	} catch {
 		return null;
 	}
@@ -140,7 +143,11 @@ export async function requestExtract(chatId: string): Promise<RequestExtractResu
  * one trailing read. In particular, a POST reconciliation must use a read
  * started AFTER the POST, not share a pre-POST snapshot. A slow read still
  * publishes its result even when another poll or activity refresh is due. */
-function useCoverageLoader(chatId: string, apply: (next: SessionCoverage | null) => void) {
+function useCoverageLoader(
+	chatId: string,
+	apply: (next: SessionCoverage | null, readGeneration: number) => void,
+	generation?: { current: number },
+) {
 	type Read = Promise<void>;
 	const sessionRef = useRef<{ active: Read | null; queued: Read | null } | null>(null);
 	useEffect(() => {
@@ -154,8 +161,9 @@ function useCoverageLoader(chatId: string, apply: (next: SessionCoverage | null)
 		const read = async () => {
 			if (sessionRef.current !== session) return;
 			session.queued = null;
+			const readGeneration = generation?.current ?? 0;
 			const next = await fetchCoverage(chatId);
-			if (sessionRef.current === session) apply(next);
+			if (sessionRef.current === session) apply(next, readGeneration);
 		};
 		if (session.queued) return session.queued;
 		const start = () => {
@@ -168,7 +176,7 @@ function useCoverageLoader(chatId: string, apply: (next: SessionCoverage | null)
 		if (!session.active) return start();
 		session.queued = session.active.then(start);
 		return session.queued;
-	}, [chatId, apply]);
+	}, [chatId, apply, generation]);
 }
 
 // ─── The sidebar context menu's coverage block ──────────────────────────────
@@ -338,6 +346,10 @@ export function ringFill(uncoveredTokens: number, chunkTokens: number): number {
 	return Math.min(1, Math.max(0, uncoveredTokens / chunkTokens));
 }
 
+function fullRingSetupHint(coverage: SessionCoverage, fill: number): string | undefined {
+	return !coverage.running && fill === 1 ? coverage.setupHint : undefined;
+}
+
 /**
  * The top-bar ring meter shows how close this session is to its next
  * extraction run. Click for the exact numbers (covered/uncovered tokens,
@@ -347,8 +359,8 @@ export function ringFill(uncoveredTokens: number, chunkTokens: number): number {
  *
  * Refresh chains: mount + `refreshKey` (the chat view bumps it at turn
  * settle, riding the existing refetch chains) + a 2s poll while running
- * (resets as the fold drains coverage) + the settings signal (the
- * threshold/kill-switch re-read live).
+ * (resets as the fold drains coverage) + the settings signal (threshold,
+ * kill-switch, and model/key setup re-read live).
  */
 export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refreshKey?: number }) {
 	return <SessionCoverageRing key={chatId} chatId={chatId} refreshKey={refreshKey} />;
@@ -368,14 +380,23 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 	// The dock's debounced activity refresh also observes fast runs and
 	// preflight failures that never appear as a running row in a feed read.
 	const feed = useActivity().feed;
-	const applyCoverage = useCallback((next: SessionCoverage | null) => {
-		if (next !== null) setCoverage(next);
+	const setupGeneration = useRef(0);
+	const applyCoverage = useCallback((next: SessionCoverage | null, readGeneration: number) => {
+		if (next === null) return;
+		setCoverage(readGeneration === setupGeneration.current ? next : { ...next, setupHint: undefined });
 	}, []);
-	const load = useCoverageLoader(chatId, applyCoverage);
+	const load = useCoverageLoader(chatId, applyCoverage, setupGeneration);
 
 	const refreshRecord = useCallback(() => setNonce((n) => n + 1), []);
 	useSettingsSaved((section) => {
 		if (section === "graph" || section === "records") refreshRecord();
+		else if (section === "models" || section === "agent" || section === "keys") {
+			// Setup was saved, but the result is unknown until a fresh read.
+			// Keep the numbers and run history, even if that read fails.
+			setupGeneration.current++;
+			setCoverage((current) => current?.setupHint ? { ...current, setupHint: undefined } : current);
+			void load();
+		}
 	});
 	useServerEvent("plugins-changed", refreshRecord);
 	useServerResync(refreshRecord);
@@ -420,18 +441,16 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 	}
 
 	const fill = ringFill(coverage.uncoveredTokens, basis.chunkTokens);
+	const setupHint = fullRingSetupHint(coverage, fill);
+	const label = setupHint ? `Extraction coverage: ${setupHint}` : "How much of this session isn't mapped yet";
 	return (
 		<div ref={rootRef} className="lh-no-drag relative shrink-0">
-			<Hint
-				// Trimmed (owner, subtlety round 2026-09-25).
-				label="How much of this session isn't mapped yet"
-				side="bottom"
-			>
+			<Hint label={label} side="bottom">
 				<button
 					ref={anchorRef}
 					type="button"
 					data-testid="coverage-ring"
-					aria-label="How much of this session isn't mapped yet"
+					aria-label={label}
 					onClick={() => setOpen((o) => !o)}
 					aria-expanded={open}
 					className="relative flex size-5 cursor-pointer items-center justify-center transition-opacity hover:opacity-80"
@@ -439,6 +458,9 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 					{/* The donut: track + fill. The whole ring pulses while a run
 					    is in flight (motion = the working-state signal). */}
 					<CoverageRingGlyph fill={fill} running={coverage.running} />
+					{setupHint && (
+						<span aria-hidden data-testid="coverage-ring-setup" className="pointer-events-none absolute inset-0 grid place-items-center text-[10px] leading-none font-semibold text-muted-foreground">!</span>
+					)}
 				</button>
 			</Hint>
 			{open && (
@@ -483,6 +505,7 @@ export function CoverageRingGlyph({ fill, running }: { fill: number; running: bo
  *  covered/uncovered tokens, message coverage, the threshold, the last
  *  fold's age. */
 export function CoverageRingDetail({ coverage, chunkTokens }: { coverage: SessionCoverage; chunkTokens: number }) {
+	const setupHint = fullRingSetupHint(coverage, ringFill(coverage.uncoveredTokens, chunkTokens));
 	return (
 		<>
 			<div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
@@ -523,6 +546,11 @@ export function CoverageRingDetail({ coverage, chunkTokens }: { coverage: Sessio
 					<div className="flex justify-between gap-2" data-testid="coverage-ring-running">
 						<span>Status</span>
 						<span className="text-card-foreground">extracting…</span>
+					</div>
+				)}
+				{setupHint && (
+					<div data-testid="coverage-ring-setup-hint" className="mt-1 border-t pt-1.5 text-[11px] leading-snug break-words">
+						{setupHint}
 					</div>
 				)}
 				{!coverage.running && coverage.lastError && (

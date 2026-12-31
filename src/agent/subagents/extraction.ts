@@ -6,6 +6,8 @@ import { toToolResult } from "../tool-execute.ts";
 import type { ModelRole } from "../../../config.ts";
 import {
 	FACTORY_SETTINGS,
+	modelsNotConfigured,
+	MODELS_NOT_CONFIGURED_CODE,
 	ModelsNotConfiguredError,
 	ProviderKeyMissingError,
 	ROLE_SLOT,
@@ -910,6 +912,9 @@ export interface ExtractionPipelineDeps extends GraphWriteDeps, ExtractionModels
 	 *  resolution) so readiness checks validate configuration and provider keys
 	 *  BEFORE attempting engine construction. */
 	stageProvider?: (role: ModelRole) => string | undefined;
+	/** Display-only key check. Must not resolve engines, hydrate catalogs,
+	 *  or request credentials from a provider. Unknown is not a refusal. */
+	readProviderKeyMissing?: ExtractionModels["providerKeyMissing"];
 	/** Optional async preflight hook (e.g., refreshing subscription model
 	 *  catalogs) run before readiness validation. */
 	prepareStages?: () => Promise<void> | undefined;
@@ -948,6 +953,9 @@ export class NotesImportError extends Error {
 }
 
 export interface ExtractionPipeline {
+	/** Report a known model/key setup problem from local configuration only.
+	 *  A null hint is not proof that extraction can run. */
+	readSetupHint(): string | null;
 	/** Prepare, validate readiness, and register ONE chat extraction run
 	 *  before handing off batch execution asynchronously. */
 	startExtraction(chatId: string, canUseRecord?: (record: ChatRecord) => boolean, sessionSignal?: AbortSignal): Promise<StartChatExtractionResult>;
@@ -1000,38 +1008,51 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			},
 		} : engine;
 	};
-	/** The per-need refusal guard: which slot tiers the pipeline's stages
-	 *  found unset (test values count as configured — they ARE engines),
-	 *  and whether a configured stage's provider key is gone (provider-key
-	 *  interlude, 2026-09-25) — both refuse BEFORE any batch runs. */
+	const roles: readonly [ModelRole, PiEngine | undefined][] = [
+		["extractor", deps.extractor],
+		["auditor", deps.auditor],
+	];
+	function configuredStages(stageProvider: NonNullable<ExtractionPipelineDeps["stageProvider"]>) {
+		return roles.map(([role, override]) => ({ role, override, provider: override ? override.model.provider : stageProvider(role) }));
+	}
+	function configuredSetupRefusal(
+		stages: ReturnType<typeof configuredStages>,
+		providerKeyMissing: ExtractionModels["providerKeyMissing"],
+	) {
+		const missing = new Set<ModelSlotName>();
+		for (const { role, provider } of stages) if (!provider) missing.add(ROLE_SLOT[role]);
+		if (missing.size > 0) return modelsNotConfigured([...missing]);
+		for (const { role, provider } of stages) {
+			const refusal = providerKeyMissing?.(provider!, ROLE_SLOT[role]);
+			if (refusal) return refusal;
+		}
+		return null;
+	}
+	function readSetupHint(): string | null {
+		if (!deps.stageProvider) return null;
+		try {
+			return configuredSetupRefusal(configuredStages(deps.stageProvider), deps.readProviderKeyMissing)?.error ?? null;
+		} catch {
+			// An unreadable setup check is not a known refusal. Keep coverage readable.
+			return null;
+		}
+	}
+
+	/** The admission path checks setup before attempting any engine or batch. */
 	function refuseIfStagesUnready(): void {
-		const roles: readonly [ModelRole, PiEngine | undefined][] = [
-			["extractor", deps.extractor],
-			["auditor", deps.auditor],
-		];
 		if (deps.stageProvider) {
-			// 1. Configuration check (direct test override wins over stageProvider).
-			const configured: [ModelRole, PiEngine | undefined, string | undefined][] = roles.map(
-				([role, override]) => [role, override, override ? override.model.provider : deps.stageProvider!(role)],
-			);
-			const missing = new Set<ModelSlotName>();
-			for (const [role, , provider] of configured) {
-				if (!provider) missing.add(ROLE_SLOT[role]);
+			const configured = configuredStages(deps.stageProvider);
+			const refusal = configuredSetupRefusal(configured, deps.providerKeyMissing);
+			if (refusal?.code === MODELS_NOT_CONFIGURED_CODE) {
+				console.info(`[extraction] refused — no model configured for: ${refusal.missing.join(", ")}`);
+				throw new ModelsNotConfiguredError(refusal.missing);
 			}
-			if (missing.size > 0) {
-				console.info(`[extraction] refused — no model configured for: ${[...missing].join(", ")}`);
-				throw new ModelsNotConfiguredError([...missing]);
+			if (refusal) {
+				console.info(`[extraction] refused — ${JSON.stringify(refusal)}`);
+				throw new ProviderKeyMissingError(refusal.provider, refusal.slots);
 			}
-			// 2. Key-presence check BEFORE engine/catalog resolution.
-			for (const [role, , provider] of configured) {
-				const refusal = deps.providerKeyMissing?.(provider!, ROLE_SLOT[role]);
-				if (refusal) {
-					console.info(`[extraction] refused — ${JSON.stringify(refusal)}`);
-					throw new ProviderKeyMissingError(refusal.provider, refusal.slots);
-				}
-			}
-			// 3. Engine/catalog resolution AFTER key presence, with sanitized failure.
-			for (const [role, override, provider] of configured) {
+			// Engine/catalog resolution AFTER key presence, with sanitized failure.
+			for (const { role, override, provider } of configured) {
 				if (override) continue;
 				let resolved: PiEngine | undefined;
 				try {
@@ -1756,6 +1777,6 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		}
 	}
 
-	return { startExtraction, runExtraction, importNotes };
+	return { readSetupHint, startExtraction, runExtraction, importNotes };
 }
 

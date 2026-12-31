@@ -1,5 +1,5 @@
 import { SVG_LIMIT, checkSvgSize, type Language } from "./contract.ts";
-import { prepareInk } from "./appearance.ts";
+import { prepareInk, prepareTikzInkOnLight } from "./appearance.ts";
 
 const NS = "http://www.w3.org/2000/svg";
 const ELEMENTS = new Set(["svg", "g", "defs", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text", "tspan", "title", "desc", "clipPath", "mask", "linearGradient", "radialGradient", "stop", "marker", "pattern", "use"]);
@@ -146,10 +146,12 @@ export function sanitizeSvg(source: string, label: string, language?: Language):
   svg.removeAttribute("height");
   svg.setAttribute("role", "img"); svg.setAttribute("aria-label", label);
   svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
-  // Only plugin-owned appearance declarations are added, after rebuilding the
-  // untrusted tree and before the final use-expanded resource admission check.
+  // The ordinary palette does not need layout. Validate the rebuilt, themed
+  // tree before any optional TikZ measurement connects it, and recheck if
+  // the contrast pass adds or changes paint attributes.
   if (language) prepareInk(svg, language);
-  checkReferenceBudget(svg);
+  const expandedBytes = checkReferenceBudget(svg);
+  if (language === "tikz" && prepareTikzInkOnLight(svg, expandedBytes)) checkReferenceBudget(svg);
   return svg;
 }
 
@@ -157,7 +159,7 @@ export function sanitizeSvg(source: string, label: string, language?: Language):
  * it. Memoization plus a visiting set rejects cycles and acyclic reference bombs
  * in linear graph work; saturating arithmetic stops at the existing output cap.
  */
-function checkReferenceBudget(svg: SVGSVGElement): void {
+function checkReferenceBudget(svg: SVGSVGElement): number {
   const targets = new Map<string, Element>();
   if (svg.id) targets.set(svg.id, svg);
   for (const element of svg.querySelectorAll("[id]")) if (!targets.has(element.id)) targets.set(element.id, element);
@@ -188,5 +190,5 @@ function checkReferenceBudget(svg: SVGSVGElement): void {
     visiting.delete(node); memo.set(node, cost);
     return cost;
   }
-  size(svg);
+  return size(svg);
 }
