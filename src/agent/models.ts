@@ -18,6 +18,7 @@ import { type ModelRole } from "../../config.ts";
 import { DEFAULT_THINKING_ORDER } from "../core/settings.ts";
 import packageMetadata from "../../package.json" with { type: "json" };
 import { capturePreparedBackgroundPayload } from "./background-capture.ts";
+import { modelRequestFetch } from "./model-fetch.ts";
 import { chatGPTModel } from "./chatgpt-bridge.ts";
 import { chatGPTStream } from "./chatgpt-stream.ts";
 import type { ChatGPTDispatchLifecycle } from "./chatgpt-request-cycle.ts";
@@ -128,7 +129,7 @@ export function piModels() {
 			// replace its lazy forwarding; preserve the native factory's auth/catalog.
 			collection.setProvider(withCatalogOverlay(provider.id === "amazon-bedrock"
 				? { ...provider, ...lazyApi(() => import("@earendil-works/pi-ai/api/bedrock-converse-stream")) }
-				: provider));
+				: provider.id === "anthropic" ? withAnthropicWorkspaceHeader(provider) : provider));
 		}
 		collection.setProvider(createClaudeCodeProvider(streamClaudeCode));
 	}
@@ -190,6 +191,54 @@ export function ensureGeminiFunctionCallSignatures(payload: unknown): unknown {
 		return { ...entry, parts: nextParts };
 	});
 	return contentsChanged ? { ...payload, contents: nextContents } : payload;
+}
+
+const ANTHROPIC_ORIGIN = "https://api.anthropic.com";
+const ANTHROPIC_WORKSPACE_HEADER = "anthropic-workspace-id";
+
+/** Only native Anthropic Messages requests authenticated by API key may use
+ * the configured workspace. Pi has resolved auth by the time it calls this
+ * provider. Its key slot is also used for OAuth tokens, so check the final
+ * wire auth header names, not the credential value or ambient key variables. */
+function withAnthropicWorkspaceHeader(provider: Provider): Provider {
+	return {
+		...provider,
+		streamSimple(model, context, options) {
+			// With no resolved key, keep the original transport (including the
+			// fetch identity Pi uses to cache workload federation clients).
+			if (model.api !== "anthropic-messages" || model.baseUrl !== ANTHROPIC_ORIGIN || !options?.apiKey) {
+				return provider.streamSimple(model, context, options);
+			}
+			const workspaceId = process.env.ANTHROPIC_WORKSPACE_ID?.trim();
+			// A caller can explicitly suppress a header with null, which the SDK
+			// removes before fetch. Respect that as well as a supplied value.
+			if (!workspaceId || Object.keys(options.headers ?? {}).some((name) => name.toLowerCase() === ANTHROPIC_WORKSPACE_HEADER)) {
+				return provider.streamSimple(model, context, options);
+			}
+			const fetch = options.fetch ?? globalThis.fetch;
+			return provider.streamSimple(model, context, {
+				...options,
+				fetch(input, init) {
+					const request = input instanceof Request ? input : undefined;
+					const url = input instanceof URL ? input : URL.parse(typeof input === "string" ? input : input.url);
+					const headers = init?.headers ?? request?.headers;
+					// The Anthropic SDK passes a Headers instance to fetch after
+					// merging and applying auth. Fail closed on any other shape.
+					if (url?.origin !== ANTHROPIC_ORIGIN || url.pathname !== "/v1/messages"
+						|| (init?.method ?? request?.method) !== "POST" || !(headers instanceof Headers)
+						|| !headers.has("x-api-key") || headers.has("authorization") || headers.has(ANTHROPIC_WORKSPACE_HEADER)) {
+						return fetch(input, init);
+					}
+					const updated = new Headers(headers);
+					updated.set(ANTHROPIC_WORKSPACE_HEADER, workspaceId);
+					// Fetch follows redirects below this guard, so it must not
+					// carry the auto-added header to a different route. Still use
+					// the caller's fetch for the per-attempt admission check.
+					return fetch(input, { ...init, headers: updated, redirect: "error" });
+				},
+			});
+		},
+	};
 }
 
 function withGoogleSignatureGuard(
@@ -270,8 +319,11 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 			// Read the slot preference for every operation, not just engine creation.
 			// Unset adds NOTHING: native defaults/env and explicit caller options survive.
 			const retention = cacheRetention?.();
+			// App-owned subscriptions select and guard their own transports.
+			const fetch = spec.provider === "chatgpt" || nativeId ? options?.fetch : modelRequestFetch(requestModel.api, options);
 			const requestOptions: ClaudeStreamOptions = {
 				...options,
+				...(fetch ? { fetch } : {}),
 				...(retention !== undefined ? { cacheRetention: retention } : {}),
 				reasoning: level === "off" ? undefined : level,
 			};
@@ -295,7 +347,7 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 					// The HTTP adapters call this again for each actual retry attempt.
 					requestOptions.fetch = (input, init) => {
 						assertDispatch();
-						return (options?.fetch ?? globalThis.fetch)(input, init);
+						return (fetch ?? globalThis.fetch)(input, init);
 					};
 				}
 			}

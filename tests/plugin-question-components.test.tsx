@@ -12,6 +12,7 @@ import { mountChoiceEditor } from "./helpers/plugin-choice-editor.ts";
 import type { PreparePluginQuestionSubmission } from "../components/plugin-submission-adapters.ts";
 import { ReadingThinkingField } from "../components/reading-thinking.tsx";
 import { DictationBar, useDictation, type Dictation } from "../components/dictation.tsx";
+import { DictationNotice } from "../components/dictation-notice.tsx";
 import { capturePluginQuestionKey, pluginQuestionKeySuppressed } from "../components/plugin-question-keys.ts";
 import type { PluginQuestionDraft } from "../components/session-core.ts";
 import type { QuestionRendererRegistration } from "../components/plugin-manager.ts";
@@ -76,10 +77,13 @@ async function fixture(options: { prepareSubmission?: PreparePluginQuestionSubmi
 		const [mic, setMic] = useState(false); state.mic = mic;
 		dictation = useDictation({ append: text => { state.fallback.push(text); }, disabled: !mic });
 		return <>
-			{options.check && <ReadingThinkingField inputRef={reading} value={draft.readingThinking} revision={0} onChange={value => { draft.readingThinking = value; }} claim={state.reveal} />}
-			<PluginQuestionDockContent snapshot={state.snapshot} chatId="chat" draft={draft} expanded={state.expanded} reveal={state.reveal} ready={state.ready} reconciliation={state.reconciliation} available={state.available} registration={registration} readingRef={reading} onMicAvailable={setMic}
-				prepareSubmission={options.prepareSubmission} onExpand={() => { state.reveal = false; state.expanded = true; }} send={async input => { state.sent.push(input); return true; }} dismiss={async () => { state.dismissed++; }} />
-			<DictationBar dictation={dictation} disabled={!mic} />
+			<div data-dictation-scope="">
+				<DictationNotice {...dictation} />
+				{options.check && <ReadingThinkingField inputRef={reading} value={draft.readingThinking} revision={0} onChange={value => { draft.readingThinking = value; }} claim={state.reveal} />}
+				<PluginQuestionDockContent snapshot={state.snapshot} chatId="chat" draft={draft} expanded={state.expanded} reveal={state.reveal} ready={state.ready} reconciliation={state.reconciliation} available={state.available} registration={registration} readingRef={reading} onMicAvailable={setMic}
+					prepareSubmission={options.prepareSubmission} onExpand={() => { state.reveal = false; state.expanded = true; }} send={async input => { state.sent.push(input); return true; }} dismiss={async () => { state.dismissed++; }} />
+				<DictationBar dictation={dictation} disabled={!mic} />
+			</div>
 			{options.choiceEditor && <PluginUiHost store={uiStore} />}
 			{options.keyboard && <AppRouterContext.Provider value={{ bfcacheId: "plugin-question-fixture", back() {}, forward() {}, refresh() {}, push() {}, replace() {}, prefetch() {} }}><KeyboardShortcuts /></AppRouterContext.Provider>}
 		</>;
@@ -690,7 +694,7 @@ test("failed speech aborts question reveal, retains reading and allows an explic
 	await act(async () => { reveal().click(); }); assert.equal(f.dictation.phase, "stopping");
 	await act(async () => { f.socket.end(1006); });
 	assert.equal(f.state.reveal, true); assert.equal(f.draft.readingThinking, "existing reading");
-	assert.match(document.body.textContent ?? "", /Deepgram connection lost/);
+	assert.match(document.querySelector('[data-testid="dictation-error-notice"]')?.textContent ?? "", /connection lost/);
 	await act(async () => { reveal().click(); }); assert.equal(f.state.reveal, false);
 });
 
@@ -701,7 +705,7 @@ test("failed speech aborts plugin answer submission and releases its latch", asy
 	await f.commandSubmit(); assert.equal(f.dictation.phase, "stopping");
 	await act(async () => { f.socket.end(1006); });
 	assert.equal(f.state.sent.length, 0); assert.equal(f.draft.thinking, "existing thinking");
-	assert.match(document.body.textContent ?? "", /Deepgram connection lost/);
+	assert.match(document.querySelector('[data-testid="dictation-error-notice"]')?.textContent ?? "", /connection lost/);
 	assert.equal(document.querySelector('button[type="submit"]')!.hasAttribute("disabled"), false);
 	await f.commandSubmit(); assert.equal(f.state.sent.length, 1);
 });
@@ -714,6 +718,6 @@ test("failed speech aborts unavailable plugin dismissal and releases its latch",
 	await act(async () => { dismiss().click(); }); assert.equal(f.dictation.phase, "stopping");
 	await act(async () => { f.socket.end(1006); });
 	assert.equal(f.state.dismissed, 0); assert.equal(f.draft.thinking, "existing thinking");
-	assert.match(document.body.textContent ?? "", /Deepgram connection lost/);
+	assert.match(document.querySelector('[data-testid="dictation-error-notice"]')?.textContent ?? "", /connection lost/);
 	await act(async () => { dismiss().click(); }); assert.equal(f.state.dismissed, 1);
 });

@@ -2400,9 +2400,10 @@ export interface PluginPageWindowRegistration {
 
 Open once per registration and live page. An explicit open selects the
 tab of a pinned opening, including a restored pin, and requests that the
-right panel show, subject to narrow-width suppression. Omit the target
-to capture the current page synchronously. An expired explicit target
-throws. The handle closes and forgets this opening only.
+right panel show, subject to narrow-width suppression. Without a saved
+page placement, use the last Pin/Unpin choice if docking is available.
+Omit the target to capture the current page synchronously. An expired
+explicit target throws. The handle closes this opening, not the choice.
 
 ```ts
 open(target?: import("./plugin-ui.ts").PluginSurfaceTarget): {
@@ -2427,8 +2428,9 @@ dispose(): void;
 ### PluginPageWindowRegistration close
 
 Close and forget this registration's opening on the live page without
-selecting or revealing its tab. No opening on that page is a no-op.
-Omit the target to capture the current page; an expired explicit target throws.
+selecting or revealing its tab, or changing the Pin/Unpin choice.
+No opening on that page is a no-op. Omit the target to capture the current
+page; an expired explicit target throws.
 
 ```ts
 close(target?: import("./plugin-ui.ts").PluginSurfaceTarget): void;
@@ -2442,7 +2444,7 @@ close(target?: import("./plugin-ui.ts").PluginSurfaceTarget): void;
 
 ### PluginPageWindowRegistration dispose
 
-Unregister, abort live mounts and forget this window on all pages.
+Unregister, abort live mounts and forget the openings on all pages.
 
 ```ts
 dispose(): void;
@@ -3328,7 +3330,7 @@ title: string;
 
 ### PluginRegisteredPageWindow presentation
 
-Presentation before Pin and after Unpin. Defaults to floating.
+Default undocked presentation, also used after Unpin. Defaults to floating.
 
 ```ts
 presentation?: "floating" | "surface";

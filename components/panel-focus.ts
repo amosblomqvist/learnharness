@@ -4,6 +4,9 @@
  * The page's side-by-side panels and which one the learner is in. A panel is
  * any element marked `data-lh-panel` ("main" for the page's own column), so a
  * new one only needs the mark. Each remembers where focus last was in it.
+ *
+ * The right side panel can hold several. Its marks are empty frames behind each
+ * panel, and `data-right-panel-in` says which one the rest belongs to.
  */
 
 import { IS_MAC, isTextField } from "@/src/core";
@@ -21,11 +24,24 @@ let lastPanel: HTMLElement | null = null;
 const isShown = (panel: HTMLElement) => panel.isConnected &&
 	!panel.closest("[hidden], [inert], [aria-hidden='true']") && panel.getBoundingClientRect().width > 0;
 
+/** The panel an element is in. */
+export function panelOf(element: Element): HTMLElement | null {
+	const part = closestThroughShadow(element, "[data-right-panel-in]") as HTMLElement | null;
+	const frame = part?.closest("[data-right-panel]")?.querySelector<HTMLElement>(`${PANEL}[data-right-panel-in="${part.dataset.rightPanelIn}"]`);
+	return frame ?? closestThroughShadow(element, PANEL) as HTMLElement | null;
+}
+/** What a panel shows: the selected tab's content in the right side panel. */
+export function panelContent(panel: HTMLElement): HTMLElement {
+	const id = panel.dataset.rightPanelIn;
+	return (id === undefined ? panel.querySelector<HTMLElement>("[data-right-panel-entry]:not([hidden])")
+		: panel.closest("[data-right-panel]")?.querySelector<HTMLElement>(`[data-right-panel-entry][data-right-panel-in="${id}"]:not([hidden])`)) ?? panel;
+}
+
 export const mainPanel = (doc: Document): HTMLElement | null =>
 	[...doc.querySelectorAll<HTMLElement>('[data-lh-panel="main"]')].find(isShown) ?? null;
 
 export function currentPanel(doc: Document, origin: Element | null): HTMLElement | null {
-	const focused = origin && closestThroughShadow(origin, PANEL) as HTMLElement | null;
+	const focused = origin && panelOf(origin);
 	if (focused) return focused;
 	return lastPanel && lastPanel.ownerDocument === doc && isShown(lastPanel) ? lastPanel : mainPanel(doc);
 }
@@ -53,12 +69,12 @@ export function focusNeighbourPanel(doc: Document, origin: Element | null, step:
 		return;
 	}
 	let target = remembered.get(next);
-	if (!target || closestThroughShadow(target, PANEL) !== next || !isShownOnPage(target, controller)) {
+	if (!target || panelOf(target) !== next || !isShownOnPage(target, controller)) {
 		// A full-page view covering the column takes the focus meant for it.
 		// Its frame, as the view's own root may have no box to focus.
 		const cover = controller?.coverOf(next)?.rootRef.current;
 		target = cover?.querySelector<HTMLElement>("[data-page-surface-frame]") ?? cover ??
-			next.querySelector<HTMLElement>("[data-right-panel-entry]:not([hidden])") ?? next;
+			panelContent(next);
 		if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
 	}
 	lastPanel = next;
@@ -74,7 +90,7 @@ export function trackPanels(win: Window): () => void {
 		// Not from the path: a move inside a shadow root ends its path there.
 		// A floating window belongs to no panel, wherever it is mounted.
 		if (closestThroughShadow(element, FLOATING_WINDOW)) return null;
-		const panel = closestThroughShadow(element, PANEL) as HTMLElement | null;
+		const panel = panelOf(element);
 		return panel ? { panel, element } : null;
 	};
 	const onFocus = (event: Event) => {
