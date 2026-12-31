@@ -133,7 +133,7 @@ it("persistent pin commits only after a successful move, coexists with the old p
 		await f.click(get("[data-page-widget-pin]"));
 		await act(async () => { f.cover.open(); });
 		await f.click(get("[data-page-surface-corner-pin]"));
-		await act(async () => { panel().hide(); panel().setPreferredWidth(456); });
+		await act(async () => { panel().hide(); panel().setWidths(new Map([[0, 456]])); });
 	} finally { await f.close(); }
 
 	f = await fixture(storage);
@@ -330,7 +330,7 @@ it("restoration waits for activation, and a failed fresh factory is not a ghost 
 		assert.equal(panel().getSnapshot().entries.length, 0);
 		assert.deepEqual(layout().entries, [{ id: coverId }]);
 		assert.equal(document.activeElement, get("[data-main-focus]"));
-		await act(async () => panel().setPreferredWidth(501));
+		await act(async () => panel().setWidths(new Map([[0, 501]])));
 		assert.equal(f.mounts.length, 1);
 		fail = false;
 		await act(async () => f.cover.open());
