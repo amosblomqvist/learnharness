@@ -115,8 +115,8 @@ async function wheelTranscriptPadding(page, deltaY, label) {
 	return margin;
 }
 
-async function startTrace(page, foldedSelector) {
-	return page.evaluate(({ columnSelector, spacerSelector, foldedSelector }) => {
+async function startTrace(page, foldedSelector, postPaint = false) {
+	return page.evaluate(({ columnSelector, spacerSelector, foldedSelector, postPaint }) => {
 		const column = document.querySelector(columnSelector);
 		const content = column.parentElement;
 		const scroll = content.parentElement;
@@ -127,8 +127,10 @@ async function startTrace(page, foldedSelector) {
 			const r = p.getBoundingClientRect();
 			return r.top >= visible.top && r.top < visible.top + visible.height / 6;
 		});
-		let frame;
+		let frame, timer;
+		let active = true;
 		const record = () => {
+			if (!active) return;
 			const overlay = document.querySelector(".lh-chat-dock-overlay");
 			const fixedTop = selector => overlay?.querySelector(selector)?.getBoundingClientRect().top ?? null;
 			const sample = { top: scroll.scrollTop, total: scroll.scrollHeight, viewport: scroll.clientHeight, reserve: spacer.offsetHeight,
@@ -148,19 +150,30 @@ async function startTrace(page, foldedSelector) {
 			if (JSON.stringify(sample) !== JSON.stringify(snapshots.at(-1))) snapshots.push(sample);
 		};
 		const observer = new ResizeObserver(record);
-		observer.observe(content);
-		observer.observe(spacer);
-		scroll.addEventListener("scroll", record);
-		const tick = () => { record(); frame = requestAnimationFrame(tick); };
-		tick();
+		if (!postPaint) {
+			observer.observe(content);
+			observer.observe(spacer);
+			scroll.addEventListener("scroll", record);
+		}
+		const tick = () => {
+			// A WAAPI geometry sample can precede the reserve's own rAF
+			// update. Only compare the two after that frame's paint.
+			if (postPaint) timer = setTimeout(record, 0);
+			else record();
+			frame = requestAnimationFrame(tick);
+		};
+		record();
+		frame = requestAnimationFrame(tick);
 		window.stopScrollSmokeTrace = () => {
+			active = false;
 			cancelAnimationFrame(frame);
+			clearTimeout(timer);
 			observer.disconnect();
 			scroll.removeEventListener("scroll", record);
 			return snapshots;
 		};
 		return snapshots[0];
-	}, { columnSelector, spacerSelector, foldedSelector });
+	}, { columnSelector, spacerSelector, foldedSelector, postPaint });
 }
 
 async function bottom(page) {
@@ -522,7 +535,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					});
 					// A small second gesture, not a pixel threshold, commits a normal
 					// height morph. The spacer must follow the actual painted dock.
-					const beforeFold = await startTrace(page, bar);
+					const beforeFold = await startTrace(page, bar, true);
 					await wheelTranscriptPadding(page, -8, "second upward gesture");
 					await page.waitForSelector(bar, { visible: true });
 					await delay(450);
@@ -535,9 +548,9 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					assert.ok(open.spacer - folded.spacer > 100 && Math.abs(folded.spacer - folded.dock) <= 2, JSON.stringify({ open, folded }));
 					assert.ok(folded.toEnd <= 2, "reserve shrink reaches the real bottom");
 					const steps = foldTrace.filter(sample => sample.folded);
-					assert.ok(new Set(steps.map(sample => sample.reserve)).size >= 5, "reserve follows multiple closing frames");
+					assert.ok(new Set(steps.map(sample => sample.reserve)).size >= 3, "reserve follows multiple painted closing frames");
 					assert.ok(steps.every(sample => Math.abs(sample.toEnd) <= 3), "transcript stays anchored to the moving reserve, even on a delayed frame");
-					assert.ok(steps.every(sample => Math.abs(sample.reserve - sample.dock) < 100), "visible geometry and reserve remain coupled");
+					assert.ok(steps.every(sample => Math.abs(sample.reserve - sample.dock) <= 2), "painted geometry and reserve remain coupled");
 
 					// A non-scroll control or a plugin-owned event does not arm
 					// the folded dock. Nor does a native mixed-axis rounded alignment.
