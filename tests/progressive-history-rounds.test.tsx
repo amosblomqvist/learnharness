@@ -34,12 +34,12 @@ function initialTranscript(messages: LhMessage[]) {
 }
 
 test("150 answered quizzes share one canonical group, but only recent cards and their own side actions mount", () => {
-	const messages = [ask("begin"), ...Array.from({ length: 150 }, (_, i) => quiz(i)).flat()];
+	const messages = Array.from({ length: 150 }, (_, i) => quiz(i)).flat();
 	const view = projectView(messages), side = sideEntryPoints(messages, view);
-	assert.equal(view.length, 2);
+	assert.equal(view.length, 1);
 	const layout = historyUnits(view, side);
 	const source = historyTarget(view, firstSourceTextParts(view), "round-17")!;
-	assert.equal(source.index, 1);
+	assert.equal(source.index, 0);
 	assert.equal(layout.units[unitForPart(layout, source.index, source.part)]!.start, source.part);
 	const column = initialTranscript(messages);
 	const cards = [...column.querySelectorAll('[data-testid="answered-card"]')];
