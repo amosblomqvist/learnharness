@@ -23,10 +23,24 @@ function toImageBlock(image: ImageContent): ClaudeContentBlock {
 function getLabelledParts(label: string, content: string | (TextContent | ImageContent)[]): ReplayPart[] {
 	if (typeof content === "string") return [`${label}\n${content}`];
 
-	const text = content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
-	const images = content.filter((block) => block.type === "image");
-
-	return [text ? `${label}\n${text}` : label, ...images];
+	const parts: ReplayPart[] = [];
+	let prefix = label;
+	let pendingText: string[] = [];
+	const flush = () => {
+		const text = pendingText.join("\n");
+		if (prefix || text) parts.push(text ? (prefix ? `${prefix}\n${text}` : text) : prefix);
+		prefix = "";
+		pendingText = [];
+	};
+	for (const block of content) {
+		if (block.type === "text") pendingText.push(block.text);
+		else {
+			flush();
+			parts.push(block);
+		}
+	}
+	flush();
+	return parts;
 }
 
 type ReplayToolName = { messageIndex: number; raw: string; mcp: string };
@@ -117,12 +131,30 @@ function toUnlabelledBlocks(content: string | (TextContent | ImageContent)[]): C
 	return content.map((block) => (block.type === "text" ? { type: "text", text: block.text } : toImageBlock(block)));
 }
 
+// Keep a leading user message's original blocks and end a segment at each later projected user.
+// This preserves an earlier user-ending replay's blocks on append if its content and tool labels
+// still render the same. Tool names depend on the full history, and an open text tail can grow.
 function toUserContent(conversation: Message[], tools: Tool[]): ClaudeContentBlock[] {
 	const [first] = conversation;
-	if (conversation.length === 1 && first?.role === "user") return toUnlabelledBlocks(first.content);
-
+	const leadsWithUser = first?.role === "user";
+	const blocks: ClaudeContentBlock[] = leadsWithUser ? toUnlabelledBlocks(first.content) : [];
 	const names = getReplayToolNames(conversation, tools);
-	return toContentBlocks(conversation.flatMap((message, index) => getReplayParts(message, index, names)));
+	let pending: ReplayPart[] = [];
+
+	const flush = () => {
+		blocks.push(...toContentBlocks(pending));
+		pending = [];
+	};
+
+	for (const [index, message] of conversation.entries()) {
+		if (leadsWithUser && index === 0) continue;
+		pending.push(...getReplayParts(message, index, names));
+		if (message.role === "user") flush();
+	}
+
+	flush();
+
+	return blocks;
 }
 
 export function toClaudeInput(messages: Message[]): ClaudeInput {

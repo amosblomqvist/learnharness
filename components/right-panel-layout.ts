@@ -1,8 +1,7 @@
 // Renderer-owned layout preference, not a registry of live panel mounts and
 // not plugin/learner data. Only identities, ordering and geometry belong here.
 import {
-	emptyLayout, isWidth, MAX_BYTES, MAX_INTENTS, MAX_VIEWS, panelIdentityKey, parseLayout,
-	parseViewKey, PREFIX, readViews, RIGHT_PANEL_LAYOUT_KEY, savedView, SUFFIX, totalBytes, writeViews,
+	emptyLayout, isWidth, MAX_BYTES, openedView, panelIdentityKey, parseLayout, parseViewKey, readDesktopViews, readViews, RIGHT_PANEL_LAYOUT_KEY, savedView, usedView, writeViews,
 } from "../electron/right-panel-layout-codec.cjs";
 import type { PanelIdentity, PanelLayout, PanelViewKey, SavedView, Views } from "../electron/right-panel-layout-codec.cjs";
 import { uiPreference } from "./ui-preferences";
@@ -26,77 +25,111 @@ export interface PanelLayoutStore {
 const LEGACY_WIDTH_KEY = "lh:right-panel-width";
 const EMPTY: PanelLayout = Object.freeze({ entries: Object.freeze([]), active: null, recent: Object.freeze([]), visible: false });
 
+/** Removes panels, each leaving its width to the one left of it, or the first
+ * ones to the next, so together they stay as wide. */
+export function absorbPanels<Panel extends { readonly id: number; readonly width?: number }>(panels: readonly Panel[], keep: (id: number) => boolean): Panel[] {
+	const kept: Panel[] = [];
+	let spare = 0;
+	const widen = (panel: Panel, by: number): Panel => by && panel.width !== undefined ? { ...panel, width: panel.width + by } : panel;
+	for (const panel of panels) {
+		if (keep(panel.id)) { kept.push(widen(panel, spare)); spare = 0; }
+		else if (kept.length) kept.push(widen(kept.pop()!, panel.width ?? 0));
+		else spare += panel.width ?? 0;
+	}
+	return kept;
+}
+/** Lists exactly the panels that hold tabs, and none for just panel 0. */
+export function tidyPanels({ panels: listed, ...layout }: PanelLayout): PanelLayout {
+	if (!listed) listed = [{ id: 0 }];
+	const used = new Set([...layout.entries.map(({ panel = 0 }) => panel), ...layout.newerPanels ?? []]);
+	const all = listed.map(panel => panel.id ? panel : { id: 0, width: layout.width });
+	const kept = absorbPanels(all, id => used.has(id));
+	// The next panel to open is as wide as they were.
+	const width = (used.size ? kept.find(panel => !panel.id)?.width : all.reduce((sum, panel) => sum + (panel.width ?? 0), 0)) || layout.width;
+	for (const panel of kept) used.delete(panel.id);
+	const panels = [...kept.map(panel => panel.id ? panel : { id: 0 }), ...[...used].map(id => ({ id }))];
+	return { ...layout, ...(width !== undefined && { width }), ...((panels.length > 1 || panels[0]?.id) && { panels }) };
+}
 function filterLayout(layout: PanelLayout, keep: (id: PanelIdentity) => boolean): PanelLayout {
 	const entries = layout.entries.filter(entry => keep(entry.id));
 	const floating = layout.floating?.filter(entry => keep(entry.id));
 	if (entries.length === layout.entries.length && floating?.length === layout.floating?.length) return layout;
 	const recent = Object.freeze(layout.recent.filter(keep));
 	const { floating: previousFloating, ...previous } = layout;
-	return Object.freeze({ ...previous, entries: Object.freeze(entries), recent, active: recent.at(-1) ?? null, visible: entries.length > 0 && layout.visible,
+	return tidyPanels({ ...previous, entries: Object.freeze(entries), recent, active: recent.at(-1) ?? null, visible: entries.length > 0 && layout.visible,
 		...(floating?.length && previousFloating ? { floating: Object.freeze(floating) } : {}) });
 }
-const intentCount = (layout: PanelLayout) => layout.entries.length + (layout.floating?.length ?? 0);
-function keepRecent(layout: PanelLayout, count: number): PanelLayout {
-	// Keep the newest floating opening and selected panel ahead of older
-	// openings. Within either placement, discard least recent first.
-	const floating = layout.floating?.map(entry => entry.id) ?? [];
-	const ranked = [...layout.recent.slice(0, -1), ...floating, ...layout.recent.slice(-1)];
-	const keep = new Set(ranked.slice(ranked.length - count).map(panelIdentityKey));
-	return filterLayout(layout, id => keep.has(panelIdentityKey(id)));
-}
-
 export function createPanelLayoutStore(preference: UIPreference, legacyWidth?: number): PanelLayoutStore {
 	let views: Views = new Map();
 	let ready = false, writable = true;
+	/** Pages used since they were last stored, the last one used last, and what
+	 * the learner did there. */
+	let unsaved = new Map<string, "looked" | "changed" | "opened">();
+	let saving = false;
 	const startup: (() => boolean)[] = [];
 	const listeners = new Set<() => void>();
 	const notify = () => { for (const listener of listeners) listener(); };
 	function persist() {
-		if (!ready || !writable) return;
-		// A failed commit does not undo the live layout. A later distinct
-		// change can try the latest complete value again, without any timer.
-		try { void preference.write(writeViews(views))?.catch(() => {}); }
-		catch { /* Storage is optional; the next commit can retry. */ }
+		if (!ready || !writable || saving) return;
+		saving = true;
+		if (preference.batch) preference.batch(save); else save();
 	}
-	function touch(id: string, view: SavedView) {
-		views.delete(id);
-		views.set(id, view);
-	}
-	function boundViews() {
-		let size = totalBytes(views);
-		while (views.size > MAX_VIEWS || size > MAX_BYTES) {
-			const oldest = views.entries().next().value!;
-			views.delete(oldest[0]);
-			size -= oldest[1].size + (views.size ? 1 : 0);
+	/** Sends every waiting page, in parts small enough for storage to accept. A
+	 * page waits until its part is stored, so the next change sends it again
+	 * after a failure, without any timer. */
+	function save() {
+		saving = false;
+		let part: Views = new Map(), sent = new Map<string, { raw: string; layout?: PanelLayout; key: PanelViewKey }>(), size = 0;
+		const send = () => {
+			const pages = part;
+			const stored = () => { for (const [id, view] of pages) if (views.get(id) === view) unsaved.delete(id); };
+			try {
+				const written = preference.write(writeViews(sent));
+				if (written) void written.then(stored, () => {});
+				else stored();
+			} catch { /* A failed save does not undo the live layout. */ }
+			part = new Map(); sent = new Map(); size = 0;
+		};
+		for (const [id, use] of [...unsaved]) {
+			const view = views.get(id)!;
+			const page = use === "looked" ? usedView(view.key) : use === "opened" ? openedView(view.key, view.layout) : view;
+			if (sent.size && size + page.raw.length > MAX_BYTES) send();
+			part.set(id, view); sent.set(id, page);
+			size += page.raw.length;
 		}
+		if (sent.size) send();
+	}
+	function use(id: string, how: "looked" | "changed" | "opened") {
+		const waiting = unsaved.get(id);
+		unsaved.delete(id);
+		unsaved.set(id, waiting === "opened" || (waiting === "changed" && how === "looked") ? waiting : how);
 	}
 	function change(key: PanelViewKey, mutate: (layout: PanelLayout) => PanelLayout): boolean {
 		const id = JSON.stringify(key);
-		const old = views.get(id);
-		let layout = parseLayout(mutate(old?.layout ?? EMPTY), key, Infinity);
+		const old = views.get(id) ?? savedView(key, EMPTY);
+		const layout = parseLayout(mutate(old.layout), key);
 		if (!layout) return false;
-		if (intentCount(layout) > MAX_INTENTS) layout = keepRecent(layout, MAX_INTENTS);
-		let next = savedView(key, layout);
-		while (next.size + PREFIX.length + SUFFIX.length > MAX_BYTES && intentCount(layout)) {
-			layout = keepRecent(layout, intentCount(layout) - 1);
-			next = savedView(key, layout);
-		}
-		if (emptyLayout(layout) || next.size + PREFIX.length + SUFFIX.length > MAX_BYTES) return views.delete(id);
-		if (old?.raw === next.raw) { touch(id, old); return false; }
-		touch(id, next);
-		boundViews();
-		return true;
+		const next = savedView(key, layout);
+		const changed = old.raw !== next.raw;
+		if (changed) views.set(id, next);
+		const known = new Set([...old.layout.entries, ...old.layout.floating ?? []].map(entry => panelIdentityKey(entry.id)));
+		const opened = [...layout.entries, ...layout.floating ?? []].some(entry => !known.has(panelIdentityKey(entry.id)));
+		if (views.has(id)) use(id, opened ? "opened" : changed ? "changed" : "looked");
+		return changed;
 	}
 	function prune(kind: "plugin" | "plugin-window", keep: (pluginId: string, id: string) => boolean): boolean {
-		let changed = false;
-		for (const [key, view] of views) {
+		const changed: string[] = [];
+		for (const [id, view] of views) {
 			const layout = filterLayout(view.layout, id => id[0] !== kind || keep(id[1], id[2]));
 			if (layout === view.layout) continue;
-			if (emptyLayout(layout)) views.delete(key);
-			else views.set(key, savedView(view.key, layout));
-			changed = true;
+			views.set(id, savedView(view.key, layout));
+			changed.push(id);
 		}
-		return changed;
+		// Pruning isn't use, so these go before the pages already waiting.
+		const before = changed.filter(id => !unsaved.has(id));
+		for (const id of changed) if (unsaved.get(id) === "looked") unsaved.set(id, "changed");
+		unsaved = new Map([...before.map(id => [id, "changed"] as const), ...unsaved]);
+		return changed.length > 0;
 	}
 	function apply(operation: () => boolean) {
 		const changed = operation();
@@ -105,10 +138,11 @@ export function createPanelLayoutStore(preference: UIPreference, legacyWidth?: n
 		if (changed) { persist(); notify(); }
 	}
 	function loaded(raw?: string | null) {
-		const saved = raw === undefined ? undefined : readViews(raw);
+		const saved = raw === undefined ? undefined : preference.desktop ? readDesktopViews(raw) : readViews(raw);
 		let changed = false;
 		if (saved) {
 			views = saved;
+			unsaved.clear();
 			for (const operation of startup) changed = operation() || changed;
 		} else writable = false;
 		startup.length = 0;
@@ -126,7 +160,7 @@ export function createPanelLayoutStore(preference: UIPreference, legacyWidth?: n
 		get(key) {
 			const id = JSON.stringify(key), view = views.get(id);
 			if (!view) return EMPTY;
-			touch(id, view); // Only recency in memory changes on ordinary reads.
+			if (!emptyLayout(view.layout)) use(id, "looked"); // The next save tells storage.
 			return view.layout;
 		},
 		update(key, mutate) {
