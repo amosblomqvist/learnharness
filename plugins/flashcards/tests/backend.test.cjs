@@ -95,7 +95,7 @@ function harness(t, initialGraph = graph('p1')) {
   h.activate = () => {
     h.dispose(); handlers = new Map(); controller = new AbortController();
     activate({ dataDirectory: directory, signal: controller.signal,
-      workers: workers.service, learning: { graph: () => structuredClone(h.graph) },
+      workers: workers.service, learning: { graph: () => structuredClone(h.graph), ...(h.readGraphFile && { readGraphFile: h.readGraphFile }) },
       inference: { catalog: async () => { h.catalogReads++; return h.resolveCatalog ? h.resolveCatalog() : structuredClone(h.catalog); } },
       events: { emit() {} }, handle: (name, handler) => handlers.set(name, handler),
       cleanup: fn => { assert.equal(typeof fn, 'function'); cleanups.push(fn); },
@@ -1247,4 +1247,66 @@ test('Antigravity graph and file workers use top-level timeoutMs and omit raw in
   const fileProposition = state.propositions.find(p => p.sourceId === batch.sourceId);
   assert.deepEqual(fileDeck.propositionIds, [fileProposition.id]);
   assert.deepEqual(fileProposition.cues.map(c => c.question), ['Antigravity file cue']);
+});
+
+test('rating can return the next scoped question after the grade is committed', async t => {
+  const h = harness(t, graph('a', 'b', 'c'));
+  await h.generate(cards('a', 'A?'), cards('b', 'B?'), cards('c', 'C?'));
+  const scope = { propositionIds: ['a', 'c'] };
+  const { ticket } = await h.call('next-review', scope);
+  await h.call('reveal-review', { ticketId: ticket.id });
+  const grade = { ticketId: ticket.id, rating: 4, requestId: 'continued', includeNext: true };
+  const { ok, next } = await h.call('rate-review', grade);
+  assert.equal(ok, true);
+  assert.equal(next.ticket.propositionId, 'c');
+  assert.equal(next.ticket.question, 'C?');
+  assert.equal(Object.hasOwn(next.ticket, 'answer'), false);
+  assert.equal(next.remaining, 1);
+  assert.equal((await h.call('reveal-review', { ticketId: next.ticket.id })).answer, 'Answer: C?');
+  const end = await h.call('rate-review', { ticketId: next.ticket.id, rating: 1, requestId: 'last', includeNext: true });
+  assert.deepEqual(end.next, { ticket: null, nextDue: h.disk().propositions.c.schedule.due, remaining: 0 });
+  // A lost response can be replayed after restart without regrading or reviving an old continuation.
+  h.activate();
+  assert.deepEqual(await h.call('rate-review', grade), { ok: true });
+  assert.equal(h.disk().reviews.length, 2);
+});
+
+test('review liveness checks read fresh node IDs, not projected graphs or source sessions', async t => {
+  const h = harness(t, graph('a', 'b'));
+  await h.generate(cards('a', 'A?'), cards('b', 'B?'));
+  let rows = [node('a'), node('a'), node('b')], reads = 0;
+  h.readGraphFile = name => { assert.equal(name, 'nodes.jsonl'); reads++; return rows; };
+  h.activate();
+  // A full canvas projection is unavailable. The raw node ledger is sufficient.
+  h.graph = null;
+  assert.equal(h.state().propositions.filter(p => !p.archived).length, 2);
+  assert.equal(reads, 1);
+  const { ticket } = await h.call('next-review');
+  await h.call('reveal-review', { ticketId: ticket.id });
+  rows = [node('a'), node('a')];
+  const saved = await h.call('rate-review', { ticketId: ticket.id, rating: 4, requestId: 'ids', includeNext: true });
+  assert.deepEqual(saved.next, { ticket: null, remaining: 0 }, 'removed graph node is not offered');
+  rows = [node('b')];
+  const second = await h.call('next-review');
+  rows = [];
+  await assert.rejects(h.call('reveal-review', { ticketId: second.ticket.id }), /no longer in the graph/);
+});
+
+test('failure to select a continuation does not turn a saved grade into a failure', async t => {
+  const h = harness(t, graph('a', 'b'));
+  await h.generate(cards('a', 'A?'), cards('b', 'B?'));
+  h.readGraphFile = () => {
+    if (h.disk().reviews.length) throw new Error('Ledger temporarily unavailable');
+    return [node('a'), node('b')];
+  };
+  h.activate();
+  const { ticket } = await h.call('next-review');
+  await h.call('reveal-review', { ticketId: ticket.id });
+  const input = { ticketId: ticket.id, rating: 4, requestId: 'saved', includeNext: true };
+  assert.deepEqual(await h.call('rate-review', input), { ok: true });
+  assert.equal(h.disk().reviews.length, 1);
+  await assert.rejects(h.call('next-review'), /temporarily unavailable/);
+  assert.deepEqual(await h.call('rate-review', input), { ok: true });
+  h.readGraphFile = () => [node('a'), node('b')]; h.activate();
+  assert.equal((await h.call('next-review')).ticket.propositionId, 'b');
 });

@@ -862,3 +862,25 @@ test('practice preserves currently owned focus without stealing focus from Setti
     assert.deepEqual(h.calls, []);
   } finally { h.dispose(); }
 });
+
+test('a confirmed grade shows its next question without another request or an early advance', async () => {
+  const h = await setup();
+  try {
+    const grade = deferred();
+    h.overrides['rate-review'] = input => { assert.equal(input.includeNext, true); return grade.promise; };
+    h.controller.open({ deckIds: ['d1'] }); await flush();
+    h.click('Reveal answer'); await flush();
+    h.key(h.stage, '3'); h.key(h.stage, '3');
+    assert.equal(h.calls.filter(([op]) => op === 'rate-review').length, 1);
+    assert.ok(h.card.textContent.includes('SECRET ANSWER'), 'keep the answered card until the save succeeds');
+    grade.resolve({ ok: true, next: { ticket: { id: 't2', propositionName: 'Fact two', question: 'SECOND QUESTION' }, remaining: 1 } });
+    await flush();
+    assert.equal(h.card.textContent, 'SECOND QUESTION');
+    hiddenTitle(h.title);
+    assert.equal(h.bottom.textContent, '1 ready');
+    assert.equal(h.refreshed, 1);
+    assert.equal(h.calls.filter(([op]) => op === 'next-review').length, 1);
+    h.click('Reveal answer'); await flush();
+    assert.equal(h.calls.at(-1)[1].ticketId, 't2');
+  } finally { h.dispose(); }
+});
