@@ -448,6 +448,12 @@ describe("wheel routing — question, short-window content, then transcript", ()
 		}
 		assert.equal(hasDockScrollbar(block), false, "CSS auto or a reserved gutter is not overflow");
 		for (const surface of surfaces) {
+			surface.dataset.scrollHeight = "101";
+			Object.defineProperty(surface, "scrollTopMax", { configurable: true, value: 0 });
+			assert.equal(hasDockScrollbar(block), false, "one rounded pixel need not be real");
+			Object.defineProperty(surface, "scrollTopMax", { configurable: true, value: 1 });
+			assert.equal(hasDockScrollbar(block), true, "one real pixel remains a scroll range");
+			Reflect.deleteProperty(surface, "scrollTopMax");
 			surface.dataset.scrollHeight = "180";
 			assert.equal(hasDockScrollbar(block), true, "also recognize the outer block, viewport and second column");
 			surface.style.visibility = "hidden";

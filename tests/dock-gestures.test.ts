@@ -294,3 +294,33 @@ test("a tiny opposite drift after the committing wheel cannot immediately undo t
 	assert.equal(gate.commit(wheel(gate, "fold", 480, 1)), false, "closing direction has the same drift guard");
 	assert.equal(gate.commit(wheel(gate, "fold", 488, 1, 1)), true, "a real one-line reverse notch is immediate");
 });
+
+for (const action of ["fold", "open"] as const) {
+	test(`${action}: a frame hitch and shallow dips alone are not new inputs`, () => {
+		for (const trace of [
+			[[0, 40], [16, 60], [32, 40], [82, 39], [98, 60]],
+			[[0, 50], [12, 49], [24, 48], [56, 72]],
+			[[0, 20], [64, 35]],
+		] as const) {
+			const gate = createDockGestureGate();
+			const first = wheel(gate, action, trace[0][0], trace[0][1]);
+			for (const [t, size] of trace.slice(1)) assert.equal(wheel(gate, action, t, size), first);
+		}
+		const gate = createDockGestureGate();
+		const first = wheel(gate, action, 0, 40);
+		for (const [t, size] of [[12, 60], [24, 40], [36, 25], [48, 18], [98, 20]] as const) {
+			assert.equal(wheel(gate, action, t, size), first);
+		}
+		assert.notEqual(wheel(gate, action, 114, 80), first, "small post-pause lead-in retains pre-pause deceleration");
+	});
+	test(`${action}: a native line/page arrival keeps its 60Hz plateau, not the next spaced notch`, () => {
+		for (const mode of [1, 2]) {
+			const gate = createDockGestureGate(), inner = createDockInnerWheel(), arrival = createDockReturnIntent();
+			const first = wheel(gate, action, 0, 3, mode);
+			if (action === "open") arrival.wheel(first, true, 0);
+			else inner.owns(first, true);
+			for (const t of [17, 34, 51]) assert.equal(wheel(gate, action, t, 3, mode), first);
+			assert.notEqual(wheel(gate, action, 79, 3, mode), first);
+		}
+	});
+}

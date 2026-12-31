@@ -300,7 +300,18 @@ export function dockTouchGesture() {
 function scrollsVertically(el: HTMLElement) {
 	if (el.clientHeight <= 0 || el.scrollHeight <= el.clientHeight) return false;
 	const { overflowY, visibility } = getComputedStyle(el);
-	return /^(auto|scroll)$/.test(overflowY) && visibility !== "hidden" && visibility !== "collapse";
+	if (!/^(auto|scroll)$/.test(overflowY) || visibility === "hidden" || visibility === "collapse") return false;
+	if (el.scrollHeight - el.clientHeight > 1) return true;
+	// CSSOM rounds both heights. A reported 1px can be a real range or
+	// a hard stop; don't probe by writing the learner's scroll position.
+	const gecko = el as HTMLElement & { scrollTopMin?: number; scrollTopMax?: number };
+	if (typeof gecko.scrollTopMax === "number") return gecko.scrollTopMax > (gecko.scrollTopMin ?? 0);
+	const view = el.ownerDocument.defaultView as (Window & {
+		ScrollTimeline?: new (options: { source: Element; axis: "y" }) => AnimationTimeline;
+	}) | null;
+	if (!view?.ScrollTimeline) return true; // No non-mutating range API: preserve possible real overflow.
+	try { return new view.ScrollTimeline({ source: el, axis: "y" }).currentTime !== null; }
+	catch { return true; }
 }
 
 /** Count actual dock overflow, including the other question column and the

@@ -5,15 +5,21 @@ export const DOCK_COLLAPSE_DIST = 96;
 // native scrollport rather than to scrollbar/keyboard navigation.
 export const DOCK_WHEEL_IDLE_MS = 200;
 
-type Input = { source: "wheel" | "touch" };
+type Input = { source: "wheel" | "touch"; nativeArrival?: true };
+const arriving = (input: Input) => { input.nativeArrival = true; return input; };
 type Action = "fold" | "open";
 type WheelSample = { deltaY: number; deltaMode: number; momentum?: boolean };
 type Burst = {
 	input: Input; direction: Action; time: number; last: number; prev: number; peak: number;
-	trough: number | null; firstAt: number; isolated: boolean; momentum: boolean; previousGap: number; declines: number;
+	trough: number | null; firstAt: number; isolated: boolean; momentum: boolean; resumed: boolean; declines: number;
 };
 
 const tinyDrift = (size: number, peak: number) => size <= Math.min(2, peak / 8);
+
+// A near-peak wobble is not deceleration. A genuine 100 → 90 → 80
+// slowdown still qualifies for the shortened 32 ms confirmation.
+const decayed = (size: number, peak: number) => size <= peak * 0.8;
+const slowing = (burst: Burst) => burst.declines >= 2 && decayed(burst.last, burst.peak);
 
 // A WheelEvent has no portable contact ID. Recognize spaced notches and a
 // new acceleration after a swipe has faded, rather than waiting for its last
@@ -24,7 +30,10 @@ function beginsWheelInput(burst: Burst, direction: Action, sample: WheelSample, 
 	if (burst.momentum || direction !== burst.direction || gap >= DOCK_WHEEL_IDLE_MS) return true;
 	// Line/page deltas have units, not necessarily whole detents. Equal
 	// isolated steps can be recognized quickly; a decreasing stream cannot.
-	if (sample.deltaMode !== 0 && burst.isolated && size === burst.peak && gap >= 16) return true;
+	// On a native approach, two equal samples one display frame apart can
+	// be its plateau, not a detent at the edge. Already-at-edge detents
+	// retain their 16 ms interval.
+	if (sample.deltaMode !== 0 && burst.isolated && size === burst.peak && gap >= (burst.input.nativeArrival ? 28 : 16)) return true;
 	// A few unmarked pixels can be the lead-in to a stroke or quantized
 	// jitter at the end of one, not a second action. OS line/page steps
 	// and the explicit return from marked inertia keep their own rules.
@@ -35,8 +44,7 @@ function beginsWheelInput(burst: Burst, direction: Action, sample: WheelSample, 
 	const renewed = size >= Math.max(8, burst.peak * 2 / 3, burst.last * 1.5);
 	// A lone early dip can be part of a first swipe. Accelerate only after
 	// two consecutive decelerating packets below the recorded peak.
-	const slowing = burst.declines >= 2;
-	if (gap < 64 && renewed && (burst.previousGap >= 100 || (burst.previousGap >= 50 && slowing))) return true;
+	if (gap < 64 && renewed && burst.resumed) return true;
 	// Strong isolated equal wheel detents may arrive in half the time. A
 	// low-amplitude equal pixel stream at display-frame spacing is still
 	// ambiguous, so keep its original conservative interval.
@@ -44,11 +52,11 @@ function beginsWheelInput(burst: Burst, direction: Action, sample: WheelSample, 
 	// Faster confirmation also needs a prior slowing and a substantial
 	// renewed increase. A slowly accelerating first stroke or a weak bump
 	// in its tail is not a second input just because a frame was delayed.
-	if (gap >= 32 && slowing && renewed) return true;
+	if (gap >= 32 && slowing(burst) && renewed) return true;
 	// Sparse, steadily shrinking packets are still one flick. An unmarked
 	// device can deliver a new swipe's first (weak) sample in that tail;
 	// its next rise confirms the new input.
-	if (burst.trough === null) return gap >= 64 && size >= burst.last;
+	if (burst.trough === null) return gap >= 64 && decayed(burst.last, burst.peak) && size > burst.last;
 	// A lone irregular packet in a decaying tail isn't a second flick.
 	// Without a pause, require two adjacent rises starting in the low tail.
 	// An early dip during a still-growing stroke is not a permanent vote.
@@ -83,19 +91,24 @@ export function createDockGestureGate() {
 			const size = Math.abs(sample.deltaY);
 			// A just-consumed swipe can rebound by a pixel in the opposite
 			// direction after the morph. Keep that tail with its input; a real
-			// reversal, a quantified notch or a fresh input after idle is free.
+			// reversal, a quantized notch or a fresh input after idle is free.
 			const rebound = wheel && wheel.input === committed && direction !== wheel.direction
 				&& sample.deltaMode === 0 && now - wheel.time < DOCK_WHEEL_IDLE_MS && tinyDrift(size, wheel.peak);
 			if (!wheel || (!rebound && beginsWheelInput(wheel, direction, sample, now))) {
 				wheel = { input: { source: "wheel" }, direction, time: now, last: size, prev: size,
-					peak: size, trough: null, firstAt: now, isolated: true, momentum: !!sample.momentum, previousGap: 0, declines: 0 };
+					peak: size, trough: null, firstAt: now, isolated: true, momentum: !!sample.momentum, resumed: false, declines: 0 };
 			} else {
 				// Tiny vertical drift is still owned and contained, but does not
 				// erase an otherwise isolated notch between two real wheel steps.
-				wheel.isolated &&= sample.deltaMode === 0 && tinyDrift(size, wheel.peak);
+				wheel.isolated &&= sample.deltaMode === 0 ? tinyDrift(size, wheel.peak) : size === wheel.peak;
+				const gap = now - wheel.time;
+				// Remember deceleration BEFORE the post-pause lead-in overwrites
+				// the previous sample. A materially smaller lead-in may itself
+				// complete the second drop; a one-pixel dip cannot.
+				wheel.resumed = gap >= 100 || (gap >= 50 && (slowing(wheel)
+					|| wheel.declines >= 1 && size <= wheel.last * 0.9 && decayed(size, wheel.peak)));
 				wheel.peak = Math.max(wheel.peak, size);
 				if (size <= wheel.peak / 2) wheel.trough = Math.min(wheel.trough ?? size, size);
-				wheel.previousGap = now - wheel.time;
 				wheel.time = now;
 				wheel.declines = size < wheel.last ? wheel.declines + 1 : 0;
 				wheel.prev = wheel.last;
@@ -129,7 +142,7 @@ export function createDockInnerWheel() {
 	let native: Input | null = null;
 	return {
 		owns(input: Input, canScroll: boolean) {
-			if (canScroll) native = input;
+			if (canScroll) native = arriving(input);
 			return native === input;
 		},
 		reset() { native = null; },
@@ -147,7 +160,7 @@ export function createDockReturnIntent() {
 	const reset = () => { nativeAt = -Infinity; wheelArrival = null; touchArrival = touching = false; };
 	return {
 		wheel(input: Input, away: boolean, now: number) {
-			if (away) wheelArrival = input;
+			if (away) wheelArrival = arriving(input);
 			if (wheelArrival !== input) return false;
 			nativeAt = now;
 			return true;

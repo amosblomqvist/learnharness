@@ -233,7 +233,14 @@ async function checkExplicitDockInteractions(page, { bar, region, form, kind, at
 			await atRest();
 			await fold("fold before " + motion + " " + input);
 			await delay(300);
-			if (input === "Enter") await page.focus(bar);
+			if (input === "Enter") {
+				// Enter activates a keyboard-focused control, not a control
+				// that the app (or a test's bare .focus()) focused for us.
+				await page.keyboard.down("ArrowRight");
+				await page.$eval(bar, node => node.focus({ preventScroll: true }));
+				await page.keyboard.up("ArrowRight");
+				assert.ok(await page.$eval(bar, node => document.activeElement === node && !node.hasAttribute("data-lh-mouse-focus")), "bar has keyboard focus");
+			}
 			await startRevealTrace();
 			if (input === "click") await page.click(bar);
 			else await page.keyboard.press("Enter");
@@ -529,7 +536,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					assert.ok(folded.toEnd <= 2, "reserve shrink reaches the real bottom");
 					const steps = foldTrace.filter(sample => sample.folded);
 					assert.ok(new Set(steps.map(sample => sample.reserve)).size >= 5, "reserve follows multiple closing frames");
-					assert.ok(steps.every((sample, i) => !i || Math.abs(sample.top - steps[i - 1].top) < 150), "no single-frame transcript jump during close");
+					assert.ok(steps.every(sample => Math.abs(sample.toEnd) <= 3), "transcript stays anchored to the moving reserve, even on a delayed frame");
 					assert.ok(steps.every(sample => Math.abs(sample.reserve - sample.dock) < 100), "visible geometry and reserve remain coupled");
 
 					// A non-scroll control or a plugin-owned event does not arm
@@ -562,6 +569,25 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					await quiet();
 					assert.ok(await page.$(bar), "a lone pixel of mixed-axis return cannot reveal");
 					assert.equal((await geometry()).toEnd, 0, "native alignment reaches the exact end");
+					// A sideways-dominant approach can reach the end before its
+					// own small vertical-dominant tail. That tail is not a new
+					// deliberate edge gesture just because the axis ratio flipped.
+					await page.$eval(columnSelector, column => {
+						const scroll = column.parentElement.parentElement;
+						scroll.scrollTop = scroll.scrollHeight - scroll.clientHeight - 8;
+					});
+					await delay(450);
+					await wheelTranscriptPadding(page, 0, "diagonal approach to bottom");
+					await page.mouse.wheel({ deltaX: 20, deltaY: 10 });
+					await page.mouse.wheel({ deltaX: 1, deltaY: 8 });
+					await quiet();
+					assert.ok(await page.$(bar), "diagonal arrival's vertical tail does not reopen");
+					assert.ok((await geometry()).toEnd <= 2, "diagonal arrival reaches the true end");
+					await wheelTranscriptPadding(page, 100, "fresh deliberate gesture after diagonal arrival");
+					await page.waitForSelector(region, { visible: true });
+					await delay(450);
+					await fold("close before sideways touch arrival");
+					await delay(450);
 					// Chromium can also finish a single pixel of native alignment
 					// during a sideways-dominant touch, even though no deliberate
 					// vertical gesture has been recognized by the dock.
@@ -916,7 +942,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					await bottom(page); await delay(450);
 					const scrollers = await page.$eval(".lh-chat-dock-overlay", el => [...el.querySelectorAll("*")].filter(n =>
 						n instanceof HTMLElement && n.clientHeight > 0 && n.getClientRects().length && /^(auto|scroll)$/.test(getComputedStyle(n).overflowY)
-						&& n.scrollHeight - n.clientHeight >= 2).map(n => n.outerHTML.slice(0, 100)));
+						&& n.scrollHeight > n.clientHeight && getComputedStyle(n).visibility === "visible").map(n => n.outerHTML.slice(0, 100)));
 					assert.deepEqual(scrollers, [], "the test's short dock must have no actual vertical scrolling");
 					await wheelTranscriptPadding(page, -100, "one wheel on non-scrollable dock");
 					await page.waitForSelector(bar, { visible: true });

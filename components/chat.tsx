@@ -3466,19 +3466,22 @@ export function DockOverlay({
 			const target = dockEventTarget(event);
 			// Gecko can choose legacy pixel units if deltaY is read before
 			// deltaMode. Capture the native unit before testing the axes.
-			const deltaMode = event.deltaMode;
+			const sample = { deltaMode: event.deltaMode, deltaY: event.deltaY,
+				momentum: "momentum" in event && event.momentum === true };
 			const vertical = verticalDockWheel(event);
 			if (!vertical) {
 				// A sideways packet can finish a pixel of native alignment.
 				// Don't count it as a vote or extend the interval between notches.
 				if (boundary === el && event.deltaY !== 0) nativeScrollAt = now;
-				if (boundary === el && event.deltaY > 0 && distance() > 0 && canReveal()) returnIntent.nativeScroll(now);
+				if (boundary === el && event.deltaY > 0 && distance() > 0 && canReveal()) {
+					// When this mixed-axis packet lands on the end, a vertical
+					// continuation still belongs to the same native approach.
+					returnIntent.wheel(gate.wheel(event.timeStamp, "open", sample), true, now);
+				}
 				return true;
 			}
 			const up = event.deltaY < 0;
-			const input = gate.wheel(event.timeStamp, up ? "fold" : "open", {
-				deltaMode, deltaY: event.deltaY, momentum: "momentum" in event && event.momentum === true,
-			});
+			const input = gate.wheel(event.timeStamp, up ? "fold" : "open", sample);
 			if (gate.consumed(input)) { consumeWheel(event); return true; }
 			const inside = canScrollInside(target, boundary, event.deltaY);
 			const owner = dockScrollOwner(target, boundary) ?? el;
