@@ -51,7 +51,7 @@ export function catalogLimits(catalog: Pick<ModelCatalogResponse, "models">): Ma
 /**
  * THE CONVERSATION MODEL CONTROL — dual-bound (owner, per-session models,
  * 2026-09-28). WITH a chatId (the in-session stats bar): the pills bind
- * THE SESSION'S OWN record — seeded by the page, then refreshed by GET /api/chats/:id/settings;
+ * THE SESSION'S OWN record, read by GET /api/chats/:id/settings;
  * a legacy unstamped record falls back to the strong slot's display,
  * exactly what the engine resolves. Writes PUT /api/chats/:id/settings
  * (validated + level-clamped server-side). The session owns its model +
@@ -64,9 +64,8 @@ export function catalogLimits(catalog: Pick<ModelCatalogResponse, "models">): Ma
  * changing the new-session default. Unpicked reads "—" (the
  * no-factory-fallback language: the UI never presents a default model).
  */
-export function ModelControl({ chatId, initial, onModelChange, seed, onFit }: {
+export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 	chatId?: string;
-	initial?: SessionModelSnapshot;
 	onModelChange?: (model: string | undefined) => void;
 	seed?: ModelDisplaySeed;
 	onFit?: (modelCells: number, thinkingCells: number) => void;
@@ -75,7 +74,7 @@ export function ModelControl({ chatId, initial, onModelChange, seed, onFit }: {
 	const [models, setModels] = useState<ModelsSettings | null>();
 	// A successful read with no settings is a legacy session; undefined
 	// means no session record is known yet, not permission to inherit Strong.
-	const [session, setSession] = useState(initial);
+	const [session, setSession] = useState<SessionModelSnapshot>();
 	const sessionRead = useRef(0);
 	const [open, setOpen] = useState<"model" | "thinking" | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -101,9 +100,9 @@ export function ModelControl({ chatId, initial, onModelChange, seed, onFit }: {
 			.catch(() => { /* Keep the last confirmed settings, if any. */ });
 	}, [chatId]);
 
-	useEffect(() => {
-		if (!initial) readRecord();
-	}, [initial, readRecord]);
+	// Back navigation can reuse the old page seed. Use it for first paint
+	// only; a level change must operate on this mount's confirmed model.
+	useEffect(readRecord, [readRecord]);
 
 	useSettingsSaved((section) => {
 		if (section === "models") readRecord();

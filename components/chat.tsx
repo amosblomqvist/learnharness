@@ -124,7 +124,7 @@ import { PluginSessionTopBarActions } from "@/components/plugin-chrome";
 import { usePluginShortcutPage } from "@/components/plugin-shortcuts";
 import { createPluginSessionActionContext, type PluginPageActionContext, type PluginSessionViewInput } from "@/src/core";
 import { readViewInput, type SessionInputViewReader, type SessionViewTargets, type NativeQuestionViewState, type ViewReaderRef } from "./session-view-readers";
-import type { ChatKind, PluginSessionShape, DispatchJobStatus, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionModelSnapshot, SessionPricing } from "@/src/core";
+import type { ChatKind, PluginSessionShape, DispatchJobStatus, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
 import { isSubagentSteer, newestLearnerTurnFrom, transcriptTeachingCut } from "./transcript-rows";
 import { renderTranscriptFlow, type TranscriptEntry, type TranscriptEntryKind, type TranscriptGroup } from "./transcript-flow";
 import { TranscriptNote, TranscriptWorkingNote, transcriptLearnerSurfaceClass } from "./transcript-entry";
@@ -264,10 +264,10 @@ export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
 }
 
 /** The Server Component handoff. Decode once per seed, before mounting the session. */
-export function ChatFromSeed({ seedJson, ...props }: Omit<ComponentProps<typeof Chat>, "initialMessages" | "initialJobs" | "initialModel"> & { seedJson: string }) {
-	const { messages, jobs, modelDisplay, modelSnapshot } = useMemo(() => parseSessionSeed(seedJson), [seedJson]);
+export function ChatFromSeed({ seedJson, ...props }: Omit<ComponentProps<typeof Chat>, "initialMessages" | "initialJobs"> & { seedJson: string }) {
+	const { messages, jobs, modelDisplay } = useMemo(() => parseSessionSeed(seedJson), [seedJson]);
 	return <ComposerModelDisplay seed={modelDisplay}>
-		<Chat {...props} initialMessages={messages} initialJobs={jobs} initialModel={modelSnapshot} />
+		<Chat {...props} initialMessages={messages} initialJobs={jobs} />
 	</ComposerModelDisplay>;
 }
 
@@ -290,7 +290,6 @@ export function Chat({
 	initiallyInFlight,
 	initiallyCompacting = false,
 	initialConfigured = false,
-	initialModel,
 	kind = "teach",
 	initialShape,
 	initialKindAppearance,
@@ -331,7 +330,6 @@ export function Chat({
 	 *  it (BYOK, owner 2026-09-22). The server gate stays the truth; this
 	 *  only decides whether the pill rides the composer. */
 	initialConfigured?: boolean;
-	initialModel?: SessionModelSnapshot;
 }) {
 	// Reattach plumbing (background-turn runner wave): the hook holds the
 	// settled terminal's callback — a stable ref assigned below, once
@@ -2474,7 +2472,6 @@ export function Chat({
 					compactionRunning={compacting}
 					onSubmitThinking={submitThinking}
 					chatId={chatId}
-					initialModel={initialModel}
 					onModelChange={recordSelectedModel}
 					plan={hasPlan ? <PlanMarginalia messages={messages} /> : undefined}
 					onOpenPlan={openPlan}
@@ -2820,7 +2817,6 @@ export function DockOverlay({
 	composer,
 	onSubmitAnswer,
 	chatId,
-	initialModel,
 	onModelChange,
 	onReserve,
 	plan,
@@ -2890,7 +2886,6 @@ export function DockOverlay({
 	onSubmitAnswer: (output: QuestionAnswerData) => void;
 	/** The model control's pass-through (the stats bar hosts it). */
 	chatId: string;
-	initialModel?: SessionModelSnapshot;
 	onModelChange: (model: string | undefined) => void;
 	/** Reports the dock's settled height (block + gradient), and on a
 	 *  shrinking exit from a docked question/problem, the current viewport's
@@ -3469,7 +3464,6 @@ export function DockOverlay({
 						pricing={pricing}
 						dictationSlot={dictationSlot}
 						chatId={chatId}
-						initialModel={initialModel}
 						onModelChange={onModelChange}
 					/>
 					{/* The scroll-down disc (moved here from the Conversation,
