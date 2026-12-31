@@ -1409,19 +1409,20 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				if (forceMathFallback) {
 					// Run the shipped fallback in the Chrome harness, not a second copy of
 					// the CSS. This simulates the missing feature, not Safari's engine.
-					await page.evaluate(() => {
+					const fallbackCss = await page.evaluate(() => {
 						const fallback = [...document.styleSheets]
 							.filter(sheet => !sheet.href || new URL(sheet.href).origin === location.origin)
 							.flatMap(sheet => [...sheet.cssRules])
 							.find(rule => rule instanceof CSSSupportsRule && rule.conditionText.replace(/\s/g, '') === 'not(baseline-source:first)');
 						if (!fallback) throw new Error('Missing inline math baseline fallback in the app stylesheet');
 						const style = document.createElement('style');
-						style.textContent = [...fallback.cssRules].map(rule => rule.cssText).join('\n') +
-							'\n.lh-transcript-column * { baseline-source: auto !important; }';
+						style.textContent = '.lh-transcript-column * { baseline-source: auto !important; }';
 						document.head.append(style);
+						return [...fallback.cssRules].map(rule => rule.cssText).join('\n');
 					});
 					await assertAppFonts(page, child);
-					const lines = await page.$eval(columnSelector, column => {
+					await page.evaluate(() => document.fonts.ready.then(() => undefined));
+					const geometry = () => page.$eval(columnSelector, column => {
 						const prose = prefix => [...column.querySelectorAll('p')].find(p => p.textContent.startsWith(prefix));
 						const marker = () => {
 							const span = document.createElement('span');
@@ -1451,6 +1452,10 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 							closing: compare(markLast, mark => wide.parentNode.append(mark)),
 						};
 					});
+					const before = await geometry();
+					assert.ok(before.bare < -1 && before.group < -1, `without the fallback both formulas sit too high: ${JSON.stringify(before)}`);
+					await page.addStyleTag({ content: fallbackCss });
+					const lines = await geometry();
 					assert.ok(Math.abs(lines.bare) <= 1, `bare inline formula shares the prose baseline: ${lines.bare}px`);
 					assert.ok(Math.abs(lines.group) <= 1, `punctuated inline formula shares the prose baseline: ${lines.group}px`);
 					assert.ok(lines.wrap > 1, 'overwide multi-piece math still wraps before scrolling');
@@ -1497,6 +1502,16 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 
 				await page.evaluate(() => window.dispatchEvent(new Event('lh:kbd-find')));
 				const find = page.locator('[aria-label="Find in session"]');
+				for (const phrase of ['formula x stays', 'formula (x+y), stays']) {
+					await find.fill(phrase);
+					await page.waitForFunction(query => {
+						const range = [...(CSS.highlights.get('lh-session-find-active') ?? [])][0];
+						return document.querySelector('[aria-label="Find in session"]')?.value === query &&
+							range?.startContainer.textContent?.slice(range.startOffset) === 'formula ' &&
+							range.endContainer.textContent?.slice(0, range.endOffset) === ' stays' &&
+							range.startContainer.parentElement?.textContent?.startsWith(query.includes('(') ? 'A small formula ' : 'A plain formula ');
+					}, { timeout: 5000 }, phrase);
+				}
 				const ensureVisible = async word => {
 					await find.fill(word);
 					try {
