@@ -46,7 +46,7 @@ import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { dockStateKey } from "@/components/dock-state-key";
 import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, updateOpeningPromptAfterImageRemoval, OPENING_IMAGES_LOST, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { canScrollInside, DOCK_FADE_PX, dockEventTarget, dockTouchGesture, dockScrollOwner, forwardDockWheel, isDockScrollKey, useDockHeight, verticalDockWheel } from "@/components/dock-height";
-import { createDockGestureGate, createDockInnerWheel, createDockReturnIntent, DOCK_COLLAPSE_DIST, DOCK_FOLD_DURATION, DOCK_WHEEL_IDLE_MS } from "@/components/dock-gestures";
+import { createDockGestureGate, createDockInnerWheel, createDockReturnIntent, DOCK_COLLAPSE_DIST, DOCK_WHEEL_IDLE_MS } from "@/components/dock-gestures";
 import { createDockMorph, createDockWidthMorph } from "@/components/dock-morph";
 import { useAppearance } from "@/components/settings/appearance";
 import { dockContainerMax, layoutFontKey, questionCardGeometry, rootRem, type QuestionLayout } from "@/components/question-layout";
@@ -3638,7 +3638,7 @@ export function DockOverlay({
 		if (foldingGeometryRef.current === mode && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 		contentRef.current?.animate(
 			[{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "translateY(0)" }],
-			{ duration: foldingGeometryRef.current === mode ? 260 : 160, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+			{ duration: 160, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
 		);
 	}, [expanded, mode]);
 	// The height-morph key (components/dock-state-key.ts): the expanded
@@ -3653,14 +3653,14 @@ export function DockOverlay({
 		// closing and ordinary typing retain their existing behavior.
 		const gestureFold = foldingGeometryRef.current === mode;
 		heightMorphRef.current?.layout(el, stateKey, ownsDock && expanded, measureBlock,
-			gestureFold ? (window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : DOCK_FOLD_DURATION) : undefined);
+			gestureFold && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : undefined);
 	});
 	// The width morph (adaptive question layout): AFTER the height morph has
 	// measured its natural target at the final width; same duration/easing.
 	useIsoLayoutEffect(() => {
 		const el = dockRef.current;
 		if (el) widthMorphRef.current?.layout(el, adaptedW ?? DOCK_W, measureBlock,
-			foldingGeometryRef.current === mode ? (window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : DOCK_FOLD_DURATION) : undefined);
+			foldingGeometryRef.current === mode && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : undefined);
 	});
 
 	return (

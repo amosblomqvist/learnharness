@@ -174,3 +174,59 @@ test("a native sideways alignment or touch arrival is not a scrollbar reveal", (
 	assert.equal(intent.touch(false, 421), false);
 	assert.equal(intent.touch(true, 460), true, "departing movement becomes native");
 });
+
+// Shorter recognition is tied to strong fresh-input evidence. Pixel-mode
+// packets have no contact ID; equal small samples and weak rebounds keep the
+// conservative guard rather than voting twice on one physical swipe.
+for (const action of ["fold", "open"] as const) {
+	test(`${action}: isolated quantified and strong pixel notches need half the former interval`, () => {
+		for (const [size, mode, tooSoon, enough] of [[3, 1, 15, 16], [1, 2, 15, 16], [100, 0, 27, 28]] as const) {
+			for (const [gap, expected] of [[tooSoon, false], [enough, true]] as const) {
+				const gate = createDockGestureGate(), region = {};
+				assert.equal(gate.visit(wheel(gate, action, 0, size, mode), action, region, true), false);
+				assert.equal(gate.visit(wheel(gate, action, gap, size, mode), action, region, true), expected);
+			}
+		}
+	});
+	test(`${action}: a substantial rise after 32ms or a renewed stroke after a 50ms pause confirms a second input`, () => {
+		for (const [times, sizes, decisions] of [
+			[[0, 12, 24, 55], [40, 60, 35, 90], [false, false, false, false]],
+			[[0, 12, 24, 56], [40, 60, 35, 90], [false, false, false, true]],
+			[[0, 12, 24, 73, 97], [40, 60, 40, 35, 80], [false, false, false, false, false]],
+			[[0, 12, 24, 74, 98], [40, 60, 40, 35, 80], [false, false, false, false, true]],
+		] as const) {
+			const gate = createDockGestureGate(), region = {};
+			assert.deepEqual(times.map((time, i) => gate.visit(wheel(gate, action, time, sizes[i]!), action, region, true)), decisions);
+		}
+	});
+	test(`${action}: a native approach retains its tail but releases a strong new notch at 28ms`, () => {
+		const gate = createDockGestureGate(), region = {};
+		const inner = createDockInnerWheel(), arrival = createDockReturnIntent();
+		const vote = (t: number, size: number, scrollable: boolean) => {
+			const input = wheel(gate, action, t, size);
+			const owned = action === "open" ? arrival.wheel(input, scrollable, t) : inner.owns(input, scrollable);
+			return gate.visit(input, action, region, !owned);
+		};
+		assert.equal(vote(0, 100, true), false);
+		assert.equal(vote(12, 1, false), false, "tiny native packet is not the next input");
+		assert.equal(vote(28, 100, false), true);
+	});
+}
+test("a fast strong packet does not turn marked momentum, small evenly spaced samples or a weak rebound into a second gesture", () => {
+	for (const trace of [
+		[[0, 12], [33, 12], [66, 12], [99, 12]],
+		[[0, 100], [12, 20], [48, 23], [60, 18], [72, 10]],
+		[[0, 100], [12, 50], [125, 50], [137, 40]],
+		[[0, 36], [28, 38], [43, 42], [58, 45]],
+		[[0, 32], [33, 50], [66, 65], [99, 80], [115, 60]],
+		[[0, 72], [70, 58], [143, 43], [216, 30], [335, 18], [405, 9]],
+	] as const) {
+		const gate = createDockGestureGate(), region = {};
+		for (const [time, size] of trace) assert.equal(gate.visit(wheel(gate, "open", time, size), "open", region, true), false);
+	}
+	const gate = createDockGestureGate(), region = {};
+	assert.equal(gate.visit(wheel(gate, "open", 0), "open", region, true), false);
+	for (const [time, size] of [[16, 110], [28, 100], [32, 180], [50, 180], [100, 180]] as const) {
+		assert.equal(gate.visit(wheel(gate, "open", time, size, 0, true), "open", region, true), false);
+	}
+});

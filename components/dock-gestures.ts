@@ -1,6 +1,5 @@
 /** Keyboard/scrollbar navigation keeps its physical position threshold. */
 export const DOCK_COLLAPSE_DIST = 96;
-export const DOCK_FOLD_DURATION = 320;
 
 // How long inertial scroll events (not wheel gestures) still belong to the
 // native scrollport rather than to scrollbar/keyboard navigation.
@@ -23,7 +22,7 @@ function beginsWheelInput(burst: Burst, direction: Action, sample: WheelSample, 
 	if (burst.momentum || direction !== burst.direction || gap >= DOCK_WHEEL_IDLE_MS) return true;
 	// Line/page steps are already quantized. In pixel mode, a pair of
 	// isolated equal steps is a useful detent signal, independent of OS scale.
-	if (sample.deltaMode !== 0 && gap >= 32) return true;
+	if (sample.deltaMode !== 0 && gap >= 16) return true;
 	// A few unmarked pixels can be the lead-in to a stroke or quantized
 	// jitter at the end of one, not a second action. OS line/page steps
 	// and the explicit return from marked inertia keep their own rules.
@@ -31,8 +30,16 @@ function beginsWheelInput(burst: Burst, direction: Action, sample: WheelSample, 
 	// When the first packet after a real pause is weaker than the old
 	// stroke, its next packet can confirm a renewed, substantial push.
 	// A small rebound in an unmarked tail still has to stay native.
-	if (burst.resumed && gap < 64 && size >= Math.max(8, burst.peak * 2 / 3, burst.last * 1.5)) return true;
-	if (burst.isolated && size === burst.peak && now - burst.firstAt >= 56) return true;
+	const renewed = size >= Math.max(8, burst.peak * 2 / 3, burst.last * 1.5);
+	if (burst.resumed && gap < 64 && renewed) return true;
+	// Strong isolated equal wheel detents may arrive in half the time. A
+	// low-amplitude equal pixel stream at display-frame spacing is still
+	// ambiguous, so keep its original conservative interval.
+	if (burst.isolated && size === burst.peak && now - burst.firstAt >= (size >= 32 ? 28 : 56)) return true;
+	// Faster confirmation also needs a prior slowing and a substantial
+	// renewed increase. A slowly accelerating first stroke or a weak bump
+	// in its tail is not a second input just because a frame was delayed.
+	if (gap >= 32 && burst.last < burst.peak && renewed) return true;
 	// Sparse, steadily shrinking packets are still one flick. An unmarked
 	// device can deliver a new swipe's first (weak) sample in that tail;
 	// its next rise confirms the new input.
@@ -72,7 +79,7 @@ export function createDockGestureGate() {
 				wheel.isolated &&= sample.deltaMode === 0 && size <= Math.min(2, wheel.peak / 8);
 				wheel.peak = Math.max(wheel.peak, size);
 				if (size <= wheel.peak / 2) wheel.trough = Math.min(wheel.trough ?? size, size);
-				wheel.resumed = now - wheel.time >= 100;
+				wheel.resumed = now - wheel.time >= 50;
 				wheel.time = now;
 				wheel.prev = wheel.last;
 				wheel.last = size;

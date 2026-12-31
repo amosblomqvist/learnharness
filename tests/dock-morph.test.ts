@@ -19,7 +19,7 @@ function fixture() {
 	const animations: ReturnType<typeof makeAnimation>[] = [];
 	function makeAnimation(frames: Keyframe[], options: KeyframeAnimationOptions) {
 		const animation = {
-			frames, duration: options.duration, currentTime: 0 as number | null,
+			frames, duration: options.duration, easing: options.easing, currentTime: 0 as number | null,
 			playState: "running", pending: false, cancelled: false, retargets: 0,
 			effect: {
 				setKeyframes(next: Keyframe[]) { animation.frames = next; animation.retargets++; },
@@ -198,11 +198,12 @@ describe("dock opening height retargeting", () => {
 	it("reverses a deliberate fold from the actual painted height", () => {
 		const f = fixture();
 		f.natural = 546; f.layout("practice:true", true);
-		f.natural = 144; f.layout("practice:false", false, 320);
+		f.natural = 144; f.layout("practice:false", false);
 		const closing = f.animations.at(-1)!;
-		assert.equal(closing.duration, 320);
+		assert.equal(closing.duration, 120);
+		assert.equal(closing.easing, "cubic-bezier(0.2, 0.8, 0.2, 1)");
 		f.advance(100); f.visible = 420;
-		f.natural = 546; f.layout("practice:true", true, 320);
+		f.natural = 546; f.layout("practice:true", true);
 		assert.equal(closing.cancelled, true);
 		assert.deepEqual(f.animations.at(-1)!.frames, [{ height: "420px" }, { height: "546px" }]);
 	});
