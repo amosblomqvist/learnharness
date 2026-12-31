@@ -334,7 +334,7 @@ test("TinyASR asks for a language, lists only its own, and downloads only that l
 	await f.render(<KeysSection />);
 	const group = byTest("group-dictation");
 	assert.match(group.textContent!, /Choose the language you speak/);
-	assert.deepEqual(f.state.localRequests, []);
+	assert.equal(f.state.localRequests.length, 0);
 	await click(byTest("dictation-language"));
 	assert.equal(byTest("dictation-language-multi"), null, "no automatic detection");
 	assert.equal(byTest("dictation-language-ca"), null, "Catalan has no model");
