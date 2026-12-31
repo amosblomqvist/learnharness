@@ -626,7 +626,8 @@ describe("discoverModels", () => {
 			const model = provider.getModels()[0]!;
 			let captured: unknown;
 			let attemptedFetch = false;
-			await provider.streamSimple(model, context, { apiKey: "fixture", reasoning,
+			await provider.streamSimple(model, context, {
+				apiKey: "fixture", reasoning: reasoning === "off" ? undefined : reasoning,
 				fetch: async () => { attemptedFetch = true; throw new Error("offline fixture"); },
 				onPayload: (value) => { captured = value; throw new Error("captured before any request"); },
 			}).result();
