@@ -570,15 +570,16 @@ function activate(ctx) {
     const previous = store.get().reviews.find(r => r.requestId === requestId);
     if (previous) { if (previous.ticketId !== ticketId || previous.rating !== rating) fail('This request ID was already used for different work.'); return { ok: true }; }
     if (![1, 2, 3, 4].includes(rating)) fail('Invalid rating.');
-    const now = Date.now(), { t } = validTicket(ticketId, true, now);
-    change(s => {
-      const p = prop(s, t.propositionId), c = p.cues.find(c => c.id === t.cueId);
+    const now = Date.now(), { t, s } = validTicket(ticketId, true, now);
+    store.recordReview(t.propositionId, p => {
+      const c = p.cues.find(c => c.id === t.cueId);
       const before = p.schedule, introduced = p.firstReviewedAt == null;
       p.schedule = scheduler.rate(before, rating, now, s.settings);
       p.learningCueId = [1, 3].includes(p.schedule.state) ? c.id : null;
       p.firstReviewedAt ??= now; c.latestRating = rating; c.lastReviewedAt = now; p.version++;
-      s.reviews.push({ id: randomUUID(), requestId, ticketId, propositionId: p.id, cueId: c.id, rating, at: now, before, after: p.schedule, introduced, deckIds: introduced ? memberships(s, p.id) : [], settings: structuredClone(s.settings) });
+      return { id: randomUUID(), requestId, ticketId, propositionId: p.id, cueId: c.id, rating, at: now, before, after: p.schedule, introduced, deckIds: introduced ? memberships(s, p.id) : [], settings: structuredClone(s.settings) };
     });
+    notify();
     tickets.delete(ticketId);
     if (includeNext === true) {
       // Selection must see the committed schedule, current time and shared deck

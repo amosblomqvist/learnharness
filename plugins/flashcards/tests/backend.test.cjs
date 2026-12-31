@@ -1310,3 +1310,28 @@ test('failure to select a continuation does not turn a saved grade into a failur
   h.readGraphFile = () => [node('a'), node('b')]; h.activate();
   assert.equal((await h.call('next-review')).ticket.propositionId, 'b');
 });
+
+test('failed grade commit preserves the previous cue, schedule and review log in memory and on disk', async t => {
+  const h = harness(t, graph('a', 'b'));
+  await h.generate(cards('a', 'First cue', 'Other cue'), cards('b', 'Next question'));
+  const scope = { propositionIds: ['a'] };
+  const { ticket } = await h.call('next-review', scope);
+  await h.call('reveal-review', { ticketId: ticket.id });
+  const grade = { ticketId: ticket.id, rating: 1, requestId: 'retry-write', includeNext: true };
+  const oldView = h.state(), before = structuredClone(oldView), file = path.join(h.directory, 'flashcards.json'), bytes = fs.readFileSync(file);
+  const rename = t.mock.method(fs, 'renameSync', () => { throw new Error('Cannot save rating'); });
+  try { await assert.rejects(h.call('rate-review', grade), /Cannot save rating/); }
+  finally { rename.mock.restore(); }
+  assert.deepEqual(h.state(), before);
+  assert.deepEqual(fs.readFileSync(file), bytes);
+  assert.deepEqual(fs.readdirSync(h.directory), ['flashcards.json']);
+  const saved = await h.call('rate-review', grade);
+  assert.equal(saved.ok, true);
+  assert.deepEqual(oldView, before, 'the accepted grade must not mutate references held by an earlier reader');
+  const persisted = h.disk();
+  assert.equal(persisted.propositions.a.schedule.reps, 1);
+  assert.equal(persisted.reviews.length, 1);
+  assert.deepEqual(await h.call('rate-review', grade), { ok: true });
+  h.activate();
+  assert.deepEqual(h.disk(), persisted);
+});
