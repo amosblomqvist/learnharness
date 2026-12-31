@@ -10,7 +10,7 @@ import { isTextField } from "@/src/core";
 import { closestThroughShadow, parentThroughShadow } from "./focus-origin";
 import { physicalKey } from "./held-keys";
 import type { InteractionLayersController } from "./interaction-layers";
-import { currentPanel, FLOATING_WINDOW, mainPanel, PANEL } from "./panel-focus";
+import { currentPanel, FLOATING_WINDOW, mainPanel, panelContent, panelOf } from "./panel-focus";
 import { isShownOnPage } from "./plugin-input-focus";
 
 export type ScrollAction = "scroll-up" | "scroll-down" | "scroll-half-up" | "scroll-half-down";
@@ -54,13 +54,14 @@ function largest(root: HTMLElement, controller: InteractionLayersController | nu
 function scrollArea(doc: Document, origin: HTMLElement | null,
 	controller: InteractionLayersController | null): HTMLElement | null {
 	const floating = origin && closestThroughShadow(origin, FLOATING_WINDOW) as HTMLElement | null;
-	const root = floating ?? currentPanel(doc, origin);
-	if (!root) return null;
+	const panel = floating ?? currentPanel(doc, origin);
+	if (!panel) return null;
+	const root = panelContent(panel);
 	// The scroll area around the focused control comes first.
-	if (origin && (floating ?? closestThroughShadow(origin, PANEL)) === root) {
+	if (origin && (floating ?? panelOf(origin)) === panel) {
 		for (let node: HTMLElement | null = origin; node; node = parentThroughShadow(node) as HTMLElement | null) {
 			if (scrolls(node) && isShownOnPage(node, controller)) return node;
-			if (node === root) break;
+			if (node === root || node === panel || node.hasAttribute("data-right-panel-in")) break;
 		}
 	}
 	const main = mainPanel(doc);

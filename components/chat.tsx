@@ -1265,7 +1265,7 @@ export function Chat({
 	const floatSideThread = () => { sideNavigation.current++; floatSideThreadView(); };
 	const revealDockedSideThread = useCallback(() => {
 		const panel = findSurfaceBoundary(surfaceTarget)?.rightPanel;
-		if (!panel || (panel.getSnapshot().active === NATIVE_SIDE_PANEL && panel.getSnapshot().visible) || !panel.getSnapshot().entries.some(entry => entry.id === NATIVE_SIDE_PANEL)) return false;
+		if (!panel || panel.isShown(NATIVE_SIDE_PANEL) || !panel.getSnapshot().entries.some(entry => entry.id === NATIVE_SIDE_PANEL)) return false;
 		panel.select(NATIVE_SIDE_PANEL);
 		const input = panel.region.querySelector<HTMLElement>('[data-testid="side-thread-input"]');
 		if (isInteractionScopeEligible(input, controller)) input?.focus({ preventScroll: true });
