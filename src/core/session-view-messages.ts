@@ -8,6 +8,11 @@ type Result = Extract<LhMessage, { role: "toolResult" }>;
 type PackedResult = Omit<Result, "content"> & { content: (Result["content"][number] | number)[] };
 export type SessionViewMessage = Exclude<LhMessage, Result> | PackedResult;
 
+// Old or damaged records can have text or no content instead of native blocks.
+function hasToolResultBlocks(message: SessionViewMessage): message is PackedResult {
+	return message.role === "toolResult" && Array.isArray(message.content);
+}
+
 // nativeAnswerContent copies the learner's images from details into model-facing
 // blocks. Only the session view can use indices into the same result's details.
 function submissionImages(details: unknown): ImageContent[] {
@@ -23,7 +28,7 @@ function submissionImages(details: unknown): ImageContent[] {
 
 export function packSessionMessages(messages: readonly LhMessage[]): SessionViewMessage[] {
 	return messages.map(message => {
-		if (message.role !== "toolResult" || (!message.lhQuestionOccurrence && !QUESTION_TOOLS.some(tool => tool === message.toolName))) return message;
+		if (!hasToolResultBlocks(message) || (!message.lhQuestionOccurrence && !QUESTION_TOOLS.some(tool => tool === message.toolName))) return message;
 		const images = submissionImages(message.details);
 		if (!images.length) return message;
 		// Different MIME types can carry the same bytes. Keep separate indexes
@@ -43,7 +48,7 @@ export function packSessionMessages(messages: readonly LhMessage[]): SessionView
 
 export function unpackSessionMessages(messages: readonly SessionViewMessage[]): LhMessage[] {
 	return messages.map(message => {
-		if (message.role !== "toolResult") return message;
+		if (!hasToolResultBlocks(message)) return message;
 		let images: ImageContent[] | undefined;
 		return { ...message, content: message.content.map(block => {
 			if (typeof block !== "number") return block;

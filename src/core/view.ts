@@ -126,7 +126,7 @@ function applyResult(part: LhViewPart, result: ToolResultMessage): void {
 	if (result.isError) {
 		part.state = "output-error";
 		part.rawInput = part.input;
-		const text = result.content.find((c) => c.type === "text");
+		const text = Array.isArray(result.content) ? result.content.find((c) => c.type === "text") : undefined;
 		part.errorText = text && text.type === "text" ? text.text : "The tool call failed.";
 	} else {
 		part.state = "output-available";

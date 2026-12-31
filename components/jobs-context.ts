@@ -76,7 +76,9 @@ function dispatchAckJobId(message: Extract<LhMessage, { role: "toolResult" }>): 
 	if (details && typeof details === "object" && "dispatched" in details && details.dispatched === true &&
 		"jobId" in details && typeof details.jobId === "string") return details.jobId;
 	if (message.toolName !== "research" && message.toolName !== "pdf" && message.toolName !== "demo" && message.toolName !== "visual") return;
-	const text = typeof details === "string" ? details : message.content.find(block => block.type === "text")?.text;
+	const { content } = message;
+	const text = typeof details === "string" ? details : typeof content === "string" ? content
+		: Array.isArray(content) ? content.find(block => block.type === "text")?.text : undefined;
 	return text?.match(/^Dispatched \(job ([^)]+)\)\./)?.[1];
 }
 

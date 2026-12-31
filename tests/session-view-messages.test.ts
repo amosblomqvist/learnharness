@@ -43,6 +43,33 @@ test("session images round-trip in content order without changing other blocks o
 	assert.throws(() => unpackSessionMessages([{ ...result, content: [99] }]), /Missing session image/);
 });
 
+function legacyTranscript(): LhMessage[] {
+	// Persisted errors can predate native blocks. Submission images would
+	// normally make these results eligible for packing.
+	const base = {
+		role: "toolResult", toolName: "ask_user_question", isError: true, timestamp: 1,
+		details: { images: { answer: [image("YWJj")] } },
+	};
+	const pose = (id: string) => ({
+		...fauxAssistantMessage([fauxToolCall(base.toolName, { question: "Why?", mode: "text" }, { id })], { stopReason: "toolUse" }),
+		id: `pose-${id}`,
+	});
+	return JSON.parse(JSON.stringify([
+		pose("old-text"), { ...base, id: "legacy-text", toolCallId: "old-text", content: "old result" },
+		pose("old-missing"), { ...base, id: "legacy-missing", toolCallId: "old-missing" },
+	]));
+}
+
+test("initial session load preserves legacy string and missing tool-result content", () => {
+	const seed = { messages: legacyTranscript(), jobs: [], modelDisplay: {} };
+	const json = serializeSessionSeed(seed);
+	assert.deepEqual(JSON.parse(json), seed);
+	const restored = parseSessionSeed(json);
+	assert.deepEqual(restored, seed);
+	const model = new SessionModel({ chatId: "legacy", initialMessages: restored.messages });
+	const errors = model.getState().messages.flatMap(row => row.parts).filter(part => part.state === "output-error");
+	assert.deepEqual(errors.map(part => part.errorText), ["The tool call failed.", "The tool call failed."]);
+});
 
 test("the JSON page seed sends a submitted image once and restores the native transcript", () => {
 	const data = Buffer.alloc(512 * 1024, 17).toString("base64");
@@ -106,7 +133,7 @@ test("only the opted-in refresh sends one copy per MIME; adoption restores the s
 	const png = image(data);
 	const gif: ImageContent = { ...png, mimeType: "image/gif" };
 	const result = newAnswerResult("answered", "ask_user_question", { ...answer, images: { answer: [gif, png] } });
-	chatStore.saveMessages(id, [pose("answered"), result, pose("pending")]);
+	chatStore.saveMessages(id, [...legacyTranscript(), pose("answered"), result, pose("pending")]);
 	const file = path.join(scratch, "chats", `${id}.json`);
 	const before = fs.readFileSync(file, "utf8");
 	const read = (req: Request) => GET(req, { params: Promise.resolve({ id }) });

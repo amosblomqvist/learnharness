@@ -224,6 +224,19 @@ describe("native tool renderer dispatch", () => {
 		assert.ok(details.includes("details remain readable"));
 	});
 
+	it("renders fallback tool traces with legacy text or absent content", () => {
+		for (const content of ["legacy output", undefined]) {
+			for (const isError of [false, true]) {
+				const result = JSON.parse(JSON.stringify({ content, details: null, isError }));
+				const part = nativePart({ result, state: isError ? "output-error" : "output-available", errorText: isError ? "The tool call failed." : undefined });
+				const html = renderToStaticMarkup(<ToolPartRenderer part={part} />);
+				assert.match(html, /data-tool="custom_tool"/);
+				if (isError) assert.ok(html.includes("The tool call failed."));
+				else if (content) assert.ok(html.includes(content));
+			}
+		}
+	});
+
 	it("tool renderer failures never hide the native result, and disable restores that fallback", async () => {
 		let ctx!: PluginFrontendContext;
 		const h = await harness({ activate(context) { ctx = context; ctx.registerToolRenderer({ toolName: "custom_tool", mount() { throw new Error("tool renderer exploded"); } }); } });
