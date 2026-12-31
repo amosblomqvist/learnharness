@@ -15,7 +15,7 @@ function readShortcuts(raw) {
 	let value;
 	try { value = JSON.parse(raw); }
 	catch { return; }
-	if (value?.version !== 1 || Object.keys(value).some(key => key !== "version" && key !== "shortcuts") ||
+	if (value?.version !== 1 ||
 		!isObject(value.shortcuts) || Object.values(value.shortcuts).some(binding => typeof binding !== "string")) return;
 	return value.shortcuts;
 }
