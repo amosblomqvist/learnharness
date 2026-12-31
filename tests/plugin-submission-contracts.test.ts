@@ -11,6 +11,7 @@ const image = { type: "image" as const, data: "aGVsbG8=", mimeType: "image/png" 
 const empty = () => ({ text: "", images: [] });
 const question: QuestionData = { id: "q", kind: "quiz", question: "Choose", mode: "single-select", options: [{ label: "B", value: "b" }, { label: "A", value: "a" }], correctIndices: [2], createdAt: "now" };
 const target: PluginSubmissionTarget = { type: "answer", sessionId: "s", sessionKind: "teaching", sessionKindId: "teach", surfaceTarget, channels: ["answer", "thinking"], question: { id: "q", kind: "quiz", question: "Choose", mode: "single-select", options: question.options, occurrence } };
+const textTarget = { type: "text", sessionId: "s", sessionKind: "teaching", sessionKindId: "teach", surfaceTarget, channels: ["content"] } as const;
 const answer = <T extends object = Record<never, never>>(extra: T = {} as T) => ({ images: [], ...extra });
 const submission = (extra = {}) => ({ type: "answer", answer: answer({ values: ["a"] }), thinking: empty(), readingThinking: empty(), ...extra });
 
@@ -63,6 +64,17 @@ describe("browser native image structure (not byte processing)", () => {
 		for (const mimeType of ["image/png", "image/jpeg", "image/webp", "image/gif"]) assert.deepEqual(preparePluginSubmissionImage({ ...image, mimeType }), { ...image, mimeType });
 		for (const invalid of ["drawing.png", { ...image, type: "file" }, { ...image, mimeType: "image/svg+xml" }, { ...image, data: "" }, { ...image, data: "data:image/png;base64,aGVsbG8=" }, { ...image, data: "blob:foo" }, { ...image, data: "aGV sbG8=" }, { ...image, data: "aGVsbG8" }, { ...image, data: "Zh==" }, { ...image, data: "Zm9=" }, { ...image, extra: true }]) assert.throws(() => preparePluginSubmissionImage(invalid));
 	});
+	it("accepts large native images in a composer submission and still checks their endings", () => {
+		// 8 MiB of encoded data is above the observed Chrome overflow threshold.
+		const prefix = "A".repeat(8 * 1024 * 1024 - 4);
+		const input = (tail: string) => ({ type: "text", content: { text: "", images: [{ ...image, data: prefix + tail }] } });
+		const valid = input("Zg==");
+		assert.deepEqual(preparePluginSubmission(valid, textTarget), valid);
+		assert.throws(() => preparePluginSubmission(input("Zg=A"), textTarget), { message: "Submission images require PNG, JPEG, WebP or GIF native base64 image blocks" });
+		for (const tail of ["Zh==", "Zm9="]) {
+			assert.throws(() => preparePluginSubmission(input(tail), textTarget), { message: "Submission image data must be canonical base64" });
+		}
+	});
 	it("omits empty image channels, rejects unknown channels, and never interprets paths", () => {
 		assert.deepEqual(preparePluginSubmissionImages({ answer: [], thinking: [image] }), { thinking: [image] });
 		assert.deepEqual(validatePluginSubmissionImages({ answer: [], thinking: [image] }), { thinking: [image] });
@@ -71,7 +83,6 @@ describe("browser native image structure (not byte processing)", () => {
 		assert.notEqual(transport[0], image);
 		assert.throws(() => validatePluginSubmissionImageArray([, image]));
 		assert.throws(() => preparePluginSubmissionImages({ content: [image] }));
-		const textTarget = { type: "text", sessionId: "s", sessionKind: "teaching", sessionKindId: "teach", surfaceTarget, channels: ["content"] } as const;
 		assert.deepEqual(preparePluginSubmission({ type: "text", content: { text: "drawing.png", images: [] } }, textTarget), { type: "text", content: { text: "drawing.png", images: [] } });
 		assert.doesNotThrow(() => preparePluginSubmission({ type: "text", content: { text: "", images: [image] } }, textTarget));
 	});

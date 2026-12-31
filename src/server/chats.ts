@@ -1,11 +1,14 @@
 import { extractionError, isChatExtractionRunning } from "../agent/subagents/extraction.ts";
 import { coveredSet, summarizeCoverage, type CoverageBasis, coverageOf, rawCoverageSlots } from "../core/coverage.ts";
 import { captureRecordTranscript, recordExtractionCoverage } from "../core/record-extraction-plan.ts";
-import { titleFromPrompt, type ChatRecord } from "../core/contracts.ts";
+import { titleFromPrompt, type SavedChatRecord, type SessionCoverage } from "../core/contracts.ts";
+import { extractionEnabled } from "../core/settings-resolution.ts";
+import { chatDeletionReserved } from "./chat-deletion-reservation.ts";
+import { extraction } from "./chat-handler.ts";
 import { chatRecordTarget, pluginRecordExtractionEnabled, type ChatRecordTarget } from "./record-kinds.ts";
 import { classifyChatSessionKind, sessionKindHost } from "./session-kinds.ts";
 import { getChatCoverageBasis } from "../store/chats.ts";
-import { stores } from "./stores.ts";
+import { effectiveSettings, stores } from "./stores.ts";
 import { projectNativePoseMessages } from "./antigravity-pose.ts";
 
 export const { createChat, getChat } = stores.chatStore;
@@ -17,7 +20,13 @@ export type { ChatDeleteMode, ChatDeletionStats } from "../core/graph-deletion.t
 /** The per-session ring and popover read. Uncovered stays derived from the
  * fingerprinted transcript and its coverage ledger, never dual-tracked. */
 export type { SessionCoverage } from "../core/contracts.ts";
-import type { SessionCoverage } from "../core/contracts.ts";
+
+/** Check live settings for both indexed openings and canonical Graph reads. */
+function graphSetupHint(uncoveredTokens: number): string | null {
+	const graph = effectiveSettings().graph;
+	return extractionEnabled(graph) && uncoveredTokens >= graph.extractionChunkTokens
+		? extraction.readSetupHint() : null;
+}
 
 /** The per-session coverage block (see SessionCoverage). Null when the
  *  chat doesn't exist — callers own the 404. */
@@ -33,7 +42,7 @@ export async function sessionCoverage(chatId: string): Promise<SessionCoverage |
 }
 
 /** Compute one response from the same chat and binding as the history view. */
-export function sessionCoverageOf(record: ChatRecord, target: ChatRecordTarget): SessionCoverage | null {
+export function sessionCoverageOf(record: SavedChatRecord, target: ChatRecordTarget): SessionCoverage | null {
 	if (target.status === "none" && record.kind !== "practice") return null;
 	const chatId = record.id;
 	const pluginKind = record.kind !== undefined && record.kind !== "teach" && record.kind !== "practice";
@@ -60,13 +69,17 @@ export function sessionCoverageOf(record: ChatRecord, target: ChatRecordTarget):
 		if (entry.chatId !== chatId) continue;
 		if (lastFoldedAt === null || entry.foldedAt > lastFoldedAt) lastFoldedAt = entry.foldedAt;
 	}
+	const running = isChatExtractionRunning(chatId);
+	const setupHint = target.status === "graph" && !running && !chatDeletionReserved(chatId)
+		&& !target.sessionSignal?.aborted && target.isCurrent?.(record) !== false
+		? graphSetupHint(cov.uncoveredTokens) : null;
 	return {
 		totalMessages,
 		coveredCount: cov.coveredCount,
 		uncoveredCount: cov.uncoveredCount,
 		coveredTokens: cov.coveredTokens,
 		uncoveredTokens: cov.uncoveredTokens,
-		running: isChatExtractionRunning(chatId),
+		running,
 		lastFoldedAt,
 		...(pluginKind ? {
 			record: target.status === "plugin"
@@ -76,10 +89,23 @@ export function sessionCoverageOf(record: ChatRecord, target: ChatRecordTarget):
 					: { id: target.status === "unavailable" ? target.recordKindId : null, label: null, chunkTokens: null, available: false },
 		} : {}),
 		lastError: extractionError(chatId),
+		...(setupHint ? { setupHint } : {}),
 	};
 }
 
+/** Only native teaching sessions use the index; plugin bindings stay canonical. */
 export function indexedSessionCoverage(chatId: string, basis: CoverageBasis): SessionCoverage {
 	const entries = stores.coverage.read();
-	return {totalMessages: basis.totalMessages, ...summarizeCoverage(basis.slots, coveredSet(entries, chatId)), running: isChatExtractionRunning(chatId), lastFoldedAt: entries.reduce<string | null>((latest, entry) => entry.chatId === chatId && (latest === null || entry.foldedAt > latest) ? entry.foldedAt : latest, null), lastError: extractionError(chatId)};
+	const cov = summarizeCoverage(basis.slots, coveredSet(entries, chatId));
+	const running = isChatExtractionRunning(chatId);
+	const setupHint = !running && !chatDeletionReserved(chatId) ? graphSetupHint(cov.uncoveredTokens) : null;
+	return {
+		totalMessages: basis.totalMessages,
+		...cov,
+		running,
+		lastFoldedAt: entries.reduce<string | null>((latest, entry) =>
+			entry.chatId === chatId && (latest === null || entry.foldedAt > latest) ? entry.foldedAt : latest, null),
+		lastError: extractionError(chatId),
+		...(setupHint ? { setupHint } : {}),
+	};
 }

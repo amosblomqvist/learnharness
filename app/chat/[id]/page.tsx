@@ -64,7 +64,7 @@ export default async function ChatPage({
 			openingPresentation={opening?.presentation}
 			initialSideHistoryIds={opening?.presentation.sideHistoryIds ?? sideChatHistoryIds("sideChats" in chat ? chat.sideChats : undefined)}
 			initialCoverage={coverage}
-			initialGraph={{ enabled: graph.enabled, chunkTokens: graph.extractionChunkTokens }}
+			initialGraph={{ enabled: graph.enabled, rendering: graph.rendering, chunkTokens: graph.extractionChunkTokens }}
 			initialError={needsHost ? turnFailure(chat.id) : initialError}
 			initialConfigured={initialConfigured}
 			initialZeroKeys={initialZeroKeys}

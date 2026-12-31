@@ -296,13 +296,7 @@ body {
 	outline: 1px solid var(--color-ring);
 	outline-offset: -2px;
 }
-.lh-composer-dictation > button { padding-inline: 0.75rem; }
-/* Error copy remains in the accessible name and hint; the red mic and
-   short label cannot grow the lane. */
-.lh-composer-dictation [data-dictation-error] > svg { color: var(--color-destructive); }
-.lh-composer-dictation .lh-dictate-error { display: none; }
-.lh-composer-dictation .lh-dictate-retry { display: inline; }
-
+.lh-composer-dictation .lh-dictation-idle { padding-inline: 0.75rem; }
 .lh-composer-stats { flex: none; }
 .lh-composer-summary { display: block; }
 .lh-composer-stats-full {
@@ -328,7 +322,7 @@ body {
 }
 
 @container lh-composer-layout style(--lh-composer-mic: icon) {
-	.lh-composer-dictation > button { padding-inline: 0; }
+	.lh-composer-dictation .lh-dictation-idle { padding-inline: 0; }
 	.lh-dictate-label { display: none; }
 }
 
@@ -348,7 +342,8 @@ body {
 		gap: var(--lh-composer-tight-gap);
 		align-items: stretch;
 	}
-	.lh-composer-dictation > :is(button, [data-testid="dictation-bar"]) {
+	.lh-composer-dictation .lh-dictation-idle,
+	.lh-composer-dictation > [data-testid="dictation-bar"] {
 		align-self: stretch;
 		height: auto;
 	}
@@ -1168,7 +1163,7 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 	margin-left: auto;
 	margin-right: -0.5rem;
 }
-.lh-electron [data-right-panel-header] > header {
+.lh-electron [data-right-panel-last] > header {
 	padding-right: calc(0.75rem + var(--lh-wco-right, 0px));
 }
 /* A visible main-column reveal means the companion is absent and the

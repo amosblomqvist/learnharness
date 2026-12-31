@@ -41,6 +41,8 @@ export interface RegisteredWindowPresentation {
 	boundary: SurfaceBoundary;
 	passive: boolean;
 	pinned?: PanelIntent;
+	preferDocked?: boolean;
+	rememberDock?(docked: boolean): void;
 	frame?: FloatingFrame;
 	intent(frame?: FloatingFrame): PanelIntent;
 	commitFrame(frame: FloatingFrame): void;
@@ -308,12 +310,16 @@ export function createPluginUiStore() {
 						return "closed";
 					};
 					if (dockable) runtime.dock = createDockablePageWidget({ boundary, original, target: runtime.target, signal: runtime.signal,
-						opener, title: () => current().title, close, report,
+						opener, title: () => current().title, close, report, onDockChange: registered?.rememberDock,
 						memory: registered && { pinned: () => registered.intent(frame ?? frameReady), unpinned: () => kind === "floating" ? registered.intent(frame ?? frameReady) : undefined },
 						expirePopups: roots => {
 							for (const item of [...snapshot].reverse()) if (item.runtime.anchor && roots.some(root => root.contains(item.runtime.anchor!))) item.runtime.dispose();
 						} });
-					if (registered?.pinned && !runtime.dock?.attachRestored(registered.pinned)) throw new Error("Pinned page window target is no longer active");
+					if (registered?.pinned) {
+						if (!runtime.dock?.attachRestored(registered.pinned)) throw new Error("Pinned page window target is no longer active");
+					} else if (registered?.preferDocked && runtime.dock?.available()) {
+						runtime.dock.openPanel();
+					}
 				});
 			}
 			function focusable<Props extends { disabled?: boolean }>(container: HTMLElement, props: Props, options: PluginWidgetOptions,

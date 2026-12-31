@@ -24,7 +24,10 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
 - On hosts with registered page windows, **Pin to side** moves the open pad into
   the right panel. Unpin returns it to the main pane. Hiding the panel keeps the
   pad open. If you leave a session with its pad pinned, it comes back pinned when
-  you return. Closing the pad forgets the pin, not the session's unsent work.
+  you return. A closed pad stays closed until you choose Draw. On hosts that
+  remember the last Pin/Unpin choice, reopening the pad uses that choice even
+  in another session if there isn't a saved layout for that session. Closing the
+  pad does not discard unsent work.
 - The pad is blank unless the question is on (off by default). Switch it with
   **Show question** in Settings → Drawing Pad; the pad has no control for it, and an
   open pad follows the setting at once.
@@ -130,7 +133,7 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
 
 ## Keyboard shortcuts
 
-Settings → Keyboard → Drawing Pad lists all seven actions, including when the pad
+Settings → Keyboard → Drawing Pad lists all nine actions, including when the pad
 is closed. They use the host's shared action/shortcut registry, so Rebind, Clear,
 and Reset work without reloading.
 
@@ -139,18 +142,20 @@ and Reset work without reloading.
 | Draw (toggle open/closed) | Cmd/Ctrl+Shift+D |
 | Undo drawing | Cmd/Ctrl+Z |
 | Toggle pen/eraser | Cmd/Ctrl+Shift+E |
+| Pen | Unbound |
+| Eraser | Unbound |
 | Hand (select, not toggle) | Cmd/Ctrl+Shift+H |
 | Zoom drawing out | - |
 | Zoom drawing in | = |
 | Reset drawing zoom | 0 |
 
-The first four are scoped to teaching/practice pages; the zoom keys are scoped to
-the pad and never fire while typing. All but Draw require a ready, open pad with
-drawing focus and no active gesture.
+Draw, Undo, Toggle pen/eraser, and Hand are scoped to teaching/practice pages.
+Pen, Eraser, and the zoom keys are scoped to the pad. All but Draw require a ready,
+open pad with drawing focus and no active gesture, and never fire while typing.
 They do not steal Undo from inputs, textareas, contenteditable areas, or other
 focused editors. Switching from Hand selects Pen; switching tools never edits ink.
-The Hand shortcut selects Hand just like its toolbar button; pressing it again
-keeps Hand selected. Cmd/Ctrl+Shift+E returns from Hand to Pen. Native Cmd+H (Hide)
+Pen, Eraser, and Hand select their tool without toggling it off. Cmd/Ctrl+Shift+E
+returns from Hand to Pen. Native Cmd+H (Hide)
 and Cmd+E are not overridden.
 The host blocks shortcuts behind dialogs, menus, or foreign-plugin surfaces and
 ignores IME input. A held key runs its action once, except zoom out and zoom in, which

@@ -72,6 +72,8 @@ export interface SessionCoverage {
 	record?: { id: string | null; label: string | null; chunkTokens: number | null; available: boolean; extraction?: boolean };
 	/** Last sanitized extraction failure, or null when clear. */
 	lastError?: string | null;
+	/** Current local setup blocker for a full, idle Graph ring; not a run outcome. */
+	setupHint?: string;
 }
 
 /** One persisted native session under data/chats/<id>.json. Messages retain

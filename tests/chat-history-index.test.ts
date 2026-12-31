@@ -119,6 +119,35 @@ test("a warm preview carries earlier phase, plan progress, side badges, and exac
 	assert.deepEqual(await response.json(), { coverage: expectedCoverage });
 });
 
+test("indexed page and coverage refresh keep live Graph setup hints without reopening the full chat", async t => {
+	const { GET } = await import("../app/api/chats/[id]/route.ts");
+	const { default: ChatPage } = await import("../app/chat/[id]/page.tsx");
+	const { reserveChatDeletion } = await import("../src/server/chat-deletion-reservation.ts");
+	const { id } = chatStore.createChat("Indexed setup hint");
+	const prose = { id: "full", role: "assistant", timestamp: Date.now(), stopReason: "stop",
+		content: [{ type: "text", text: "Earlier explanation. ".repeat(1200) }] } as LhMessage;
+	chatStore.saveMessages(id, [messages[0]!, prose, ...messages.slice(1)]);
+	await rebuildChatHistoryIndex(fileFor(id));
+	const params = Promise.resolve({ id });
+	const read = async (suffix: string) => {
+		const response = await GET(new Request("http://localhost/api/chats/" + id + suffix), { params });
+		assert.equal(response.status, 200);
+		return (await response.json()).coverage;
+	};
+	const canonical = await read("");
+	assert.match(canonical.setupHint, /No model configured/);
+	t.mock.method(chatStore, "getChat", () => { throw new Error("Indexed setup must not read the canonical record"); });
+	const page = await ChatPage({ params, searchParams: Promise.resolve({}) });
+	assert.ok(page.props.openingLayout);
+	assert.deepEqual(page.props.initialCoverage, canonical);
+	assert.deepEqual(await read("?view=coverage"), canonical);
+	const reservation = reserveChatDeletion([id]);
+	assert.ok(reservation);
+	try { assert.equal((await read("?view=coverage")).setupHint, undefined); }
+	finally { reservation.release(); }
+	assert.deepEqual(await read("?view=coverage"), canonical);
+});
+
 test("old files backfill the index without rewriting the original", async () => {
 	const chat = chatStore.createChat("Legacy");
 	const legacy = JSON.stringify({ ...chat, version: 1, messages, sideChats: [{ id: "legacy", anchor: { messageId: "older" }, messages: [{ role: "user", text: "nested JSON \" ], {" }] }] });

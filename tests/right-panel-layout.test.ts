@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createPanelLayoutStore, rightPanelLayouts, panelIdentityKey, type PanelIdentity, type PanelIntent, type PanelLayout, type PanelViewKey } from "../components/right-panel-layout.ts";
 import { readViews, writeViews } from "../electron/right-panel-layout-codec.cjs";
+import { updatePreference } from "../electron/ui-preference-values.cjs";
 
 const KEY = "lh:right-panel-layout", LEGACY_WIDTH = "lh:right-panel-width";
 const HOME = ["home"] as const, TEACHING = ["draft", "teaching"] as const, PRACTICE = ["draft", "practice"] as const;
@@ -18,7 +19,7 @@ const flush = async () => { await Promise.resolve(); await Promise.resolve(); };
 function preference(initial: string | null = null) {
 	let raw = initial;
 	const writes: string[] = [];
-	return { read: () => raw, write(value: string) { writes.push(value); raw = value; }, writes };
+	return { read: () => raw, write(value: string) { writes.push(value); raw = updatePreference(KEY, raw, value); }, writes };
 }
 function browserStorage(initial?: Record<string, string>) {
 	const data = new Map(Object.entries(initial ?? {}));
@@ -120,43 +121,12 @@ test("forgetting and pruning plugin registrations removes identities globally, n
 	assert.deepEqual(createPanelLayoutStore(backing).get(SESSION), remaining);
 });
 
-test("only well-formed, bounded, layout-only preferences load; invalid or future formats are never clobbered", () => {
-	const valid = layout([a, b], [a.id, b.id], true, 320);
-	const bad = (value: unknown) => JSON.stringify({ version: 1, views: [{ key: HOME, layout: value }] });
-	const raw = rawViews(view(HOME, valid));
+test("a value that isn't this format, or a newer version of it, is never clobbered", () => {
+	const raw = rawViews(view(HOME, layout([a, b], [a.id, b.id], true, 320)));
 	const invalid: [string, string][] = [
 		["garbage", "{"], ["wrong version", raw.replace('"version":1', '"version":3')],
-		["unknown envelope data", raw.replace('"views":', '"content":"draft text","views":')],
-		["duplicate view keys", rawViews(view(HOME, valid), view(HOME, layout([c])))],
-		["unknown view", raw.replace('["home"]', '["inbox"]')],
-		["draft kind", raw.replace('["home"]', '["draft","other"]')],
-		["session ID too long", raw.replace('["home"]', JSON.stringify(["session", "z".repeat(257)]))],
-		["additional view-key component", raw.replace('["home"]', '["home","extra"]')],
-		["invalid width", bad({ ...valid, width: 0 })], ["null width", bad({ ...valid, width: null })],
-		["nonfinite width", raw.replace('"width":320', '"width":1e400')],
-		["unexpected layout fields", bad({ ...valid, title: "draft text" })],
-		["unexpected intent fields", bad({ ...valid, entries: [{ ...a, draft: "text" }, b] })],
-		["duplicate intent identity", bad(layout([a, a]))],
-		["unknown active", bad({ ...valid, active: c.id })],
-		["active not most recent", bad({ ...valid, active: a.id })],
-		["no active", bad({ ...valid, active: null })],
-		["missing recent", bad({ ...valid, recent: undefined })],
-		["incomplete recent", bad({ ...valid, recent: [b.id] })],
-		["duplicate recent", bad({ ...valid, recent: [b.id, b.id] })],
-		["foreign recent", bad({ ...valid, recent: [c.id, b.id] })],
-		["visible when empty", bad({ ...empty, visible: true })],
-		["empty with active", bad({ ...empty, active: a.id })],
-		["native on home", bad(layout([native]))],
-		["plugin carrying native refs", bad(layout([{ ...a, nativeThread: native.nativeThread }]))],
-		["native lacks refs", rawViews(view(SESSION, layout([{ id: native.id }])))],
-		["native extra data", JSON.stringify({ version: 1, views: [{ key: SESSION, layout: { ...layout([native]), entries: [{ ...native, nativeThread: { ...native.nativeThread, passage: "draft" } }] } }] })],
-		["native thread ID too long", rawViews(view(SESSION, layout([{ ...native, nativeThread: { threadId: "a".repeat(257), segmentId: "msg" } }])))],
-		["invalid owner ID", bad(layout([plugin("Bad Owner", "panel")]))],
-		["owner ID too long", bad(layout([plugin("a".repeat(256), "panel")]))],
-		["invalid registration ID", bad(layout([plugin("owner", "../route")]))],
-		["registration ID too long", bad(layout([plugin("owner", "a".repeat(129))]))],
+		["duplicate view keys", rawViews(view(HOME, layout([a])), view(HOME, layout([c])))],
 		["too many views", rawViews(...Array.from({ length: 257 }, (_, index) => view(["session", `chat_${index}`], layout([a]))))],
-		["too many intents", bad(layout(Array.from({ length: 65 }, (_, index) => plugin("owner", `panel-${index}`))))],
 		["oversized JSON", " ".repeat(512 * 1024) + raw],
 		["wrong UTF-8 byte size", JSON.stringify({ version: 1, views: [], extra: "π".repeat(300_000) })],
 	];
@@ -164,12 +134,280 @@ test("only well-formed, bounded, layout-only preferences load; invalid or future
 		const backing = preference(stored), store = createPanelLayoutStore(backing);
 		assert.equal(store.ready, true, label);
 		assert.deepEqual(store.get(HOME), empty, label);
-		assert.deepEqual(store.get(SESSION), empty, label);
 		store.update(HOME, open(c));
 		assert.deepEqual(store.get(HOME), layout([c]), label);
 		assert.equal(backing.read(), stored, label);
 		assert.equal(backing.writes.length, 0, label);
 	}
+});
+
+test("a page this build can't read has no tabs, stays saved as it was, and doesn't cost other pages", () => {
+	const valid = layout([a, b], [a.id, b.id], true, 320);
+	const frame = { x: 0, y: 8, width: 100, height: 100 };
+	const dock: PanelIntent = { id: ["plugin-window", "owner-a", "outline"] };
+	const floater: PanelIntent = { id: ["plugin-window", "owner-a", "pop"], frame };
+	const panels = Array.from({ length: 64 }, (_, index) => plugin("owner", `panel-${index}`));
+	const unreadable: [string, unknown, (readonly string[])?][] = [
+		["session ID too long", valid, ["session", "z".repeat(257)]],
+		["draft kind", valid, ["draft", "other"]],
+		["page kind from a newer build", valid, ["inbox"]],
+		["not a layout", "damaged"],
+		["invalid width", { ...valid, width: 0 }], ["null width", { ...valid, width: null }],
+		["duplicate intent identity", layout([a, a])],
+		["unknown active", { ...valid, active: c.id }],
+		["active not most recent", { ...valid, active: a.id }],
+		["no active", { ...valid, active: null }],
+		["missing recent", { ...valid, recent: undefined }],
+		["incomplete recent", { ...valid, recent: [b.id] }],
+		["duplicate recent", { ...valid, recent: [b.id, b.id] }],
+		["foreign recent", { ...valid, recent: [c.id, b.id] }],
+		["visible when empty", { ...empty, visible: true }],
+		["native on home", layout([native])],
+		["plugin carrying native refs", layout([{ ...a, nativeThread: native.nativeThread }])],
+		["native lacks refs", layout([{ id: native.id }]), SESSION],
+		["invalid owner ID", layout([plugin("Bad Owner", "panel")])],
+		["invalid registration ID", layout([plugin("owner", "../route")])],
+		["registration ID too long", layout([plugin("owner", "a".repeat(129))])],
+		["both docked and floating", { ...layout([dock]), floating: [dock] }],
+		["a plugin panel floating", { ...empty, floating: [a] }],
+		["Plan floating", { ...empty, floating: [{ id: ["native-plan"] }] }, SESSION],
+		["Structure floating", { ...empty, floating: [{ id: ["native-structure"] }] }, SESSION],
+		["Structure on home", layout([{ id: ["native-structure"] }])],
+		["demo on home", layout([{ id: ["native-demo", "steer_demo"] }])],
+		["demo ID", layout([{ id: ["native-demo", "invalid/id"] }]), SESSION],
+		["frame size", { ...empty, floating: [{ ...floater, frame: { ...frame, width: 0 } }] }],
+		["frame position", { ...empty, floating: [{ ...floater, frame: { ...frame, x: -1_000_001 } }] }],
+		["too many intents", { ...layout(panels), floating: [floater] }],
+	];
+	for (const [label, value, key = HOME] of unreadable) {
+		const page = { key, layout: value } as { key: PanelViewKey; layout: PanelLayout };
+		const backing = preference(rawViews(page, view(TEACHING, layout([a])))), store = createPanelLayoutStore(backing);
+		assert.deepEqual(store.get(page.key), empty, label);
+		assert.deepEqual(store.get(TEACHING), layout([a]), label);
+		store.update(page.key, old => ({ ...old, visible: false }));
+		store.update(TEACHING, open(b));
+		const views = JSON.parse(backing.read()!).views;
+		assert.deepEqual(views.find((saved: { key: unknown }) => JSON.stringify(saved.key) === JSON.stringify(key)), JSON.parse(JSON.stringify(page)), label);
+		assert.deepEqual(createPanelLayoutStore(backing).get(TEACHING), layout([a, b]), label);
+	}
+	const backing = preference(rawViews(view(HOME, { ...valid, width: 0 }))), store = createPanelLayoutStore(backing);
+	store.update(HOME, open(c));
+	assert.deepEqual(createPanelLayoutStore(backing).get(HOME), layout([c]), "opening something replaces it");
+});
+
+test("what a newer build added is kept when this build saves the same page, and never reaches the panel", () => {
+	const newerTab = { id: ["native-newer", "thing_1"], state: { open: true } } as unknown as PanelIntent;
+	const frame = { x: 0, y: 8, width: 100, height: 100 };
+	const popup: PanelIntent = { id: ["plugin-window", "owner-a", "pop"], frame };
+	const thread = { ...native, nativeThread: { ...native.nativeThread!, newer: "thread" } };
+	const saved = { ...layout([{ ...a, newer: "tab" } as PanelIntent, newerTab, thread, b], [a.id, b.id, native.id, newerTab.id]),
+		floating: [{ ...popup, frame: { ...frame, screen: 2 }, newer: "float" }], split: [[0], [1, 2]] };
+	const { storage, document } = browserStorage({ [KEY]: JSON.stringify({ version: 2, newer: "value", views: [{ key: SESSION, newer: "view", layout: saved }] }) });
+	const store = rightPanelLayouts(document());
+	assert.deepEqual(store.get(SESSION), { ...layout([a, native, b], [a.id, b.id, native.id]), floating: [popup], newerPanels: [0] });
+	store.update(SESSION, open(c));
+	store.update(SESSION, old => ({ ...old, floating: [{ ...popup, frame: { ...frame, x: 40 } }] }));
+	store.prunePlugins((_owner, id) => id !== "notes");
+	assert.deepEqual(JSON.parse(storage.getItem(KEY)!), { version: 2, views: [{ key: SESSION, layout: {
+		...layout([saved.entries[0]!, newerTab, thread, c], [a.id, native.id, newerTab.id, c.id]),
+		floating: [{ ...popup, frame: { ...frame, x: 40, screen: 2 }, newer: "float" }], split: [[0], [1, 2]] }, newer: "view" }], newer: "value" });
+	store.forgetPlugin("owner-a");
+	store.update(SESSION, () => empty);
+	assert.deepEqual(JSON.parse(storage.getItem(KEY)!).views[0].layout,
+		{ ...layout([newerTab]), split: [[0], [1, 2]] }, "closing this build's tabs leaves the rest");
+});
+
+test("a page keeps what a newer build added after its last known tab is gone, whichever page is saved", () => {
+	const page = (value: PanelLayout) => ({ key: HOME, layout: value, newer: { keep: true } });
+	const backing = preference(rawViews(page(layout([a])))), store = createPanelLayoutStore(backing);
+	store.prunePlugins(() => false);
+	assert.deepEqual(JSON.parse(backing.read()!).views, [page(empty)]);
+	const next = createPanelLayoutStore(backing);
+	next.update(TEACHING, open(b));
+	assert.deepEqual(JSON.parse(backing.read()!).views, [page(empty), view(TEACHING, layout([b]))]);
+});
+
+test("making room drops the oldest known pages and tabs, never what a newer build saved", () => {
+	const newer = { key: ["inbox"], layout: { anything: true } } as unknown as { key: PanelViewKey; layout: PanelLayout };
+	const known = Array.from({ length: 255 }, (_, n) => view(["session", `chat_${n}`], layout([a])));
+	const backing = preference(rawViews(newer, ...known)), store = createPanelLayoutStore(backing);
+	store.update(HOME, open(b));
+	const saved = JSON.parse(backing.read()!).views;
+	assert.deepEqual(saved, JSON.parse(JSON.stringify([newer, ...known.slice(1), view(HOME, layout([b]))])));
+
+	// With nothing it may drop, it saves nothing.
+	const full = rawViews(...known.map(page => ({ ...page, newer: 1 })), newer), crowded = preference(full);
+	createPanelLayoutStore(crowded).update(HOME, open(b));
+	assert.equal(crowded.read(), full);
+	const long = rawViews({ ...newer, layout: "x".repeat(512 * 1024 - 100) as unknown as PanelLayout }), tight = preference(long);
+	createPanelLayoutStore(tight).update(HOME, open(b));
+	assert.equal(tight.read(), long);
+	const tabs = [{ id: ["native-newer", "thing_1"] } as unknown as PanelIntent, ...Array.from({ length: 63 }, (_, n) => plugin("owner", `panel-${n}`))];
+	const crammed = rawViews(view(HOME, layout(tabs))), many = preference(crammed);
+	createPanelLayoutStore(many).update(HOME, open(b));
+	assert.deepEqual(JSON.parse(many.read()!).views, JSON.parse(JSON.stringify([view(HOME, layout([tabs[0]!, ...tabs.slice(2), b]))])));
+});
+
+test("a known tab or page that holds something newer is not dropped to make room, but can be closed", () => {
+	const marked = { ...a, newer: true } as PanelIntent;
+	const others = Array.from({ length: 63 }, (_, n) => plugin("owner", `panel-${n}`));
+	const tabs = preference(rawViews(view(HOME, layout([marked, ...others]))));
+	createPanelLayoutStore(tabs).update(HOME, open(b));
+	const saved = () => JSON.parse(tabs.read()!).views[0].layout;
+	assert.deepEqual(saved().entries, JSON.parse(JSON.stringify([marked, ...others.slice(1), b])));
+	createPanelLayoutStore(tabs).update(HOME, old => layout(old.entries.slice(1)));
+	assert.deepEqual(saved().entries, JSON.parse(JSON.stringify([...others.slice(1), b])));
+
+	const page = view(HOME, layout([marked]));
+	const pages = preference(rawViews(page, ...Array.from({ length: 255 }, (_, n) => view(["session", `chat_${n}`], layout([a])))));
+	const store = createPanelLayoutStore(pages);
+	store.update(PRACTICE, open(b));
+	const { views } = JSON.parse(pages.read()!);
+	assert.equal(views.length, 256);
+	assert.deepEqual(views[0], JSON.parse(JSON.stringify(page)));
+	assert.deepEqual(views[1].key, ["session", "chat_1"]);
+	store.update(HOME, () => empty);
+	assert.equal(JSON.parse(pages.read()!).views.some((saved: { key: unknown[] }) => saved.key[0] === "home"), false);
+});
+
+test("a tab of a newer kind stays the one used last only until the learner uses another", () => {
+	const newer = { id: ["native-newer", "thing_1"] } as unknown as PanelIntent;
+	const after = (saved: readonly PanelIntent[], change: (old: PanelLayout) => PanelLayout) => {
+		const backing = preference(rawViews(view(HOME, layout(saved))));
+		createPanelLayoutStore(backing).update(HOME, change);
+		return JSON.parse(backing.read()!).views[0].layout.recent;
+	};
+	const wide = (old: PanelLayout) => ({ ...old, width: 400 });
+	const close = (intent: PanelIntent) => (old: PanelLayout) => layout(old.entries.filter(entry => entry.id[2] !== intent.id[2]));
+	assert.deepEqual(after([a, newer, b], wide), [a.id, newer.id, b.id]);
+	assert.deepEqual(after([a, newer, b], open(a)), [newer.id, b.id, a.id]);
+	assert.deepEqual(after([a, b, newer], wide), [a.id, b.id, newer.id]);
+	assert.deepEqual(after([a, b, newer], close(b)), [a.id, newer.id]);
+	assert.deepEqual(after([a, b, newer], open(a)), [b.id, newer.id, a.id]);
+	assert.deepEqual(after([a, b, newer], open(c)), [a.id, b.id, newer.id, c.id]);
+	const older = { id: ["native-newer", "thing_0"] } as unknown as PanelIntent;
+	assert.deepEqual(after([older, a, newer, b], open(a)), [older.id, newer.id, b.id, a.id]);
+	assert.deepEqual(after([newer], wide), [newer.id]);
+	assert.deepEqual(after([newer], open(a)), [newer.id, a.id]);
+});
+
+test("a save sends only the pages used since the last one, so a long visit never outgrows storage", () => {
+	const full = layout(Array.from({ length: 64 }, (_, n) => plugin("a".repeat(255), "z".repeat(125) + n)));
+	const backing = preference(), store = createPanelLayoutStore(backing);
+	for (let n = 0; n < 90; n++) store.update(["session", `chat_${n}`], () => full);
+	store.update(HOME, open(a));
+	assert.deepEqual(JSON.parse(backing.writes.at(-1)!).views, [{ ...view(HOME, layout([a])), opened: true }]);
+	assert.deepEqual(createPanelLayoutStore(backing).get(HOME), layout([a]));
+	assert.deepEqual(store.get(["session", "chat_0"]), full, "still applies for this visit");
+});
+
+test("pages from failed saves go with the next one", () => {
+	const backing = preference(), { write } = backing;
+	let full = true;
+	const store = createPanelLayoutStore({ ...backing, write(raw) { if (full) throw new Error("full"); write(raw); } });
+	store.update(HOME, open(a));
+	store.update(TEACHING, open(b));
+	store.update(HOME, () => empty);
+	full = false;
+	store.update(PRACTICE, open(c));
+	const saved = createPanelLayoutStore(backing);
+	assert.deepEqual([HOME, TEACHING, PRACTICE].map(key => saved.get(key)), [empty, layout([b]), layout([c])]);
+});
+
+test("desktop changes to several pages in one turn are all saved, and wait together if that fails", async () => {
+	let raw: string | null = null, writes = 0, full = false;
+	const uiPreferences = { read: () => raw, async write(key: string, value: string) { writes++; if (full) throw new Error("full"); raw = updatePreference(key, raw, value); } };
+	const start = () => rightPanelLayouts({ defaultView: { lh: { uiPreferences } } } as unknown as Document);
+	const store = start(), turn = () => new Promise(resolve => setImmediate(resolve));
+	store.update(TEACHING, open(c));
+	await turn();
+	store.update(HOME, open(a));
+	store.update(PRACTICE, open(b));
+	store.update(TEACHING, () => empty);
+	store.update(HOME, open(b));
+	await turn();
+	assert.equal(writes, 2);
+	assert.deepEqual(JSON.parse(raw!).views, JSON.parse(JSON.stringify([view(PRACTICE, layout([b])), view(HOME, layout([a, b]))])));
+
+	full = true;
+	store.update(HOME, () => empty);
+	store.update(TEACHING, open(a));
+	await turn();
+	full = false;
+	store.update(PRACTICE, open(c));
+	await turn();
+	const saved = start();
+	assert.deepEqual([HOME, TEACHING, PRACTICE].map(key => saved.get(key)), [empty, layout([a]), layout([b, c])]);
+});
+
+test("one turn's changes are all sent, in parts when they are too big for one save", async () => {
+	let raw: string | null = rawViews(view(HOME, layout([a])), view(TEACHING, layout([b])));
+	const sent: number[] = [];
+	const uiPreferences = { read: () => raw, async write(key: string, value: string) { sent.push(JSON.parse(value).views.length); raw = updatePreference(key, raw, value); } };
+	const store = rightPanelLayouts({ defaultView: { lh: { uiPreferences } } } as unknown as Document);
+	const huge = layout(Array.from({ length: 720 }, (_, n) => plugin("a".repeat(255), "z".repeat(124) + n)));
+	store.update(HOME, () => empty);
+	store.update(PRACTICE, () => huge);
+	store.update(SESSION, () => huge);
+	store.update(TEACHING, () => empty);
+	await new Promise(resolve => setImmediate(resolve));
+	assert.deepEqual(sent, [1, 1, 1, 1]);
+	assert.deepEqual(JSON.parse(raw!).views.map((page: { key: unknown; layout: PanelLayout }) => [page.key, page.layout.entries.length]), [[PRACTICE, 64], [SESSION, 64]]);
+});
+
+test("only opening something replaces a page that has become unreadable", () => {
+	const unreadable = { key: HOME, layout: { ...layout([a, b]), active: { newer: true } } };
+	const changes: ((store: ReturnType<typeof rightPanelLayouts>) => void)[] = [
+		store => store.prunePlugins(() => false),
+		store => store.prunePlugins((_, panel) => panel === "notes"),
+		store => store.update(HOME, () => empty),
+		store => store.update(HOME, old => ({ ...old, visible: false, width: 300 })),
+		store => store.update(HOME, open(a)),
+	];
+	for (const change of changes) {
+		const { storage, document } = browserStorage({ [KEY]: rawViews(view(HOME, layout([a, b]))) });
+		const store = rightPanelLayouts(document()), home = () => JSON.parse(storage.getItem(KEY)!).views.find((page: { key: unknown[] }) => page.key[0] === "home");
+		storage.setItem(KEY, JSON.stringify({ version: 2, views: [unreadable] }));
+		change(store);
+		store.update(PRACTICE, open(c));
+		assert.deepEqual(home(), unreadable);
+		store.update(HOME, open(c));
+		assert.deepEqual(home().layout, JSON.parse(JSON.stringify(store.get(HOME))));
+	}
+});
+
+test("looking at a page counts as using it but never saves an old copy over it", () => {
+	const { storage, document } = browserStorage({ [KEY]: rawViews(view(HOME, layout([a, b])), view(TEACHING, layout([a]))) });
+	const stale = rightPanelLayouts(document());
+	rightPanelLayouts(document()).update(HOME, () => layout([b]));
+	stale.get(TEACHING);
+	stale.get(HOME);
+	stale.update(PRACTICE, open(c));
+	const views = () => JSON.parse(storage.getItem(KEY)!).views;
+	assert.deepEqual(views(), JSON.parse(JSON.stringify([view(TEACHING, layout([a])), view(HOME, layout([b])), view(PRACTICE, layout([c]))])));
+	rightPanelLayouts(document()).update(HOME, () => empty);
+	stale.get(HOME);
+	stale.update(PRACTICE, open(a));
+	assert.deepEqual(views().map((saved: { key: unknown }) => saved.key), [TEACHING, PRACTICE], "nor brings a closed one back");
+});
+
+test("a page there is no room for doesn't stop the others being saved", () => {
+	const crowded = view(HOME, layout(Array.from({ length: 64 }, (_, n) => ({ ...plugin("owner", `panel-${n}`), newer: true }) as PanelIntent)));
+	const backing = preference(rawViews(crowded)), store = createPanelLayoutStore(backing);
+	store.update(HOME, open(a));
+	assert.equal(backing.read(), rawViews(crowded));
+	store.update(PRACTICE, open(b));
+	assert.deepEqual(JSON.parse(backing.read()!).views, JSON.parse(JSON.stringify([crowded, view(PRACTICE, layout([b]))])));
+});
+
+test("a newer version another tab saved in the meantime is left alone", () => {
+	const { storage, document } = browserStorage({ [KEY]: rawViews(view(HOME, layout([a]))) });
+	const store = rightPanelLayouts(document());
+	const newer = JSON.stringify({ version: 3, views: [{ newer: true }] });
+	storage.setItem(KEY, newer);
+	store.update(HOME, open(b));
+	assert.equal(storage.getItem(KEY), newer);
+	assert.deepEqual(store.get(HOME), layout([a, b]), "still applies for this visit");
 });
 
 test("mixed layout uses v2; panel-only layouts keep the exact historical wire bytes", () => {
@@ -190,23 +428,13 @@ test("mixed layout uses v2; panel-only layouts keep the exact historical wire by
 	assert.equal(back.read(), historical);
 });
 
-test("native demo layout is v2, session-only and stores only an exact steer ID", () => {
+test("native demo layout is v2 and stores only an exact steer ID", () => {
 	const demo: PanelIntent = { id: ["native-demo", "steer_demo:1"] };
-	const encoded = (key: PanelViewKey, value: PanelLayout, version = 2) => JSON.stringify({ version, views: [view(key, value)] });
 	const back = preference(), store = createPanelLayoutStore(back);
 	store.update(SESSION, open(demo));
-	assert.deepEqual(JSON.parse(back.read()!), JSON.parse(encoded(SESSION, layout([demo]))));
+	assert.deepEqual(JSON.parse(back.read()!), { version: 2, views: [view(SESSION, layout([demo]))] });
 	assert.equal(writeViews(readViews(back.read())!), back.read());
 	assert.deepEqual(createPanelLayoutStore(back).get(SESSION), layout([demo]));
-	for (const raw of [
-		encoded(SESSION, layout([demo]), 1),
-		encoded(HOME, layout([demo])),
-		encoded(SESSION, layout([{ id: ["native-demo", ""] }])),
-		encoded(SESSION, layout([{ id: ["native-demo", "invalid/id"] }])),
-		encoded(SESSION, layout([{ id: ["native-demo", "a".repeat(257)] }])),
-		encoded(SESSION, layout([{ ...demo, nativeThread: native.nativeThread }])),
-		encoded(SESSION, { ...empty, floating: [demo] }),
-	]) assert.equal(readViews(raw), undefined, raw.slice(0, 100));
 });
 
 test("Structure layout restores only tab placement for the exact session", () => {
@@ -221,37 +449,17 @@ test("Structure layout restores only tab placement for the exact session", () =>
 	assert.equal(writeViews(readViews(raw)!), raw);
 	assert.deepEqual(createPanelLayoutStore(backing).get(SESSION), hidden);
 	assert.deepEqual(createPanelLayoutStore(backing).get(["session", "chat_other"]), empty);
-	const encoded = (key: PanelViewKey, value: PanelLayout) => JSON.stringify({ version: 2, views: [view(key, value)] });
-	assert.equal(readViews(encoded(HOME, layout([structure]))), undefined);
-	assert.equal(readViews(encoded(SESSION, { ...empty, floating: [structure] })), undefined);
-	assert.equal(readViews(encoded(SESSION, layout([{ ...structure, nativeThread: native.nativeThread }]))), undefined);
 });
 
-test("v2 rejects conflicting placement, non-layout fields and combined intent overflow", () => {
-	const dock: PanelIntent = { id: ["plugin-window", "owner-a", "outline"] };
+test("floating windows count towards the tab limit", () => {
 	const floater: PanelIntent = { id: ["plugin-window", "owner-a", "pop"], frame: { x: 0, y: 8, width: 100, height: 100 } };
-	const encoded = (data: unknown, version = 2) => JSON.stringify({ version, views: [{ key: SESSION, layout: data }] });
 	const panels = Array.from({ length: 64 }, (_, n) => plugin("owner", `panel-${n}`));
-	for (const raw of [
-		encoded({ ...layout([dock]), floating: [dock] }),
-		encoded({ ...layout([native]), floating: [native] }),
-		encoded({ ...empty, floating: [floater, floater] }),
-		encoded({ ...empty, floating: [a] }),
-		encoded({ ...empty, floating: [{ id: ["native-plan"] }] }),
-		encoded({ ...empty, floating: [{ ...floater, frame: { ...floater.frame, width: 0 } }] }),
-		encoded({ ...empty, floating: [{ ...floater, frame: { ...floater.frame, x: -1_000_001 } }] }),
-		encoded({ ...empty, floating: [{ ...floater, frame: { ...floater.frame, content: "never saved" } }] }),
-		encoded({ ...empty, floating: [floater] }, 1),
-		encoded(layout([dock]), 1),
-		encoded({ ...layout(panels), floating: [floater] }),
-		encoded({ ...layout([dock]), floating: [floater] }).padEnd(512 * 1024 + 1),
-	]) assert.equal(readViews(raw), undefined, raw.slice(0, 100));
 	const backing = preference();
 	const store = createPanelLayoutStore(backing);
 	store.update(SESSION, () => ({ ...layout(panels), floating: [floater] }));
-	assert.equal(store.get(SESSION).entries.length, 63);
-	assert.deepEqual(store.get(SESSION).floating, [floater]);
-	assert(readViews(backing.read()));
+	const saved = createPanelLayoutStore(backing).get(SESSION);
+	assert.deepEqual(saved.entries, panels.slice(1));
+	assert.deepEqual(saved.floating, [floater]);
 });
 
 test("denied storage is an in-memory preference, including read-only width fallback", async () => {
@@ -384,38 +592,64 @@ test("capacity evicts least-recently-used views, bounds intents by MRU and prese
 	store.get(key(0));
 	const writes = backing.writes.length;
 	store.update(key(256), open(b));
-	assert.deepEqual(store.get(key(1)), empty);
-	assert.deepEqual(store.get(key(0)), layout([a]));
 	assert.deepEqual(createPanelLayoutStore(backing).get(key(1)), empty);
+	assert.deepEqual(createPanelLayoutStore(backing).get(key(0)), layout([a]));
 	assert.equal(backing.writes.length, writes + 1);
 	const entries = Array.from({ length: 65 }, (_, i) => plugin("owner", `panel-${i}`));
 	const last = entries[0]!, recent = [...entries.slice(1).map(entry => entry.id), last.id];
 	store.update(key(256), () => layout(entries, recent));
-	assert.deepEqual(store.get(key(256)), layout(entries.filter((_, i) => i !== 1), recent.slice(1)));
-	assert.deepEqual(createPanelLayoutStore(backing).get(key(256)), store.get(key(256)));
+	assert.deepEqual(createPanelLayoutStore(backing).get(key(256)), layout(entries.filter((_, i) => i !== 1), recent.slice(1)));
+	assert.deepEqual(store.get(key(256)), layout(entries, recent), "open tabs stay until the page closes");
 });
 
-test("JSON byte cap limits both saved and in-memory view layouts", () => {
+test("JSON byte cap drops the oldest saved pages", () => {
 	const backing = preference(), store = createPanelLayoutStore(backing);
 	const entries = Array.from({ length: 64 }, (_, i) => plugin("a".repeat(255), "z".repeat(125) + i));
 	const initial = layout(entries);
 	const key = (i: number): PanelViewKey => ["session", `chat_long_${i}`];
 	for (let i = 0; i < 20; i++) store.update(key(i), () => initial);
-	assert(backing.writes.every(raw => Buffer.byteLength(raw) <= 512 * 1024));
-	assert.deepEqual(store.get(key(0)), empty);
-	assert.deepEqual(store.get(key(19)), initial);
+	assert(Buffer.byteLength(backing.read()!) <= 512 * 1024);
 	const restored = createPanelLayoutStore(backing);
 	assert.deepEqual(restored.get(key(0)), empty);
 	assert.deepEqual(restored.get(key(19)), initial);
 });
 
-test("invalid mutations do not introduce extra fields or corrupt valid stored layout", () => {
+test("invalid mutations do not corrupt valid stored layout", () => {
 	const backing = preference(), store = createPanelLayoutStore(backing);
 	store.update(HOME, open(a));
 	const snapshot = store.get(HOME);
-	store.update(HOME, old => ({ ...old, draft: "private text" }));
 	store.update(HOME, () => layout([native]));
 	store.update(HOME, old => ({ ...old, active: ["plugin", "absent", "panel"] as PanelIdentity }));
 	assert.equal(store.get(HOME), snapshot);
 	assert.equal(backing.writes.length, 1);
+});
+
+test("a tab an older build floated keeps its page readable, and only storage may hold its old panel", () => {
+	const floater = { id: ["plugin-window", "owner-a", "pop"], frame: { x: 1, y: 1, width: 400, height: 300 } } as const;
+	const stored = (panel: unknown) => JSON.stringify({ version: 2, views: [{ key: HOME, layout: { ...layout([a]), floating: [{ ...floater, panel }] } }] });
+	for (const panel of [1, "newer"]) {
+		assert.deepEqual(createPanelLayoutStore(preference(stored(panel))).get(HOME), { ...layout([a]), floating: [floater] });
+		const backing = preference(stored(panel));
+		createPanelLayoutStore(backing).update(HOME, open(b));
+		assert.deepEqual(JSON.parse(backing.read()!).views[0].layout, { ...layout([a, b]), floating: [floater] }, "and saving drops it");
+	}
+	const store = createPanelLayoutStore(preference());
+	store.update(HOME, () => ({ ...layout([a]), floating: [{ ...floater, panel: 1 }] }));
+	assert.deepEqual(store.get(HOME), empty, "the app never has one");
+	assert.throws(() => updatePreference(KEY, null, stored(1)), "nor sends one");
+});
+
+test("what a newer build stored about panel 0 is kept while it has tabs, also when it is the only panel", () => {
+	const pinned = { id: 0, future: { mode: "pinned" } }, inSecond = { ...b, panel: 1 };
+	const saved = (value: object) => JSON.stringify({ version: 1, views: [{ key: HOME, layout: value }] });
+	const panels = (raw: string | null) => JSON.parse(raw!).views[0].layout.panels;
+	const one = preference(saved({ ...layout([a]), panels: [pinned] }));
+	createPanelLayoutStore(one).update(HOME, old => ({ ...open(b)(old), panels: undefined }));
+	assert.deepEqual(panels(one.read()), [pinned]);
+	const split = preference(saved({ ...layout([a, inSecond]), panels: [pinned, { id: 1 }] }));
+	createPanelLayoutStore(split).update(HOME, () => layout([a, b]));
+	assert.deepEqual(panels(split.read()), [pinned], "joined");
+	const plain = preference(saved({ ...layout([a, inSecond]), panels: [{ id: 0 }, { id: 1 }] }));
+	createPanelLayoutStore(plain).update(HOME, () => layout([a, b]));
+	assert.equal(panels(plain.read()), undefined, "and otherwise one panel is stored as before");
 });
