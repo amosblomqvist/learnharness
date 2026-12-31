@@ -31,6 +31,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run plugins:setup
+      - run: npm run plugins:build-core
       - name: Tag must match package.json
         if: github.event_name == 'push'
         run: |
