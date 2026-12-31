@@ -75,8 +75,9 @@ import {
  * this snapshot as permission to send; the client still reads the record. */
 export function firstComposerModel(models: ModelsSettings | undefined, session?: ChatSettings) {
 	const model = session?.model ?? models?.strong?.model;
-	const thinkingLevel = session?.thinkingLevel ?? models?.strong?.thinkingLevel;
+	const preferredLevel = session?.thinkingLevel ?? models?.strong?.thinkingLevel;
 	const entry = model && connectionModel(model.provider, model.id);
+	const thinkingLevel = preferredLevel && entry?.provider === CUSTOM_PROVIDER.id ? clampThinkingLevel(entry, preferredLevel) : preferredLevel;
 	return { model, thinkingLevel, levels: entry ? getSupportedThinkingLevels(entry) : undefined, ...(entry && offUsesServerDefault(entry) ? { offUsesServerDefault: true } : {}) };
 }
 

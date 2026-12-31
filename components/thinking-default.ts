@@ -12,7 +12,7 @@
  * wins, and after a swap the WRITE clamps server-side, the signal
  * re-reads, and the clamped truth displays).
  */
-import { DEFAULT_THINKING_ORDER } from "@/src/core";
+import { CUSTOM_PROVIDER, DEFAULT_THINKING_ORDER, THINKING_LEVELS, type ModelCatalogEntry } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 
 /** Display labels for the levels (shared by every trigger that shows
@@ -44,6 +44,22 @@ export function defaultOrderLevel(supported: readonly ThinkingLevel[]): Thinking
 		if (supported.includes(level)) return level;
 	}
 	return supported[0] ?? "off";
+}
+
+/** Read-only projection. Custom metadata can change without a model pick, so
+ * show what Pi will run without overwriting the user's saved preference. Match
+ * Pi's clamp: prefer the first supported level at or above the requested one,
+ * then the highest supported level below it. The catalog is already in Pi order. */
+export function displayedThinkingLevel(
+	preferred: ThinkingLevel | undefined,
+	model?: Pick<ModelCatalogEntry, "provider" | "supportedLevels">,
+): ThinkingLevel | undefined {
+	if (!preferred || model?.provider !== CUSTOM_PROVIDER.id) return preferred;
+	const levels = model.supportedLevels;
+	if (levels.includes(preferred)) return preferred;
+	const requested = THINKING_LEVELS.indexOf(preferred);
+	if (requested === -1) return levels[0] ?? "off";
+	return levels.find(level => THINKING_LEVELS.indexOf(level) >= requested) ?? levels.at(-1) ?? "off";
 }
 
 /** An EXPLICIT level always rides — even when the fresh pick's model

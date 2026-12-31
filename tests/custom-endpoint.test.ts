@@ -26,6 +26,7 @@ import {
 	buildOpenAiCompatibleProvider,
 	discoverModels,
 	mergeManualModels,
+	offUsesServerDefault,
 } from "../src/server/custom-provider.ts";
 import { piModels } from "../src/agent/models.ts";
 import { getSupportedThinkingLevels, normalizeContext } from "@earendil-works/pi-ai";
@@ -573,7 +574,10 @@ describe("discoverModels", () => {
 			["no-list", { capabilities: { reasoning: true } }, ["off", "minimal", "low", "medium", "high"]],
 			// A reasoning object can say "does not think", and a list can hold only "none".
 			["does-not-think", { reasoning: { thinks: false } }, ["off"]],
-			["none-only", { reasoning: { supported_efforts: ["none"] } }, ["off"]],
+			["none-only", { reasoning: { supported_efforts: [" NONE "] } }, ["off"]],
+			["unknown-reasoning", { reasoning: true, thinking_levels: ["auto", 42] }, ["off", "minimal", "low", "medium", "high"]],
+			["unknown-only", { effort: { supported_levels: ["auto", 42] } }, ["off"]],
+			["later-usable-list", { reasoning: { supported_efforts: ["auto"] }, thinking_levels: ["high"] }, ["off", "high"]],
 		];
 		stubFetch(() => ({ status: 200, body: { data: cases.map(([id, row]) => ({ id, ...row })) } }));
 		const r = await discoverModels("http://h/v1");
@@ -581,6 +585,7 @@ describe("discoverModels", () => {
 		const { models } = sanitizeUserSettings({ customProvider: { models: r.models } })!.customProvider!;
 		const built = new Map(buildOpenAiCompatibleProvider({ baseUrl: "http://h/v1", models: models! }).getModels().map((m) => [m.id, m]));
 		for (const [id, , levels] of cases) assert.deepEqual(getSupportedThinkingLevels(built.get(id)!), levels, id);
+		assert.deepEqual(models?.find(model => model.id === "unknown-only"), { id: "unknown-only" });
 	});
 
 	it("Off sends none only where the endpoint accepts it", async () => {
@@ -601,6 +606,36 @@ describe("discoverModels", () => {
 			} }).result();
 		}
 		assert.deepEqual(sent, { accepts: "none", "none-only": "none", silent: undefined });
+	});
+
+	it("reports whether Off sends a control without overriding Pi's native formats or suppression", async () => {
+		const context = normalizeContext({ systemPrompt: "Offline", messages: [{ role: "user", content: "hi", timestamp: 1 }] });
+		for (const [baseUrl, offPin, reasoning, offDefault, effort, thinking, nativeReasoning] of [
+			["https://gateway.invalid/v1", true, "off", false, "none", undefined, undefined],
+			["https://gateway.invalid/v1", false, "off", true, undefined, undefined, undefined],
+			["https://gateway.invalid/v1", false, "max", true, "max", undefined, undefined],
+			["https://api.ant-ling.com/v1", false, "off", false, undefined, { type: "disabled" }, undefined],
+			["https://api.deepseek.com/v1", true, "off", false, undefined, { type: "disabled" }, undefined],
+			["https://openrouter.ai/api/v1", false, "off", false, undefined, undefined, { effort: "none" }],
+			["https://api.x.ai/v1", true, "off", true, undefined, undefined, undefined],
+			["https://api.x.ai/v1", true, "max", true, undefined, undefined, undefined],
+		] as const) {
+			const provider = buildOpenAiCompatibleProvider({ baseUrl, models: [{ id: "fixture" }], overrides: {
+				fixture: { thinkingLevels: offPin ? ["off", "max"] : ["max"] },
+			} });
+			const model = provider.getModels()[0]!;
+			let captured: unknown;
+			let attemptedFetch = false;
+			await provider.streamSimple(model, context, { apiKey: "fixture", reasoning,
+				fetch: async () => { attemptedFetch = true; throw new Error("offline fixture"); },
+				onPayload: (value) => { captured = value; throw new Error("captured before any request"); },
+			}).result();
+			assert.equal(attemptedFetch, false, baseUrl);
+			assert.ok(captured, baseUrl);
+			const payload = captured as Record<string, unknown>;
+			assert.deepEqual([offUsesServerDefault(model), payload.reasoning_effort, payload.thinking, payload.reasoning],
+				[offDefault, effort, thinking, nativeReasoning], `${baseUrl} with ${reasoning}`);
+		}
 	});
 
 	it("guards the scheme before any fetch", async () => {

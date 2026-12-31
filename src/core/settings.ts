@@ -258,8 +258,8 @@ export interface CustomModel {
 	/** Max output tokens, from the endpoint. Absent → the default. */
 	maxTokens?: number;
 	/** The effort levels the endpoint lists, in Pi's order and never "off".
-	 *  Empty means it published a list Pi has no level for, so only Off is
-	 *  offered. Absent means it listed none, so Pi's standard set applies. */
+	 *  Discovery writes an empty list for an explicit "none"-only ladder.
+	 *  Absent means no usable list, so Pi's standard set applies if reasoning. */
 	thinkingLevels?: ThinkingLevel[];
 	/** Whether the endpoint accepts effort "none" to turn thinking off. False
 	 *  means the model always thinks. Absent means the endpoint did not say. */
@@ -275,8 +275,8 @@ export interface CustomModelOverride {
 	context?: number;
 	maxTokens?: number;
 	reasoning?: boolean;
-	/** Replaces the endpoint's effort levels. "off" here means Off sends
-	 *  "none"; without it, Off sends nothing unless the model always thinks. */
+	/** Replaces the endpoint's effort levels. "off" requests explicit Off
+	 *  where Pi supports it; Pi still owns the provider's wire format. */
 	thinkingLevels?: ThinkingLevel[];
 }
 

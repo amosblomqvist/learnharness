@@ -14,7 +14,7 @@ import { Hint } from "@/components/ui/hint";
 import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
 import { useModelCatalog } from "@/components/model-catalog";
 export { useModelCatalog } from "@/components/model-catalog";
-import { defaultOrderLevel, populateLevel, THINKING_LABEL, thinkingLabel } from "@/components/thinking-default";
+import { defaultOrderLevel, displayedThinkingLevel, populateLevel, THINKING_LABEL, thinkingLabel } from "@/components/thinking-default";
 
 /** A server-read display seed, not the record which authorizes sends/picks. */
 type ModelDisplaySeed = ChatSettings & { levels?: readonly ThinkingLevel[]; offUsesServerDefault?: boolean };
@@ -137,7 +137,7 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 	// stored level shows the RESOLVED level — the ordering's first supported
 	// — because that is exactly what the engine build would run. Display-
 	// only: the record stays unset until a fresh pick populates it.
-	const effectiveLevel = storedLevel ?? (entry ? defaultOrderLevel(levels) : undefined);
+	const effectiveLevel = displayedThinkingLevel(storedLevel, entry) ?? (entry ? defaultOrderLevel(levels) : undefined);
 
 	// Catalog validation and shortcuts still use the live record above. Seed
 	// the paint and row budget together so even the pre-hydration toolbar has
@@ -154,7 +154,8 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 	const displayLevel = (recordReady ? effectiveLevel : seed?.thinkingLevel) ?? seededLevel;
 	const displayLabel = composerModelLabel(displayId);
 	// The seed describes only its own model, and only until the catalog loads.
-	const labelModel = entry ?? (displayId === seed?.model?.id && displayProvider === seed?.model?.provider ? seed : undefined);
+	const labelModel = entry && displayId === entry.id && displayProvider === entry.provider ? entry
+		: displayId === seed?.model?.id && displayProvider === seed?.model?.provider ? seed : undefined;
 	const levelLabel = displayLevel === undefined ? "—" : thinkingLabel(displayLevel, labelModel);
 	const fitIdentity = useRef(seed?.model ? `${seed.model.provider}:${seed.model.id}` : undefined);
 	useLayoutEffect(() => {

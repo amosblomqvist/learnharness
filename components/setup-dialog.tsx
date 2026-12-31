@@ -17,7 +17,7 @@ import { Hint } from "@/components/ui/hint";
 import { ProviderSections } from "@/components/settings/keys-section";
 import { ChatGPTBackgroundAccess } from "@/components/settings/chatgpt-connection";
 import { NativeSubscriptionBackgroundAccess } from "@/components/settings/subscription-connections";
-import { defaultOrderLevel, populateLevel, THINKING_LABEL, thinkingLabel } from "@/components/thinking-default";
+import { defaultOrderLevel, displayedThinkingLevel, populateLevel, THINKING_LABEL, thinkingLabel } from "@/components/thinking-default";
 import { ThinkingMenuList } from "@/components/settings/model-menu";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 
@@ -232,8 +232,8 @@ function OpenSetupDialog({ onClose, onDone, returnFocusFallback }: SetupDialogPr
 						</p>
 						{SLOT_ORDER.map((slot) => {
 							const entry = picked[slot];
-							const level = levels[slot];
 							const metadata = catalog?.models.find((m) => m.id === entry?.id && m.provider === entry.provider);
+							const level = displayedThinkingLevel(levels[slot], metadata);
 							// Unavailable metadata cannot erase or clamp a saved preference.
 							const levelsForEntry = metadata?.supportedLevels ?? (entry ? Object.keys(THINKING_LABEL) : []);
 							const available = catalog?.models ?? (failed ? [] : undefined);

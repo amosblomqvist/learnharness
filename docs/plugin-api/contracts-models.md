@@ -191,8 +191,8 @@ supportedLevels: ThinkingLevel[];
 
 ### ModelCatalogEntry offUsesServerDefault
 
-Custom endpoints only: true when choosing "off" sends no effort, so the
-server decides whether the model thinks.
+Custom endpoints only: true when choosing "off" sends no thinking
+control, so the server decides whether the model thinks.
 
 ```ts
 offUsesServerDefault?: boolean;

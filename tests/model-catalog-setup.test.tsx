@@ -13,7 +13,7 @@ import { checkAntigravityStatus, refreshRemoteModelCatalog, useModelCatalog } fr
 import { notifySettingsSaved } from "../components/settings-signal.ts";
 import { useModelSetup, savedSlotsConfigured, selectedModelUnavailable, strongKeyless, openModelPicker } from "../components/setup-cta.tsx";
 import { StatsBar } from "../components/stats-bar.tsx";
-import { CLAUDE_CODE_MINIMUM_VERSION, CLAUDE_CODE_PROVIDER, type ModelCatalogEntry, type ModelCatalogHttpResponse, type ModelsSettings } from "../src/core/index.ts";
+import { CLAUDE_CODE_MINIMUM_VERSION, CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER, type ModelCatalogEntry, type ModelCatalogHttpResponse, type ModelsSettings } from "../src/core/index.ts";
 
 const dom = parseHTML("<html><body></body></html>");
 Object.assign(globalThis, {
@@ -392,6 +392,44 @@ for (const chatId of [undefined, "fixture"] as const) test(`${chatId ? "session"
 	assert.ok(element("model-menu").lastElementChild === element("model-list"), "no trailing footer or divider");
 	await answer(requests.length - 1, catalog(false));
 	assert.match(element("model-menu").textContent ?? "", /No models — add a provider key in Providers/);
+});
+
+test("custom reconnect shows the level Pi will run without rewriting a session or tier's saved Off", async () => {
+	installFetch();
+	const body = catalog();
+	const entry: ModelCatalogEntry = { ...a, provider: CUSTOM_PROVIDER.id, offUsesServerDefault: true };
+	const strong = { model: { provider: entry.provider, id: entry.id }, thinkingLevel: "off" } as const;
+	const models = { strong };
+	body.models = [entry]; body.slots.strong = strong;
+	body.providers = [{ id: entry.provider, envVar: CUSTOM_PROVIDER.envVar, keyPresent: true }];
+	const requestsOnly = globalThis.fetch;
+	const sessionWrites: unknown[] = [];
+	globalThis.fetch = async (input, init) => {
+		if (input === "/api/settings") return Response.json({ settings: { models } });
+		if (input === "/api/chats/fixture") return Response.json({ settings: strong });
+		if (input === "/api/chats/fixture/settings") { sessionWrites.push(init?.body); return Response.json({ settings: strong }); }
+		return requestsOnly(input, init);
+	};
+	let tierWrites = 0;
+	await warm(body);
+	await render(<><Reader /><StatsBar turns={[]} chatId="fixture" />
+		<AgentSection agent={undefined} models={models} graph={undefined} compaction={undefined} onSectionChange={() => true}
+			onModelsChange={() => { tierWrites++; }} onCompactionChange={() => true} /></>);
+	assert.match(element("stats-thinking").textContent ?? "", /^server default/);
+	const updated = { ...body, models: [{ ...entry, supportedLevels: ["low", "high"], offUsesServerDefault: undefined }] } satisfies ModelCatalogHttpResponse;
+	await act(async () => notifySettingsSaved("keys"));
+	await answer(requests.length - 1, updated);
+	assert.match(element("stats-thinking").textContent ?? "", /^low/);
+	assert.match(element("slot-thinking-strong").textContent ?? "", /^low/);
+	await click("stats-thinking");
+	assert.deepEqual(levels(), ["low✓", "high"]);
+	await click("stats-thinking");
+	await act(async () => notifySettingsSaved("keys"));
+	await answer(requests.length - 1, body);
+	assert.match(element("stats-thinking").textContent ?? "", /^server default/, "the original Off preference returns when supported");
+	assert.deepEqual(sessionWrites, []);
+	assert.equal(tierWrites, 0);
+	assert.deepEqual(writes, []);
 });
 
 test("saved completeness follows ordinary repairs and survives temporary connection invalidation", async () => {

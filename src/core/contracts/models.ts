@@ -19,8 +19,8 @@ export interface ModelCatalogEntry {
 	input: ("text" | "image")[];
 	/** Thinking levels accepted by this model, as reported by the host catalog. */
 	supportedLevels: ThinkingLevel[];
-	/** Custom endpoints only: true when choosing "off" sends no effort, so the
-	 * server decides whether the model thinks. */
+	/** Custom endpoints only: true when choosing "off" sends no thinking
+	 * control, so the server decides whether the model thinks. */
 	offUsesServerDefault?: boolean;
 	/** Null when LearnHarness cannot estimate prices for this connection. */
 	cost: { input: number; output: number; cacheRead: number; cacheWrite: number } | null;
