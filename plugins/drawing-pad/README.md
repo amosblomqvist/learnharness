@@ -131,6 +131,55 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
 - Each session's sheet lives only in this app window's memory across navigation.
   Reload/restart/disable loses unsent work. No editable draft persistence.
 
+## Drawing from a tablet
+
+Off by default. Once turned on in **Settings → Drawing Pad → Set up**, the plugin backend
+listens on the configured port (default 47831, all interfaces) and serves a small page that
+a tablet's browser opens as a second pen for the open pad. User guide:
+`docs/drawing-on-a-tablet.md` in the LearnHarness repository.
+
+- **Pairing.** Set up shows a QR code for a one-time pairing link (`/pair/<code>`, random,
+  single use, ten minutes). It redirects to `/t/<device token>/`, where the token is the only
+  credential: it is in the address so a home-screen bookmark carries it (iOS keeps Safari and
+  home-screen storage apart). Tokens are 256-bit random, stored SHA-256-hashed with device
+  name and times in `<data>/tablet.json` (`0600`) and compared in constant time. Failed
+  attempts are rate limited. Removing a device ends its stream and invalidates the token.
+- **Exposure.** Only these routes exist: `/` (a one-line explanation), `/pair/<code>`, and
+  under `/t/<token>/` the page, its script and manifest, `events` (server-sent events),
+  `bg/<hash>` (the reference raster), `op` (POST) and `state`. No host API, session, key or
+  setting is reachable. Plain HTTP: not encrypted. Request bodies are capped at 4 MB.
+- **Single writer.** The desktop sheet stays the only writer. The frontend publishes its
+  stroke history to the backend as splices (`from`, `tail`, `total`; the raster once per
+  draft), and the backend mirrors it so a late tablet sees the current drawing. Tablet
+  operations (`stroke`, `undo`, `clear`, live points) come back as plugin notifications that
+  the frontend applies through the same `Sheets` methods the toolbar uses. A mismatch makes
+  the backend ask for a full resend. A repeated operation ID is applied once, so the tablet
+  can safely retry.
+- **Which pad.** The tablet follows the pad opened or touched last, in any app window. Drawing IDs
+  on the wire include the window, because every window receives a tablet's operations. A window
+  that closes its pad, or starts without one, makes the backend ask the others for theirs. A
+  window that no longer answers loses the tablet, which then shows its waiting message.
+- **Question.** The tablet shows the question only while **Show question** is on, like the pad.
+- **Tablet page.** It shows the desktop's confirmed history plus its own not-yet-acknowledged
+  strokes, which expire after eight seconds. Live pen points are painted on the desktop as a
+  preview until the stroke is committed. One touch draws and two move and zoom, on the
+  tablet only. Once a tablet has used a pen the browser reports as one, only the pen draws and one
+  finger moves; the page remembers that in local storage until the tablet is paired again. Its colors follow the app theme.
+- **Storage.** `tablet.json` holds `{enabled, port, devices}`, separate from `settings.json`,
+  whose shape is unchanged. A missing or unreadable file means off.
+- **Code.** [`tablet-server.ts`](src/tablet-server.ts) (listener, pairing, relay),
+  [`tablet-protocol.ts`](src/tablet-protocol.ts) (validation of everything that crosses a
+  boundary), [`tablet-link.ts`](src/tablet-link.ts) (desktop side),
+  [`tablet-setup.ts`](src/tablet-setup.ts) and [`tablet-qr.ts`](src/tablet-qr.ts) (Settings),
+  [`tablet-page.ts`](src/tablet-page.ts), [`tablet-model.ts`](src/tablet-model.ts) and
+  [`tablet-html.ts`](src/tablet-html.ts) (the page). The build bundles the page and embeds it
+  in `backend.cjs`; the QR code comes from the `qrcode-generator` package.
+
+`npm test` covers the protocol, the server over real HTTP, the desktop link and the page
+model. `npm run test:tablet` runs the page in Chrome (`CHROME_PATH`, default
+`/usr/bin/google-chrome-stable`) against the real server with the desktop side simulated.
+Neither establishes real pen hardware, firewall or `.local` name behavior.
+
 ## Keyboard shortcuts
 
 Settings → Keyboard → Drawing Pad lists all nine actions, including when the pad
@@ -221,7 +270,8 @@ work. Async work honors cancellation and cannot reopen a disposed surface. Host-
 image processing/limits and text-only-model refusals remain authoritative.
 
 No runtime host imports, native DOM scraping, global key hook, polling, inference,
-core-record writes, app replacement, or installer are included. Keyboard bindings
+core-record writes, app replacement, or installer are included. The only network
+listener is the opt-in one for [drawing from a tablet](#drawing-from-a-tablet). Keyboard bindings
 are declared on public plugin actions; the host owns dispatch and Escape.
 
 ## Development

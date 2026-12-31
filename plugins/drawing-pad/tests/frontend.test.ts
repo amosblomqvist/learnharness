@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import type { PluginAction, PluginActionContext, PluginFrontendContext, PluginNotification, PluginRegisteredPageWindow, PluginSettingsSchema, PluginSurfaceProps, PluginSurfaceTarget, PluginWidgetOptions } from "learnharness-plugin-api";
+import type { PluginAction, PluginActionContext, PluginFrontendContext, PluginNotification, PluginRegisteredPageWindow, PluginSurfaceProps, PluginSurfaceTarget, PluginWidgetOptions } from "learnharness-plugin-api";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,13 +11,15 @@ import type { SessionSheet, Sheets } from "../src/state.ts";
 import type { Stroke } from "../src/strokes.ts";
 import { appPalette } from "../src/theme.ts";
 import { acceptedPoseKeys } from "../src/poses.ts";
+import { wireDraftId, windowOf, type PublishMessage } from "../src/tablet-protocol.ts";
+import { settingsHost, TABLET_OFF } from "./settings-host.ts";
 function fixture(supportsDocking = false, supportsClose = true) {
   const signal = new AbortController(), notifications = new Set<(event: PluginNotification) => void>(), events = new Set<(event: unknown) => void>(), resyncs = new Set<() => void>();
-  const actions = new Map<string, PluginAction>(); let schema: PluginSettingsSchema | undefined, surface: PluginSurfaceProps | undefined;
+  const actions = new Map<string, PluginAction>(); const settings = settingsHost(); let surface: PluginSurfaceProps | undefined;
   const openings: { target: unknown; options: PluginWidgetOptions }[] = [];
   let registration: PluginRegisteredPageWindow | undefined, interception: Parameters<PluginFrontendContext["registerSubmissionInterceptor"]>[0] | undefined;
   const registeredOpens: (PluginSurfaceTarget | undefined)[] = [], registeredCloses: (PluginSurfaceTarget | undefined)[] = [];
-  let closes = 0, disposedSettings = 0;
+  let closes = 0;
   let saved = { revision: 0, darkInkColor: "#ffffff", lightInkColor: "#000000", imageScale: 50, showQuestion: false };
   const calls: { name: string; value: unknown }[] = [];
   let read: () => unknown | Promise<unknown> = () => ({ ...saved });
@@ -27,10 +29,11 @@ function fixture(supportsDocking = false, supportsClose = true) {
     placeAction() { return () => {}; },
     registerSubmissionInterceptor(value: typeof interception) { interception = value; return () => { interception = undefined; }; },
     refreshActions() {}, refreshSubmissions() {},
-    registerSettings(value: PluginSettingsSchema) { schema = value; return { update(value: PluginSettingsSchema) { schema = value; }, dispose() { disposedSettings++; schema = undefined; } }; },
+    registerSettings: settings.registerSettings,
     async call(name: string, value: unknown) {
       calls.push({ name, value });
       if (name === "get-settings") return await read();
+      if (name === "tablet-status") return TABLET_OFF;
       if (name === "set-ink-color" || name === "set-image-scale" || name === "set-show-question") {
         saved = { ...saved, ...(value as Partial<typeof saved>), revision: saved.revision + 1 };
         return { ...saved };
@@ -48,14 +51,14 @@ function fixture(supportsDocking = false, supportsClose = true) {
         ...(supportsClose && { close(target?: PluginSurfaceTarget) { registeredCloses.push(target); } }),
         dispose() { registration = undefined; } };
     } }),
-    ui: { openSurface(target: unknown, props: PluginSurfaceProps, options: PluginWidgetOptions) {
+    ui: { ...settings.ui, openSurface(target: unknown, props: PluginSurfaceProps, options: PluginWidgetOptions) {
       openings.push({ target, options }); surface = props;
       return { update() {}, dispose() { closes++; surface = undefined; } };
     } },
   } as unknown as PluginFrontendContext;
   return { ctx, actions, signal, notifications, events, resyncs, calls, openings, registeredOpens, registeredCloses,
-    registration: () => registration, interception: () => interception, schema: () => schema,
-    surface: () => surface, closes: () => closes, disposedSettings: () => disposedSettings,
+    registration: () => registration, interception: () => interception, schema: settings.schema,
+    surface: () => surface, closes: () => closes, disposedSettings: settings.disposed,
     setRead(fn: typeof read) { read = fn; },
     notify(value: unknown) { for (const fn of notifications) fn({ pluginId: "drawing-pad", topic: "settings-changed", data: value }); },
   };
@@ -175,7 +178,7 @@ const refreshBundle = await build({ stdin: { contents: `export {activate} from $
       export const exportSheet=async captured=>{globalThis.__drawingRefreshProbe.captured=captured;return {type:'image',mimeType:'image/png',data:'controlled-png'};};
       export const captureBackground=async()=>{throw new Error('not used');};` }));
     builder.onLoad({ filter: /\/src\/sheet\.ts$/ }, () => ({ loader: "js", contents: `
-      export const mountSheet=(_container,_ctx,sheets,state,input,signal)=>{Object.assign(globalThis.__drawingRefreshProbe,{sheets,state,input,signal});
+      export const mountSheet=(_container,_ctx,sheets,state,input,signal,onUse)=>{Object.assign(globalThis.__drawingRefreshProbe,{sheets,state,input,signal,onUse});
         return {flush(){globalThis.__drawingRefreshProbe.flushed = state;},dispose(){},canUseEditingShortcuts(){return false},canUndo(){return false},undo(){},togglePenEraser(){},selectHand(){}};};` }));
   } }] });
 const { activate: activateControlled } = await import(`data:text/javascript;base64,${Buffer.from(refreshBundle.outputFiles[0]!.text).toString("base64")}`) as {
@@ -252,6 +255,32 @@ it("submission from a restored pad flushes the same sheet and appends its workin
     assert.equal(probe.sheets!.pending(state), false);
   } finally { scope.abort(); off(); }
 });
+it("a paired tablet follows the pad opened or touched last, and lets go when all are closed", async () => {
+  const probe = { sheets: undefined as Sheets | undefined, state: undefined as SessionSheet | undefined, onUse: undefined as (() => void) | undefined };
+  Object.defineProperty(globalThis, "__drawingRefreshProbe", { configurable: true, value: probe });
+  const f = fixture(true), published: unknown[] = [], call = f.ctx.call;
+  f.ctx.call = (async (name: string, value?: unknown) => {
+    if (name === "tablet-status") return { ...TABLET_OFF, enabled: true, listening: true };
+    if (name !== "tablet-publish") return call(name, value);
+    const message = value as PublishMessage; published.push(message.kind === "none" ? "none" : message.meta.draftId - wireDraftId(windowOf(message.meta.draftId), 0)); return { resync: false };
+  }) as PluginFrontendContext["call"];
+  const settle = () => new Promise(resolve => setTimeout(resolve, 5));
+  const off = await activateControlled(f.ctx);
+  try {
+    const open = async (sessionId: string) => {
+      const scope = new AbortController();
+      await f.registration()!.mount({} as HTMLElement, { surface: "session", sessionId, kind: "teaching", surfaceTarget: {}, signal: scope.signal,
+        view: { messages: [], input: { type: "text" } } } as unknown as Parameters<PluginRegisteredPageWindow["mount"]>[1]);
+      probe.sheets!.create(probe.state!, { background: "", backgroundColor: "#141414", width: 0, height: 0, pixelRatio: 1, palette: appPalette().key });
+      await settle(); return { scope, id: probe.state!.draft!.id, touch: probe.onUse! };
+    };
+    const a = await open("a"); assert.equal(published.at(-1), a.id);
+    const b = await open("b"); assert.equal(published.at(-1), b.id);
+    a.touch(); await settle(); assert.equal(published.at(-1), a.id);
+    a.scope.abort(); await settle(); assert.equal(published.at(-1), b.id);
+    b.scope.abort(); await settle(); assert.equal(published.at(-1), "none");
+  } finally { off(); }
+});
 it("the question on the sheet goes with its own answer: across the live-to-saved message id, never across a reused call id", async () => {
   const probe = { sheets: undefined as Sheets | undefined, state: undefined as SessionSheet | undefined, captured: undefined as { includeQuestion: boolean } | undefined };
   Object.defineProperty(globalThis, "__drawingRefreshProbe", { configurable: true, value: probe });
@@ -291,12 +320,13 @@ async function refreshFixture(kind: "teaching" | "practice", messages: unknown[]
     refreshActions() { refreshes.actions++; }, refreshSubmissions() { refreshes.submissions++; },
     app: { pathname: () => "/controlled-session" }, onNotification() { return () => {}; },
     onAppEvent(fn: (event: unknown) => void) { appEvents.add(fn); return () => appEvents.delete(fn); }, onResync() { return () => {}; },
-    registerSettings() { return { update() {}, dispose() {} }; },
+    registerSettings: () => () => {},
     registerAction(value: PluginAction) { actions.set(value.id, value); return () => actions.delete(value.id); }, placeAction() { return () => {}; },
     registerSubmissionInterceptor(value: typeof interceptor) { interceptor = value; return () => {}; },
     ui: { openSurface(_target: unknown, props: { content: (container: HTMLElement, signal: AbortSignal) => unknown }) {
       props.content({} as HTMLElement, owner.signal); return { update() {}, dispose() {} }; } },
     async call(name: string) {
+      if (name === "tablet-status") return TABLET_OFF;
       if (name === "get-settings") return { revision: 0, darkInkColor: "#ffffff", lightInkColor: "#000000", imageScale: 50 };
       if (name === "get-session-poses") return readPoses ? readPoses() : { sessionId: "s", poses };
       throw new Error(name);

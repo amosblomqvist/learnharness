@@ -9,9 +9,10 @@
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
-    "test:browser": "node tests/browser.mjs"
+    "test:browser": "node tests/browser.mjs",
+    "test:tablet": "tsx tests/tablet-browser.mjs"
   },
-  "dependencies": { "html-to-image": "1.11.13" },
+  "dependencies": { "html-to-image": "1.11.13", "qrcode-generator": "2.0.4" },
   "devDependencies": {
     "@types/node": "24.13.3",
     "esbuild": "0.28.2",

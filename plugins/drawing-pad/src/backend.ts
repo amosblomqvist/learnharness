@@ -5,6 +5,12 @@ import type { PluginBackendContext } from "learnharness-plugin-api";
 import { DEFAULT_SETTINGS, parseColorChange, parseImageScaleChange, parseSettings, parseShowQuestionChange, storedSettings,
   type Settings } from "./settings.ts";
 import { acceptedPoseKeys } from "./poses.ts";
+import { TABLET_HTML, TABLET_MANIFEST } from "./tablet-html.ts";
+import { parseTabletChange } from "./tablet-protocol.ts";
+import { TabletServer } from "./tablet-server.ts";
+
+/** Replaced at build time by the bundled tablet page; absent when running from source in tests. */
+declare const __TABLET_JS__: string | undefined;
 
 /** The backend stores preferences only. Editable drawings never leave window memory. */
 export function activate(ctx: PluginBackendContext): () => void {
@@ -44,6 +50,21 @@ export function activate(ctx: PluginBackendContext): () => void {
     ctx.events.emit("settings-changed", { ...settings });
     return { ...settings };
   };
+  // The tablet companion is off until enabled; nothing listens on the network before that.
+  const tablet = new TabletServer({ dataDirectory: ctx.dataDirectory, emit: (topic, data) => { if (!disposed && !ctx.signal.aborted) ctx.events.emit(topic, data); },
+    assets: { html: TABLET_HTML, manifest: TABLET_MANIFEST, js: typeof __TABLET_JS__ === "string" ? __TABLET_JS__ : "" } });
+  const tabletReady = tablet.start();
+  const tabletHandlers = [
+    ctx.handle("tablet-status", async () => { assertActive(); await tabletReady; return tablet.status(); }),
+    ctx.handle("tablet-set", async input => { assertActive(); await tabletReady; return tablet.configure(parseTabletChange(input)); }),
+    ctx.handle("tablet-pair", async () => { assertActive(); await tabletReady; return tablet.pair(); }),
+    ctx.handle("tablet-revoke", input => {
+      assertActive();
+      if (!input || typeof input !== "object" || Array.isArray(input) || typeof (input as { id?: unknown }).id !== "string") throw new Error("Expected a device id.");
+      return tablet.revoke((input as { id: string }).id);
+    }),
+    ctx.handle("tablet-publish", input => { assertActive(); return tablet.publish(input); }),
+  ];
   const set = ctx.handle("set-ink-color", input => { assertActive(); return persist(parseColorChange(input)); });
   const scale = ctx.handle("set-image-scale", input => { assertActive(); return persist({ imageScale: parseImageScaleChange(input) }); });
   const question = ctx.handle("set-show-question", input => { assertActive(); return persist({ showQuestion: parseShowQuestionChange(input) }); });
@@ -51,5 +72,7 @@ export function activate(ctx: PluginBackendContext): () => void {
     if (disposed) return;
     disposed = true;
     get(); set(); scale(); question(); poses();
+    for (const off of tabletHandlers) off();
+    tablet.dispose();
   };
 }
