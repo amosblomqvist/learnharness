@@ -130,8 +130,10 @@ export function NativeSubscriptionConnection({ providerId, labelClassName }: { p
 	</div>;
 }
 export function SubscriptionConnections() {
-	const labelClassName = "font-prose text-(length:--lh-prose-size) text-foreground";
-	return <div className="space-y-3" data-testid="subscription-connections"><ChatGPTConnection labelClassName={labelClassName} />{NATIVE_SUBSCRIPTIONS.map((p) => <NativeSubscriptionConnection key={p.providerId} providerId={p.providerId} labelClassName={labelClassName} />)}</div>;
+	// Providers uses locked font-ui settings-label typography so reading-prose
+	// overrides never bloat settings chrome.
+	const labelClassName = "font-ui text-sm font-medium text-foreground";
+	return <div className="divide-y divide-(--lh-border-subtle)" data-testid="subscription-connections"><ChatGPTConnection labelClassName={labelClassName} />{NATIVE_SUBSCRIPTIONS.map((p) => <NativeSubscriptionConnection key={p.providerId} providerId={p.providerId} labelClassName={labelClassName} />)}</div>;
 }
 export function NativeSubscriptionBackgroundAccess({ provider }: { provider: string | undefined }) {
 	const ui = useContext(Context), descriptor = NATIVE_SUBSCRIPTIONS.find((p) => p.logicalId === provider);

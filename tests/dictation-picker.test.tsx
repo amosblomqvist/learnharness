@@ -120,7 +120,7 @@ test("an initial load failure is visible and opening the menu again can retry", 
 test("the real picker searches by language, chooses with Arrow/Enter, and restores focus", async () => {
 	const f = await fixture();
 	assert.match(trigger().textContent!, /English/);
-	for (const token of ["h-7", "rounded-sm", "border-border", "bg-background", "font-ui", "text-xs"]) {
+	for (const token of ["h-7", "rounded-md", "border-border", "bg-background", "font-ui", "text-xs"]) {
 		assert.ok(trigger().className.split(" ").includes(token), `shared settings trigger: ${token}`);
 	}
 	await click(trigger());
@@ -252,9 +252,10 @@ for (const source of ["none", "file", "env"] as const) test(`Language is below t
 		assert.equal(byTest("dictation-setup-hint").textContent, "Create a Deepgram API key with the Member role or higher, then add it above.");
 		assert.equal(byTest("dictation-setup-hint").querySelector("a")!.href, "https://console.deepgram.com/");
 	}
-	assert.match(rows[2]!.querySelector(".font-prose")!.className, /text-\(length:--lh-prose-size\)/);
+	const languageLabel = [...rows[2]!.querySelectorAll("span")].find((el) => el.textContent === "Dictation language" && el.className.includes("font-ui"))!;
+	assert.match(languageLabel.className, /font-ui text-sm font-medium/);
 	// The row sets the speech-to-text language, not the app language.
-	assert.equal(rows[2]!.querySelector(".font-prose")!.textContent, "Dictation language");
+	assert.equal(languageLabel.textContent, "Dictation language");
 	assert.equal(trigger().disabled, false, "language is independent of key ownership");
 	if (source !== "env") {
 		await click(byTest("key-deepgram_api_key-field"));
@@ -415,7 +416,7 @@ for (const engine of ["openai", "groq", "custom"] as const) test(`${engine} labe
 	assert.equal(f.state.record.dictation?.language, "zh-HK");
 	assert.deepEqual(f.state.writes, ["zh-HK"], "only engine selection wrote settings");
 	const row = byTest("row-dictation-language");
-	assert.equal(row.querySelector(".font-prose")!.textContent, "Dictation language");
+	assert.equal([...row.querySelectorAll("span")].find((el) => el.textContent === "Dictation language")!.textContent, "Dictation language");
 	assert.doesNotMatch(row.textContent!, /Base language only/);
 	assert.equal(trigger().getAttribute("aria-label"), "Dictation language: Chinese");
 	assert.match(trigger().textContent!, /Chinese/);

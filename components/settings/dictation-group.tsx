@@ -36,24 +36,24 @@ export function DictationGroup({ engine, statuses, openRow, toggleEditor, foldEd
 		<DictationEngineSetting focusRef={engineFocus} />
 		{statuses && KEY_ROWS.map(item => {
 			const status = statuses.find(value => value.id === item.id) ?? { id: item.id, info: null, present: false, masked: null, source: "none" as const, shadowedByEnv: false };
-			return <KeyTableRow key={item.row} visible={engine === item.engine}
+			return <KeyTableRow key={item.row} visible={engine === item.engine} edgeToEdge={!setup}
 				label={status.info?.label ?? item.label} docsUrl={status.info?.docsUrl} status={status}
 				expanded={openRow === item.row} onToggle={() => toggleEditor(item.row)}
 				onSave={value => saveKey(item.id, value)}
 				onCancel={() => foldEditor(item.row)} onDelete={() => deleteKey(item.id)} testid={item.testid}
 			/>;
 		})}
-		<CustomDictationSettings shown={engine === "custom"} expanded={openRow === CUSTOM_ROW}
+		<CustomDictationSettings shown={engine === "custom"} expanded={openRow === CUSTOM_ROW} inCard={!setup}
 			onToggle={() => toggleEditor(CUSTOM_ROW)} onFold={() => foldEditor(CUSTOM_ROW)} />
 		{engine === "parakeet" ? <ParakeetDictationSettings onReadyChange={onLocalModelReady} /> : engine != null && <>
 			{engine === "groq" && <GroqDictationModelSetting />}
 			<DictationLanguageSetting />
-			{engine === "deepgram" && statuses && !statuses.some(status => status.id === DICTATION_KEY_IDS.deepgram && status.source === "env") && <p data-testid="dictation-setup-hint" className="px-1 text-[11px] leading-relaxed text-muted-foreground/70">
+			{engine === "deepgram" && statuses && !statuses.some(status => status.id === DICTATION_KEY_IDS.deepgram && status.source === "env") && <p data-testid="dictation-setup-hint" className="py-2 text-[11px] leading-relaxed text-muted-foreground/70">
 				Create a <a href="https://console.deepgram.com/" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">Deepgram API key</a> with the Member role or higher, then add it above.
 			</p>}
-			{(engine === "openai" || engine === "groq") && <p className="text-[11px] text-muted-foreground/70">Audio is sent to {engine === "openai" ? "OpenAI" : "Groq"} using your API key.</p>}
+			{(engine === "openai" || engine === "groq") && <p className="py-2 text-[11px] text-muted-foreground/70">Audio is sent to {engine === "openai" ? "OpenAI" : "Groq"} using your API key.</p>}
 		</>}
 	</>;
 	return setup ? <div data-testid="group-dictation" className="flex flex-col gap-2">{body}</div>
-		: <SettingsGroup label="Dictation" testid="group-dictation">{body}</SettingsGroup>;
+		: <SettingsGroup label="Dictation" card testid="group-dictation">{body}</SettingsGroup>;
 }

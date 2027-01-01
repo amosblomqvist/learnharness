@@ -93,6 +93,15 @@ const SLOT_META: Record<ModelSlotName, { label: string; roster: string }> = {
 /** The job-tool rows (the memory switch carries its own label and help). */
 export const TOGGLE_TOOLS = ["research", "demo", "visual", "pdf"] as const;
 
+type AgentTab = "all" | "models" | "tools" | "context" | "prompts";
+const AGENT_TABS: readonly { id: AgentTab; label: string }[] = [
+	{ id: "all", label: "All" },
+	{ id: "models", label: "Models" },
+	{ id: "tools", label: "Tools" },
+	{ id: "context", label: "Context" },
+	{ id: "prompts", label: "Prompts" },
+];
+
 function ModelCatalogRefreshRow() {
 	const [state, setState] = useState<keyof typeof CATALOG_REFRESH_MESSAGES>();
 	const pending = state === "pending";
@@ -404,6 +413,7 @@ export function AgentSection({
 	/** One open dropdown for the whole section: which slot (or the search
 	 *  row), which kind. */
 	const [openMenu, setOpenMenu] = useState<{ target: ModelSlotName | "search"; kind: "model" | "thinking" | "engine" | "cache" } | null>(null);
+	const [activeTab, setActiveTab] = useState<AgentTab>("all");
 	const [advancedModels, setAdvancedModels] = useState(false);
 	const [workerConcurrencyError, setWorkerConcurrencyError] = useState<string | null>(null);
 	const menuAnchorRef = useRef<HTMLSpanElement>(null);
@@ -589,16 +599,54 @@ export function AgentSection({
 		compaction === undefined ? null : { version: 1, compaction },
 	).compaction;
 
+	const showGroup = (tab: Exclude<AgentTab, "all">) => activeTab === "all" || activeTab === tab;
+
 	return (
 		<>
-			<SettingsGroup label="Models" testid="group-models">
-				<button
-					type="button"
-					data-testid="models-advanced"
-					aria-expanded={advancedModels}
-					onClick={() => { setAdvancedModels(!advancedModels); setOpenMenu(null); }}
-					className="mb-1 self-start text-xs text-muted-foreground hover:text-foreground"
-				>{advancedModels ? "Hide advanced settings" : "Show advanced settings"}</button>
+			<div
+				role="tablist"
+				aria-label="Agent settings groups"
+				data-testid="agent-subtabs"
+				className="inline-flex w-fit items-center rounded-lg border border-border/60 bg-muted/30 p-0.5"
+			>
+				{AGENT_TABS.map((tab) => {
+					const selected = activeTab === tab.id;
+					return (
+						<button
+							key={tab.id}
+							type="button"
+							role="tab"
+							aria-selected={selected}
+							data-testid={`agent-tab-${tab.id}`}
+							onClick={() => { setActiveTab(tab.id); setOpenMenu(null); }}
+							className={cn(
+								"h-7 rounded-md px-2.5 font-ui text-xs font-medium transition-colors",
+								selected ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+							)}
+						>
+							{tab.label}
+						</button>
+					);
+				})}
+			</div>
+
+			{showGroup("models") && (
+			<SettingsGroup
+				label="Models"
+				card
+				testid="group-models"
+				action={
+					<button
+						type="button"
+						data-testid="models-advanced"
+						aria-expanded={advancedModels}
+						onClick={() => { setAdvancedModels(!advancedModels); setOpenMenu(null); }}
+						className="font-ui text-xs text-muted-foreground transition-colors hover:text-foreground"
+					>
+						{advancedModels ? "Hide advanced settings" : "Show advanced settings"}
+					</button>
+				}
+			>
 				{catalogFailed && <p role="alert" className="text-xs text-error">{MODEL_CATALOG_LOAD_ERROR} <button type="button" className="underline" onClick={refreshCatalog}>Retry</button></p>}
 				{MODEL_SLOTS.map((slot) => {
 					const override = models?.[slot];
@@ -669,7 +717,7 @@ export function AgentSection({
 									anchorTestid={`slot-cache-${slot}`}
 									testid={`slot-cache-menu-${slot}`}
 									onClose={() => { setOpenMenu(null); return "closed"; }}
-									menuClass="flex w-80 flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+									menuClass="lh-surface-pop flex w-80 flex-col gap-0.5 rounded-xl border border-(--lh-border-subtle) bg-card p-2 font-ui text-xs"
 								>
 									<CacheRetentionMenu value={override?.cacheRetention} onPick={(value) => {
 										onModelsChange(composeSlotCacheRetention(models, slot, value));
@@ -682,7 +730,7 @@ export function AgentSection({
 											anchorTestid={`slot-model-${slot}`}
 										testid={`slot-model-menu-${slot}`}
 										onClose={() => { setOpenMenu(null); return "closed"; }}
-										menuClass="flex w-[22rem] flex-col rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+										menuClass="lh-surface-pop flex w-[22rem] flex-col rounded-xl border border-(--lh-border-subtle) bg-card p-2 font-ui text-xs"
 									>
 										<ModelMenuList
 											models={catalog ?? undefined}
@@ -711,7 +759,7 @@ export function AgentSection({
 											anchorTestid={`slot-thinking-${slot}`}
 										testid={`slot-thinking-menu-${slot}`}
 										onClose={() => { setOpenMenu(null); return "closed"; }}
-										menuClass="flex w-44 flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+										menuClass="lh-surface-pop flex w-44 flex-col gap-0.5 rounded-xl border border-(--lh-border-subtle) bg-card p-2 font-ui text-xs"
 									>
 										<ThinkingMenuList
 											levels={levels.map(String)}
@@ -765,8 +813,10 @@ export function AgentSection({
 					</div>
 				</SettingsRow>
 			</SettingsGroup>
+			)}
 
-			<SettingsGroup label="Tools" testid="group-tools">
+			{showGroup("tools") && (
+			<SettingsGroup label="Tools" card testid="group-tools">
 				{/* The prober's graph tools (wave 7, owner ruling 2026-09-23):
 				    FIRST row of the group — its subject is the map, its
 				    mechanism is agent capability, so it lives in Tools but
@@ -846,33 +896,37 @@ export function AgentSection({
 						setFolderError(null);
 					};
 					return (
-						<div data-testid="file-access-row" className="flex flex-col gap-2">
+						<div data-testid="file-access-row" className="flex flex-col gap-2 py-1">
 							<SettingsRow label="File access" hint={!restricted
 								? "Broad local source access, except protected locations"
 								: folders.length ? "Only listed folders and subfolders."
 									: "Restricted: no folders allowed. Add a folder to enable access."}>
-								<div className="flex items-center gap-2 text-xs">
+								<div className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
 									<span>Restrict to listed folders</span>
 									<Toggle checked={restricted} label="Restrict to listed folders" onChange={(on) => onSectionChange(composeFileRestriction(effectiveAgent, on))} />
 								</div>
 							</SettingsRow>
 							{fileAccessError && <p role="alert" data-testid="file-access-config-error" className="text-xs text-error">{fileAccessError}</p>}
-							<div className="flex gap-2 pl-3">
+							<div className="flex items-center gap-2 pb-1">
 								<input value={folderInput} aria-label="Allowed folder path" data-testid="file-access-add" placeholder="Absolute path or ~/folder"
 									onChange={(event) => { setFolderInput(event.target.value); setFolderError(null); }}
 									onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addFolder(); } }}
-									className="min-w-0 flex-1 rounded-sm border border-border bg-background px-2 py-1 font-ui text-xs" />
-								<button type="button" data-testid="file-access-add-button" disabled={!folderInput.trim()} onClick={addFolder} className="rounded-sm border border-border px-2 text-xs disabled:opacity-40">Add folder</button>
+									className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background px-2 font-mono text-xs text-foreground outline-none focus:border-ring" />
+								<Button type="button" size="xs" variant="outline" data-testid="file-access-add-button" disabled={!folderInput.trim()} onClick={addFolder}>Add folder</Button>
 							</div>
-							{folderError && <p role="alert" data-testid="file-access-input-error" className="pl-3 text-xs text-error">{folderError}</p>}
-							{folders.map((folder) => (
-								<div key={folder} data-testid="file-access-folder" className="flex items-center justify-between gap-4 pl-3 text-xs">
-									<span title={folder} className="min-w-0 truncate font-ui text-muted-foreground">{folder}</span>
-									<button type="button" aria-label={`Remove ${folder}`} data-testid="file-access-remove"
-										onClick={() => onSectionChange(composeRemoveFolder(effectiveAgent, folder))}
-										className="rounded-sm px-1.5 text-muted-foreground hover:text-foreground">Remove</button>
+							{folderError && <p role="alert" data-testid="file-access-input-error" className="text-xs text-error">{folderError}</p>}
+							{folders.length > 0 && (
+								<div className="flex flex-col gap-1 pb-1">
+									{folders.map((folder) => (
+										<div key={folder} data-testid="file-access-folder" className="flex items-center justify-between gap-4 rounded-md bg-muted/40 px-2 py-1 text-xs">
+											<span title={folder} className="min-w-0 truncate font-mono text-muted-foreground">{folder}</span>
+											<Button type="button" size="xs" variant="ghost" aria-label={`Remove ${folder}`} data-testid="file-access-remove"
+												onClick={() => onSectionChange(composeRemoveFolder(effectiveAgent, folder))}
+												className="h-5 px-1.5 text-muted-foreground hover:text-destructive">Remove</Button>
+										</div>
+									))}
 								</div>
-							))}
+							)}
 						</div>
 					);
 				})()}
@@ -904,7 +958,7 @@ export function AgentSection({
 											anchorTestid="search-engine-trigger"
 										testid="search-engine-menu"
 										onClose={() => { setOpenMenu(null); return "closed"; }}
-										menuClass="flex w-44 flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+										menuClass="lh-surface-pop flex w-44 flex-col gap-0.5 rounded-xl border border-(--lh-border-subtle) bg-card p-2 font-ui text-xs"
 									>
 										{engineOption("auto", "Automatic", engine === null, null, () => {
 											onSectionChange(composeSearchEngine(agent, null));
@@ -923,8 +977,10 @@ export function AgentSection({
 					);
 				})()}
 			</SettingsGroup>
+			)}
 
-			<SettingsGroup label="Context" testid="group-context">
+			{showGroup("context") && (
+			<SettingsGroup label="Context" card testid="group-context">
 				<SettingsRow
 					label="Compaction threshold"
 					hint={`${resolvedCompaction.thresholdTokens} tok`}
@@ -932,6 +988,7 @@ export function AgentSection({
 				>
 					<CommitInput
 						type="number"
+						unit="tok"
 						value={String(compaction?.thresholdTokens ?? "")}
 						placeholder={String(resolvedCompaction.thresholdTokens)}
 						ariaLabel="compaction threshold"
@@ -966,8 +1023,10 @@ export function AgentSection({
 					/>
 				</SettingsRow>
 			</SettingsGroup>
+			)}
 
-			<SettingsGroup label="System prompts" testid="group-prompts">
+			{showGroup("prompts") && (
+			<SettingsGroup label="System prompts" card testid="group-prompts">
 				<p className="text-xs text-muted-foreground">Use the switch to choose between the default and your saved override.</p>
 				{promptListStatus !== "ready" && <div className="flex items-center gap-2">
 					{promptListStatus === "failed" ? <p role="alert" className="text-xs text-error">Couldn't load prompt segments.</p> :
@@ -980,7 +1039,7 @@ export function AgentSection({
 						    each agent's own section in prompt-assembly order. */}
 						{sectionedSegments(prompts).map((section) => (
 							<div key={section.id} data-testid={`prompt-section-${section.id}`}>
-								<p className="mb-1 text-xs uppercase tracking-widest text-muted-foreground/70">
+								<p className="mb-1.5 font-ui text-xs font-medium text-muted-foreground">
 									{section.label}
 								</p>
 								{section.segments.map((info) => <PromptSegmentRow key={info.path}
@@ -995,6 +1054,7 @@ export function AgentSection({
 					</div>
 				)}
 			</SettingsGroup>
+			)}
 			{openSegment && <PromptSegmentDialog
 				name={promptSegmentName(openSegment.info.path)} returnFocusFallback={openSegment.row} source={openSegment.info.sourceText} override={openSegment.info.overrideText} mode={openSegment.mode}
 				onSave={(text, writeText) => saveSegment(openSegment.info.path, text, writeText)}

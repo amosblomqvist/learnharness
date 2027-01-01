@@ -103,20 +103,22 @@ export function ClaudeCodeInstallationStatus({ onReadyChange }: { onReadyChange?
 	useEffect(() => { onReadyChange?.(ready); }, [onReadyChange, ready]);
 	useEffect(() => () => onReadyChange?.(false), [onReadyChange]);
 
-	return <div className="space-y-2" data-testid="claude-code-installation">
-		<div className="flex items-center gap-3">
-			<span className="font-prose text-(length:--lh-prose-size) text-foreground">Claude Code</span>
+	return <div className="space-y-2 py-2" data-testid="claude-code-installation">
+		<div className="flex items-center justify-between gap-4">
+			<span className="font-ui text-sm font-medium text-foreground">Claude Code</span>
 			<Toggle label="Claude Code" checked={enabled} disabled={!loaded || saving} onChange={(next) => void save(next)} />
 		</div>
 		{error && <p role="alert" className="text-xs text-error">{error}</p>}
 		{enabled && <>
-			<div className="flex flex-wrap items-center gap-3">
-				<span role="status" className="text-xs text-muted-foreground">{busy ? "Checking…" : claudeCodeStatusLabel(status)}</span>
+			<div className="flex flex-wrap items-center justify-between gap-3">
+				<span role="status" className="font-mono text-xs tabular-nums text-muted-foreground">{busy ? "Checking…" : claudeCodeStatusLabel(status)}</span>
 				<Button type="button" size="xs" variant="outline" className="cursor-pointer disabled:cursor-not-allowed" disabled={busy} onClick={() => void refresh()} data-testid="claude-code-check-again">Check again</Button>
 			</div>
-			<p className="text-xs leading-relaxed text-muted-foreground"><strong className="font-medium">Install and authenticate Claude Code in your terminal, then select a model in Models.</strong> LearnHarness starts it on demand; no background process required.</p>
-			<p className="text-xs leading-relaxed text-muted-foreground">Checks version only—not authentication, model access, or quota. Claude Code controls billing. Requires v{CLAUDE_CODE_MINIMUM_VERSION}+. <a href="https://code.claude.com/docs/en/setup" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">Setup ↗</a></p>
-			<p className="text-xs leading-relaxed text-muted-foreground">Independently verify factual AI claims; they may be inaccurate, incomplete, misleading or outdated.</p>
+			<div className="space-y-1.5 rounded-md border border-border/60 bg-card/50 p-2.5 text-xs leading-relaxed text-muted-foreground">
+				<p><strong className="font-medium text-foreground">Install and authenticate Claude Code in your terminal, then select a model in Models.</strong> LearnHarness starts it on demand; no background process required.</p>
+				<p>Checks version only—not authentication, model access, or quota. Claude Code controls billing. Requires v{CLAUDE_CODE_MINIMUM_VERSION}+. <a href="https://code.claude.com/docs/en/setup" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">Setup ↗</a></p>
+				<p>Independently verify factual AI claims; they may be inaccurate, incomplete, misleading or outdated.</p>
+			</div>
 		</>}
 	</div>;
 }
