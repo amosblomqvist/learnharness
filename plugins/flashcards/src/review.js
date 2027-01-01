@@ -194,9 +194,9 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
                   // retry of the same rating uses the exact same request identity.
                   saved = await ctx.call("rate-review", { ticketId: ticket.id, rating, requestId: requests.get(rating), includeNext: true });
                 } catch (cause) {
-                  failed(cause);
                   ratingBusy = false;
                   if (!cs.aborted) ratingButtons.forEach(handle => handle.update({ disabled: false }));
+                  failed(cause);
                   return;
                 }
                 // Render the confirmed continuation before refreshing the library.

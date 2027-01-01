@@ -579,8 +579,12 @@ function activate(ctx) {
       p.firstReviewedAt ??= now; c.latestRating = rating; c.lastReviewedAt = now; p.version++;
       return { id: randomUUID(), requestId, ticketId, propositionId: p.id, cueId: c.id, rating, at: now, before, after: p.schedule, introduced, deckIds: introduced ? memberships(s, p.id) : [], settings: structuredClone(s.settings) };
     });
+    // A lost response or another tab can leave multiple tickets for this fact.
+    // The committed version invalidates all of them, but not other facts' tickets.
+    for (const issued of tickets.values()) {
+      if (issued.propositionId === t.propositionId && issued.version <= t.version) tickets.delete(issued.id);
+    }
     notify();
-    tickets.delete(ticketId);
     if (includeNext === true) {
       // Selection must see the committed schedule, current time and shared deck
       // limits. A read failure cannot turn a durable grade into a failed save.

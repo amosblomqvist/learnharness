@@ -397,8 +397,9 @@ test('accepted in-flight grade still refreshes after navigation without renderin
     h.controller.open({}); await flush(); h.click('Reveal answer'); await flush();
     const grade = deferred(); h.overrides['rate-review'] = () => grade.promise;
     h.click('Easy · 1d'); h.view.abort();
-    grade.resolve({ ok: true }); await flush();
+    grade.resolve({ ok: true, next: { ticket: { id: 'stale', propositionName: 'Old', question: 'Stale question' } } }); await flush();
     assert.equal(h.refreshed, 1);
+    assert.equal(h.markdowns.includes('Stale question'), false);
     assert.equal(h.calls.filter(([operation]) => operation === 'next-review').length, 1);
     assert.equal(h.root, null);
     h.controller.open({}); assert.equal(h.surfaces.length, 1);
@@ -882,5 +883,36 @@ test('a confirmed grade shows its next question without another request or an ea
     assert.equal(h.calls.filter(([op]) => op === 'next-review').length, 1);
     h.click('Reveal answer'); await flush();
     assert.equal(h.calls.at(-1)[1].ticketId, 't2');
+  } finally { h.dispose(); }
+});
+
+test('a saved rating with no continuation retries only the next question', async () => {
+  const h = await setup();
+  try {
+    h.controller.open({}); await flush(); h.click('Reveal answer'); await flush();
+    h.overrides['next-review'] = async () => { throw new Error('Temporarily offline'); };
+    h.key(h.stage, '3'); await flush();
+    assert.ok(h.footer.textContent.includes('Temporarily offline'));
+    h.overrides['next-review'] = async () => ({ ticket: { id: 't2', propositionName: 'Fact two', question: 'New question' } });
+    h.click('Retry next card'); await flush();
+    assert.equal(h.card.textContent, 'New question');
+    assert.equal(h.calls.filter(([op]) => op === 'rate-review').length, 1);
+    assert.equal(h.refreshed, 1);
+  } finally { h.dispose(); }
+});
+
+test('a waiting continuation arms one timer without fetching another card', async t => {
+  const h = await setup();
+  const arm = t.mock.method(global, 'setTimeout', () => 123);
+  const disarm = t.mock.method(global, 'clearTimeout', () => {});
+  try {
+    h.controller.open({}); await flush(); h.click('Reveal answer'); await flush();
+    h.overrides['rate-review'] = async () => ({ ok: true, next: { ticket: null, nextDue: Date.now() + 60000, remaining: 0 } });
+    h.key(h.stage, '3'); await flush();
+    assert.ok(h.footer.textContent.includes('Next due'));
+    assert.equal(h.calls.filter(([op]) => op === 'next-review').length, 1);
+    assert.equal(arm.mock.callCount(), 1);
+    h.surface.close();
+    assert.deepEqual(disarm.mock.calls.map(call => call.arguments), [[123]]);
   } finally { h.dispose(); }
 });

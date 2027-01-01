@@ -1335,3 +1335,42 @@ test('failed grade commit preserves the previous cue, schedule and review log in
   h.activate();
   assert.deepEqual(h.disk(), persisted);
 });
+
+test('grading retires abandoned continuation tickets without expiring another proposition', async t => {
+  const h = harness(t, graph('a', 'b', 'c'));
+  await h.generate(cards('a', 'A?'), cards('b', 'B?'), cards('c', 'C?'));
+  const { ticket: a } = await h.call('next-review');
+  await h.call('reveal-review', { ticketId: a.id });
+  const grade = { ticketId: a.id, rating: 4, requestId: 'lost-response', includeNext: true };
+  const { next: abandoned } = await h.call('rate-review', grade);
+  assert.equal(abandoned.ticket.propositionId, 'b');
+  // The client didn't receive the continuation. A replay acknowledges the
+  // durable grade and the reopened review asks for a fresh ticket for B.
+  assert.deepEqual(await h.call('rate-review', grade), { ok: true });
+  const { ticket: b } = await h.call('next-review');
+  const { ticket: other } = await h.call('next-review', { propositionIds: ['c'] });
+  assert.equal(b.propositionId, 'b');
+  await h.call('reveal-review', { ticketId: b.id });
+  await h.call('rate-review', { ticketId: b.id, rating: 4, requestId: 'grade-b' });
+
+  await assert.rejects(h.call('reveal-review', { ticketId: abandoned.ticket.id }), /expired/);
+  assert.equal((await h.call('reveal-review', { ticketId: other.id })).answer, 'Answer: C?');
+  assert.equal(h.disk().reviews.length, 2);
+});
+
+test('a shared introduction consumes both daily allowances before selecting the continuation', async t => {
+  const h = harness(t, graph('shared', 'other'));
+  await h.generate(cards('shared', 'Shared?'), cards('other', 'Other?'));
+  const first = h.state().decks[0];
+  await h.call('create-deck', { name: 'Second' });
+  const second = h.state().decks.find(d => d.name === 'Second');
+  await h.call('set-memberships', { propositionId: 'shared', deckIds: [first.id, second.id] });
+  await h.call('set-memberships', { propositionId: 'other', deckIds: [second.id] });
+  for (const deck of [first, second]) await h.call('save-deck', { id: deck.id, newLimit: 1 });
+  const { ticket } = await h.call('next-review');
+  assert.equal(ticket.propositionId, 'shared');
+  await h.call('reveal-review', { ticketId: ticket.id });
+  const { next } = await h.call('rate-review', { ticketId: ticket.id, rating: 4, requestId: 'shared-limit', includeNext: true });
+  assert.deepEqual(next, { ticket: null, remaining: 0 });
+  assert.deepEqual(h.state().decks.map(d => d.newToday), [1, 1]);
+});
