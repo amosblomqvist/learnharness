@@ -1,6 +1,6 @@
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { Static, TSchema } from "typebox";
-import { CONCLUDE_ACK_TEXT } from "../core/contracts/chat.ts";
+import { AMEND_CONCLUDE_ACK_TEXT, CONCLUDE_ACK_TEXT } from "../core/contracts/chat.ts";
 
 /**
  * tool-execute — the execution machinery every server-side lh tool shares,
@@ -257,5 +257,15 @@ export function concludeResult(): AgentToolResult<null> {
 	return {
 		content: [{ type: "text", text: CONCLUDE_ACK_TEXT }],
 		details: null,
+	};
+}
+
+/** The amend_conclude ack: non-terminating, binds the persisted target conclude id in details. */
+export function amendConcludeResult(
+	targetConcludeCallId: string,
+): AgentToolResult<{ targetConcludeCallId: string }> {
+	return {
+		content: [{ type: "text", text: AMEND_CONCLUDE_ACK_TEXT }],
+		details: { targetConcludeCallId },
 	};
 }

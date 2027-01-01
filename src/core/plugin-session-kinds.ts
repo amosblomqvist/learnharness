@@ -189,5 +189,9 @@ export function applySessionKindToolDelta<T extends { name: string }>(tools: rea
 	const forced: readonly string[] = FORCED_SESSION_KIND_TOOLS[phase];
 	const selectedPractice = selected && phase === "practice";
 	const nativeProblem = selectedPractice && tools.some(tool => tool.name === "problem" && delta.problem !== false);
-	return tools.filter(tool => selectedPractice && tool.name === "conclude" ? nativeProblem : delta[tool.name] !== false || forced.includes(tool.name));
+	return tools.filter(tool => selectedPractice && tool.name === "conclude"
+		? nativeProblem
+		: selectedPractice && tool.name === "amend_conclude"
+			? nativeProblem && delta[tool.name] !== false
+			: delta[tool.name] !== false || forced.includes(tool.name));
 }

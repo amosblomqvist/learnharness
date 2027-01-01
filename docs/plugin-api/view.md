@@ -91,10 +91,11 @@ export interface LhViewPart extends Record<string, unknown> {
     errorText?: string;
     result?: Pick<ToolResultMessage, "content" | "details" | "isError">;
     data?: unknown;
+    amendment?: ConcludeAmendment;
 }
 ```
 
-**Related types:** [PluginProblemSnapshot](plugin-problems.md#pluginproblemsnapshot), [PluginQuestionAnnotationRead](plugin-questions.md#pluginquestionannotationread), [PracticeTargetAnnotation](native-messages.md#practicetargetannotation).
+**Related types:** [ConcludeAmendment](native-messages.md#concludeamendment), [PluginProblemSnapshot](plugin-problems.md#pluginproblemsnapshot), [PluginQuestionAnnotationRead](plugin-questions.md#pluginquestionannotationread), [PracticeTargetAnnotation](native-messages.md#practicetargetannotation).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -118,6 +119,7 @@ export interface LhViewPart extends Record<string, unknown> {
 - [errorText](#lhviewpart-errortext)
 - [result](#lhviewpart-result)
 - [data](#lhviewpart-data)
+- [amendment](#lhviewpart-amendment)
 
 ### LhViewPart type
 
@@ -251,4 +253,12 @@ result?: Pick<ToolResultMessage, "content" | "details" | "isError">;
 
 ```ts
 data?: unknown;
+```
+
+### LhViewPart amendment
+
+Latest clean amend_conclude fold for a conclude card.
+
+```ts
+amendment?: ConcludeAmendment;
 ```
