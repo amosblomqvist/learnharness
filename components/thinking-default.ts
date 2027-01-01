@@ -30,6 +30,12 @@ export const THINKING_LABEL: Record<string, string> = {
 	max: "max",
 };
 
+/** A level as shown for one model. "off" reads "server default" where it sends
+ *  nothing, because the server may still think. */
+export function thinkingLabel(level: string, model?: { offUsesServerDefault?: boolean }): string {
+	return level === "off" && model?.offUsesServerDefault ? "server default" : THINKING_LABEL[level] ?? level;
+}
+
 /** The level a fresh pick of `supported` populates with. Empty support
  *  (shouldn't happen — the catalog always reports at least ["off"])
  *  resolves "off", matching the server's fallback. */
