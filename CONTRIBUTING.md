@@ -38,6 +38,8 @@ Run relevant checks and add regression coverage where useful. Briefly describe w
 
 See the [development guide](docs/development.md) for setup and check commands, and the [architecture reference](docs/architecture.md) for runtime boundaries.
 
+To add or improve a translation, see [Translating LearnHarness](docs/i18n.md).
+
 ## Bug reports
 
 Include the app version and relevant environment, what you did, what you expected, and what happened. Add the provider/model when relevant and a minimal example, screenshot, or redacted error if possible. Note whether the problem repeats and any workaround you found. You do not need to know the root cause.

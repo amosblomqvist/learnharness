@@ -1,0 +1,16 @@
+{
+	"updateBanner": {
+		"readyVersion": "LearnHarness {version} is ready",
+		"readyUnknownVersion": "LearnHarness update is ready",
+		"restartHint": "— restart to finish installing.",
+		"restart": "Restart",
+		"dismiss": "Dismiss update notification"
+	},
+	"settings": {
+		"language": {
+			"label": "Language",
+			"system": "System",
+			"partial": "{label} ({percent}% translated)"
+		}
+	}
+}

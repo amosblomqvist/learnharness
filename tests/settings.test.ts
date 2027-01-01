@@ -20,7 +20,7 @@ import {
 describe("FACTORY_SETTINGS (the compiled factory layer)", () => {
 	it("pins the owner-decided defaults", () => {
 		assert.equal(CURRENT_SETTINGS_VERSION, 1);
-		assert.deepEqual(FACTORY_SETTINGS.general, { autoUpdate: true });
+		assert.deepEqual(FACTORY_SETTINGS.general, { autoUpdate: true, language: "system" });
 		assert.deepEqual(FACTORY_SETTINGS.agent, { workerRequestConcurrency: 8 });
 		// wave 7 collapse: the master switch ONLY + the extraction-UX
 		// redesign's chunk budget (2026-09-24); doubled to 8192 with the
@@ -109,6 +109,20 @@ describe("sanitizeUserSettings", () => {
 		assert.deepEqual((out as Record<string, unknown>).futureSection, { knob: 3 });
 		assert.deepEqual(out.general, { autoUpdate: true });
 	});
+
+	it("keeps a supported general.language", () => {
+		const out = sanitizeUserSettings({ version: 1, general: { language: "en" } });
+
+		assert.equal(out?.general?.language, "en");
+	});
+
+	for (const language of ["xx", "", 7, null, {}]) {
+		it(`drops general.language ${JSON.stringify(language)} and keeps autoUpdate`, () => {
+			const out = sanitizeUserSettings({ version: 1, general: { language, autoUpdate: false } });
+
+			assert.deepEqual(out?.general, { autoUpdate: false });
+		});
+	}
 
 	it("wrong-typed fields DROP (resolve to factory), never crash", () => {
 		const out = sanitizeUserSettings({

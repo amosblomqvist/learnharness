@@ -2,11 +2,13 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import nextPlugin from "@next/eslint-plugin-next";
 import tsParser from "@typescript-eslint/parser";
 import importPlugin from "eslint-plugin-import";
+import i18nextPlugin from "eslint-plugin-i18next";
 
 /**
- * ESLint with one job here: ENFORCE THE IMPORT LAW (the shell/core
- * architecture, docs/architecture.md). Everything else stays out of the
- * way — this is not a style linter.
+ * ESLint with two jobs here. The main one: ENFORCE THE IMPORT LAW (the
+ * shell/core architecture, docs/architecture.md). The second: warn about
+ * hardcoded UI text in components/ and app/ (docs/i18n.md). Everything else
+ * stays out of the way — this is not a style linter.
  *
  *   components/**  →  "@/src/core"  (the pure core barrel) — ONLY
  *   app/**         →  "@/src/core" + "@/src/server" (the server barrel) — ONLY
@@ -67,6 +69,21 @@ export default defineConfig([
 								"The agent layer receives its dependencies (storage ports via factories/closures) — it never imports the server layer or store adapters (architecture: docs/architecture.md).",
 						},
 					],
+				},
+			],
+		},
+	},
+	{
+		files: ["components/**/*.tsx", "app/**/*.tsx"],
+		plugins: { i18next: i18nextPlugin },
+		rules: {
+			"i18next/no-literal-string": [
+				"warn",
+				{
+					mode: "jsx-only",
+					"jsx-attributes": {
+						include: ["aria-label", "title", "placeholder", "alt", "label"],
+					},
 				},
 			],
 		},

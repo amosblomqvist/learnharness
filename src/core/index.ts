@@ -82,6 +82,8 @@ export * from "./file-access.ts";
 export * from "./themes.ts";
 export * from "./dictation.ts";
 export * from "./local-stt.ts";
+export * from "./i18n-languages.ts";
+export * from "./i18n-messages.ts";
 // graph-deletion.ts (wave 6): the whole module is PURE but storage-port
 // driven — the deletion RUNS server-side only. The shell needs exactly one
 // two type-only things from it: the ChatDeleteMode union (the delete

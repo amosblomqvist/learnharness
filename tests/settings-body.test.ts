@@ -36,6 +36,35 @@ describe("parseGeneralSettingsBody", () => {
 	});
 });
 
+describe("parseGeneralSettingsBody language", () => {
+	for (const language of ["system", "en"]) {
+		it(`accepts ${language}`, () => {
+			const result = parseGeneralSettingsBody({ language });
+
+			assert.ok(result.ok);
+			assert.deepEqual(result.settings, { language });
+		});
+	}
+
+	for (const language of ["xx", 7]) {
+		it(`rejects ${JSON.stringify(language)}`, () => {
+			const result = parseGeneralSettingsBody({ language });
+
+			assert.deepEqual(result, {
+				ok: false,
+				error: 'language must be "system" or a supported language id',
+			});
+		});
+	}
+
+	it("leaves language out when only autoUpdate is sent", () => {
+		const result = parseGeneralSettingsBody({ autoUpdate: false });
+
+		assert.ok(result.ok);
+		assert.deepEqual(result.settings, { autoUpdate: false });
+	});
+});
+
 describe("parseAgentSettingsBody", () => {
 	it("worker concurrency accepts positive safe integers only; absent resets to the default", () => {
 		for (const value of [1, 8, 100_000, Number.MAX_SAFE_INTEGER]) {
