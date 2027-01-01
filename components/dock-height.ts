@@ -112,6 +112,25 @@ export function regionChrome(region: HTMLElement): number {
  * document order otherwise, the single question/problem scroll area. */
 export const DOCK_HEIGHT_REGION = "[data-dock-height-region], [data-dock-scroll-area]";
 
+function caretScrollDelta(field: HTMLElement, caret: Range): number | undefined {
+	const rect = caret.getBoundingClientRect();
+	if (rect.height <= 0) return;
+	const top = field.getBoundingClientRect().top + field.clientTop;
+	const bottom = top + field.clientHeight;
+	if (rect.top < top - 0.5) return rect.top - top;
+	if (rect.bottom > bottom + 0.5) return rect.bottom - bottom;
+	return 0;
+}
+
+function visibleThinkingCaret(field: HTMLElement): Range | null {
+	const doc = field.ownerDocument;
+	if (doc.activeElement !== field) return null;
+	const selection = doc.getSelection?.();
+	if (!selection?.isCollapsed || !selection.rangeCount) return null;
+	const caret = selection.getRangeAt(0);
+	return field.contains(caret.startContainer) && caretScrollDelta(field, caret) === 0 ? caret : null;
+}
+
 /** Read natural geometry before writing any constraints. Cancel the shell's
  * animated height out of both ancestor measurements, then substitute its
  * natural content and borders. This stays valid during a WAAPI height morph
@@ -155,10 +174,18 @@ export function syncDockHeight(elements: DockHeightElements, expanded: boolean) 
 		const cap = Math.floor(Math.max(0, Math.min(measured.columnHeight / 2, budget.viewportMaxHeight - fixed - problem)));
 		const maxHeight = `${cap}px`;
 		if (block.style.getPropertyValue("--dock-thinking-max-h") !== maxHeight) {
+			const previousHeight = thinking.clientHeight;
+			const caret = cap < previousHeight ? visibleThinkingCaret(thinking) : null;
 			block.style.setProperty("--dock-thinking-max-h", maxHeight);
 			// Account for the new field height before picking the scroll mode.
 			// If even its CSS minimum won't fit, the whole dock still scrolls.
 			budget = dockHeightBudget(measure());
+			// A smaller viewport can clip a stationary caret without moving the
+			// selection. Keep the line in view only if it was in view before.
+			if (caret && thinking.clientHeight < previousHeight) {
+				const delta = caretScrollDelta(thinking, caret);
+				if (delta) thinking.scrollTop += delta;
+			}
 		}
 	} else block.style.removeProperty("--dock-thinking-max-h");
 	if (budget.questionMaxHeight === null) block.style.removeProperty("--dock-max-h");

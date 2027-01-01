@@ -291,6 +291,53 @@ describe("measured question/practice DOM and observer lifecycle", () => {
 			});
 		} finally { globalThis.getComputedStyle = oldStyle; }
 	});
+	it("keeps a visible Practice caret in its own scrollport when the cap shrinks", async () => {
+		await withFixture(async (host, render) => {
+			await render({ practice: true });
+			const block = part(host, "block");
+			const viewport = part(host, "viewport");
+			const field = host.querySelector<HTMLElement>("[data-dock-thinking-height]")!;
+			const clientHeight = () => Number.parseFloat(block.style.getPropertyValue("--dock-thinking-max-h"));
+			Object.defineProperties(field, {
+				clientTop: { value: 0 },
+				clientHeight: { get: clientHeight },
+				getBoundingClientRect: { value: () => ({ top: 100, height: clientHeight() }) },
+			});
+			Object.defineProperty(part(host, "content"), "getBoundingClientRect", { value: () => ({ height: sizes.question! + 120 + clientHeight() }) });
+			const caret = { startContainer: field, getBoundingClientRect: () => ({ top: 620 - field.scrollTop, bottom: 640 - field.scrollTop, height: 20 }) };
+			const selection = { rangeCount: 1, isCollapsed: true, getRangeAt: () => caret };
+			const descriptors = Object.getOwnPropertyDescriptors(document);
+			let active: Element = field;
+			Object.defineProperties(document, {
+				activeElement: { configurable: true, get: () => active },
+				getSelection: { configurable: true, value: () => selection },
+			});
+			const measureAt = async (column: number) => {
+				sizes.column = column;
+				await act(async () => observers.at(-1)!.callback());
+			};
+			try {
+				viewport.scrollTop = 37;
+				for (const [focused, initial, shouldReveal] of [[true, 200, true], [true, 0, false], [false, 200, false]] as const) {
+					active = focused ? field : document.body;
+					field.scrollTop = initial;
+					await measureAt(960);
+					assert.equal(field.scrollTop, initial, "growing does not scroll the draft");
+					await measureAt(510);
+					assert.equal(field.scrollTop, shouldReveal ? 540 - clientHeight() : initial);
+					assert.equal(viewport.scrollTop, 37, "leave the outer dock scroll alone");
+					assert.equal(document.activeElement, active);
+					assert.equal(document.getSelection(), selection);
+				}
+			} finally {
+				for (const key of ["activeElement", "getSelection"] as const) {
+					const original = descriptors[key];
+					if (original) Object.defineProperty(document, key, original);
+					else Reflect.deleteProperty(document, key);
+				}
+			}
+		});
+	});
 	it("intentionally uncaps the question for a short window, then restores the measured cap on growth", async () => {
 		await withFixture(async (host, render) => {
 			sizes.column = 292;
