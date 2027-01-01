@@ -443,16 +443,22 @@ export function labelAlpha(
 	return clamp01(1 - (ratio - labelZoom) / span);
 }
 
-/** The camera transform that frames `bbox` in a w×h viewport with padding. */
+/** Cap on the fit zoom: a graph of two or three nodes has a tiny bbox, and
+ *  framing it edge to edge would blow each node up to a huge disc. */
+export const MAX_FIT_SCALE = 4;
+
+/** The camera transform that frames `bbox` in a w×h viewport with padding,
+ *  centered and never closer than `maxScale`. */
 export function fitTransform(
 	bbox: { minX: number; maxX: number; minY: number; maxY: number },
 	w: number,
 	h: number,
 	padding: number,
+	maxScale = Infinity,
 ): { x: number; y: number; k: number } {
 	const bw = Math.max(bbox.maxX - bbox.minX, 1e-6);
 	const bh = Math.max(bbox.maxY - bbox.minY, 1e-6);
-	const k = Math.min((w - 2 * padding) / bw, (h - 2 * padding) / bh);
+	const k = Math.min((w - 2 * padding) / bw, (h - 2 * padding) / bh, maxScale);
 	const cx = (bbox.minX + bbox.maxX) / 2;
 	const cy = (bbox.minY + bbox.maxY) / 2;
 	return { x: w / 2 - cx * k, y: h / 2 - cy * k, k };
@@ -902,7 +908,7 @@ export class GraphCanvasRenderer {
 		const w = this.canvas.clientWidth;
 		const h = this.canvas.clientHeight;
 		if (w < 10 || h < 10) return; // layout not ready yet; the ResizeObserver retries
-		const t = fitTransform(this.worldBBox, w, h, 40);
+		const t = fitTransform(this.worldBBox, w, h, 40, MAX_FIT_SCALE);
 		this.kFit = t.k;
 		this.hasFit = true;
 		select(this.canvas).call(
@@ -918,7 +924,7 @@ export class GraphCanvasRenderer {
 		if (!this.worldBBox) return;
 		const w = this.canvas.clientWidth;
 		const h = this.canvas.clientHeight;
-		if (w >= 10 && h >= 10) this.kFit = fitTransform(this.worldBBox, w, h, 40).k;
+		if (w >= 10 && h >= 10) this.kFit = fitTransform(this.worldBBox, w, h, 40, MAX_FIT_SCALE).k;
 	}
 
 	destroy(): void {
