@@ -53,6 +53,7 @@ export function createLocalTranscriber(options: LocalTranscriberOptions = {}) {
 	let nextId = 1;
 	let busy = false;
 	let operation: AbortController | null = null;
+	let using: string | null = null;
 	let stopping = false;
 	let idleTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -137,6 +138,7 @@ export function createLocalTranscriber(options: LocalTranscriberOptions = {}) {
 		busy = true;
 		clearIdle();
 		operation = new AbortController();
+		using = clip.dir;
 		const deadline = AbortSignal.any([signal, operation.signal, AbortSignal.timeout(options.timeoutMs ?? REQUEST_TIMEOUT_MS)]);
 		try {
 			return await run(clip, deadline);
@@ -156,8 +158,10 @@ export function createLocalTranscriber(options: LocalTranscriberOptions = {}) {
 			(await admit({ dir, pcm, language }, signal)).text,
 		live: (dir: string, pcm: Uint8Array, signal: AbortSignal, language: string, live: LivePiece): Promise<LiveText> =>
 			admit({ dir, pcm, language, live }, signal),
-		/** Abort current inference and wait for the child's files to close. */
-		async stop(): Promise<void> {
+		/** Abort current inference and wait for the child's files to close. Given
+		 * the model being removed, refuse rather than lose another model's clip. */
+		async stop(removing?: string | null): Promise<void> {
+			if (removing !== undefined && operation && using !== removing) throw new Error("On-device dictation is using another model");
 			clearIdle();
 			stopping = true;
 			operation?.abort(new Error("On-device dictation stopped"));

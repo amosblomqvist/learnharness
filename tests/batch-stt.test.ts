@@ -251,6 +251,16 @@ test("a live piece returns the text so far; only TinyASR takes one, and only its
 	assert.equal((await post(JSON.stringify(piece), { settings: { ...defaults, engine: "openai" } as never, engine: "openai" })).status, 400);
 });
 
+test("a language TinyASR lacks is refused before its audio is read", async () => {
+	for (const language of ["multi", "ca"] as const) {
+		const config = { ...defaults, engine: "tinyasr", language } as const;
+		writeSettings({ version: 1, dictation: config });
+		const request = recording(config);
+		assert.equal((await batchTranscriptionPost(request, "tinyasr", deps())).status, 400);
+		assert.equal(request.bodyUsed, false);
+	}
+});
+
 test("reject mismatched engine, malformed settings, changed relevant config, and unsupported engine before transport", async () => {
 	assert.equal((await batchTranscriptionPost(recording(), "groq", deps())).status, 400);
 	assert.equal((await batchTranscriptionPost(recording(), "deepgram", deps())).status, 404);

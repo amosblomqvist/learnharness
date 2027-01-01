@@ -3,6 +3,7 @@ import {
 } from "../core/dictation.ts";
 import { normalizeBaseUrl, type DictationSettings } from "../core/settings.ts";
 import { resolveSettings } from "../core/settings-resolution.ts";
+import { tinyAsrPack } from "../core/tinyasr.ts";
 import { readSettings } from "../store/settings.ts";
 import { apiRequestRefusal } from "./desktop-access.ts";
 import { customSttKey } from "./custom-stt-key.ts";
@@ -158,6 +159,7 @@ export async function batchTranscriptionPost(request: Request, engine: string,
 	if (!config || config.engine !== engine) return failure("Invalid recording settings.");
 	const live = livePiece(request);
 	if (live === null || (live && engine !== "tinyasr")) return failure("Invalid live recording.");
+	if (engine === "tinyasr" && !tinyAsrPack(config.language)) return failure("TinyASR does not support this language.");
 	if (!stillCurrent(config)) return stale();
 	if (engine === "custom" && (!config.customBaseUrl || !config.customModel)) return failure("Configure the custom transcription server and model in Settings first.", 503);
 

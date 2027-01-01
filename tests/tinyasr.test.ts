@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { gzipSync } from "node:zlib";
 import { DICTATION_LANGUAGES } from "../src/core/dictation.ts";
 import { TINYASR_LANGUAGES, TINYASR_PACKS, tinyAsrModelId, tinyAsrPack } from "../src/core/tinyasr.ts";
-import { localSttRequest } from "../src/server/local-stt/http.ts";
+import { localSttRequest, type LocalSttDeps } from "../src/server/local-stt/http.ts";
 import { modelFileUrl, tinyAsrSpec } from "../src/server/local-stt/model.ts";
 import { createLocalTranscriber } from "../src/server/local-stt/runtime.ts";
 
@@ -29,6 +29,15 @@ test("model ids come only from the catalog, never from the request", async () =>
 		assert.equal((response as Response).status, 404);
 	}
 	assert.equal(localSttRequest(new Request("http://localhost/api/stt/local"), (deps) => deps.model.spec.label), "Parakeet v3");
+});
+
+test("every on-device model uses one child process, so one recording is transcribed at a time", () => {
+	const deps = (query: string) => localSttRequest(new Request(`http://localhost/api/stt/local${query}`), (found) => found) as LocalSttDeps;
+	const parakeet = deps("");
+	const persian = deps("?model=tinyasr-fa");
+	assert.notEqual(persian.model, parakeet.model);
+	assert.equal(persian.transcriber, parakeet.transcriber);
+	assert.equal(deps("?model=tinyasr-zh").transcriber, parakeet.transcriber);
 });
 
 // The real engine in the real child process. Recognition needs a downloaded

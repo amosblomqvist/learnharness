@@ -12,12 +12,16 @@ export interface LocalSttDeps {
 	removal?: Promise<void>;
 }
 
-// The gate and child must be shared across route bundles and dev reloads.
+const TRANSCRIBER_KEY = Symbol.for("learnharness.localStt.transcriber");
+
+// The gate and child must be shared across route bundles and dev reloads, and
+// by all models: one recording is transcribed at a time.
 function localSttDeps(spec: LocalSttModelSpec = PARAKEET_V3): LocalSttDeps {
+	const shared = globalThis as unknown as Record<symbol, LocalTranscriber | undefined>;
 	const store = globalThis as unknown as Record<symbol, LocalSttDeps | undefined>;
 	return (store[Symbol.for(`learnharness.localStt.${spec.id}`)] ??= {
 		model: createLocalSttModel({ spec, dir: path.join(/* turbopackIgnore: true */ DICTATION_MODELS_DIR, spec.id) }),
-		transcriber: createLocalTranscriber(),
+		transcriber: shared[TRANSCRIBER_KEY] ??= createLocalTranscriber(),
 	});
 }
 
@@ -46,7 +50,7 @@ export function localSttDownloadResponse(deps: LocalSttDeps = localSttDeps()): R
 /** Fence admission before waiting for worker exit and pending download cleanup. */
 export async function localSttRemoveResponse(deps: LocalSttDeps = localSttDeps()): Promise<Response> {
 	deps.removal ??= (async () => {
-		await deps.transcriber.stop();
+		await deps.transcriber.stop(deps.model.directory());
 		await deps.model.remove();
 	})().finally(() => { deps.removal = undefined; });
 	try {
