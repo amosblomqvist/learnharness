@@ -129,10 +129,11 @@ export type Dictation = {
 	controlRef?: (node: HTMLElement | null) => void | (() => void);
 };
 
-export function useDictation({ append, destination = "primary", disabled = false }: {
+export function useDictation({ append, destination = "primary", disabled = false, warmOnMount = true }: {
 	append: (text: string) => void;
 	destination?: "primary" | "explicit";
 	disabled?: boolean;
+	warmOnMount?: boolean;
 }): Dictation {
 	const primary = destination === "primary";
 	const owner = useRef(Symbol("dictation")).current;
@@ -170,7 +171,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const selectedRef = useRef(selectedEngine);
 	selectedRef.current = selectedEngine;
 	// Warm only the selected streaming engine, not every mounted input.
-	useEffect(() => { if (selectedEngine === "deepgram") warmDeepgram(); }, [selectedEngine]);
+	useEffect(() => { if (warmOnMount && selectedEngine === "deepgram") warmDeepgram(); }, [selectedEngine, warmOnMount]);
 	useEffect(() => { if (phaseRef.current === "idle") { setError(null); setSetupRow(null); } }, [selectedEngine]);
 
 	const stopMic = useCallback(() => {

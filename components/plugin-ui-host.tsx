@@ -280,6 +280,7 @@ export function createPluginUiStore() {
 				const focused = original.ownerDocument.activeElement;
 				const opener = anchor && !anchor.contains(focused) ? anchor : !registered?.passive && focused instanceof HTMLElement ? focused : null;
 				const beforeDispose = {};
+				const finishSideRecording: { current?: () => Promise<void> } = {};
 				const anchorScope = anchor && anchorContentScope(anchor);
 				let frame = registered?.frame;
 				let frameReady: FloatingFrame | undefined;
@@ -287,7 +288,7 @@ export function createPluginUiStore() {
 					if (kind === "side-question") {
 						const { title, content: _content, onClose: _onClose, background: _background, ...side } = props as unknown as PluginSideQuestionProps & PluginSurfaceProps;
 						return <PluginFloatingWindow title={title} pluginId={pluginId} boundary={boundary} opener={opener} dock={runtime.dock} requestClose={runtime.closePageWidget!}
-							signal={runtime.signal} beforeDispose={beforeDispose} anchor={anchor}>{(startDrag, docked) => <PluginSideQuestion {...side} anchor={anchor!}
+							signal={runtime.signal} beforeDispose={beforeDispose} anchor={anchor}>{(startDrag, docked) => <PluginSideQuestion {...side} anchor={anchor!} signal={runtime.signal} finishBeforeClose={finishSideRecording}
 								startDrag={startDrag} docked={docked} close={runtime.closePageWidget!} report={runtime.report}
 								pin={runtime.dock ? <PageWidgetPin title={title} dock={runtime.dock} /> : null} />}</PluginFloatingWindow>;
 					}
@@ -311,12 +312,22 @@ export function createPluginUiStore() {
 					runtime.beforeDispose = beforeDispose;
 					runtime.onRenderError = registered?.failed;
 					let closing = false;
+					const dismiss = () => {
+						if (runtime.signal.aborted) return;
+						invoke(current().onClose, runtime.report);
+						runtime.dispose();
+					};
 					const close = runtime.closePageWidget = () => {
-						if (!runtime.signal.aborted && !closing) {
-							closing = true;
-							invoke(current().onClose, runtime.report);
-							runtime.dispose();
+						if (runtime.signal.aborted) return "closed";
+						if (closing) return "pending";
+						closing = true;
+						// A user close keeps the spoken draft. Losing the card or
+						// disposing the widget still aborts immediately.
+						if (finishSideRecording.current) {
+							void finishSideRecording.current().then(dismiss, () => { closing = false; });
+							return "pending";
 						}
+						dismiss();
 						return "closed";
 					};
 					if (dockable) runtime.dock = createDockablePageWidget({ boundary, original, target: runtime.target, signal: runtime.signal,

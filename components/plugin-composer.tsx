@@ -35,7 +35,7 @@ export function createTranscriptDelivery() {
 }
 
 type Extra = { onError?: (error: unknown) => void; signal?: AbortSignal };
-function useAbortDictation(signal: AbortSignal | undefined, cancel: () => void) {
+export function useAbortDictation(signal: AbortSignal | undefined, cancel: () => void) {
 	useEffect(() => {
 		if (signal?.aborted) { cancel(); return; }
 		signal?.addEventListener("abort", cancel, { once: true });

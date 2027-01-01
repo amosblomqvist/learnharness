@@ -58,7 +58,7 @@ Ready learning/relearning comes first, then due reviews, then new propositions. 
 
 ### Side questions
 
-After reveal, the side-question icon in the card's bottom-right corner opens the app's floating **Side question** window at the top right, in review and practice. You can move it, resize it or pin it to the right panel. Once the card has a conversation, the icon is outlined and reopens it. It is not offered earlier, so recall comes first and no reply can give the answer away. Replies stream in; you can stop them, retry a failed one and ask follow-ups. Asking never changes ratings, schedules or history.
+After reveal, the side-question icon in the card's bottom-right corner opens the app's floating **Side question** window at the top right, in review and practice. Type your question or dictate it with the microphone or your usual dictation shortcut. Send includes the last spoken words even if you're still recording. You can move the window, resize it or pin it to the right panel. Once the card has a conversation, the icon is outlined and reopens it. It is not offered earlier, so recall comes first and no reply can give the answer away. Replies stream in; you can stop them, retry a failed one and ask follow-ups. Asking never changes ratings, schedules or history.
 
 The window closes when you move to another card. The conversation comes back with its card, for example after a one-minute learning step, until that review or practice closes. The next review starts fresh.
 
