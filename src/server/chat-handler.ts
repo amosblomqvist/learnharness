@@ -66,7 +66,7 @@ import { chatDeletionReserved, deletionPendingResponse } from "./chat-deletion-r
 import { applyParkedDismissal } from "./dismissal-park.ts";
 import { sideConversationEntries } from "../core/side-chat.ts";
 import { sideChats, type SideChatService } from "./side-chat.ts";
-import { savedSessionMemory } from "./session-query/evidence.ts";
+import { createSessionMemory } from "./session-query/evidence.ts";
 import { ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR, SIDE_CONTEXT_BUDGET_ERROR, nativeSideBudget, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { clearForegroundTurnRequirement, registerTurn, rememberTurnFailure, requireForegroundTurn, settledTurnResponse, turnFailure, turnRequiresForeground, unregisterTurn } from "./turn-runs.ts";
 import { normalizePracticeAppend, persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
@@ -1000,7 +1000,10 @@ export async function handleChatInput(
 		},
 		onUsage: collectUsage,
 		toolToggles: effective.agent.tools,
-		sessionMemory: savedSessionMemory,
+		sessionMemory: createSessionMemory({
+			currentChatId: chatId,
+			sourceOrganizationStore: stores.sourceOrganizationStore,
+		}),
 		// Debug (owner, 2026-10-04): teacher/prober raw provider events under
 		// LH_PROVIDER_EVENTS=1 (provider-events.ts); no-op otherwise.
 		chatId,
@@ -1048,7 +1051,9 @@ export async function handleChatInput(
 							spawn: (job, input) => void jobRunner.runJob(job.id, input, canUseSession, sessionSignal),
 							searchAvailable,
 						},
-						...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore } } : {}),
+						...(graphToolsEnabled(effective)
+							? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore, sourceOrganizationStore: stores.sourceOrganizationStore } }
+							: {}),
 					},
 					agentOpts,
 				)
@@ -1079,7 +1084,9 @@ export async function handleChatInput(
 						// The map reader (wave 7): the prober reads the learner's
 						// knowledge graph through tools when the gate opens —
 						// graph master switch AND the agent.graphTools toggle.
-						...(graphToolsEnabled(effective) ? { graphStore: stores.graphStore } : {}),
+						...(graphToolsEnabled(effective)
+							? { graphStore: stores.graphStore, sourceOrganizationStore: stores.sourceOrganizationStore }
+							: {}),
 					},
 					agentOpts,
 				);

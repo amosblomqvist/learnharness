@@ -68,6 +68,7 @@ export interface SessionGrepInput {
 	literal?: boolean;
 	ignoreCase?: boolean;
 	session_id?: string;
+	folder?: string;
 	limit?: number;
 	context?: number;
 }
@@ -81,6 +82,7 @@ type GrepField =
 	| { field: "options_json" | "choices_json"; entry_index: number };
 export type SessionGrepHit = GrepRow & GrepField & {
 	title: string;
+	folder_path?: string;
 	snippet: string;
 	/** Character offset for plain fields, one-based like SQLite substr(). */
 	offset?: number;

@@ -68,7 +68,7 @@ function createGrep(input) {
 		sessions: Number.MAX_SAFE_INTEGER, skipped: Number.MAX_SAFE_INTEGER, complete: false, scanFinished: false,
 	} }));
 
-	function scanRows(id, title, rows, side) {
+	function scanRows(id, title, folder, rows, side) {
 		for (const [index, row] of rows.entries()) {
 			let matchedField;
 			for (const { text, ...location } of fields(row, side)) {
@@ -79,7 +79,13 @@ function createGrep(input) {
 				if (hits.length >= limit) { truncated.hits = true; return false; }
 				const start = charBoundary(text, match.index);
 				const end = match.index + match[0].length;
-				const hit = { ...position(id, row, side), ...location, title: title.snippet, snippet: "" };
+				const hit = {
+					...position(id, row, side),
+					...location,
+					title: title.snippet,
+					...(folder ? { folder_path: folder.snippet } : {}),
+					snippet: "",
+				};
 				if (location.entry_index === undefined) {
 					let offset = 1;
 					for (let i = 0; i < start; i = afterChar(text, i)) offset++;
@@ -91,7 +97,7 @@ function createGrep(input) {
 				}
 				const main = excerpt(text, start, end);
 				hit.snippet = main.snippet;
-				let clipped = main.clipped || title.clipped;
+				let clipped = main.clipped || title.clipped || Boolean(folder?.clipped);
 				if (context) {
 					hit.context = [];
 					for (let relative = -context; relative <= context; relative++) {
@@ -118,9 +124,10 @@ function createGrep(input) {
 	}
 
 	return {
-		load({ id, title, events, sideMessages }) {
+		load({ id, title, folderPath, events, sideMessages }) {
 			const label = excerpt(title, 0, 0);
-			return scanRows(id, label, events, false) && scanRows(id, label, sideMessages, true);
+			const folder = typeof folderPath === "string" && folderPath.length > 0 ? excerpt(folderPath.toWellFormed(), 0, 0) : null;
+			return scanRows(id, label, folder, events, false) && scanRows(id, label, folder, sideMessages, true);
 		},
 		result(coverage, scanFinished) {
 			return { hits, truncated, coverage: { ...coverage, scanFinished } };
