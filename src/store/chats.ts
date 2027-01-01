@@ -16,6 +16,7 @@ import type { ChatStore, ChatWriteOptions } from "../core/ports.ts";
 import type { ChatRecord, ChatSessionKindBinding, ChatSettings, ChatSummary, ExtractionRunUsage, ImageSnapshot, PlanTree, PluginSessionKindId, SavedChatRecord, SideChatThread, TurnUsage } from "../core/contracts.ts";
 import { BOUND_PLUGIN_CHAT_VERSION, CURRENT_CHAT_VERSION, MAX_READABLE_CHAT_VERSION } from "../core/contracts.ts";
 import { hasNoBoundRecord, savedSessionKindBinding } from "../core/session-kinds.ts";
+import { validClaudeResume, type ClaudeResumeReference } from "../core/claude-resume.ts";
 import { sameAntigravityResume, validAntigravityResume, type AntigravityResumeReference, type StoredChatRecord, type StoredSideChatThread } from "../core/antigravity-resume.ts";
 import type { LhMessage } from "../core/native-messages.ts";
 import { activeProblemOf, danglingQuestionOf } from "../core/native-messages.ts";
@@ -169,6 +170,7 @@ function getStoredChat(id: string): StoredChatWithSideResume | null {
 		return null;
 	}
 	if (!validAntigravityResume(record.antigravityResume, record.messages?.length ?? 0)) delete record.antigravityResume;
+	if (!validClaudeResume(record.claudeResume)) delete record.claudeResume;
 	for (const thread of record.sideChats ?? []) if (!validAntigravityResume(thread.antigravityResume, thread.messages?.length ?? 0)) delete thread.antigravityResume;
 	return record;
 }
@@ -264,7 +266,7 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 						console.error(`[chat ${id}] expected updatedAt to be a string — skipping summary`);
 						return null;
 					}
-					const { messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, sessionKindBinding: _sessionKindBinding, antigravityResume: _antigravityResume, hasRecord: _hasRecord, ...summary } = record as StoredChatRecord & { hasRecord?: unknown };
+					const { messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, sessionKindBinding: _sessionKindBinding, antigravityResume: _antigravityResume, claudeResume: _claudeResume, hasRecord: _hasRecord, ...summary } = record as StoredChatRecord & { hasRecord?: unknown };
 					const projected = projectMessages?.(record) ?? messages;
 					return {
 						// turns and extractions stay out of the list payload (list =
@@ -342,6 +344,21 @@ function saveAntigravityResume(id: string, reference?: AntigravityResumeReferenc
 	}
 	// In particular, a Windows sharing violation must refuse native
 	// mutation rather than proceed after a non-atomic in-place cache clear.
+	writeChat(record, "metadata", true);
+}
+
+/** The Claude Code counterpart. History edits need no invalidation here: the
+ * fingerprint covers the saved prefix, so a changed one never resumes. */
+function saveClaudeResume(id: string, reference?: ClaudeResumeReference): void {
+	const record = getStoredChat(id);
+	if (!record) throw new Error(`Chat not found: ${id}`);
+	if (reference) {
+		if (!validClaudeResume(reference)) throw new Error("Invalid Claude Code resume reference");
+		record.claudeResume = { sessionId: reference.sessionId, messageCount: reference.messageCount, fingerprint: reference.fingerprint };
+	} else {
+		if (!record.claudeResume) return;
+		delete record.claudeResume;
+	}
 	writeChat(record, "metadata", true);
 }
 
@@ -483,6 +500,7 @@ export const chatStore: ChatStore = {
 	getChat,
 	listChats,
 	saveAntigravityResume,
+	saveClaudeResume,
 	saveMessages,
 	saveImageSnapshot,
 	saveTree,

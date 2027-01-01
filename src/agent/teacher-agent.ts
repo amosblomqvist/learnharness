@@ -1,3 +1,4 @@
+import { withClaudeResume, type ClaudeResumeLink } from "./claude-code/resume.ts";
 import { createAppAgent } from "./app-agent.ts";
 import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import type { AcpFrontendOptions } from "./antigravity/acp-agent.ts";
@@ -173,6 +174,8 @@ export interface AgentBuildOptions {
 	requestCycle?: ChatGPTRequestCycle;
 	/** Native session cache authority remains with the server-owned record. */
 	acpResume?: Pick<AcpFrontendOptions, "resume" | "invalidateResume" | "historyHandoff" | "authority" | "steerAuthority" | "onAuthorityLost" | "onPromptAuthorityChanged" | "onColdQuestion">;
+	/** The lesson's saved Claude Code session, for that provider only. */
+	claudeResume?: ClaudeResumeLink;
 	/** Tentative context is consumed only when the native prompt was sent. */
 	onNativePromptDispatched?: AcpFrontendOptions["onPromptDispatched"];
 	/** Offline ACP transport fixture, analogous to an injected Pi stream. */
@@ -442,7 +445,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			tools: contributions ? [...builtinTools, ...contributions.tools, ...(questionLedger?.tools ?? []), ...problemTools, ...concludeTools] : builtinTools,
 			messages: opts.messages ?? [],
 		},
-		streamFn: guardEmptyLengthStream(engine.streamFn),
+		streamFn: guardEmptyLengthStream(withClaudeResume(engine.streamFn, opts.claudeResume)),
 		...(providerEvents ? { onProviderStreamEvent: providerEvents } : {}),
 		// The policies share the SDK hooks: preserve delivered-prose tracking
 		// and bind exact pose occurrences only after any call refusal.

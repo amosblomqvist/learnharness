@@ -52,6 +52,7 @@ import { providerKeyPresent, readProviderKeyMissing } from "./keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
 import { ANTIGRAVITY_LEARNER_WRITE_FAILED, ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
 import { AcpLearnerWriteError, closeLiveAcpSession, verifyAcpResumePrefix, type AcpColdQuestion } from "../agent/antigravity/acp-agent.ts";
+import type { ClaudeResumeLink } from "../agent/claude-code/resume.ts";
 import { markUnsynchronizedNativePose, nativePoseError, NativePoseSettlementError, settleNativeResume } from "./antigravity-pose.ts";
 import {
 	extractionEnabled,
@@ -907,7 +908,13 @@ export async function handleChatInput(
 				resultMessageIds: [...(requiredBatch?.resultMessageIds ?? []), ...(result.index < inputStart ? [result.message.id] : [])] };
 		}
 	}
+	const claudeResume: ClaudeResumeLink | undefined = conversation.provider === CLAUDE_CODE_PROVIDER ? {
+		owner: chatId,
+		reference: stores.chatStore.getChat(chatId)?.claudeResume,
+		invalidate: () => stores.chatStore.saveClaudeResume(chatId),
+	} : undefined;
 	const agentOpts: AgentBuildOptions = {
+		claudeResume,
 		pluginContributions,
 		engine,
 		callPurpose,
@@ -1289,6 +1296,13 @@ export async function handleChatInput(
 				// subsequent fetch reads the dismissal already in the record
 				// (the same ordering law as persistTurn itself).
 				settleDismissal();
+				// Only a clean end leaves a session to resume. Losing the reference
+				// costs a full replay, so it never fails the settled turn.
+				const ending = stamped.findLast((message) => message.role === "assistant");
+				if (claudeResume?.reference && !isAborted && ending?.role === "assistant" && ending.stopReason !== "error" && ending.stopReason !== "aborted") {
+					try { stores.chatStore.saveClaudeResume(chatId, claudeResume.reference); }
+					catch (error) { console.error(`[chat ${chatId}] could not save the Claude Code resume reference`, error); }
+				}
 				// A warm ACP session is only a cache of the canonical transcript.
 				// Publish its verified identity after every durable settlement write
 				// and before relinquishing turn ownership.

@@ -21,6 +21,8 @@ The launcher removes credentials injected **only by LearnHarness's key store**. 
 
 Each child runs without a shell in an empty temporary working directory. LearnHarness disables built-in tools, hooks, slash commands, CLI session persistence, and permission prompts, and exposes its own declared tools through a token-protected loopback MCP bridge. Streamed tool intent is insufficient: execution requires an authenticated MCP request whose unique identity, name, and arguments match the stream. There is no stdout-only fallback.
 
+Lessons are the one exception for session persistence. Claude Code keeps a copy of them, as described in [Saved sessions](#saved-sessions).
+
 LearnHarness starts its Claude Code sessions in Manual mode (`default`), overriding the CLI's `permissions.defaultMode` for those sessions only. Explicit permission rules and managed policies still apply. Standalone Claude Code sessions are unaffected.
 
 These are integration boundaries, **not an OS sandbox or a provider-policy certification**. User settings/authentication remain available. Managed settings still take precedence where the CLI defines them. Bounded CLI stderr is logged when the process closes, so server logs can contain CLI diagnostics.
@@ -35,17 +37,32 @@ Official references: [memory switch](https://code.claude.com/docs/en/env-vars#va
 
 ## Questions, reuse, and cancellation
 
-The persisted LearnHarness transcript—not a CLI saved session—is authoritative. A child normally exits after its final response. It can stay alive while tools await results, including a learner question, and resume only for the same owner/session and compatible history, tools, model, prompt, effort, and environment.
+The persisted LearnHarness transcript is authoritative. A CLI saved session is only a cache of it. A child normally exits after its final response. It can stay alive while tools await results, including a learner question, and resume only for the same owner/session and compatible history, tools, model, prompt, effort, and environment.
 
 A harness tool called by its bare name (without `mcp__learnharness__`) or with unparsable JSON input is left for the CLI to reject. Skipped bare-name calls are logged as warnings with the tool name and session ID when available as short, single-line identifiers. The warning does not include call arguments or transcript content. These calls are not published as executable tools, and the CLI can continue with its own next response. This does not repair malformed input or change MCP admission. When a `send_to_user` is skipped for either reason in a response handed to the teacher, its narration guard rejects a built-in question if no valid preceding `send_to_user` in that response has delivered prose. This gives the model a chance to resend through MCP before posing the question. The signal is private to the running response, not part of the transcript. This shares the guard's two-block budget per run; it does not guarantee delivery or change non-question tool behavior.
 
 When only one format in a quizzing pair is declared (`quiz`/`explain` for the teacher, `probe`/`recall` for the prober), the CLI may still emit a bare or MCP-prefixed call to the other format, for example after a settings switch. LearnHarness logs and skips that call without publishing or executing it. The CLI handles the rejection and the model can retry with a declared tool; LearnHarness does not translate the call or start another request. Valid sibling calls still need normal MCP admission, and the bridge rejects requests for undeclared tools.
 
-Held children expire after **10 minutes** idle. The CLI MCP timeout is **30 minutes**, providing headroom rather than a general model deadline. If no eligible child remains after timeout/restart/configuration change, the next call starts fresh and replays active history as labelled user/assistant/tool text, preserving user/tool images. Historical Claude Code calls to tools the new child exposes use their current MCP names in the replay, as do results that match those calls. Other or ambiguous names are left as recorded. This only changes replay labels; it does not guarantee that the model will call the tool correctly. This is not CLI `--resume` or exact native-role/thinking restoration. Admitted compatibility failures are reported, not silently hidden by replay.
+Held children expire after **10 minutes** idle. The CLI MCP timeout is **30 minutes**, providing headroom rather than a general model deadline. If no eligible child remains after timeout/restart/configuration change, the next call [resumes the saved session](#saved-sessions) if it can. Otherwise it starts fresh and replays active history as labelled user/assistant/tool text, preserving user/tool images. Historical Claude Code calls to tools the new child exposes use their current MCP names in the replay, as do results that match those calls. Other or ambiguous names are left as recorded. This only changes replay labels; it does not guarantee that the model will call the tool correctly. A replay does not restore native roles or thinking. Admitted compatibility failures are reported, not silently hidden by replay.
 
 Fresh replay keeps the original blocks of a leading user message unlabelled and closes a segment after each later user-role message, including side-question references. When the next replay extends a user-ending replay without changing its earlier content or tool labels, it can reuse that prefix from a warm, eligible prompt cache. This does not recover the held child's native conversation. A replay ending in a text tool result (such as a late quiz answer) can still have a growing last block. Compaction, changes to exposed tools, or later tool calls/results that make an earlier tool label ambiguous can change the prefix. Cache hits depend on the CLI and service.
 
 Abort terminates the child and active stream. Cancelling a queued tool request prevents later admission but cannot undo already admitted work. Normal exit, failure, abort, and idle expiry close bridge calls/listeners and remove temporary directories, escalating process termination if necessary. Cleanup is not guaranteed after an OS crash or forced server termination.
+
+## Saved sessions
+
+Claude Code keeps a copy of each lesson that uses it, so a new process can continue the lesson without receiving it all again. This covers teaching, practice, and free sessions. Side-question threads, plugin agents, and background jobs do not save a CLI session.
+
+The copies are ordinary Claude Code session files under `~/.claude/projects/`, or under `CLAUDE_CONFIG_DIR` if you set it. They contain the lesson text, tool results, and images. Claude Code manages and expires them. **Deleting a lesson in LearnHarness does not delete Claude Code's copy.**
+
+The first launch passes `--session-id` with a new ID, and later launches pass `--resume`. The lesson record holds a private reference with the session ID, the number of model-visible messages the session covers, and a fingerprint. The fingerprint covers the lesson ID, model alias, effort, system prompt, tools, and those messages. It leaves out thinking and the environment.
+
+- LearnHarness clears the reference before a request can change the CLI session, and saves a new one after the turn settles. A failed, stopped, or crashed turn leaves no reference.
+- If the fingerprint still matches, the next process gets only what came after the saved point. That can be a new message, a late answer, a side question, or messages another model handled in between.
+- The CLI drops tool calls that were unanswered when it stopped. LearnHarness sends those calls again as labelled text with their results, so the model still sees the question it asked.
+- If the model, effort, instructions, tools, or earlier history changed, the next request starts a new session with the full lesson.
+- If the CLI can't open the session and nothing has been shown yet, the same turn starts a new session with the full lesson. Sign-in, quota, and service errors are reported instead.
+- LearnHarness waits for the previous process to exit before it resumes the same session.
 
 ## Usage and troubleshooting
 
@@ -60,7 +77,8 @@ Dollar costs remain **unpriced** and menus say **CLI billing**. LearnHarness doe
 | Meets minimum but requests fail | Check native authentication, routing, model access, and quota externally. |
 | Model refused to complete the request | The provider declined the request. LearnHarness displays any refusal category and explanation supplied in the terminal stream; missing details leave the generic refusal message. |
 | MCP identity/admission error | Investigate installed-CLI compatibility; do not bypass the bridge's admission checks. |
-| Answer starts a new process | Expected after idle expiry, restart, or failed reuse validation. |
+| Answer starts a new process | Expected after idle expiry, restart, or failed reuse validation. The new process resumes the saved session when it can. |
+| Server log shows `claude CLI resume failed` | Claude Code could not open the saved session, for example because it expired. That turn continued in a new session with the full lesson. |
 | No context maximum/dollar estimate | Missing budget metadata or CLI-controlled billing—not zero usage. |
 
 ## Maintainer entry points
