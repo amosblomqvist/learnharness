@@ -1,37 +1,61 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { onSettingsSaved } from "./settings-signal";
 import { DumbbellIcon } from "lucide-react";
 import type { RefresherOffer, RefresherResponse } from "@/src/core";
 
-/** The home's refresher offer. Read once per visit: an offer never appears
- *  or changes while the learner is already looking at the home. */
-export function useRefresherOffer() {
+/** Read on a Graph visit and after an explicit General settings change. */
+export function useRefresherOffer(active: boolean) {
 	const [offer, setOffer] = useState<RefresherOffer | null>(null);
+	const [pending, setPending] = useState(false);
+	const [failed, setFailed] = useState(false);
+	const locked = useRef(false);
+	const read = useRef<AbortController | null>(null);
 	useEffect(() => {
-		const request = new AbortController();
-		fetch("/api/refresher", { signal: request.signal })
-			.then((res) => (res.ok ? (res.json() as Promise<{ offer: RefresherOffer | null }>) : { offer: null }))
-			.then((body) => setOffer(body.offer))
-			.catch(() => {}); // no offer is the quiet default
-		return () => request.abort();
-	}, []);
-	/** Save the response. A failed save keeps the offer visible to try again. */
+		if (!active) return;
+		const load = () => {
+			read.current?.abort();
+			const request = new AbortController();
+			read.current = request;
+			setOffer(null);
+			setFailed(false);
+			void fetch("/api/refresher", { signal: request.signal })
+				.then(res => res.ok ? res.json() as Promise<{ offer: RefresherOffer | null }> : { offer: null })
+				.then(body => { if (!request.signal.aborted) setOffer(body.offer); })
+				.catch(() => {}); // no offer is the quiet default
+		};
+		load();
+		const unsubscribe = onSettingsSaved(section => { if (section === "general") load(); });
+		return () => { read.current?.abort(); unsubscribe(); };
+	}, [active]);
+
+	// The three buttons express a single decision, including the async creation
+	// before a start is recorded. A ref closes the gap before React rerenders.
+	const choose = async (action: (offered: RefresherOffer) => Promise<unknown>) => {
+		if (!offer || !active || locked.current) return;
+		locked.current = true;
+		setPending(true);
+		setFailed(false);
+		try { await action(offer); }
+		finally { locked.current = false; setPending(false); }
+	};
 	const respond = useCallback(async (offered: RefresherOffer, type: RefresherResponse["type"], chatId?: string) => {
 		const res = await fetch("/api/refresher", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				type,
-				policy: offered.policy,
-				lessons: offered.lessons.map((lesson) => lesson.chatId),
-				ideas: offered.ideas.map((idea) => idea.id),
-				...(chatId === undefined ? {} : { chatId }),
-			}),
+			body: JSON.stringify({ type, chatId, policy: offered.policy,
+				lessons: offered.lessons.map(lesson => lesson.chatId), ideas: offered.ideas.map(idea => idea.id) }),
 		}).catch(() => null);
-		if (res?.ok) setOffer(null);
+		if (res?.ok || res?.status === 409) {
+			read.current?.abort();
+			setOffer(null);
+			return res.ok;
+		}
+		setFailed(true);
+		return false;
 	}, []);
-	return { offer, respond };
+	return { offer: active ? offer : null, pending, failed, choose, respond };
 }
 
 const quiet = "cursor-pointer rounded-full px-2 py-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground";

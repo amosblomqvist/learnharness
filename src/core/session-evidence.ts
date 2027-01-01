@@ -1,5 +1,6 @@
 import type { AssistantMessage, ToolCall, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { ChatRecord } from "./contracts/chat.ts";
+import { healEncodedArguments } from "./argument-heal.ts";
 import { ANTIGRAVITY_PROVIDER, antigravityPoseErrorId } from "./contracts/antigravity.ts";
 import {
 	nativePoseBlocked, pluginQuestionResultMatches, PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL,
@@ -23,6 +24,8 @@ export interface SessionEvidenceEvent extends SourcePosition {
 	nodeId?: string;
 	questionType?: string;
 	pose?: SourcePosition;
+	/** Saved problem targets, from the accepted plugin snapshot or native arguments. */
+	targets?: string[];
 	options?: Choice[];
 	choices?: Choice[];
 	otherText?: string;
@@ -141,6 +144,17 @@ function nativeShape(message: unknown): boolean {
 
 function position(message: LhMessage, messageIndex: number, partIndex = 0): SourcePosition {
 	return { messageId: message.id, messageIndex, partIndex, atMs: int(message.timestamp) ?? null };
+}
+
+/** A successful practice call can retain the model's JSON-encoded scalar
+ * even though the tool boundary decoded it before validation. */
+function acceptedPracticeValue(raw: unknown): string | undefined {
+	const value = text(raw);
+	if (!value) return undefined;
+	try {
+		const decoded: unknown = JSON.parse(value);
+		return decoded === null ? undefined : typeof decoded === "string" ? decoded : value;
+	} catch { return value; }
 }
 
 function toolMetadata(call: CallOccurrence) {
@@ -324,12 +338,12 @@ export function projectSessionEvidence(record: ChatRecord): SessionEvidence | nu
 				// pose's commitment must not become this conclude's reveal.
 				if (call.block.name === PRACTICE_CONCLUDE_TOOL) {
 					const args = obj(call.block.arguments);
-					const outcome = text(args?.outcome);
+					const outcome = acceptedPracticeValue(args?.outcome);
 					// The original dismiss marker already records the skip; the later
 					// host-synthesized call is replay context, not a second outcome.
 					if (outcome === "dismissed" && m.provider === "synthetic" && m.model === "synthetic-conclude") continue;
 					resultEvents.set(call.resultIndex, { ...position(call.result, call.resultIndex), ...toolMetadata(call), kind: "outcome", pose: active?.pose.position, outcome,
-						...(outcome === "dismissed" ? { dismissed: true } : { text: text(args?.verdict), rung: text(args?.rung), missClass: text(args?.missClass),
+						...(outcome === "dismissed" ? { dismissed: true } : { text: text(args?.verdict), rung: acceptedPracticeValue(args?.rung), missClass: text(args?.missClass),
 							revealText: active?.solution ?? text(args?.solutionReveal) }) });
 					active = undefined;
 					continue;
@@ -341,7 +355,10 @@ export function projectSessionEvidence(record: ChatRecord): SessionEvidence | nu
 				const statement = text(input?.statement);
 				if (!statement) continue;
 				active = { pose: call, solution: text(input?.modelSolution), plugin };
-				events.push({ ...call.position, ...toolMetadata(call), kind: "problem", text: statement });
+				// Pi saves raw arguments even when validation healed a JSON-encoded list.
+				const { target } = healEncodedArguments(input, { properties: { target: { type: "array" } } }) as { target?: unknown };
+				events.push({ ...call.position, ...toolMetadata(call), kind: "problem", text: statement,
+					...(Array.isArray(target) && target.every(id => typeof id === "string") ? { targets: target } : {}) });
 			}
 		} else if (m.role === "toolResult") {
 			const row = resultEvents.get(index);

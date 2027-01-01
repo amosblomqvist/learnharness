@@ -19,6 +19,7 @@ import { SidebarToggle, SidebarToggleSpacer } from "@/components/sidebar";
 import { StatsBar } from "@/components/stats-bar";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { Composer } from "@/components/composer";
+import { useLearnerImageClipboard } from "./learner-image-clipboard";
 import { RefresherOfferRow, useRefresherOffer } from "@/components/refresher-offer";
 import { SessionStarter, type SessionCreation } from "@/components/start-session";
 import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
@@ -158,6 +159,7 @@ export function Home({
 		},
 	});
 	const [busy, setBusy] = useState(false);
+	const clipboard = useLearnerImageClipboard(!busy);
 	const startingRef = useRef<AbortController | null>(null);
 	useLayoutEffect(() => () => startingRef.current?.abort(), []);
 	const starterRef = useRef(new SessionStarter());
@@ -257,19 +259,19 @@ export function Home({
 			...(onGraph && practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
 		}, files);
 	};
-	const refresher = useRefresherOffer();
-	const startRefresher = async () => {
-		const { offer } = refresher;
-		if (!offer || startingRef.current) return;
+	const refresher = useRefresherOffer(onGraph && !recordPending);
+	const hasDraft = !!topic.trim() || dictation.active || clipboard.images.length > 0 || practiceProps.length > 0;
+	const startRefresher = () => refresher.choose(async offer => {
+		if (hasDraft || startingRef.current) return;
 		await openSession({
 			title: refresherTitle(offer),
 			prompt: refresherOpening(offer),
 			kind: "practice",
 			graphContext: { propositions: offer.ideas },
-		}, [], (chatId) => refresher.respond(offer, "started", chatId));
-	};
+		}, [], chatId => refresher.respond(offer, "started", chatId));
+	});
 	/** Create the session and go there. `created` runs before navigation. */
-	const openSession = async (body: SessionCreation, files: readonly File[], created?: (chatId: string) => Promise<void>) => {
+	const openSession = async (body: SessionCreation, files: readonly File[], created?: (chatId: string) => Promise<boolean>) => {
 		// Unconfigured: the send INTERCEPTS into the setup flow (the draft
 		// stays in the textarea; the learner sends it after Save).
 		if (!configured) {
@@ -299,7 +301,13 @@ export function Home({
 		try {
 			const target = await starterRef.current.start(body, fetch, JSON.stringify(catalog?.slots.strong), files, start.signal);
 			start.signal.throwIfAborted();
-			await created?.(target.slice("/chat/".length));
+			if (created && !await created(target.slice("/chat/".length))) {
+				// SessionStarter retains the created chat, so retry saves the receipt
+				// for that same practice session before we navigate.
+				startingRef.current = null;
+				setBusy(false);
+				return;
+			}
 			start.signal.throwIfAborted();
 			router.push(target);
 		} catch {
@@ -400,18 +408,20 @@ export function Home({
 						)}
 					/>
 					{/* Hidden while a draft exists: starting would leave it behind. */}
-					{onGraph && refresher.offer && !topic.trim() && !dictation.active && (
+					{refresher.offer && !hasDraft && (
 						<RefresherOfferRow
 							offer={refresher.offer}
-							disabled={busy}
+							disabled={busy || refresher.pending}
 							onStart={() => void startRefresher()}
-							onLater={() => void refresher.respond(refresher.offer!, "later")}
-							onStop={() => void refresher.respond(refresher.offer!, "stopped")}
+							onLater={() => void refresher.choose(offer => refresher.respond(offer, "later"))}
+							onStop={() => void refresher.choose(offer => refresher.respond(offer, "stopped"))}
 						/>
 					)}
+					{refresher.offer && !hasDraft && refresher.failed && <p role="alert" className="mb-2 text-sm text-destructive">Could not save your refresher choice. Try again.</p>}
 					{startError && <p role="alert" className="mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
 					<div data-attachment-composer="" className="rounded-2xl border bg-card shadow-lg">
 						<Composer
+							clipboard={clipboard}
 							inputRef={topicInputRef}
 							value={topic}
 							onChange={(value) => {

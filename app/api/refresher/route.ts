@@ -6,12 +6,14 @@ import { currentRefresher, saveRefresherResponse } from "@/src/server";
  */
 export const dynamic = "force-dynamic";
 
-export async function GET() {
-	return Response.json({ offer: currentRefresher() });
+export async function GET(request?: Request) {
+	return Response.json({ offer: await currentRefresher(undefined, request?.signal) });
 }
 
 export async function POST(request: Request) {
 	const body: unknown = await request.json().catch(() => null);
-	if (!saveRefresherResponse(body)) return Response.json({ error: "Invalid refresher response" }, { status: 400 });
+	const result = saveRefresherResponse(body);
+	if (result === "stale") return Response.json({ error: "This refresher is no longer available" }, { status: 409 });
+	if (result === "invalid") return Response.json({ error: "Invalid refresher response" }, { status: 400 });
 	return new Response(null, { status: 204 });
 }

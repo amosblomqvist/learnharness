@@ -178,6 +178,8 @@ function getChat(id: string): StoredChatRecord | null {
 	return record && publicChat(record);
 }
 
+export const MAX_SAVED_EVIDENCE_FILE_BYTES = 32 * 1024 * 1024;
+
 /** Read canonical saved records for session evidence, without the list view's
  * mkdir, UI folds, or second read. Null is a coverage gap, not an empty chat.
  * Do not follow links to other files or read anything named in a record. */
