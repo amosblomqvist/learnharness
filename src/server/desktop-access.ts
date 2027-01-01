@@ -42,12 +42,14 @@ export function subscriptionRequestOrigin(request: Request): string | undefined 
  * (comma-separated, case-insensitive, port ignored). */
 export function browserHostAllowed(host: string | null, env: Record<string, string | undefined> = process.env): boolean {
 	if (!host) return false;
-	let hostname: string;
+	let parsed: URL;
 	try {
-		hostname = new URL(`http://${host}`).hostname.toLowerCase();
+		parsed = new URL(`http://${host}`);
 	} catch {
 		return false;
 	}
+	if (parsed.username || parsed.password || parsed.pathname !== "/" || parsed.search || parsed.hash) return false;
+	const hostname = parsed.hostname.toLowerCase();
 	if (hostname === "localhost" || hostname.endsWith(".localhost")) return true;
 	if (isIP(hostname.replace(/^\[|\]$/g, "")) !== 0) return true;
 	const allowed = (env.LH_ALLOWED_HOSTS ?? "").split(",").map((name) => name.trim().toLowerCase()).filter(Boolean);
