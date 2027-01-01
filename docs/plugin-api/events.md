@@ -7,6 +7,7 @@
 - [ServerEvent](#serverevent) — supporting declaration
 - [ServerEvents](#serverevents) — supporting declaration
 - [ServerEventType](#servereventtype) — supporting declaration
+- [TurnOutcome](#turnoutcome) — supporting declaration
 
 ## ServerEvent
 
@@ -44,6 +45,7 @@ export interface ServerEvents {
     };
     "turn-settled": {
         chatId: string;
+        outcome?: TurnOutcome;
     };
     "jobs-changed": {
         chatId?: string;
@@ -73,12 +75,15 @@ export interface ServerEvents {
 }
 ```
 
+**Related types:** [TurnOutcome](events.md#turnoutcome).
+
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - ["turn-started"](#serverevents-turn-started)
 - ["turn-started".chatId](#serverevents-turn-startedchatid)
 - ["turn-settled"](#serverevents-turn-settled)
 - ["turn-settled".chatId](#serverevents-turn-settledchatid)
+- ["turn-settled".outcome](#serverevents-turn-settledoutcome)
 - ["jobs-changed"](#serverevents-jobs-changed)
 - ["jobs-changed".chatId](#serverevents-jobs-changedchatid)
 - ["activity-changed"](#serverevents-activity-changed)
@@ -124,6 +129,7 @@ does not mean asynchronous extraction or background work has completed.
 ```ts
 "turn-settled": {
     chatId: string;
+    outcome?: TurnOutcome;
 };
 ```
 
@@ -131,6 +137,14 @@ does not mean asynchronous extraction or background work has completed.
 
 ```ts
 chatId: string;
+```
+
+### ServerEvents "turn-settled".outcome
+
+Absent when no reply was attempted or its result is unknown.
+
+```ts
+outcome?: TurnOutcome;
 ```
 
 ### ServerEvents "jobs-changed"
@@ -298,3 +312,11 @@ export type ServerEventType = keyof ServerEvents;
 ```
 
 **Related types:** [ServerEvents](events.md#serverevents).
+
+## TurnOutcome
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+```ts
+export type TurnOutcome = "completed" | "failed" | "stopped";
+```

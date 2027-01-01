@@ -258,6 +258,17 @@ describe("startup, timer, trusted IPC and menu wiring", () => {
 		assert.equal(f.updater.checks, 2);
 	});
 
+	it("sets the packaged Windows notification identity before opening the window", async () => {
+		const f = fixture({ platform: "win32" });
+		const ids: string[] = [];
+		Object.assign(f.app, { setAppUserModelId: (id: string) => {
+			assert.equal(f.windows.length, 0);
+			ids.push(id);
+		} });
+		await f.run("main()");
+		assert.deepEqual(ids, ["com.learnharness.LearnHarness"]);
+	});
+
 	it("snapshot/manual IPC accepts only an owned main frame and snapshot reads never check", async () => {
 		const f = fixture(); f.setSettings({ general: { autoUpdate: false } }); await f.run("main()");
 		const sender = f.windows[0]!.webContents;

@@ -236,9 +236,7 @@ describe("General update rows", () => {
 describe("Settings integration", () => {
 	it("the toggle sends the complete General section and follows stored server truth", async () => {
 		bridge();
-		// A synthetic future sibling exercises the caller's section-preserving
-		// contract without introducing a new product setting or changing its API.
-		const record = { version: 1, general: { autoUpdate: true, futureSibling: "keep" } };
+		const record = { version: 1, general: { autoUpdate: true, replyNotifications: true } };
 		const puts: unknown[] = [];
 		globalThis.fetch = async (input, init) => {
 			assert.equal(String(input), init?.method === "PUT" ? "/api/settings/general" : "/api/settings");
@@ -250,7 +248,7 @@ describe("Settings integration", () => {
 		};
 		const host = await mount(<SettingsDialogBody initialSection="general" onClose={() => {}} />);
 		await click(q(host, "toggle-auto-update"));
-		assert.deepEqual(puts, [{ autoUpdate: false, futureSibling: "keep" }]);
+		assert.deepEqual(puts, [{ autoUpdate: false, replyNotifications: true }]);
 		assert.equal(q(host, "toggle-auto-update")!.getAttribute("aria-checked"), "false");
 	});
 
@@ -264,4 +262,45 @@ describe("Settings integration", () => {
 		assert.ok(q(document, "row-version")); assert.equal(b.calls.check, 0);
 		assert.ok(host.textContent!.includes("app"));
 	});
+});
+
+describe("reply notification settings", () => {
+	for (const result of ["granted", "denied", "default"] as const) {
+		it(`handles ${result} browser permission`, async t => {
+			const prompt = deferred<NotificationPermission>();
+			let requested = false;
+			const notifications = {
+				permission: "default" as NotificationPermission,
+				requestPermission: () => { requested = true; return prompt.promise; },
+			};
+			Object.defineProperty(window, "Notification", { configurable: true, value: notifications });
+			t.after(() => Reflect.deleteProperty(window, "Notification"));
+			const record = { version: 1, general: { autoUpdate: false, replyNotifications: true } };
+			const writes: unknown[] = [];
+			globalThis.fetch = async (input, init) => {
+				if (init?.method !== "PUT") return Response.json({ settings: record });
+				assert.equal(String(input), "/api/settings/general");
+				const general: unknown = JSON.parse(String(init.body));
+				writes.push(general);
+				return Response.json({ settings: { ...record, general } });
+			};
+			const host = await mount(<SettingsDialogBody initialSection="general" onClose={() => {}} />);
+			const toggle = q(host, "toggle-reply-notifications")!;
+			assert.equal(toggle.getAttribute("aria-checked"), "false");
+			await act(async () => {
+				toggle.click();
+				assert.equal(requested, true, "request permission during the click");
+			});
+			assert.deepEqual(writes, []);
+			await act(async () => {
+				notifications.permission = result;
+				prompt.resolve(result);
+			});
+			const granted = result === "granted";
+			assert.deepEqual(writes, granted ? [{ autoUpdate: false, replyNotifications: true }] : []);
+			assert.equal(toggle.getAttribute("aria-checked"), String(granted));
+			const status = q(host, "row-reply-notifications")!.querySelector("[role='status']");
+			assert.equal(status?.textContent, result === "denied" ? "Notifications are blocked. Allow them for this site in your browser settings." : undefined);
+		});
+	}
 });

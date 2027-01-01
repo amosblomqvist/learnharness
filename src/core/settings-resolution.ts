@@ -205,6 +205,7 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 	return {
 		general: {
 			autoUpdate: record?.general?.autoUpdate ?? FACTORY_SETTINGS.general.autoUpdate,
+			replyNotifications: record?.general?.replyNotifications ?? FACTORY_SETTINGS.general.replyNotifications,
 		},
 		dictation: { ...FACTORY_SETTINGS.dictation, ...record?.dictation },
 		agent: {

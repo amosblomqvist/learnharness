@@ -94,6 +94,8 @@ Click the context/cost row beneath the composer for Session stats. Dollar figure
 
 Packaged apps support updates under **Settings → General**. Development builds do not run the updater. Report problems through [GitHub Issues](https://github.com/amosblomqvist/learnharness/issues), with reproduction steps and the app/OS version rather than private learning records or keys.
 
+Turn on **Reply notifications** under **Settings → General** to get a system notification when a reply finishes or fails while LearnHarness is out of focus.
+
 ## Linux display problems
 
 If the desktop window flickers, shows blank or shifted bands, or stops redrawing, try launching with hardware acceleration off. This may help with GPU or compositor problems, but it is not a confirmed fix. Quit LearnHarness completely before each attempt: a second launch just focuses the existing window.
