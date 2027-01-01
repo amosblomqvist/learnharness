@@ -218,6 +218,9 @@ export interface TurnUsage {
 	/** The model that ran the turn, provider-qualified ("provider:id")
 	 * for key-independent Pi catalog lookup at read time. */
 	model: string;
+	/** The full model ID Claude Code reported for the turn's last reply, since
+	 * an alias in `model` can point to a newer version later. */
+	cliModel?: string;
 	/** One entry per agent step (model call) in this turn. */
 	steps: CallUsage[];
 }

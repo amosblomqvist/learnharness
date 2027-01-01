@@ -6,6 +6,8 @@ import {
 	stores,
 	validateChatSettings,
 } from "@/src/server";
+import { CLAUDE_CODE_PROVIDER } from "@/src/core";
+import { refreshConnectionCatalog } from "@/src/server";
 import type { ChatSettings } from "@/src/core";
 
 /**
@@ -32,6 +34,8 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
 	const parsed = parseSettingsBody(body);
 	if (!parsed.ok) return Response.json({ error: parsed.error }, { status: 400 });
 
+	// The first check after a restart needs the CLI's model list.
+	await refreshConnectionCatalog(CLAUDE_CODE_PROVIDER);
 	const verdict = validateChatSettings(parsed.settings);
 	if (!verdict.ok) {
 		return Response.json({ error: verdict.error, supported: verdict.supported }, { status: 400 });

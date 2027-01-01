@@ -17,13 +17,21 @@ export interface ModelCatalogEntry {
 	provider: string;
 	reasoning: boolean;
 	input: ("text" | "image")[];
-	/** Thinking levels accepted by this model, as reported by the host catalog. */
+	/** Thinking levels accepted by this model, as reported by the host catalog.
+	 * Empty when the model has no levels to choose from. */
 	supportedLevels: ThinkingLevel[];
 	/** Null when LearnHarness cannot estimate prices for this connection. */
 	cost: { input: number; output: number; cacheRead: number; cacheWrite: number } | null;
 	/** Null for native CLI aliases whose effective limits are session-specific. */
 	contextWindow: number | null;
 	maxTokens: number | null;
+	/** Claude Code only: short name with its version, such as "Opus 5.6".
+	 * Absent until the installed CLI reports the model. */
+	shortName?: string;
+	/** Claude Code aliases only: the full model ID the alias uses now. */
+	resolvedModel?: string;
+	/** Claude Code only: an earlier version, listed after other models. */
+	older?: boolean;
 }
 
 /** Conversation default resolved from the strong slot, used for new sessions

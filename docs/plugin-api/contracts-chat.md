@@ -916,6 +916,7 @@ export interface TurnUsage {
     messageId: string;
     at: string;
     model: string;
+    cliModel?: string;
     steps: CallUsage[];
 }
 ```
@@ -928,6 +929,7 @@ export interface TurnUsage {
 - [messageId](#turnusage-messageid)
 - [at](#turnusage-at)
 - [model](#turnusage-model)
+- [cliModel](#turnusage-climodel)
 - [steps](#turnusage-steps)
 
 ### TurnUsage id
@@ -961,6 +963,15 @@ for key-independent Pi catalog lookup at read time.
 
 ```ts
 model: string;
+```
+
+### TurnUsage cliModel
+
+The full model ID Claude Code reported for the turn's last reply, since
+an alias in `model` can point to a newer version later.
+
+```ts
+cliModel?: string;
 ```
 
 ### TurnUsage steps

@@ -27,6 +27,7 @@
  * marker's id.
  */
 
+import { cliModelField } from "../core/native-messages.ts";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Usage } from "@earendil-works/pi-ai";
 import {
@@ -60,10 +61,10 @@ const SUMMARIZER_SYSTEM_PROMPT =
 /** The one-shot summary call: zero tools, one turn, text out. The engine
  *  is the chat's own conversation engine (owner ruling: the session's
  *  model writes its own summary). Injectable for tests. */
-export type Summarizer = (prompt: string, engine: PiEngine) => Promise<{ summary: string; usage: Usage }>;
+export type Summarizer = (prompt: string, engine: PiEngine) => Promise<{ summary: string; usage: Usage; cliModel?: string }>;
 
 /** The production summarizer over the sub-agent seam. */
-async function subagentSummarizer(prompt: string, engine: PiEngine): Promise<{ summary: string; usage: Usage }> {
+async function subagentSummarizer(prompt: string, engine: PiEngine): Promise<{ summary: string; usage: Usage; cliModel?: string }> {
 	let usage: Usage = {
 		input: 0,
 		output: 0,
@@ -93,7 +94,7 @@ async function subagentSummarizer(prompt: string, engine: PiEngine): Promise<{ s
 	if (newMessages.some((message) => message.role === "assistant" && message.stopReason === "length")) {
 		throw new Error("Compaction summary hit the output limit and is incomplete");
 	}
-	return { summary: text, usage };
+	return { summary: text, usage, ...cliModelField(newMessages) };
 }
 
 /** Everything the service needs from its host (chat-handler wires the
@@ -258,7 +259,7 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 			if (!current || !canUseRecord(current)) throw new DOMException("The saved session binding is no longer available.", "AbortError");
 			deps.engine.assertDispatch?.();
 		} } : deps.engine;
-		const { summary, usage } = await summarize(prompt, engine);
+		const { summary, usage, cliModel } = await summarize(prompt, engine);
 		if (canUseRecord) engine.assertDispatch?.();
 		const trimmed = summary.trim();
 		if (!trimmed) return; // an empty summary is a refusal artifact — leave the record honest
@@ -287,6 +288,7 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 			messageId: marker.id,
 			at: details.at,
 			model: deps.modelId,
+			...(cliModel ? { cliModel } : {}),
 			steps: [
 				{
 					inputTokens: usage.input,

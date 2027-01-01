@@ -1,3 +1,5 @@
+import { claudeModelVersionLabel } from "@/src/core";
+
 /**
  * Money/token presentation helpers (wave-4 observability UI) — shared by the
  * activity dock and the stats bar. Pure; exported for tests.
@@ -36,4 +38,21 @@ export function prettyModel(id: string, qualified = false): string {
 	const { provider, id: bare } = qualified ? splitQualified(id) : { provider: null, id };
 	const short = bare.includes("/") ? bare.slice(bare.lastIndexOf("/") + 1) : bare;
 	return provider ? `${short} · ${provider}` : short;
+}
+
+/** A picked model's label: the version Claude Code reported, else its ID. */
+export function modelLabel(id: string, entry?: { shortName?: string }): string {
+	return entry?.shortName ?? prettyModel(id);
+}
+
+/** A picked model's tooltip, with the full ID behind a Claude Code alias. */
+export function modelHint(provider: string, id: string, entry?: { resolvedModel?: string }): string {
+	return `${provider}:${id}${entry?.resolvedModel ? ` → ${entry.resolvedModel}` : ""}`;
+}
+
+/** A turn's model, with the version Claude Code reported when it ran. */
+export function turnModelLabel(turn: { model: string; cliModel?: string }): string {
+	if (!turn.cliModel) return prettyModel(turn.model, true);
+	const { provider } = splitQualified(turn.model);
+	return prettyModel(`${provider}:${claudeModelVersionLabel(turn.cliModel) ?? turn.cliModel}`, true);
 }

@@ -23,7 +23,9 @@ import { chatGPTModel } from "./chatgpt-bridge.ts";
 import { chatGPTStream } from "./chatgpt-stream.ts";
 import type { ChatGPTDispatchLifecycle } from "./chatgpt-request-cycle.ts";
 import { CLAUDE_CODE_API } from "./claude-code/constants.ts";
+import { CLAUDE_CODE_PROVIDER } from "./claude-code/constants.ts";
 import { createClaudeCodeProvider } from "./claude-code/provider.ts";
+import { savedClaudeCodeModel } from "./claude-code/provider.ts";
 import { streamClaudeCode, type ClaudeStreamOptions } from "./claude-code/stream.ts";
 import { antigravityModel } from "./antigravity/catalog.ts";
 import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
@@ -287,7 +289,8 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 	const models: Models = piModels();
 	const nativeId = nativeSubscriptionId(spec.provider);
 	const registeredModel = spec.provider === ANTIGRAVITY_PROVIDER ? antigravityModel(spec.id)
-		: spec.provider === "chatgpt" ? chatGPTModel(spec.id) : nativeId ? nativeSubscriptionModel(spec.provider, spec.id) : models.getModel(spec.provider, spec.id);
+		: spec.provider === "chatgpt" ? chatGPTModel(spec.id) : nativeId ? nativeSubscriptionModel(spec.provider, spec.id) : models.getModel(spec.provider, spec.id)
+			?? (spec.provider === CLAUDE_CODE_PROVIDER ? savedClaudeCodeModel(spec.id) : undefined);
 	const custom = providerSource?.isCustom(spec.provider) ?? false;
 	// Custom endpoint owners authorize image attempts independently of sparse
 	// discovery metadata. Never promote the registered/catalog capabilities.

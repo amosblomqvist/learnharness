@@ -101,6 +101,7 @@ export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | Lh
     id: string;
     cliContextWindow?: number;
     cliContextUsed?: number;
+    cliModel?: string;
     lhQuestions?: PluginQuestionOccurrenceMap;
     lhQuestionOccurrence?: PluginQuestionOccurrence;
     lhPracticeTarget?: PracticeTargetAnnotation;
@@ -119,6 +120,7 @@ export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | Lh
 - [id](#lhmessage-id)
 - [cliContextWindow](#lhmessage-clicontextwindow)
 - [cliContextUsed](#lhmessage-clicontextused)
+- [cliModel](#lhmessage-climodel)
 - [lhQuestions](#lhmessage-lhquestions)
 - [lhQuestionOccurrence](#lhmessage-lhquestionoccurrence)
 - [lhPracticeTarget](#lhmessage-lhpracticetarget)
@@ -150,6 +152,15 @@ from cumulative prompt usage. App-only metadata; not model input.
 
 ```ts
 cliContextUsed?: number;
+```
+
+### LhMessage cliModel
+
+The full model ID Claude Code reported for this response. App-only
+metadata, never sent back to a model.
+
+```ts
+cliModel?: string;
 ```
 
 ### LhMessage lhQuestions

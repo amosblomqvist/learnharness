@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { DEFAULT_THINKING_ORDER } from "../src/core/settings.ts";
-import { defaultOrderLevel, populateLevel } from "../components/thinking-default.ts";
+import { defaultOrderLevel, populateLevel, shownLevel } from "../components/thinking-default.ts";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 
 const tl = (levels: string[]) => levels as ThinkingLevel[];
@@ -55,5 +55,19 @@ describe("populateLevel — an explicit pick always rides; absence populates", (
 
 	it("off as an explicit level rides when supported", () => {
 		assert.equal(populateLevel("off", tl(["off"])), "off");
+	});
+});
+
+describe("a model without levels", () => {
+	it("shows none, keeps a stored one, and assigns none", () => {
+		assert.equal(shownLevel("high", tl([])), undefined);
+		assert.equal(populateLevel("high", tl([])), "high");
+		assert.equal(populateLevel(undefined, tl([])), undefined);
+	});
+
+	it("other models show the stored level, else their default", () => {
+		assert.equal(shownLevel("high", tl(["low", "high"])), "high");
+		assert.equal(shownLevel(undefined, tl(["low", "medium"])), "medium");
+		assert.equal(shownLevel("high", undefined), "high", "metadata not loaded yet");
 	});
 });

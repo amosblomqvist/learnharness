@@ -30,6 +30,7 @@ import type { AcpFrontendOptions, RunAcpBinary } from "./antigravity/acp-agent.t
 import { acpHistoryTurnStarts, type AcpHistoryHandoffOptions } from "./antigravity/handoff.ts";
 import type { SideChatMessage, SideChatThread } from "../core/contracts/chat.ts";
 import type { LhMessage } from "../core/native-messages.ts";
+import { cliModelField } from "../core/native-messages.ts";
 import { providerEventObserver } from "./provider-events.ts";
 import { PATHS } from "../../config.ts";
 import { sideAnchorContext, sideChatLessonHandoff, sideQuestionText, type SideModelTurn } from "../core/side-chat.ts";
@@ -70,6 +71,8 @@ export interface SideAnswerResult {
 	text: string;
 	/** Present when the provider reported usage (also on failures). */
 	usage?: Usage;
+	/** The full model ID Claude Code reported, when it did. */
+	cliModel?: string;
 	/** How the call ended. */
 	outcome: "done" | "aborted" | "error";
 	/** The provider's failure text (outcome "error"). */
@@ -230,13 +233,13 @@ export async function streamSideAnswer(opts: {
 				}
 			} else if (event.type === "done") {
 				capture?.reply(event.message);
-				return { text: textOf(event.message) || text, usage: event.message.usage, outcome: "done" };
+				return { text: textOf(event.message) || text, usage: event.message.usage, ...cliModelField([event.message]), outcome: "done" };
 			} else if (event.type === "error") {
 				capture?.reply(event.error);
 				failure = new Error(event.error.errorMessage ?? event.reason);
 				const partial = textOf(event.error) || text;
-				if (event.reason === "aborted") return { text: partial, usage: event.error.usage, outcome: "aborted" };
-				return { text: partial, usage: event.error.usage, outcome: "error", errorMessage: event.error.errorMessage ?? "The model call failed." };
+				if (event.reason === "aborted") return { text: partial, usage: event.error.usage, ...cliModelField([event.error]), outcome: "aborted" };
+				return { text: partial, usage: event.error.usage, ...cliModelField([event.error]), outcome: "error", errorMessage: event.error.errorMessage ?? "The model call failed." };
 			}
 		}
 		failure = new Error("The model stream ended without a result.");
