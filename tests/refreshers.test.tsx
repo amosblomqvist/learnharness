@@ -10,7 +10,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { ChatRecord, GraphNode } from "../src/core/contracts.ts";
 import { newGraphContextMessage, type LhMessage } from "../src/core/native-messages.ts";
 import {
-	parseRefresherResponse, REFRESHER_POLICY, refresherAnsweredToday, refresherDueAt, refresherOpening, refresherUses, selectRefresher,
+	parseRefresherResponse, REFRESHER_POLICY, refresherResting, refresherDueAt, refresherOpening, refresherUses, selectRefresher,
 	type RefresherLesson, type RefresherUse,
 } from "../src/core/refreshers.ts";
 
@@ -26,7 +26,7 @@ const node = (id: string, ...chats: string[]): GraphNode => ({
 	id, name: `Name ${id}`, statement: `Statement ${id}.`, aliases: [], createdAt: new Date(learned).toISOString(),
 	provenance: (chats.length ? chats : ["lesson"]).map((chatId) => ({ chatId, messageId: "" })),
 });
-const lesson = (chatId: string, n = 0): RefresherLesson => ({ chatId, title: `Title ${chatId}`, learnedAtMs: day(n) });
+const lesson = (chatId: string, n = 0): RefresherLesson => ({ chatId, title: `Title ${chatId}`, lastActiveMs: day(n) });
 
 /** One saved practice session: each entry is a posed and concluded problem. */
 function practice(id: string, atMs: number, problems: { target?: string[]; outcome: string; rung?: string | null }[], picks: string[] = []): ChatRecord {
@@ -55,17 +55,26 @@ describe("refresher schedule", () => {
 		assert.equal(due(), 7);
 		assert.equal(due(use(0.2, "unaided")), 7);
 	});
-	it("comes back after three days when the idea did not come unaided", () => {
-		assert.equal(due(use(8, "not-yet")), 11);
+	it("comes back three days after a miss, then climbs the ladder from its start", () => {
+		assert.equal(due(use(8, "missed")), 11);
+		assert.equal(due(use(8, "missed"), use(11, "unaided")), 18);
+		assert.equal(due(use(8, "missed"), use(11, "unaided"), use(18, "unaided")), 46);
+	});
+	it("a hint that left the retrieval to the learner repeats the first wait", () => {
+		assert.equal(due(use(8, "hinted")), 15);
+		assert.equal(due(use(8, "unaided"), use(36, "hinted")), 43);
 	});
 	it("a successful retest on the same day does not cancel the miss", () => {
-		assert.equal(due(use(8, "not-yet"), use(8.01, "unaided")), 11.01);
+		assert.equal(due(use(8, "missed"), use(8.01, "unaided")), 11.01);
 	});
-	it("waits four weeks after an unaided success and ends after two in a row", () => {
+	it("waits 7, 28 and 90 days and ends after three successes that were due", () => {
 		assert.equal(due(use(8, "unaided")), 36);
-		assert.equal(due(use(8, "unaided"), use(36, "unaided")), null);
 		assert.equal(due(use(8, "unaided"), use(8.01, "unaided")), 36.01, "one day is one success");
-		assert.equal(due(use(8, "unaided"), use(36, "not-yet"), use(39, "unaided")), 67, "a miss starts over");
+		assert.equal(due(use(8, "unaided"), use(36, "unaided")), 126);
+		assert.equal(due(use(8, "unaided"), use(36, "unaided"), use(126, "unaided")), null);
+	});
+	it("practice long before the idea was due only postpones it", () => {
+		assert.equal(due(use(2, "unaided"), use(3, "unaided"), use(4, "unaided")), 11);
 	});
 	it("an idea that was picked but never reached waits three days", () => {
 		assert.equal(due(use(8, "picked")), 11);
@@ -81,13 +90,13 @@ describe("refresher selection", () => {
 	it("offers nothing before a week and lets an unanswered offer lapse", () => {
 		assert.equal(select(day(6.9), [node("a")]), null);
 		assert.deepEqual(ids(select(day(7), [node("a")])), ["a"]);
-		assert.equal(select(day(28), [node("a")]), null);
+		assert.equal(select(day(97), [node("a")]), null);
 	});
-	it("takes the ideas most others build on and never more than three per lesson", () => {
+	it("takes the ideas most others build on and never more than two per lesson day", () => {
 		const nodes = ["a", "b", "c", "d", "e"].map((id) => node(id));
-		const chains = [{ premises: ["d", "e"] }, { premises: ["e"] }];
-		assert.deepEqual(ids(select(day(7), nodes, { chains })), ["e", "d", "a"]);
-		const uses = ["e", "d", "a"].map((id) => use(7, "unaided", id));
+		const chains = [{ premises: ["d", "e"], conclusion: "x" }, { premises: ["e"], conclusion: "y" }];
+		assert.deepEqual(ids(select(day(7), nodes, { chains })), ["e", "d"]);
+		const uses = ["e", "d"].map((id) => use(7, "unaided", id));
 		assert.equal(select(day(8), nodes, { chains, uses }), null, "the lesson's other ideas do not follow the next day");
 	});
 	it("mixes due lessons, newest due first", () => {
@@ -96,28 +105,45 @@ describe("refresher selection", () => {
 		assert.deepEqual(ids(offer), ["c", "a", "d"]);
 		assert.deepEqual(offer?.lessons.map((entry) => entry.chatId), ["new", "old"]);
 	});
-	it("an idea met again in a later lesson waits for that lesson's week", () => {
-		assert.equal(select(day(8), [node("a", "lesson", "again")], { lessons: [lesson("lesson"), lesson("again", 5)] }), null);
+	it("joins ideas of one argument into one problem", () => {
+		const nodes = ["a", "b", "c", "d", "e"].map((id, index) => node(id, index < 2 ? "one" : index < 4 ? "two" : "three"));
+		const offer = select(day(7), nodes, { lessons: [lesson("one"), lesson("two"), lesson("three")], chains: [{ premises: ["a"], conclusion: "e" }, { premises: ["b", "c"], conclusion: "z" }] });
+		assert.deepEqual(ids(offer), ["a", "e", "c", "b", "d"]);
+		assert.equal(offer?.problems, 3);
+		assert.match(refresherOpening(offer!), /^Refresher: Title one, Title three, Title two\n\nPose 3 short, mixed problems.*use both in one problem/);
 	});
-	it("skips stopped lessons and ideas without a saved lesson", () => {
-		assert.equal(select(day(7), [node("a")], { stoppedLessons: new Set(["lesson"]) }), null);
+	it("an endless lesson still brings back what it taught earlier, two ideas per day taught", () => {
+		const endless: RefresherLesson = { chatId: "lesson", title: "Endless", lastActiveMs: day(20), messageTimes: new Map([["m0", day(0)], ["m2", day(2)], ["m19", day(19)]]) };
+		const on = (id: string, messageId: string): GraphNode => ({ ...node(id), provenance: [{ chatId: "lesson", messageId }] });
+		const nodes = [..."abc"].map((id) => on(id, "m0")).concat(on("e", "m2"), on("f", "m19"));
+		const uses = [..."ab"].map((id) => use(8, "unaided", id));
+		assert.deepEqual(ids(select(day(20), nodes, { lessons: [endless], uses })), ["e"]);
+		assert.deepEqual(ids(select(day(26), nodes, { lessons: [endless], uses, stoppedAtMs: new Map([["lesson", day(10)]]) })), ["f"], "stopping ends what was taught so far");
+	});
+	it("an idea taught again keeps its schedule but rests for three days", () => {
+		const nodes = [node("a", "lesson", "again")];
+		const lessons = [lesson("lesson"), { ...lesson("again", 6), messageTimes: new Map([["", day(6)]]) }];
+		assert.equal(select(day(8), nodes, { lessons }), null);
+		assert.deepEqual(ids(select(day(9), nodes, { lessons })), ["a"]);
+	});
+	it("skips ideas without a saved lesson", () => {
 		assert.equal(select(day(7), [node("a", "src_notes")]), null);
 	});
 	it("the opening message names the lesson, never an idea", () => {
 		const opening = refresherOpening(select(day(7), [node("a"), node("b")])!);
-		assert.match(opening, /^Refresher: Title lesson\n\nPose 2 short problems/);
+		assert.match(opening, /^Refresher: Title lesson\n\nPose 2 short, mixed problems/);
 		assert.doesNotMatch(opening, /Name a|Statement a/);
 	});
 });
 
 describe("uses from saved practice", () => {
-	it("only a solve without any hint is unaided; names resolve to ids", () => {
+	it("separates unaided, hinted and missed; names resolve to ids", () => {
 		const record = practice("p", day(8), [
 			{ target: ["a"], outcome: "solved" }, { target: ["Name b"], outcome: "solved", rung: "R0" },
-			{ target: ["c"], outcome: "surrendered", rung: "R5" }, { outcome: "solved" },
+			{ target: ["c"], outcome: "surrendered", rung: "R5" }, { target: ["e"], outcome: "solved", rung: "R3" }, { outcome: "solved" },
 		], ["a", "d"]);
-		assert.deepEqual(refresherUses(record, ["a", "b", "c", "d"].map((id) => node(id))).map(({ ideaId, result }) => [ideaId, result]),
-			[["a", "unaided"], ["b", "not-yet"], ["c", "not-yet"], ["d", "picked"]]);
+		assert.deepEqual(refresherUses(record, ["a", "b", "c", "d", "e"].map((id) => node(id))).map(({ ideaId, result }) => [ideaId, result]),
+			[["a", "unaided"], ["b", "hinted"], ["c", "missed"], ["e", "missed"], ["d", "picked"]]);
 	});
 });
 
@@ -131,8 +157,11 @@ describe("saved responses", () => {
 	});
 	it("any response rests offers until the next local day", () => {
 		const saved = [parseRefresherResponse(response)!];
-		assert.equal(refresherAnsweredToday(saved, day(7.1)), true);
-		assert.equal(refresherAnsweredToday(saved, day(8)), false);
+		assert.equal(refresherResting(saved, day(7.1)), true);
+		assert.equal(refresherResting(saved, day(8)), false);
+		const started = [{ ...saved[0]!, type: "started" as const }];
+		assert.equal(refresherResting(started, day(9.9)), true, "a started refresher rests three days");
+		assert.equal(refresherResting(started, day(10)), false);
 	});
 });
 
@@ -173,7 +202,7 @@ describe("the home row", () => {
 		const { RefresherOfferRow } = await import("../components/refresher-offer.tsx");
 		const html = renderToStaticMarkup(
 			<RefresherOfferRow
-				offer={{ policy: "week-v1", lessons: [{ chatId: "x", title: "Entropy" }], ideas: [{ id: "a", name: "Secret idea", statement: "Secret statement" }] }}
+				offer={{ policy: "week-v1", lessons: [{ chatId: "x", title: "Entropy" }], ideas: [{ id: "a", name: "Secret idea", statement: "Secret statement" }], problems: 1 }}
 				onStart={() => {}} onLater={() => {}} onStop={() => {}}
 			/>,
 		);

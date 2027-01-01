@@ -45,7 +45,7 @@ export function RefresherOfferRow({ offer, disabled, onStart, onLater, onStop }:
 	onLater: () => void;
 	onStop: () => void;
 }) {
-	const count = offer.ideas.length;
+	const count = offer.problems;
 	return (
 		<section
 			aria-label="Refresher"

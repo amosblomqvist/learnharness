@@ -1,7 +1,7 @@
 import { getGraph } from "../core/graph.ts";
 import {
 	parseRefresherResponse,
-	refresherAnsweredToday,
+	refresherResting,
 	refresherUses,
 	selectRefresher,
 	type RefresherOffer,
@@ -13,19 +13,22 @@ import { effectiveSettings, stores } from "./stores.ts";
 export function currentRefresher(nowMs = Date.now()): RefresherOffer | null {
 	if (!effectiveSettings().graph.refreshers) return null;
 	const responses = stores.refresherResponseStore.read();
-	if (refresherAnsweredToday(responses, nowMs)) return null;
+	if (refresherResting(responses, nowMs)) return null;
 	const { nodes, chains } = getGraph(stores.graphStore);
 	if (nodes.length === 0) return null;
 	const chats = stores.chatStore.listChats();
+	const taught = new Set(nodes.flatMap((node) => node.provenance.map((point) => point.chatId)));
 	const input = {
 		nowMs,
 		nodes,
 		chains,
-		lessons: chats
-			.filter((chat) => chat.kind === "teach")
-			.map((chat) => ({ chatId: chat.id, title: chat.title, learnedAtMs: Date.parse(chat.updatedAt) }))
-			.filter((lesson) => Number.isFinite(lesson.learnedAtMs)),
-		stoppedLessons: new Set(responses.filter((response) => response.type === "stopped").flatMap((response) => response.lessons)),
+		lessons: chats.filter((chat) => chat.kind === "teach" && taught.has(chat.id)).map((chat) => ({
+			chatId: chat.id,
+			title: chat.title,
+			lastActiveMs: Date.parse(chat.updatedAt),
+			messageTimes: new Map(stores.chatStore.getChat(chat.id)?.messages.map((message) => [message.id, message.timestamp])),
+		})),
+		stoppedAtMs: new Map(responses.filter((response) => response.type === "stopped").flatMap((response) => response.lessons.map((id) => [id, Date.parse(response.at)] as const))),
 	};
 	const uses = chats
 		.filter((chat) => chat.kind === "practice")

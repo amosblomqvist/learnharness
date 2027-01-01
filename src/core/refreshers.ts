@@ -21,37 +21,42 @@ const DAY_MS = 86_400_000;
  *  response, so offers made under different policies stay distinguishable. */
 export interface RefresherPolicy {
 	readonly id: string;
-	/** Lesson to first use. Practice sooner than a day after it is not spaced. */
-	readonly firstGapDays: number;
-	/** After an idea was missed, needed hints, or was picked but never reached. */
+	/** The ladder of waits: from being taught to the first use, then after each
+	 *  unaided success. Passing the last one finishes the idea. */
+	readonly gapDays: readonly [number, ...number[]];
+	/** After a miss. The next success starts the ladder again. Also the rest
+	 *  after an idea was taught again, or picked but never reached. */
 	readonly retryGapDays: number;
-	/** After an unaided success. */
-	readonly successGapDays: number;
-	/** Consecutive unaided days after which an idea is no longer offered. */
-	readonly successesToFinish: number;
 	/** An unanswered offer lapses after this many days; it never becomes debt. */
 	readonly windowDays: number;
-	/** The most central ideas of a lesson that are ever offered. */
-	readonly ideasPerLesson: number;
-	readonly ideasPerOffer: number;
+	/** After a started refresher, no new offer for this many days. */
+	readonly restDays: number;
+	/** The most central ideas of one day in a lesson that are ever offered. */
+	readonly ideasPerLessonDay: number;
+	readonly problemsPerOffer: number;
+	/** Ideas that share an argument are used together in one problem. */
+	readonly ideasPerProblem: number;
 }
 
 export const REFRESHER_POLICY: RefresherPolicy = {
-	id: "week-v1",
-	firstGapDays: 7,
+	id: "ladder-v2",
+	gapDays: [7, 28, 90],
 	retryGapDays: 3,
-	successGapDays: 28,
-	successesToFinish: 2,
-	windowDays: 21,
-	ideasPerLesson: 3,
-	ideasPerOffer: 3,
+	windowDays: 90,
+	restDays: 3,
+	ideasPerLessonDay: 2,
+	problemsPerOffer: 3,
+	ideasPerProblem: 2,
 };
 
 export interface RefresherLesson {
 	chatId: string;
 	title: string;
-	/** Last conversation activity: continuing a lesson restarts its gap. */
-	learnedAtMs: number;
+	/** Last conversation activity: the latest an idea can have been taught. */
+	lastActiveMs: number;
+	/** When each message was sent, by id. Dates the ideas anchored to them, so
+	 *  continuing a lesson does not hold back what it taught earlier. */
+	messageTimes?: ReadonlyMap<string, number>;
 }
 
 /** One idea's use in practice. "picked" was in the session's context, but no
@@ -59,13 +64,16 @@ export interface RefresherLesson {
 export interface RefresherUse {
 	ideaId: string;
 	atMs: number;
-	result: "unaided" | "not-yet" | "picked";
+	/** "hinted" = solved with hints that never named the idea. */
+	result: "unaided" | "hinted" | "missed" | "picked";
 }
 
 export interface RefresherOffer {
 	policy: string;
 	lessons: { chatId: string; title: string }[];
 	ideas: GraphContextPick[];
+	/** How many problems cover the ideas; related ideas share one. */
+	problems: number;
 }
 
 export const REFRESHER_RESPONSES = ["started", "later", "stopped"] as const;
@@ -100,11 +108,19 @@ export function parseRefresherResponse(raw: unknown): RefresherResponse | null {
 	return { type: known, at, policy, lessons, ideas, ...(chatId === undefined ? {} : { chatId }) };
 }
 
-/** Every response rests offers until the next local day. */
-export function refresherAnsweredToday(responses: readonly RefresherResponse[], nowMs: number): boolean {
+/** Every response rests offers until the next local day, a started refresher
+ *  for policy.restDays. */
+export function refresherResting(responses: readonly RefresherResponse[], nowMs: number, policy: RefresherPolicy = REFRESHER_POLICY): boolean {
 	const today = localDay(nowMs);
-	return responses.some((response) => localDay(Date.parse(response.at)) === today);
+	return responses.some((response) => {
+		const at = Date.parse(response.at);
+		return localDay(at) === today || (response.type === "started" && at <= nowMs && nowMs < at + policy.restDays * DAY_MS);
+	});
 }
+
+/** Hint rungs that leave the retrieval to the learner; from R3 on the idea is
+ *  named (practice doctrine, "The hint ladder"). */
+const RETRIEVAL_HINTS = new Set(["R0", "R1", "R2"]);
 
 /** Fold one saved practice session into idea uses. */
 export function refresherUses(record: ChatRecord, nodes: readonly GraphNode[]): RefresherUse[] {
@@ -116,12 +132,14 @@ export function refresherUses(record: ChatRecord, nodes: readonly GraphNode[]): 
 		const block = message?.role === "assistant" ? message.content[event.pose.partIndex] : undefined;
 		const target: unknown = block?.type === "toolCall" ? block.arguments?.target : undefined;
 		if (!Array.isArray(target)) continue;
-		const unaided = event.outcome === "solved" && event.rung === undefined;
+		const result = event.outcome !== "solved" ? "missed"
+			: event.rung === undefined ? "unaided"
+			: RETRIEVAL_HINTS.has(event.rung) ? "hinted" : "missed";
 		for (const value of new Set(target)) {
 			const ideaId = typeof value === "string" ? resolveTargetId(value, nodes) : null;
 			if (ideaId === null) continue;
 			reached.add(ideaId);
-			uses.push({ ideaId, atMs: event.atMs, result: unaided ? "unaided" : "not-yet" });
+			uses.push({ ideaId, atMs: event.atMs, result });
 		}
 	}
 	const pickedAtMs = Date.parse(record.createdAt);
@@ -136,24 +154,28 @@ export function refresherUses(record: ChatRecord, nodes: readonly GraphNode[]): 
 }
 
 /** When the idea is next worth using, or null once it is finished. */
-export function refresherDueAt(learnedAtMs: number, uses: readonly RefresherUse[], policy: RefresherPolicy): number | null {
+export function refresherDueAt(taughtAtMs: number, uses: readonly RefresherUse[], policy: RefresherPolicy): number | null {
 	// Practice within a day of the lesson still works on active knowledge.
-	const spaced = uses.filter((use) => use.atMs >= learnedAtMs + DAY_MS).sort((a, b) => a.atMs - b.atMs);
-	const concluded = spaced.filter((use) => use.result !== "picked");
-	let dueAt = learnedAtMs + policy.firstGapDays * DAY_MS;
-	const last = concluded.at(-1);
-	if (last) {
-		// A retest right after a miss is not independent evidence, so a day
-		// counts as a success only if everything on it was solved unaided.
-		const days = new Map<string, boolean>();
-		for (const use of concluded) {
-			const day = localDay(use.atMs);
-			days.set(day, (days.get(day) ?? true) && use.result === "unaided");
-		}
-		const results = [...days.values()];
-		const streak = results.length - 1 - results.lastIndexOf(false);
-		if (streak >= policy.successesToFinish) return null;
-		dueAt = last.atMs + (streak > 0 ? policy.successGapDays : policy.retryGapDays) * DAY_MS;
+	const spaced = uses.filter((use) => use.atMs >= taughtAtMs + DAY_MS).sort((a, b) => a.atMs - b.atMs);
+	// A retest right after a miss is not independent evidence, so a day counts
+	// by the weakest result on it.
+	const days = new Map<string, { atMs: number; result: RefresherUse["result"] }>();
+	for (const { atMs, result } of spaced) {
+		if (result === "picked") continue;
+		const earlier = days.get(localDay(atMs))?.result;
+		const weakest = [earlier, result].includes("missed") ? "missed" : [earlier, result].includes("hinted") ? "hinted" : "unaided";
+		days.set(localDay(atMs), { atMs, result: weakest });
+	}
+	// The wait the idea is on: an index into gapDays, or -1 after a miss.
+	let step = 0;
+	let dueAt = taughtAtMs + policy.gapDays[0] * DAY_MS;
+	for (const { atMs, result } of days.values()) {
+		if (result === "missed") step = -1;
+		else if (result === "hinted") step = 0;
+		// Success well before it was due says little: wait again, same step.
+		else if (atMs >= dueAt - DAY_MS) step++;
+		if (step >= policy.gapDays.length) return null;
+		dueAt = atMs + (step < 0 ? policy.retryGapDays : policy.gapDays[step]!) * DAY_MS;
 	}
 	const picked = spaced.findLast((use) => use.result === "picked");
 	return picked ? Math.max(dueAt, picked.atMs + policy.retryGapDays * DAY_MS) : dueAt;
@@ -163,57 +185,79 @@ export interface RefresherInput {
 	nowMs: number;
 	lessons: readonly RefresherLesson[];
 	nodes: readonly GraphNode[];
-	chains: readonly Pick<GraphChain, "premises">[];
+	chains: readonly Pick<GraphChain, "premises" | "conclusion">[];
 	uses: readonly RefresherUse[];
-	/** Lessons the learner asked not to be offered again. */
-	stoppedLessons?: ReadonlySet<string>;
+	/** Lessons the learner asked not to be offered again, and when. What such a
+	 *  lesson teaches afterwards is offered as usual. */
+	stoppedAtMs?: ReadonlyMap<string, number>;
 }
 
-/** Up to policy.ideasPerOffer due ideas, mixed across lessons; null = none. */
+/** Up to policy.problemsPerOffer problems on due ideas, mixed across lessons
+ *  and with related ideas joined; null = none. */
 export function selectRefresher(input: RefresherInput, policy: RefresherPolicy = REFRESHER_POLICY): RefresherOffer | null {
 	const lessons = new Map(input.lessons.map((lesson) => [lesson.chatId, lesson]));
 	const served = new Map<string, number>();
-	for (const chain of input.chains) for (const id of new Set(chain.premises)) served.set(id, (served.get(id) ?? 0) + 1);
-
-	// An idea belongs to the latest lesson that covered it: meeting it again
-	// in a newer lesson restarts its gap.
-	const ideasOf = new Map<RefresherLesson, GraphNode[]>();
-	for (const node of input.nodes) {
-		let latest: RefresherLesson | undefined;
-		for (const { chatId } of node.provenance) {
-			const lesson = lessons.get(chatId);
-			if (lesson && (!latest || lesson.learnedAtMs > latest.learnedAtMs)) latest = lesson;
-		}
-		if (latest) ideasOf.set(latest, [...(ideasOf.get(latest) ?? []), node]);
+	const related = new Map<string, Set<string>>();
+	for (const { premises, conclusion } of input.chains) {
+		for (const id of new Set(premises)) served.set(id, (served.get(id) ?? 0) + 1);
+		const ids = [...premises, conclusion];
+		for (const id of ids) related.set(id, new Set([...(related.get(id) ?? []), ...ids]));
 	}
 
-	const queues: { lesson: RefresherLesson; dueAt: number; ideas: GraphNode[] }[] = [];
-	for (const [lesson, nodes] of ideasOf) {
-		if (input.stoppedLessons?.has(lesson.chatId)) continue;
-		const due = nodes
-			.sort((a, b) => (served.get(b.id) ?? 0) - (served.get(a.id) ?? 0)) // stable: ties keep graph order
-			.slice(0, policy.ideasPerLesson)
-			.flatMap((node) => {
-				const dueAt = refresherDueAt(lesson.learnedAtMs, input.uses.filter((use) => use.ideaId === node.id), policy);
-				return dueAt !== null && dueAt <= input.nowMs && input.nowMs < dueAt + policy.windowDays * DAY_MS ? [{ node, dueAt }] : [];
+	// An idea belongs to the day and lesson that first taught it.
+	type Taught = { lesson: RefresherLesson; node: GraphNode; atMs: number; lastAtMs: number };
+	const taughtOn = new Map<string, Taught[]>();
+	for (const node of input.nodes) {
+		const points = node.provenance.flatMap(({ chatId, messageId }) => {
+			const lesson = lessons.get(chatId);
+			if (!lesson) return [];
+			return [{ lesson, atMs: lesson.messageTimes?.get(messageId) ?? lesson.lastActiveMs }];
+		}).sort((a, b) => a.atMs - b.atMs);
+		const first = points[0];
+		if (!first) continue;
+		const key = `${first.lesson.chatId} ${localDay(first.atMs)}`;
+		taughtOn.set(key, [...(taughtOn.get(key) ?? []), { ...first, node, lastAtMs: points.at(-1)!.atMs }]);
+	}
+
+	type Due = { lesson: RefresherLesson; node: GraphNode; dueAt: number };
+	const queues: Due[][] = [];
+	for (const taught of taughtOn.values()) {
+		const due = taught
+			.sort((a, b) => (served.get(b.node.id) ?? 0) - (served.get(a.node.id) ?? 0)) // stable: ties keep graph order
+			.slice(0, policy.ideasPerLessonDay)
+			.flatMap(({ lesson, node, atMs, lastAtMs }): Due[] => {
+				if (atMs <= (input.stoppedAtMs?.get(lesson.chatId) ?? -Infinity)) return [];
+				const scheduled = refresherDueAt(atMs, input.uses.filter((use) => use.ideaId === node.id), policy);
+				if (scheduled === null) return [];
+				// Just taught again: still active, so there is nothing to retrieve yet.
+				const dueAt = Math.max(scheduled, lastAtMs === atMs ? 0 : lastAtMs + policy.retryGapDays * DAY_MS);
+				return dueAt <= input.nowMs && input.nowMs < dueAt + policy.windowDays * DAY_MS ? [{ lesson, node, dueAt }] : [];
 			});
-		if (due.length > 0) queues.push({ lesson, dueAt: Math.max(...due.map((entry) => entry.dueAt)), ideas: due.map((entry) => entry.node) });
+		if (due.length > 0) queues.push(due);
 	}
 	// Newest due first: a backlog lapses instead of crowding out the timely gap.
-	queues.sort((a, b) => b.dueAt - a.dueAt);
+	const newest = (queue: Due[]) => Math.max(...queue.map((entry) => entry.dueAt));
+	queues.sort((a, b) => newest(b) - newest(a));
+	const waiting: Due[] = [];
+	for (let round = 0; round < policy.ideasPerLessonDay; round++) waiting.push(...queues.flatMap((queue) => queue[round] ?? []));
 
-	const picked: { lesson: RefresherLesson; node: GraphNode }[] = [];
-	for (let round = 0; round < policy.ideasPerLesson; round++) {
-		for (const { lesson, ideas } of queues) {
-			const node = ideas[round];
-			if (node && picked.length < policy.ideasPerOffer) picked.push({ lesson, node });
+	const problems: Due[][] = [];
+	while (waiting.length > 0 && problems.length < policy.problemsPerOffer) {
+		const problem = [waiting.shift()!];
+		for (let index = 0; index < waiting.length && problem.length < policy.ideasPerProblem;) {
+			const candidate = waiting[index]!;
+			if (problem.some((entry) => related.get(entry.node.id)?.has(candidate.node.id))) problem.push(...waiting.splice(index, 1));
+			else index++;
 		}
+		problems.push(problem);
 	}
-	if (picked.length === 0) return null;
+	if (problems.length === 0) return null;
+	const picked = problems.flat();
 	return {
 		policy: policy.id,
 		lessons: [...new Set(picked.map((entry) => entry.lesson))].map(({ chatId, title }) => ({ chatId, title })),
 		ideas: picked.map(({ node }) => ({ id: node.id, name: node.name, statement: node.statement })),
+		problems: problems.length,
 	};
 }
 
@@ -224,10 +268,11 @@ export function refresherTitle(offer: RefresherOffer): string {
 
 /** The learner's opening message of the practice session. */
 export function refresherOpening(offer: RefresherOffer): string {
-	const count = offer.ideas.length;
+	const count = offer.problems;
 	return [
 		refresherTitle(offer),
-		`${count === 1 ? "Pose one short problem" : `Pose ${count} short problems, one per idea and mixed`}, in situations that differ from the lesson. ` +
+		`${count === 1 ? "Pose one short problem" : `Pose ${count} short, mixed problems`} covering all the ideas, in situations that differ from the lesson. ` +
+			(offer.ideas.length > count ? "Where ideas build on each other, use both in one problem and target both. " : "") +
 			"If I miss one, retest it once at the end with a new problem, then stop. " +
 			"If I no longer have the basics, suggest a new lesson instead of re-teaching here. " +
 			"Use the language the ideas are written in.",
