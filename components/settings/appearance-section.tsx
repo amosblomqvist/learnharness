@@ -32,6 +32,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
+import { RotateCcwIcon } from "lucide-react";
 import {
 	DISCLOSURE_KINDS,
 	DISCLOSURES,
@@ -52,7 +53,7 @@ import { Hint } from "@/components/ui/hint";
 import { BUNDLED_READING_FONTS, useAppearance } from "./appearance.tsx";
 import { FontMenuList } from "./model-menu";
 import { ThemeCards } from "./theme-cards.tsx";
-import { CommitInput, SettingsMenuTrigger, SettingsRow, Toggle } from "./controls.tsx";
+import { CommitInput, SettingsCard, SettingsGroup, SettingsMenuTrigger, SettingsRow, Toggle } from "./controls.tsx";
 
 /** The slider position past the last width step: Full (no cap). */
 const TRANSCRIPT_FULL_POSITION = TRANSCRIPT_WIDTH_MAX_REM + TRANSCRIPT_WIDTH_STEP_REM;
@@ -224,25 +225,59 @@ function ColorOverrideRow({
 	onCommit: (next: string) => boolean | Promise<boolean>;
 }) {
 	const { label, note } = COLOR_LABELS[colorKey];
-	const empty = `Empty = ${themeColor}`;
+	const pickerValue = /^#[0-9a-fA-F]{6}$/.test(effective) ? effective : themeColor;
 	return (
-		<SettingsRow label={label} hint={note ? `${note} · ${empty}` : empty} testid={`row-color-${colorKey}`}>
-			<span className="flex items-center gap-2">
-				<span
-					aria-hidden
-					data-testid={`swatch-${colorKey}`}
-					className="size-4 shrink-0 rounded-sm border border-border"
-					style={{ background: effective }}
-				/>
+		<div
+			data-testid={`row-color-${colorKey}`}
+			className="flex items-center justify-between gap-2.5 rounded-md border border-border/50 bg-background/50 px-2.5 py-2"
+		>
+			<div className="flex min-w-0 items-center gap-2">
+				<label className="relative flex size-5 shrink-0 cursor-pointer items-center justify-center">
+					<span
+						aria-hidden
+						data-testid={`swatch-${colorKey}`}
+						className="size-5 rounded-sm border border-border shadow-xs"
+						style={{ background: effective }}
+					/>
+					<input
+						type="color"
+						aria-label={`Pick ${label.toLowerCase()} color`}
+						value={pickerValue}
+						onChange={(e) => {
+							void onCommit(e.target.value);
+						}}
+						className="absolute inset-0 cursor-pointer opacity-0"
+					/>
+				</label>
+				<span className="min-w-0">
+					<span className="block truncate font-ui text-xs font-medium text-foreground">{label}</span>
+					<span className="block truncate text-xs text-muted-foreground">
+						{note ? `${note} · Empty = ${themeColor}` : `Empty = ${themeColor}`}
+					</span>
+				</span>
+			</div>
+			<span className="flex shrink-0 items-center gap-1">
 				<CommitInput
 					value={value}
 					placeholder={themeColor}
 					ariaLabel={`${label.toLowerCase()} hex`}
 					testid={LEGACY_TESTIDS[colorKey] ?? `input-color-${colorKey}`}
 					onCommit={onCommit}
+					className="w-22 px-1.5"
 				/>
+				{value && (
+					<button
+						type="button"
+						aria-label={`Reset ${label.toLowerCase()}`}
+						title={`Reset to ${themeColor}`}
+						onClick={() => void onCommit("")}
+						className="flex size-6 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+					>
+						<RotateCcwIcon className="size-3" />
+					</button>
+				)}
 			</span>
-		</SettingsRow>
+		</div>
 	);
 }
 
@@ -353,24 +388,23 @@ export function AppearanceSection({
 					if (removed.id === activeTheme.id) onSectionChange({ ...appearance, theme: "default" });
 				}}
 			/>
-			<div data-testid="group-colors" className="mt-5 flex flex-col gap-2">
-				<div className="flex items-end justify-between gap-4">
-					<p className="text-xs uppercase tracking-widest text-muted-foreground">
-						Colors{" "}
-						<span className="normal-case tracking-normal text-muted-foreground/70">
-							· overrides on top of the theme, kept when you switch
-						</span>
-					</p>
+			<SettingsGroup
+				label="Colors"
+				hint="Overrides on top of the theme, preserved when you switch themes"
+				card
+				testid="group-colors"
+				action={
 					<button
 						type="button"
 						data-testid="colors-reset"
 						onClick={() => onSectionChange(clearColorOverrides(appearance))}
-						className="h-6 shrink-0 rounded-sm px-2 font-ui text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+						className="h-6 shrink-0 rounded-md px-2 font-ui text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 					>
 						Reset all
 					</button>
-				</div>
-				<div className="grid grid-cols-2 gap-x-10 gap-y-2">
+				}
+			>
+				<div className="grid grid-cols-2 gap-2 py-2">
 					{THEME_COLOR_KEYS.map((key) => (
 						<ColorOverrideRow
 							key={key}
@@ -382,8 +416,8 @@ export function AppearanceSection({
 						/>
 					))}
 				</div>
-			</div>
-			<p className="mt-5 mb-2 text-xs uppercase tracking-widest text-muted-foreground">Typography</p>
+			</SettingsGroup>
+			<SettingsGroup label="Typography" card>
 			<SettingsRow
 				label="Reading font"
 				hint={`Empty = ${DEFAULT_READING_FONT}`}
@@ -421,7 +455,7 @@ export function AppearanceSection({
 							anchorTestid="font-trigger"
 							testid="font-menu"
 							onClose={() => { setFontMenuOpen(false); return "closed"; }}
-							menuClass="flex w-[18rem] flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+							menuClass="lh-surface-pop flex w-[18rem] flex-col gap-0.5 rounded-xl border border-(--lh-border-subtle) bg-card p-2 font-ui text-xs"
 						>
 							<FontMenuList
 								families={localFonts === undefined ? undefined : (localFonts ?? [...CURATED_FALLBACK_FONTS])}
@@ -518,6 +552,7 @@ export function AppearanceSection({
 					onChange={(on) => onSectionChange({ ...appearance, adaptiveQuestions: on })}
 				/>
 			</SettingsRow>
+			</SettingsGroup>
 		</>
 	);
 }
@@ -525,8 +560,7 @@ export function AppearanceSection({
 export function StartExpandedSwitches({ onToggle }: { onToggle: (kind: DisclosureKind) => void }) {
 	const { appearance } = useAppearance();
 	return (
-		<>
-			<p className="mt-5 mb-2 text-xs uppercase tracking-widest text-muted-foreground">Start expanded</p>
+		<SettingsGroup label="Start expanded" card>
 			{DISCLOSURE_KINDS.map((kind) => (
 				<SettingsRow key={kind} label={DISCLOSURES[kind].label} testid={`row-expand-${kind}`}>
 					<Toggle
@@ -536,7 +570,7 @@ export function StartExpandedSwitches({ onToggle }: { onToggle: (kind: Disclosur
 					/>
 				</SettingsRow>
 			))}
-		</>
+		</SettingsGroup>
 	);
 }
 
@@ -560,7 +594,7 @@ export function GraphSection({
 	// for — never a second hand-rolled default.
 	const resolved = resolveSettings(graph === undefined ? null : { version: 1, graph }).graph;
 	return (
-		<>
+		<SettingsCard>
 			{/* EXTRACTION (renamed, owner 2026-10-06): this switch is the DATA
 			    channel — the pipeline, the auditor, the prober's graph tools. It
 			    was born labeled "Graph" and that label lied once the rendering
@@ -597,6 +631,7 @@ export function GraphSection({
 			>
 				<CommitInput
 					type="number"
+					unit="tok"
 					value={String(graph?.extractionChunkTokens ?? "")}
 					placeholder={String(resolved.extractionChunkTokens)}
 					ariaLabel="extraction chunk budget"
@@ -619,6 +654,6 @@ export function GraphSection({
 					}}
 				/>
 			</SettingsRow>
-		</>
+		</SettingsCard>
 	);
 }

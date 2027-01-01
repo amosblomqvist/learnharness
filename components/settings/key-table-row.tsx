@@ -20,12 +20,13 @@ export async function changeAuthKey(id: string, value?: string): Promise<string 
 }
 
 const fieldClass = "h-7 min-w-0 flex-1 truncate rounded-sm border border-border bg-background px-2 font-mono text-xs";
+const statusClass = "max-w-56 shrink-0 truncate text-right font-mono text-xs tabular-nums text-muted-foreground";
 const actionClass = "shrink-0 text-xs underline-offset-2 hover:underline disabled:opacity-40";
 
 /** Writable credentials edit in place. Environment-owned credentials and
  * unknown stored variables have the same outline but no editor. */
 export function KeyTableRow({
-	label, docsUrl, hint, status, visible = true, expanded = false, discardOnCancel = false,
+	label, docsUrl, hint, status, visible = true, expanded = false, discardOnCancel = false, edgeToEdge = false,
 	onToggle, onSave, onDelete, onCancel, testid,
 }: {
 	label: string;
@@ -35,6 +36,9 @@ export function KeyTableRow({
 	/** Keep the draft mounted when a pending row or dictation engine is hidden. */
 	visible?: boolean;
 	expanded?: boolean;
+	/** Inside a SettingsCard (px-3.5): spill the hover fill edge-to-edge
+	 *  (Twig e778a76b) instead of insetting it by the card padding. */
+	edgeToEdge?: boolean;
 	/** Cancel abandons an Add flow; folding an existing row retains its draft. */
 	discardOnCancel?: boolean;
 	onToggle?: () => void;
@@ -80,6 +84,9 @@ export function KeyTableRow({
 	}
 
 	if (!visible) return null;
+	const clickable = !editing && !envOwned && !!onToggle;
+	const rowShell = edgeToEdge ? "-mx-3.5 w-[calc(100%+1.75rem)] px-3.5" : "px-1";
+	const noteClass = edgeToEdge ? "px-3.5" : "px-1";
 	return (
 		<div ref={rowRef} data-testid={testid} onKeyDown={event => {
 			if (!editing || event.key !== "Escape" || event.nativeEvent.isComposing || event.defaultPrevented) return;
@@ -87,13 +94,13 @@ export function KeyTableRow({
 			event.preventDefault();
 			finish(true);
 		}}>
-			<div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 py-1" data-testid={`${testid}-${editing ? "editor" : "row"}`}>
-				<div className="flex min-w-24 flex-1 flex-wrap items-baseline gap-x-2">
-					<span className="wrap-anywhere font-ui text-xs text-foreground">{label}</span>
+			<div className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5 ${rowShell}${clickable && edgeToEdge ? " transition-colors hover:bg-accent/50" : ""}`} data-testid={`${testid}-${editing ? "editor" : "row"}`}>
+				<div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+					<span className="wrap-anywhere font-ui text-sm font-medium text-foreground">{label}</span>
 					{docsUrl && !status.present && <a href={docsUrl} target="_blank" rel="noreferrer" aria-label={`Get key for ${label}`}
 						className="text-[10px] whitespace-nowrap text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">key ↗</a>}
 				</div>
-				<div className="flex min-w-0 flex-1 basis-44 items-center gap-2">
+				<div className={editing ? "flex min-w-0 flex-1 basis-44 items-center gap-2" : "flex shrink-0 items-center justify-end gap-2"}>
 					{editing ? <>
 						<input ref={inputRef} type="text" value={value} onChange={event => setValue(event.target.value)}
 							onKeyDown={event => {
@@ -112,18 +119,18 @@ export function KeyTableRow({
 							className={`${actionClass} text-muted-foreground hover:text-foreground`}>Cancel</button>
 					</> : !envOwned && onToggle ? <button ref={triggerRef} type="button" onClick={onToggle} data-testid={`${testid}-field`}
 						aria-expanded={false} aria-label={`${label} key: ${status.present ? "Edit saved key" : "Paste key"}`}
-						className={`${fieldClass} cursor-pointer text-left text-muted-foreground transition-colors hover:border-muted-foreground/50 hover:text-foreground`}>
+						className={`${statusClass} cursor-pointer transition-colors hover:text-foreground`}>
 						<span data-testid={`${testid}-status`}>{fieldText}</span>
-					</button> : <span data-testid={`${testid}-status`} className={`${fieldClass} flex items-center text-muted-foreground`}>
+					</button> : <span data-testid={`${testid}-status`} className={statusClass}>
 						{status.present ? status.masked : "Not set"}
 					</span>}
 				</div>
 			</div>
-			{envOwned && status.present && <p data-testid={`${testid}-env-explanation`} className="wrap-anywhere px-1 pb-1.5 text-xs leading-relaxed text-muted-foreground">
+			{envOwned && status.present && <p data-testid={`${testid}-env-explanation`} className={`wrap-anywhere ${noteClass} pb-2.5 text-xs leading-relaxed text-muted-foreground`}>
 				Read-only here: set by the <code>{status.id}</code> environment variable. To change it, update the environment and restart LearnHarness.
 			</p>}
-			{editing && hint && <p className="px-1 text-xs text-muted-foreground">{hint}</p>}
-			{error && <p role="alert" data-testid={`${testid}-error`} className="px-1 text-xs text-error">{error}</p>}
+			{editing && hint && <p className={`${noteClass} pb-1 text-xs text-muted-foreground`}>{hint}</p>}
+			{error && <p role="alert" data-testid={`${testid}-error`} className={`${noteClass} pb-1 text-xs text-error`}>{error}</p>}
 		</div>
 	);
 }

@@ -64,7 +64,7 @@ describe("SettingsDialog (the designed surface, SSR)", () => {
 			["core-plugins", "Core plugins", "plug"],
 			["plugins", "Community plugins", "puzzle"],
 		];
-		assert.ok(document.querySelector('[data-testid="settings-nav"]')!.classList.contains("w-48"), "approved 192px sidebar leaves room for the icon and Community plugins label");
+		assert.ok(document.querySelector('[data-testid="settings-nav"]')!.classList.contains("w-52"), "grouped sidebar leaves room for icons and labels");
 		assert.ok(document.querySelector('[data-testid="settings-dialog"]')!.classList.contains("w-[920px]"), "overall dialog width is unchanged");
 		const buttons = [...document.querySelectorAll('[data-testid="settings-nav"] button')];
 		assert.deepEqual(buttons.map(button => button.textContent), expected.map(([, label]) => label));
@@ -114,10 +114,10 @@ describe("the shared settings dropdown trigger", () => {
 		for (const [html, id] of surfaces) {
 			const tag = tagOf(html, id);
 			const classes = tag.match(/class="([^"]+)"/)![1]!.split(" ");
-			for (const token of ["h-7", "rounded-sm", "border", "border-border", "bg-background", "px-1.5", "font-ui", "text-xs", "hover:border-muted-foreground/50"]) {
+			for (const token of ["h-7", "rounded-md", "border", "border-border", "bg-background", "px-2", "font-ui", "text-xs", "hover:border-muted-foreground/60"]) {
 				assert.ok(classes.includes(token), `${id}: ${token}`);
 			}
-			assert.ok(html.includes("▾"), `${id}: shared dropdown indicator`);
+			assert.ok(html.includes("lucide-chevron-down"), `${id}: shared dropdown indicator`);
 		}
 	});
 
@@ -134,14 +134,14 @@ describe("the shared settings dropdown trigger", () => {
 describe("Providers settings-label typography", () => {
 	it("Language uses the standard sans SettingsRow label without changing its mono trigger", () => {
 		const html = renderToStaticMarkup(<DictationLanguageSetting />);
-		assert.ok(html.includes('<span class="block font-prose text-(length:--lh-prose-size)">Dictation language</span>'));
+		assert.ok(html.includes('<span class="block font-ui text-sm font-medium text-foreground">Dictation language</span>'));
 		assert.ok(tagOf(html, "dictation-language").includes("font-ui text-xs"));
 	});
 
 	it("shared subscription labels use the Providers typography", () => {
 		const html = renderToStaticMarkup(<SubscriptionConnections />);
 		for (const label of ["ChatGPT", "GitHub Copilot", "Grok"]) {
-			assert.ok(html.includes(`<span class="font-prose text-(length:--lh-prose-size) text-foreground">${label}</span>`));
+			assert.ok(html.includes(`<span class="font-ui text-sm font-medium text-foreground">${label}</span>`));
 		}
 		assert.equal((html.match(/>Connect<\/button>/g) ?? []).length, 3);
 	});

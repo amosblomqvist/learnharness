@@ -5,8 +5,8 @@
  * under a header that names the active theme and offers "Export JSON".
  *
  * Each card previews its theme with literal colors (never the page's live
- * tokens): an "Aa ai" sample on the theme background (text + accent ink)
- * and four dots — surface, accent, error, success. Picking a card only
+ * tokens): a miniature app shell — sidebar bars on the surface, an "Aa ai"
+ * sample (text + italic ink), status dots, and a composer bar. Picking a card only
  * changes `appearance.theme`; overrides ride along untouched. Imports POST
  * the file's JSON to /api/themes (the server validates; its error shows in
  * the import card). Export downloads the ACTIVE theme with every override
@@ -32,23 +32,41 @@ function Dot({ color, edge }: { color: string; edge?: string }) {
 	);
 }
 
-/** The literal-color miniature: never reads the page tokens. */
+/** The literal-color miniature app preview: never reads the page tokens. */
 function Preview({ theme }: { theme: Theme }) {
 	const c = theme.colors;
 	return (
 		<span
 			aria-hidden
-			className="flex h-11 items-center justify-between rounded-md border px-3"
+			className="flex h-14 overflow-hidden rounded-md border"
 			style={{ background: c.background, borderColor: c.border }}
 		>
-			<span className="font-prose text-xl font-semibold" style={{ color: c.text }}>
-				Aa <i className="font-normal" style={{ color: c.accent }}>ai</i>
+			<span
+				className="flex w-7 shrink-0 flex-col gap-1 border-r p-1.5"
+				style={{ background: c.surface, borderColor: c.border }}
+			>
+				<span className="h-1 w-full rounded-sm opacity-70" style={{ background: c.accent }} />
+				<span className="h-1 w-3/4 rounded-sm opacity-45" style={{ background: c.textMuted }} />
+				<span className="h-1 w-2/3 rounded-sm opacity-35" style={{ background: c.textMuted }} />
 			</span>
-			<span className="flex gap-1.5">
-				<Dot color={c.surface} edge={c.border} />
-				<Dot color={c.accent} />
-				<Dot color={c.error} />
-				<Dot color={c.success} />
+			<span className="flex min-w-0 flex-1 flex-col justify-between px-2.5 py-2">
+				<span className="flex items-baseline justify-between gap-2">
+					<span className="font-prose text-base font-semibold leading-none" style={{ color: c.text }}>
+						Aa <i className="font-normal" style={{ color: c.italic }}>ai</i>
+					</span>
+					<span className="flex gap-1">
+						<Dot color={c.accent} />
+						<Dot color={c.error} />
+						<Dot color={c.success} />
+					</span>
+				</span>
+				<span
+					className="flex h-3 items-center gap-1 rounded-sm border px-1.5"
+					style={{ background: c.surface, borderColor: c.border }}
+				>
+					<span className="h-1 w-8 rounded-sm" style={{ background: c.code }} />
+					<span className="ml-auto h-1 w-4 rounded-sm opacity-50" style={{ background: c.textMuted }} />
+				</span>
 			</span>
 		</span>
 	);
@@ -127,8 +145,8 @@ export function ThemeCards({
 		<div data-testid="row-theme" className="flex flex-col gap-3 py-1">
 			<div className="flex items-end justify-between gap-4">
 				<span className="min-w-0">
-					<span className="block font-prose text-(length:--lh-prose-size)">Theme</span>
-					<span data-testid="theme-hint" className="block text-xs text-muted-foreground/70">
+					<span className="block font-ui text-sm font-medium text-foreground">Theme</span>
+					<span data-testid="theme-hint" className="block text-xs text-muted-foreground">
 						{active.name} · {active.mode} · sets every color below
 					</span>
 				</span>
@@ -136,13 +154,13 @@ export function ThemeCards({
 					type="button"
 					data-testid="theme-export"
 					onClick={() => downloadJson(`${active.id}.json`, exportThemeFile(active, appearance))}
-					className="flex h-7 shrink-0 items-center gap-2 rounded-sm border border-border bg-background px-2 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50"
+					className="flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/60 hover:bg-accent/50"
 				>
 					<DownloadIcon className="size-3.5" />
 					Export JSON
 				</button>
 			</div>
-			<div className="grid grid-cols-3 gap-3">
+			<div className="grid grid-cols-3 gap-2.5">
 				{themes.map((theme) => {
 					const selected = theme.id === active.id;
 					return (
@@ -153,17 +171,17 @@ export function ThemeCards({
 								aria-pressed={selected}
 								onClick={() => onSelect(theme.id)}
 								className={cn(
-									"flex w-full flex-col gap-2.5 rounded-lg border border-border bg-background p-3 text-left transition-colors",
-									selected ? SELECTED_FRAME : "hover:border-muted-foreground/50",
+									"flex w-full flex-col gap-2 rounded-lg border border-border bg-background p-2.5 text-left transition-colors",
+									selected ? SELECTED_FRAME : "hover:border-muted-foreground/60",
 								)}
 							>
 								<Preview theme={theme} />
-								<span className={cn("flex items-center justify-between gap-2", !theme.builtin && "pr-6")}>
-									<span className="flex min-w-0 items-center gap-1.5 font-prose text-base">
-										{selected && <CheckIcon className="size-3.5 shrink-0" strokeWidth={2.5} />}
+								<span className={cn("flex items-center justify-between gap-1.5", !theme.builtin && "pr-6")}>
+									<span className="flex min-w-0 items-center gap-1.5 font-ui text-xs font-medium text-foreground">
+										{selected && <CheckIcon className="size-3 shrink-0" strokeWidth={2.5} />}
 										<span className="truncate">{theme.name}</span>
 									</span>
-									<span className="shrink-0 rounded-sm border border-border px-1.5 font-ui text-xs uppercase tracking-wider text-muted-foreground">
+									<span className="shrink-0 rounded-sm border border-border/70 px-1.5 font-ui text-xs text-muted-foreground">
 										{theme.builtin ? theme.mode : "custom"}
 									</span>
 								</span>
@@ -174,7 +192,7 @@ export function ThemeCards({
 									aria-label={`Remove ${theme.name}`}
 									data-testid={`theme-remove-${theme.id}`}
 									onClick={() => void remove(theme)}
-									className="absolute right-3 bottom-3 flex size-5 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-error"
+									className="absolute right-2.5 bottom-2.5 flex size-5 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-error"
 								>
 									<Trash2Icon className="size-3.5" />
 								</button>
@@ -194,7 +212,7 @@ export function ThemeCards({
 					{importError ? (
 						<span data-testid="theme-import-error" className="text-error">{importError}</span>
 					) : (
-						<span className="text-muted-foreground/70">name · mode · colors</span>
+						<span className="text-muted-foreground">name · mode · colors</span>
 					)}
 				</button>
 				<input

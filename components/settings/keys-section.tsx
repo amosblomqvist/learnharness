@@ -13,7 +13,7 @@ import {
 	type CustomModelOverride,
 	type DictationEngineId,
 } from "@/src/core";
-import { Button } from "@/components/ui/button";
+import { PlusIcon } from "lucide-react";
 import { SettingsGroup, ThinSelect } from "./controls.tsx";
 import { SubscriptionConnections } from "./subscription-connections.tsx";
 import { ClaudeCodeInstallationStatus } from "./claude-code-status.tsx";
@@ -160,11 +160,15 @@ function AddProviderMenu({ addable, onPick, search = false }: {
 	}, [open, interactions]);
 
 	return (
-		<div className="relative self-start">
-			<Button ref={anchorRef} type="button" size="xs" variant="outline" aria-expanded={open} data-testid={testid}
-				onClick={() => setOpen(v => !v)} className="font-ui">
-				{search ? "+ Add a search provider" : "+ Add a provider"}
-			</Button>
+		<div className="relative">
+			<button ref={anchorRef} type="button" aria-expanded={open} data-testid={testid}
+				onClick={() => setOpen(v => !v)}
+				className="-mx-3.5 flex w-[calc(100%+1.75rem)] cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 text-left font-ui text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground">
+				<span className="flex items-center gap-1.5">
+					<PlusIcon aria-hidden="true" className="size-3.5" />
+					<span>{search ? "Add a search provider" : "Add a provider"}</span>
+				</span>
+			</button>
 			{open && (
 				<MenuShell
 					anchorRef={anchorRef}
@@ -172,7 +176,7 @@ function AddProviderMenu({ addable, onPick, search = false }: {
 					onClose={reason => { close(reason === "escape"); return "closed"; }}
 					onTab={() => close(true)}
 					preferredSide="down" align="left" fitViewport
-					menuClass="flex w-72 max-w-[calc(100vw-1rem)] flex-col rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+					menuClass="lh-surface-pop flex w-72 max-w-[calc(100vw-1rem)] flex-col rounded-xl border border-(--lh-border-subtle) bg-card p-2 font-ui text-xs"
 				>
 					{/* Close on pick (owner, fix wave): a chosen provider ends
 					    the dropdown — the paste row is the next step. */}
@@ -308,7 +312,7 @@ export function ProviderSections({ setup, engine, initialRow, navigationRequest,
 		return null;
 	}
 	function renderKey(status: AuthKeyStatus, label: string, visible = true) {
-		return <KeyTableRow key={status.id} status={status} label={label} visible={visible} docsUrl={status.info?.docsUrl} discardOnCancel={!status.present}
+		return <KeyTableRow key={status.id} status={status} label={label} visible={visible} edgeToEdge docsUrl={status.info?.docsUrl} discardOnCancel={!status.present}
 			hint={status.id === "DEEPSEEK_SEARCH_API_KEY" ? status.info?.description : undefined}
 			expanded={openRow === status.id} onToggle={() => setOpenRow(status.id)} onCancel={() => foldRow(status.id)}
 			onSave={value => saveKey(status.id, value)} onDelete={() => saveKey(status.id)} testid={keyTestid(status.id)} />;
@@ -317,14 +321,14 @@ export function ProviderSections({ setup, engine, initialRow, navigationRequest,
 	const searchAddable = searchRows.filter(status => !status.present && status.source !== "env");
 
 	return <div ref={editorScopeRef} className="contents">
-		<SettingsGroup label="Subscriptions" testid="group-subscriptions"><SubscriptionConnections /></SettingsGroup>
-		<SettingsGroup label="External CLI" testid="group-external-cli">
+		<SettingsGroup label="Subscriptions" card testid="group-subscriptions"><SubscriptionConnections /></SettingsGroup>
+		<SettingsGroup label="External CLI" card testid="group-external-cli">
 			<ClaudeCodeInstallationStatus onReadyChange={onClaudeReady} />
 			<AntigravityInstallationStatus />
 		</SettingsGroup>
-		<SettingsGroup label="Model API keys" testid="group-provider-keys">
-			{loadFailed ? <p role="alert" className="text-xs text-error">Could not load keys. <button type="button" className="underline" onClick={() => void reload()}>Retry</button></p>
-				: !keys && <p role="status" className="text-xs text-muted-foreground">Loading keys…</p>}
+		<SettingsGroup label="Model API keys" card testid="group-provider-keys">
+			{loadFailed ? <p role="alert" className="py-2 font-ui text-xs text-error">Could not load keys. <button type="button" className="underline" onClick={() => void reload()}>Retry</button></p>
+				: !keys && <p role="status" className="py-2 font-ui text-xs text-muted-foreground">Loading keys…</p>}
 			{modelRows.map(status => renderKey(status, providerKeyLabel(status.id, keys?.providers) ?? status.info?.label ?? status.id,
 				providerRows.includes(status) || openRow === status.id))}
 			{custom?.baseUrl && <CustomEndpointRow status={custom} expanded={customOpen}
@@ -350,13 +354,13 @@ export function ProviderSections({ setup, engine, initialRow, navigationRequest,
 				}
 			}} />}
 			{unknownRows.length > 0 && <div data-testid="group-unknown-keys">
-				{unknownRows.map(status => <KeyTableRow key={status.id} label={status.id} status={status} testid={`unknown-${status.id}`} />)}
+				{unknownRows.map(status => <KeyTableRow key={status.id} label={status.id} status={status} edgeToEdge testid={`unknown-${status.id}`} />)}
 			</div>}
 		</SettingsGroup>
 		{!setup && <>
 			<DictationGroup engine={engine} statuses={keys?.keys ?? null} openRow={openRow}
 				toggleEditor={row => openRow === row ? foldRow(row) : setOpenRow(row)} foldEditor={foldRow} saveKey={saveKey} deleteKey={saveKey} />
-			<SettingsGroup label="Search" testid="group-search">
+			<SettingsGroup label="Search" card testid="group-search">
 				{keys && searchRows.map(status => renderKey(status, status.info?.label ?? status.id, status.present || openRow === status.id))}
 				{keys && searchAddable.length > 0 && <AddProviderMenu search addable={searchAddable.map(status => ({
 					id: status.id, envVar: status.id, label: status.info?.label ?? status.id,
@@ -385,10 +389,10 @@ function CustomEndpointRow({
 				data-testid="custom-endpoint-row-btn"
 				aria-expanded={expanded}
 				onClick={onToggle}
-				className="flex w-full items-center justify-between gap-3 rounded-sm px-1 py-1.5 text-left cursor-pointer transition-colors hover:bg-accent/50"
+				className="-mx-3.5 flex w-[calc(100%+1.75rem)] cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-accent/50"
 			>
-				<span className="font-ui text-xs text-foreground">Custom endpoint</span>
-				<span data-testid="custom-endpoint-status" className="max-w-[60%] truncate font-mono text-[11px] text-muted-foreground">
+				<span className="font-ui text-sm font-medium text-foreground">Custom endpoint</span>
+				<span data-testid="custom-endpoint-status" className="max-w-[60%] truncate font-mono text-xs tabular-nums text-muted-foreground">
 					{line}
 				</span>
 			</button>
@@ -563,9 +567,9 @@ function CustomEndpointEditor({
 	}
 
 	return (
-		<div data-testid="custom-endpoint-editor" className="flex flex-col gap-2 rounded-sm px-1 py-1.5">
+		<div data-testid="custom-endpoint-editor" className="flex flex-col gap-2.5 py-2.5">
 			<div className="flex items-center gap-2">
-				<span className="shrink-0 font-ui text-xs text-foreground">Custom endpoint</span>
+				<span className="shrink-0 font-ui text-sm font-medium text-foreground">Custom endpoint</span>
 				<input
 					ref={baseUrlRef}
 					type="text"

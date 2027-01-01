@@ -102,6 +102,15 @@
 	--lh-prose-leading: 1.5;
 	/* Markdown heading weight (appearance settings; 900 = the Black cut). */
 	--lh-heading-weight: 900;
+	/* Restrained directional elevation & top-edge highlight (Settings shell). */
+	--lh-shadow-pop: 0 2px 8px -2px rgb(0 0 0 / 0.36), 0 1px 2px rgb(0 0 0 / 0.24);
+	--lh-shadow-dialog: 0 12px 32px -8px rgb(0 0 0 / 0.56), 0 2px 6px -1px rgb(0 0 0 / 0.32);
+	--lh-inset-top: inset 0 1px 0 color-mix(in oklab, var(--foreground) 7%, transparent);
+	/* Derived recessed well & hairline border for grouped settings surfaces. */
+	--lh-surface-sunken: color-mix(in oklab, var(--background) 88%, black);
+	--lh-border-subtle: color-mix(in oklab, var(--border) 72%, var(--background));
+	/* Single unified easing curve for micro-interactions and enters. */
+	--lh-ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
 	/* Chat diagrams (Pele): bind to house tokens so dark, light, and custom
 	   themes cascade into SVGs without re-rendering. */
 	--pele-bg: var(--background);
@@ -123,6 +132,12 @@
    <html class="light">, and with equal specificity the later rule wins. */
 .light {
 	color-scheme: light;
+	--lh-shadow-pop: 0 2px 8px -2px rgb(0 0 0 / 0.12), 0 1px 2px rgb(0 0 0 / 0.06);
+	--lh-shadow-dialog: 0 12px 32px -8px rgb(0 0 0 / 0.16), 0 2px 6px -1px rgb(0 0 0 / 0.08);
+	--lh-inset-top: inset 0 1px 0 color-mix(in oklab, white 72%, transparent);
+	--lh-surface-sunken: color-mix(in oklab, var(--background) 96%, black);
+	--lh-border-subtle: color-mix(in oklab, var(--border) 82%, var(--background));
+	--lh-ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 /* CMU Serif bold (titles) — bundled local file, no CDN dependency. */
@@ -198,6 +213,20 @@
 
 * {
 	border-color: var(--color-border);
+}
+
+/* Unified tonal elevation for the Settings shell: recessed card wells,
+   popovers/menus, and the modal dialog itself. */
+.lh-surface-sunken {
+	background-color: var(--lh-surface-sunken);
+}
+
+.lh-surface-pop {
+	box-shadow: var(--lh-inset-top), var(--lh-shadow-pop);
+}
+
+.lh-surface-dialog {
+	box-shadow: var(--lh-inset-top), var(--lh-shadow-dialog);
 }
 
 body {

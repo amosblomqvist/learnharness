@@ -9,9 +9,10 @@
  *   appearance edits restyle the chat LIVE behind the dialog). Escape,
  *   backdrop, and ✕ all close. Modal-only — /settings redirects, so
  *   nothing links into a dead surface.
- * - Left section nav in the app's mono chrome, with small decorative
- *   Lucide icons for the built-in sections; active = bg-accent. Icons
- *   inherit the row's color, without a separate palette.
+ * - Grouped left section nav (Account & Models / Interface / Workspace /
+ *   Extensions) with small decorative Lucide icons for the built-in
+ *   sections; active = bg-accent. Icons inherit the row's color, without
+ *   a separate palette.
  * - The dialog is surface-agnostic by construction: the sections talk to
  *   /api/settings* and localStorage only, so this shell can be re-mounted
  *   as a true OS window in the Electron round with near-zero churn.
@@ -33,7 +34,7 @@ import {
 	type ReactNode,
 	type RefObject,
 } from "react";
-import { BotIcon, KeyIcon, KeyboardIcon, PaletteIcon, PlugIcon, PuzzleIcon, SettingsIcon, WaypointsIcon, type LucideIcon } from "lucide-react";
+import { BotIcon, CheckIcon, KeyIcon, KeyboardIcon, PaletteIcon, PlugIcon, PuzzleIcon, SearchIcon, SettingsIcon, WaypointsIcon, XIcon, type LucideIcon } from "lucide-react";
 import { HostDialog } from "@/components/host-dialog";
 import { PluginIdentityIcon } from "@/components/plugin-icon";
 import { useInteractionLayers, type CloseOutcome } from "@/components/interaction-layers";
@@ -68,14 +69,41 @@ import { NativeSubscriptionUIProvider } from "./subscription-connections.tsx";
  *  prose is out; only the keyboard note stays (storage location is a
  *  real question users ask). */
 const SECTIONS = [
-	{ id: "keys", label: "Providers", icon: KeyIcon },
-	{ id: "agent", label: "Agent", icon: BotIcon },
-	{ id: "appearance", label: "Appearance", icon: PaletteIcon },
-	{ id: "graph", label: "Graph", icon: WaypointsIcon },
-	{ id: "keyboard", label: "Keyboard", icon: KeyboardIcon, hint: "Stored on this device" },
-	{ id: "general", label: "General", icon: SettingsIcon },
+	{ id: "keys", label: "Providers", icon: KeyIcon, group: "Account & Models" },
+	{ id: "agent", label: "Agent", icon: BotIcon, group: "Account & Models" },
+	{ id: "appearance", label: "Appearance", icon: PaletteIcon, group: "Interface" },
+	{ id: "graph", label: "Graph", icon: WaypointsIcon, group: "Workspace" },
+	{ id: "keyboard", label: "Keyboard", icon: KeyboardIcon, hint: "Stored on this device", group: "Workspace" },
+	{ id: "general", label: "General", icon: SettingsIcon, group: "Workspace" },
 ] as const;
 type SectionId = (typeof SECTIONS)[number]["id"] | "plugins" | "core-plugins" | `plugin:${string}`;
+
+interface QuickJumpItem {
+	section: SectionId;
+	label: string;
+	keywords: string;
+}
+
+/** Header quick-jump search index, adapted to LearnHarness's sections:
+ *  dictation lives under Providers (`keys`); Appearance covers themes,
+ *  color overrides, and typography/layout (no mode row, no dyslexia
+ *  preset here); General is updates only (no practice defaults). */
+const QUICK_JUMP_ITEMS: readonly QuickJumpItem[] = [
+	{ section: "keys", label: "API keys & providers", keywords: "api key openai anthropic google openrouter deepgram custom endpoint" },
+	{ section: "keys", label: "Claude Code & Antigravity CLI", keywords: "claude code antigravity acp cli agy external" },
+	{ section: "keys", label: "Subscriptions & dictation", keywords: "chatgpt copilot grok subscription voice stt dictation language speech" },
+	{ section: "agent", label: "Model slots & thinking", keywords: "models cheap strong vision thinking level cache retention" },
+	{ section: "agent", label: "Tools, web search & file access", keywords: "tools quiz research demo visual pdf graph reader folders sandbox" },
+	{ section: "agent", label: "Context compaction & system prompts", keywords: "compaction context budget system prompts instructions" },
+	{ section: "appearance", label: "Themes & appearance", keywords: "dark light theme ivory catppuccin gruvbox rose pine export import appearance" },
+	{ section: "appearance", label: "Color overrides", keywords: "color background surface border accent bold italic code error success warning" },
+	{ section: "appearance", label: "Typography, reading font & layout", keywords: "font size width line height serif ligatures heading weight transcript reading compact session" },
+	{ section: "graph", label: "Graph extraction & rendering", keywords: "graph extraction rendering chunk budget tokens" },
+	{ section: "keyboard", label: "Keyboard shortcuts", keywords: "keyboard shortcut keybind rebind chord hotkeys" },
+	{ section: "general", label: "Updates", keywords: "auto update updates restart app update" },
+	{ section: "core-plugins", label: "Core plugins", keywords: "anki obsidian rich code blocks core plugins" },
+	{ section: "plugins", label: "Community plugins", keywords: "community plugins install authoring permissions" },
+];
 
 /** `open(section?, row?)` — the optional ROW deep-links into the Keys
  *  section with that row unfolded (zero-keys wave: the dictation error's
@@ -241,6 +269,10 @@ export function SettingsDialogBody({
 		};
 	}, []);
 	const [active, setActive] = useState<SectionId>(initialSection);
+	const [searchQuery, setSearchQuery] = useState("");
+	const [savedFlash, setSavedFlash] = useState(false);
+	const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const searchInputRef = useRef<HTMLInputElement | null>(null);
 	// A deep-link fired while the dialog is ALREADY open (first exercised by
 	// the wave-6 embedding picker's "Add a provider key first…" link — the
 	// picker itself died with wave 7, the mechanism is general) changes
@@ -249,6 +281,25 @@ export function SettingsDialogBody({
 	useEffect(() => {
 		setActive(initialSection);
 	}, [initialSection, navigationRequest]);
+
+	// A save issued by a previous dialog instance can acknowledge after that
+	// instance unmounted (the write authority outlives instances); its late
+	// continuation must not arm timers on a dead frame.
+	const mountedRef = useRef(true);
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+			if (savedTimer.current) clearTimeout(savedTimer.current);
+		};
+	}, []);
+
+	const flashSaved = useCallback(() => {
+		if (!mountedRef.current) return;
+		setSavedFlash(true);
+		if (savedTimer.current) clearTimeout(savedTimer.current);
+		savedTimer.current = setTimeout(() => setSavedFlash(false), 1600);
+	}, []);
 
 	const enabledPlugins = snapshot.plugins.filter(plugin => plugin.info.enabled && (plugin.info.origin === "core" || snapshot.communityEnabled));
 	const activePluginId = active.startsWith("plugin:") ? active.slice("plugin:".length) : null;
@@ -263,12 +314,30 @@ export function SettingsDialogBody({
 		if (missingPlugin) setActive(management);
 	}, [missingPlugin, management]);
 	const selected = missingPlugin ? management : active;
-	const navSections: ({ id: SectionId; label: string } & ({ icon: LucideIcon } | { plugin: PluginInfo }))[] = [
-		...SECTIONS,
-		{ id: "core-plugins", label: "Core plugins", icon: PlugIcon },
+	useEffect(() => {
+		if (contentRef.current) contentRef.current.scrollTop = 0;
+	}, [selected]);
+
+	const navSections: ({ id: SectionId; label: string; groupLabel?: string } & ({ icon: LucideIcon } | { plugin: PluginInfo }))[] = [
+		...SECTIONS.map((s, idx) => ({
+			id: s.id,
+			label: s.label,
+			icon: s.icon,
+			groupLabel: idx === 0 || s.group !== SECTIONS[idx - 1]?.group ? s.group : undefined,
+		})),
+		{ id: "core-plugins", label: "Core plugins", icon: PlugIcon, groupLabel: "Extensions" },
 		{ id: "plugins", label: "Community plugins", icon: PuzzleIcon },
 		...enabledPlugins.map(({ info }) => ({ id: `plugin:${info.id}` as const, label: info.manifest?.name ?? info.id, plugin: info })),
 	];
+
+	const normalizedSearch = searchQuery.trim().toLowerCase();
+	const searchMatches = normalizedSearch
+		? QUICK_JUMP_ITEMS.filter(
+				(item) =>
+					item.label.toLowerCase().includes(normalizedSearch) ||
+					item.keywords.includes(normalizedSearch),
+			).slice(0, 6)
+		: [];
 
 	// A save may finish after its original dialog closes. Publish its
 	// acknowledged snapshot to whichever Settings instance is mounted now.
@@ -284,12 +353,16 @@ export function SettingsDialogBody({
 
 	// Fetch once per dialog mount. 200 {settings: null} is FIRST BOOT.
 	// A GET started before a newer acknowledged save cannot roll it back.
-	useEffect(() => {
+	// Retry re-runs exactly this read; the generation counter keeps a stale
+	// in-flight read (or an unmounted instance) from applying over a newer one.
+	const loadGeneration = useRef(0);
+	const loadSettings = useCallback(() => {
 		const authority = writeOrder.current;
 		const acknowledgedAtRead = authority.acknowledged;
-		let alive = true;
+		const generation = ++loadGeneration.current;
+		setRecord(undefined);
 		const applyLoaded = (loaded: UserSettings | null, fileAccessError: string | null = null) => {
-			if (!alive) return;
+			if (generation !== loadGeneration.current) return;
 			const unchanged = authority.acknowledged === acknowledgedAtRead;
 			if (unchanged && loaded) {
 				authority.record = loaded;
@@ -306,8 +379,11 @@ export function SettingsDialogBody({
 				applyLoaded(body.settings ?? { version: CURRENT_SETTINGS_VERSION }, body.fileAccessError ?? null),
 			)
 			.catch(() => applyLoaded(null));
-		return () => { alive = false; };
 	}, [writeOrder]);
+	useEffect(() => {
+		loadSettings();
+		return () => { loadGeneration.current++; };
+	}, [loadSettings]);
 
 	/** ONE writer for the whole dialog: PUT the whole section, keep the
 	 *  record mirror in sync, surface route errors inline (a 400 is a
@@ -345,7 +421,8 @@ export function SettingsDialogBody({
 					if (ticket === writeOrder.current.issued) setError(`${section}: Could not confirm saved settings. Your input has been kept.`);
 					return false;
 				}
-				if (ticket >= writeOrder.current.acknowledged) {
+				const applied = ticket >= writeOrder.current.acknowledged;
+				if (applied) {
 					writeOrder.current.acknowledged = ticket;
 					writeOrder.current.record = stored;
 					writeOrder.current.fileAccessError = reply?.fileAccessError ?? null;
@@ -355,7 +432,9 @@ export function SettingsDialogBody({
 					onAppearanceChange(stored.appearance);
 				}
 				notifySettingsSaved(section);
-				return confirms?.(stored) ?? true;
+				const confirmed = confirms?.(stored) ?? true;
+				if (confirmed && applied) flashSaved();
+				return confirmed;
 			} catch (error) {
 				if (ticket === writeOrder.current.issued) setError(`${section}: ${error instanceof Error ? error.message : String(error)}`);
 				return false;
@@ -363,7 +442,7 @@ export function SettingsDialogBody({
 				authority.pendingWrites--;
 			}
 		},
-		[onAppearanceChange, writeOrder],
+		[onAppearanceChange, writeOrder, flashSaved],
 	);
 
 	async function deletePromptOverride(path: string, remove: () => Promise<boolean>) {
@@ -408,12 +487,71 @@ export function SettingsDialogBody({
 			aria-modal="true"
 			aria-label="Settings"
 			data-testid="settings-dialog"
-			className="settings-dialog-pop flex h-[620px] max-h-[85vh] w-[920px] max-w-[90vw] flex-col overflow-hidden rounded-md border border-border bg-card shadow-xl"
+			className="settings-dialog-pop lh-surface-dialog flex h-[620px] max-h-[85vh] w-[920px] max-w-[90vw] flex-col overflow-hidden rounded-xl border border-border bg-card"
 			onClick={(e) => e.stopPropagation()}
 		>
-			{/* Header — the app's quiet CMU title language. */}
-			<header className="flex h-15 shrink-0 items-center gap-3 border-b border-border px-5">
-				<h2 className="font-title text-2xl tracking-tight">Settings</h2>
+			{/* Header — calm title, inline search jump, saved feedback, close. */}
+			<header className="flex h-13 shrink-0 items-center gap-3 border-b border-border/80 bg-card px-5">
+				<h2 className="font-title text-xl tracking-tight text-foreground">Settings</h2>
+				<div className="relative ml-2 w-56">
+					<SearchIcon aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground/70" />
+					<input
+						ref={searchInputRef}
+						type="search"
+						value={searchQuery}
+						onChange={(e) => setSearchQuery(e.target.value)}
+						onKeyDown={(e) => {
+							if (e.key === "Enter" && searchMatches[0]) {
+								e.preventDefault();
+								setActive(searchMatches[0].section);
+								setSearchQuery("");
+							} else if (e.key === "Escape" && searchQuery) {
+								e.preventDefault();
+								e.stopPropagation();
+								setSearchQuery("");
+							}
+						}}
+						placeholder="Jump to setting…"
+						aria-label="Jump to setting"
+						data-testid="settings-search"
+						className="h-7 w-full rounded-md border border-border/70 bg-background/80 pl-8 pr-2 font-ui text-xs text-foreground outline-none placeholder:text-muted-foreground focus:border-ring"
+					/>
+					{searchMatches.length > 0 && (
+						<div
+							role="listbox"
+							aria-label="Matching settings"
+							className="lh-surface-pop absolute left-0 top-full z-40 mt-1.5 w-72 rounded-lg border border-border bg-popover p-1 text-xs"
+						>
+							{searchMatches.map((item) => {
+								const sec = navSections.find((n) => n.id === item.section);
+								return (
+									<button
+										key={`${item.section}:${item.label}`}
+										type="button"
+										onClick={() => {
+											setActive(item.section);
+											setSearchQuery("");
+										}}
+										className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-accent"
+									>
+										<span className="truncate font-medium text-foreground">{item.label}</span>
+										<span className="shrink-0 text-muted-foreground">{sec?.label ?? item.section}</span>
+									</button>
+								);
+							})}
+						</div>
+					)}
+				</div>
+				{savedFlash && (
+					<span
+						role="status"
+						data-testid="settings-saved-indicator"
+						className="ml-auto inline-flex items-center gap-1 rounded-sm border border-border/70 bg-background/70 px-2 py-0.5 font-ui text-xs text-success"
+					>
+						<CheckIcon aria-hidden="true" className="size-3" />
+						Saved
+					</span>
+				)}
 				<Hint
 						// Esc closes through the shared interaction owner.
 						label="Close"
@@ -424,49 +562,58 @@ export function SettingsDialogBody({
 					type="button"
 					aria-label="Close settings"
 					data-testid="settings-close"
-					className="ml-auto size-7 rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+					className={`${savedFlash ? "" : "ml-auto "}flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground`}
 					onClick={onClose}
 				>
-					<svg
-						viewBox="0 0 16 16"
-						className="mx-auto size-3.5"
-						fill="none"
-						stroke="currentColor"
-						strokeWidth="1.5"
-					>
-						<path d="M4 4l8 8M12 4l-8 8" />
-					</svg>
+					<XIcon aria-hidden="true" className="size-3.5" />
 				</button>
 					</Hint>
 			</header>
 
 			<div className="flex min-h-0 flex-1">
-				{/* Left nav — mono labels and theme-inherited decorative icons,
+				{/* Left nav — calm grouped rail with ↑/↓ keyboard navigation,
 					    active = bg-accent. */}
 				<nav
 					aria-label="Settings sections"
 					data-testid="settings-nav"
-					className="flex min-h-0 w-48 shrink-0 flex-col gap-1 overflow-y-auto border-r border-border p-2"
+					onKeyDown={(e) => {
+						if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+						const idx = navSections.findIndex((s) => s.id === selected);
+						if (idx < 0) return;
+						e.preventDefault();
+						const nextIdx = (idx + (e.key === "ArrowDown" ? 1 : -1) + navSections.length) % navSections.length;
+						const nextSection = navSections[nextIdx];
+						if (!nextSection) return;
+						setActive(nextSection.id);
+						const btn = e.currentTarget.querySelector<HTMLButtonElement>(`[data-testid="settings-nav-${nextSection.id}"]`);
+						btn?.focus();
+					}}
+					className="flex min-h-0 w-52 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-border/80 bg-background/35 p-2.5"
 				>
 					{navSections.map((s, index) => (
 						<div key={s.id} className="shrink-0">
-							{index === SECTIONS.length && <hr className="my-2 border-border" />}
+							{index === SECTIONS.length && <hr className="my-2 border-border/60" />}
+							{s.groupLabel && (
+								<div className={`px-2.5 pb-1 text-xs font-medium text-muted-foreground ${index === 0 ? "pt-0.5" : "pt-2.5"}`}>
+									{s.groupLabel}
+								</div>
+							)}
 							<button
 								type="button"
 								data-testid={`settings-nav-${s.id}`}
 								aria-current={selected === s.id}
-								className={`flex w-full items-center gap-2 break-words rounded-sm px-3 py-1.5 text-left font-ui text-sm transition-colors ${
+								className={`flex w-full items-center gap-2 break-words rounded-md px-2.5 py-1.5 text-left font-ui text-sm transition-colors ${
 									selected === s.id
-										? "bg-accent text-foreground"
-										: "text-muted-foreground hover:bg-accent hover:text-foreground"
+										? "bg-accent font-medium text-foreground"
+										: "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
 								}`}
 								onClick={() => setActive(s.id)}
 							>
 								{"icon" in s ? <s.icon aria-hidden="true" focusable="false" className="size-3.5 shrink-0" />
 									: <PluginIdentityIcon info={s.plugin} className="size-3.5 shrink-0" />}
-								<span className="min-w-0">{s.label}</span>
+								<span className="min-w-0 truncate">{s.label}</span>
 							</button>
-							{s.id === "plugins" && <hr className="my-2 border-border" />}
+							{s.id === "plugins" && enabledPlugins.length > 0 && <hr className="my-2 border-border/60" />}
 						</div>
 					))}
 				</nav>
@@ -493,16 +640,20 @@ export function SettingsDialogBody({
 					)}
 					{selected === "plugins" || selected === "core-plugins" ? <PluginsSection origin={selected === "core-plugins" ? "core" : "community"} onOpenSettings={pluginId => setActive(`plugin:${pluginId}`)} />
 						: activePlugin ? <PluginSettingsPage key={`${activePlugin.info.id}/${activePlugin.info.revision}`} plugin={activePlugin}
-							records={record ? record.records ?? {} : undefined} onRecordsChange={(next) => write("records", next)} />
+							records={record ? record.records ?? {} : undefined} onRecordsChange={(next) => write("records", next)}
+							onBack={() => setActive(activePlugin.info.origin === "core" ? "core-plugins" : "plugins")} />
 							: activePluginId !== null ? <p role="status" className="px-6 py-5 text-xs text-muted-foreground">Loading plugins…</p>
 								: record === undefined ? (
 						<p className="px-6 py-5 text-xs text-muted-foreground/70">
 							Loading settings…
 						</p>
 					) : record === null ? (
-						<p className="px-6 py-5 text-xs text-muted-foreground/70">
-							Settings could not be loaded — refresh to retry.
-						</p>
+						<div role="alert" className="flex items-center gap-3 px-6 py-5 text-xs text-muted-foreground">
+							<span className="min-w-0 flex-1">Settings could not be loaded.</span>
+							<button type="button" onClick={loadSettings} className="rounded-sm px-2 py-1 text-foreground hover:bg-accent">
+								Retry
+							</button>
+						</div>
 					) : (
 						<div>
 							{active === "general" && (

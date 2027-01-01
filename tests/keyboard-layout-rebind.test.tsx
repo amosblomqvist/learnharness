@@ -47,6 +47,14 @@ function binding(init: Parameters<typeof press>[0]) {
 	return eventBinding({ ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...init } as KeyboardEvent);
 }
 
+/** Chords render as split tactile keycaps; rejoin them into the formatted
+ *  binding ("Ctrl+Shift+B" off-mac, "⌘⇧B" on-mac, a single cap as-is). */
+function keycapText(row: Element): string {
+	const caps = [...row.querySelectorAll("kbd")].map((el) => el.textContent ?? "");
+	if (caps.length <= 1) return caps[0] ?? "";
+	return caps.some((cap) => cap === "Ctrl" || cap === "Alt" || cap === "Shift") ? caps.join("+") : caps.join("");
+}
+
 afterEach(async () => {
 	for (const { root, host } of roots.splice(0)) {
 		await act(async () => { root.unmount(); });
@@ -98,13 +106,13 @@ describe("keyboard rebind shares layout normalization with dispatch", () => {
 		const host = await mount();
 		const row = host.querySelector(`[data-testid="kbd-row-${id}"]`)!;
 		assert.ok(row.textContent?.includes(label));
-		assert.equal(row.querySelector("kbd")?.textContent, formatBinding(defaultBinding));
+		assert.equal(keycapText(row), formatBinding(defaultBinding));
 		await click(host, `kbd-rebind-${id}`);
 		await press({ key: "u", code: "KeyU", ctrlKey: true, altKey: true });
 		assert.deepEqual(loadOverrides(), { [id]: "mod+alt+u" });
 		assert.equal(actionForBinding("mod+alt+u"), id);
 		assert.equal(actionForBinding(defaultBinding), undefined);
-		assert.equal(row.querySelector("kbd")?.textContent, formatBinding("mod+alt+u"));
+		assert.equal(keycapText(row), formatBinding("mod+alt+u"));
 		await click(host, `kbd-reset-${id}`);
 		assert.deepEqual(loadOverrides(), {});
 		assert.equal(actionForBinding(defaultBinding), id);
@@ -112,7 +120,7 @@ describe("keyboard rebind shares layout normalization with dispatch", () => {
 
 	for (const id of ["toggle-agent-thinking", "open-session-structure"] as const) it(`${id} is unbound until assigned in Settings and resets to unbound`, async () => {
 		const host = await mount();
-		const shown = () => host.querySelector(`[data-testid="kbd-row-${id}"] kbd`)?.textContent;
+		const shown = () => keycapText(host.querySelector(`[data-testid="kbd-row-${id}"]`)!);
 		assert.equal(shown(), "Unbound");
 		await click(host, `kbd-rebind-${id}`);
 		await press({ key: "u", code: "KeyU", ctrlKey: true, altKey: true });

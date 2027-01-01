@@ -156,3 +156,48 @@ it("same-instance Settings retarget synchronously invalidates an older pending o
 	assert.equal(f.controller().isOpeningCurrent(intent), false);
 	assert.equal(f.settingsReads(), 1);
 });
+
+it("header quick-jump search filters settings and navigates by click, Enter, and clears on Escape", async () => {
+	const f = fixture(); await f.mount(); await f.open();
+	// React's change-event plugin reads the selection on input events;
+	// linkedom windows have no getSelection.
+	Object.defineProperty(window, "getSelection", { configurable: true, value: () => ({ anchorNode: null, focusNode: null, anchorOffset: 0, focusOffset: 0 }) });
+	const search = () => byTest("settings-search") as HTMLInputElement;
+	const listbox = () => document.querySelector('[role="listbox"]');
+	const typeSearch = async (value: string) => {
+		await act(async () => {
+			const input = search(); input.focus();
+			Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
+			input.dispatchEvent(new window.Event("input", { bubbles: true }));
+			input.dispatchEvent(new window.Event("keyup", { bubbles: true }));
+		});
+	};
+	const pressKey = async (key: string) => {
+		await act(async () => {
+			const event = new window.Event("keydown", { bubbles: true, cancelable: true });
+			Object.assign(event, { key });
+			search().dispatchEvent(event);
+		});
+	};
+	assert.equal(search().getAttribute("placeholder"), "Jump to setting…");
+	assert.equal(byTest("settings-nav-appearance").getAttribute("aria-current"), "true");
+	await typeSearch("zzzz-no-match");
+	assert.equal(listbox(), null, "no matches, no listbox");
+	await typeSearch("keyboard");
+	const matches = [...listbox()!.querySelectorAll("button")];
+	assert.deepEqual(matches.map((button) => button.textContent?.trim()), ["Keyboard shortcutsKeyboard"]);
+	assert.equal(byTest("settings-nav-appearance").getAttribute("aria-current"), "true", "filtering alone does not navigate");
+	await act(async () => { matches[0]!.click(); });
+	assert.equal(byTest("settings-nav-keyboard").getAttribute("aria-current"), "true", "clicking a match lands on its section");
+	assert.equal(search().value, ""); assert.equal(listbox(), null);
+	await typeSearch("theme");
+	assert.ok(listbox()?.textContent?.includes("Themes & appearance"));
+	await pressKey("Enter");
+	assert.equal(byTest("settings-nav-appearance").getAttribute("aria-current"), "true", "Enter lands on the first match");
+	assert.equal(search().value, ""); assert.equal(listbox(), null);
+	await typeSearch("graph");
+	await pressKey("Escape");
+	assert.equal(search().value, "", "Escape clears the query");
+	assert.equal(listbox(), null);
+	assert.equal(byTest("settings-nav-appearance").getAttribute("aria-current"), "true", "clearing does not navigate");
+});

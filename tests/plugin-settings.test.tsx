@@ -323,7 +323,24 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.deepEqual([...document.querySelectorAll(`${dialog} [aria-label="Open ZZ Backend"]`)].map(button => button.getAttribute("aria-describedby")?.split("-downloads-").at(-1)), ["backend", "tie"], "identical names and counts sort by ID, not feed order");
 		await setSearch("backend"); assert.deepEqual(cardOrder(), ["ZZ Backend", "ZZ Backend"]);
 		await setSearch(""); assert.deepEqual(cardOrder(), byDownload);
-		assert.equal(catalogReads, 1, "search and sort reuse the fetched offers");
+		const filterPill = (value: string) => document.querySelector(`[data-testid="community-plugin-filter-${value}"]`)!;
+		for (const [value, label, count, pressed] of [["all", "All", 7, "true"], ["installed", "Installed", 2, "false"], ["updates", "Updates", 0, "false"]] as const) {
+			const pill = filterPill(value);
+			assert.equal(pill.textContent, `${label}${count}`, `${value} pill shows its offer count`);
+			assert.equal(pill.getAttribute("aria-pressed"), pressed, `${value} pill starts ${pressed === "true" ? "pressed" : "unpressed"}`);
+		}
+		await click('[data-testid="community-plugin-filter-installed"]');
+		assert.equal(filterPill("installed").getAttribute("aria-pressed"), "true");
+		assert.equal(filterPill("all").getAttribute("aria-pressed"), "false");
+		assert.deepEqual(cardOrder(), ["ZZ Backend", "ZZZ Managed"], "Installed keeps only locally installed offers");
+		await click('[data-testid="community-plugin-filter-updates"]');
+		assert.equal(filterPill("updates").getAttribute("aria-pressed"), "true");
+		assert.deepEqual(cardOrder(), [], "Updates keeps only offers with an available update");
+		assert.equal(document.querySelector(`${dialog} [role="status"]`)?.textContent, "No updates available.");
+		await click('[data-testid="community-plugin-filter-all"]');
+		assert.equal(filterPill("all").getAttribute("aria-pressed"), "true");
+		assert.deepEqual(cardOrder(), byDownload, "All restores every offer");
+		assert.equal(catalogReads, 1, "search, sort, and filters reuse the fetched offers");
 		const popularCard = `${dialog} [aria-label="Open Popular"]`;
 		await click(popularCard);
 		const fallbackIcon = document.querySelector(`${popularCard} svg.lucide-puzzle[aria-hidden="true"]`);
