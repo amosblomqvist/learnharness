@@ -41,6 +41,19 @@ const { splitAtQuietPoints, pcm16ToFloat32 } = createRequire(import.meta.url)(".
 	splitAtQuietPoints: (samples: Float32Array, sampleRate: number, maxSeconds?: number) => [number, number][];
 	pcm16ToFloat32: (pcm: Uint8Array) => Float32Array;
 };
+const { defaultNumThreads } = createRequire(import.meta.url)("../src/server/local-stt/worker.cjs") as {
+	defaultNumThreads: (parallelism?: number) => number;
+};
+
+test("defaultNumThreads scales with available CPU parallelism and stays bounded to 2..8", () => {
+	assert.equal(defaultNumThreads(1), 2);
+	assert.equal(defaultNumThreads(2), 2);
+	assert.equal(defaultNumThreads(4), 3);
+	assert.equal(defaultNumThreads(8), 7);
+	assert.equal(defaultNumThreads(12), 8);
+	assert.equal(defaultNumThreads(32), 8);
+	assert.equal(defaultNumThreads(Number.NaN), 2);
+});
 
 test("PCM conversion respects little-endian signs and subarray offsets", () => {
 	const pcm = new Uint8Array([99, 0, 128, 0, 0, 255, 127, 99]);
