@@ -11,7 +11,7 @@ import { effectiveSettings, stores } from "./stores.ts";
 /** The home's current offer, or null. A pure read over saved sessions, the
  *  graph, and earlier responses. */
 export function currentRefresher(nowMs = Date.now()): RefresherOffer | null {
-	if (!effectiveSettings().graph.refreshers) return null;
+	if (!effectiveSettings().general.refreshers) return null;
 	const responses = stores.refresherResponseStore.read();
 	if (refresherResting(responses, nowMs)) return null;
 	const { nodes, chains } = getGraph(stores.graphStore);

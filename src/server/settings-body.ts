@@ -87,7 +87,7 @@ function asRecord(body: unknown): Record<string, unknown> | null {
 	return body as Record<string, unknown>;
 }
 
-/** general: { autoUpdate?: boolean } */
+/** general: { autoUpdate?: boolean, refreshers?: boolean } */
 export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<GeneralSettings> {
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
@@ -97,6 +97,10 @@ export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<Gene
 			return { ok: false, error: "autoUpdate must be a boolean" };
 		}
 		settings.autoUpdate = raw.autoUpdate;
+	}
+	if (raw.refreshers !== undefined) {
+		if (typeof raw.refreshers !== "boolean") return { ok: false, error: "refreshers must be a boolean" };
+		settings.refreshers = raw.refreshers;
 	}
 	return { ok: true, settings };
 }
@@ -392,10 +396,6 @@ export function parseGraphSettingsBody(body: unknown): SettingsBodyResult<GraphS
 	if (raw.rendering !== undefined) {
 		if (typeof raw.rendering !== "boolean") return { ok: false, error: "rendering must be a boolean" };
 		settings.rendering = raw.rendering;
-	}
-	if (raw.refreshers !== undefined) {
-		if (typeof raw.refreshers !== "boolean") return { ok: false, error: "refreshers must be a boolean" };
-		settings.refreshers = raw.refreshers;
 	}
 	if (raw.extractionChunkTokens !== undefined) {
 		if (typeof raw.extractionChunkTokens !== "number" || !Number.isFinite(raw.extractionChunkTokens)) {

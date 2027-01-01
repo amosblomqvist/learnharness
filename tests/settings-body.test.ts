@@ -28,11 +28,15 @@ describe("parseGeneralSettingsBody", () => {
 		const on = parseGeneralSettingsBody({ autoUpdate: true });
 		assert.ok(on.ok);
 		assert.deepEqual(on.settings, { autoUpdate: true });
+		const both = parseGeneralSettingsBody({ autoUpdate: true, refreshers: false });
+		assert.ok(both.ok);
+		assert.deepEqual(both.settings, { autoUpdate: true, refreshers: false });
 	});
 
 	it("rejects non-objects and non-boolean autoUpdate", () => {
 		assert.equal(parseGeneralSettingsBody("x").ok, false);
 		assert.equal(parseGeneralSettingsBody({ autoUpdate: "yes" }).ok, false);
+		assert.equal(parseGeneralSettingsBody({ refreshers: "yes" }).ok, false);
 	});
 });
 

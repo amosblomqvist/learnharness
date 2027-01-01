@@ -179,9 +179,9 @@ describe("the refresher route", () => {
 		const offer = currentRefresher(later)!;
 		assert.deepEqual(offer.lessons, [{ chatId: chat.id, title: "Entropy" }]);
 
-		stores.settingsStore.writeSettings({ version: 1, graph: { refreshers: false } });
+		stores.settingsStore.writeSettings({ version: 1, general: { refreshers: false } });
 		assert.equal(currentRefresher(later), null);
-		stores.settingsStore.writeSettings({ version: 1, graph: {} });
+		stores.settingsStore.writeSettings({ version: 1 });
 
 		assert.equal((await post({ type: "started" })).status, 400);
 		const body = { policy: offer.policy, lessons: [chat.id], ideas: ["n_entropy"] };
