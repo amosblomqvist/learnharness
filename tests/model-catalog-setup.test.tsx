@@ -451,12 +451,20 @@ test("the composer seed displays effective effort through delayed and failed cat
 	};
 	let identity: string | undefined;
 	await render(<><Reader /><ComposerModelDisplay seed={seed}><StatsBar turns={[]} chatId="fixture" onModelChange={(value) => { identity = value; }} /></ComposerModelDisplay></>);
+	// Other tests may leave the shared cache warm. Clear it through the real
+	// connection signal while both the replacement catalog and the chat wait.
+	await act(async () => notifySettingsSaved("keys"));
+	assert.equal(snapshot.catalog, undefined, "no usable catalog before the session record arrives");
+	const coldRequest = requests.length - 1;
+	assert.ok(requests[coldRequest]);
 	assert.match(element("stats-thinking").textContent ?? "", /^low/);
 	assert.equal(identity, undefined, "the seed cannot confirm a session model");
 	await act(async () => session.resolve(Response.json({ settings: stored })));
 	assert.equal(identity, `${stored.model.provider}:${stored.model.id}`);
 	assert.match(element("stats-thinking").textContent ?? "", /^low/, "the raw Off record arrived before the catalog");
-	await answer(0, null);
+	await answer(coldRequest, null);
+	assert.equal(snapshot.failed, true);
+	assert.equal(snapshot.catalog, undefined);
 	assert.match(element("stats-thinking").textContent ?? "", /^low/);
 	await click("stats-thinking");
 	assert.equal(document.querySelector('[data-testid="thinking-menu"]'), null);
@@ -464,7 +472,7 @@ test("the composer seed displays effective effort through delayed and failed cat
 	assert.deepEqual(sessionWrites, []);
 	assert.deepEqual(writes, []);
 	await act(async () => snapshot.refresh());
-	await answer(1, { ...catalog(), models: [{ ...entry, supportedLevels: ["high"] }] });
+	await answer(coldRequest + 1, { ...catalog(), models: [{ ...entry, supportedLevels: ["high"] }] });
 	assert.match(element("stats-thinking").textContent ?? "", /^high/, "live metadata supersedes the seed");
 	await click("stats-thinking");
 	assert.deepEqual(levels(), ["high✓"]);
