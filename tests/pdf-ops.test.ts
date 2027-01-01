@@ -9,10 +9,43 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
-import { parsePageSpec, pdfExtract, pdfInfo, pdfProbe, pdfSearch } from "../src/agent/subagents/pdf-ops.ts";
+import {
+	parsePageSpec,
+	pdfExtract,
+	pdfInfo,
+	pdfProbe,
+	pdfSearch,
+	type PdfTaskLoader,
+} from "../src/agent/subagents/pdf-ops.ts";
 import { tinyPdf } from "./helpers/tiny-pdf.ts";
 
 const FIXTURE = path.join(import.meta.dirname, "fixtures", "sample-3page.pdf");
+
+async function spyLoadTask(): Promise<{
+	loadTask: PdfTaskLoader;
+	getOpens: () => number;
+	getDestroys: () => number;
+}> {
+	const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+	let opens = 0;
+	let destroys = 0;
+	const loadTask: PdfTaskLoader = (data) => {
+		opens++;
+		const real = pdfjs.getDocument({ data, verbosity: 0 });
+		return {
+			promise: real.promise,
+			destroy: async () => {
+				destroys++;
+				await real.destroy();
+			},
+		};
+	};
+	return {
+		loadTask,
+		getOpens: () => opens,
+		getDestroys: () => destroys,
+	};
+}
 
 describe("pdf-ops — the pdfjs text layer", () => {
 	it("pdfInfo triages every page (count, text lengths, image counts, math density)", async () => {
@@ -123,6 +156,29 @@ describe("pdf-ops — the pdfjs text layer", () => {
 		await pdfProbe(FIXTURE); // resolves
 		const garbage = path.join(import.meta.dirname, "fixtures", "not-a-pdf.txt");
 		await assert.rejects(() => pdfProbe(garbage));
+	});
+
+	it("pdfProbe always bypasses disk cache even when cacheDir is populated", async () => {
+		const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "pdf-ops-probe-bypass-"));
+		const garbage = path.join(import.meta.dirname, "fixtures", "not-a-pdf.txt");
+		try {
+			// Uncached probe writes nothing to cacheDir
+			await pdfProbe(FIXTURE, { cacheDir });
+			assert.deepEqual(fs.readdirSync(cacheDir), [], "pdfProbe must not populate disk cache");
+
+			// Populate cache via pdfInfo, then prove pdfProbe still opens the PDF live
+			await pdfInfo(FIXTURE, { cacheDir });
+			assert.equal(fs.readdirSync(cacheDir).length, 1);
+			const spy = await spyLoadTask();
+			await pdfProbe(FIXTURE, { cacheDir, loadTask: spy.loadTask });
+			assert.equal(spy.getOpens(), 1, "pdfProbe opens live PDF even on warm cache");
+			assert.equal(spy.getDestroys(), 1, "pdfProbe destroys its loading task");
+
+			// Garbage still rejected when cacheDir is set
+			await assert.rejects(() => pdfProbe(garbage, { cacheDir }));
+		} finally {
+			fs.rmSync(cacheDir, { recursive: true, force: true });
+		}
 	});
 
 	it("parsePageSpec: all / ranges / lists / clamping", () => {

@@ -77,3 +77,47 @@ test("headless browser-service spawn keeps its turbopackIgnore opt-out", () => {
 	assert.equal(spawns.length, 1);
 	assert.match(text.slice(spawns[0]!.expression.end, spawns[0]!.arguments[0]!.getStart(file)), /\/\*\s*turbopackIgnore:\s*true\s*\*\//);
 });
+
+test("pdf-cache and pdf-ops runtime path producers opt out of Turbopack tracing while retaining pdfjs assets", () => {
+	const cache = paths("src/agent/subagents/pdf-cache.ts");
+	assert.ok(cache.calls.length >= 11, `expected all pdf-cache path calls, found ${cache.calls.length}`);
+	for (const call of cache.calls) {
+		assert.ok(cache.ignored(call), `pdf-cache runtime path must not be traced: ${call.getText(cache.file)}`);
+	}
+
+	const cacheText = fs.readFileSync(new URL("../src/agent/subagents/pdf-cache.ts", import.meta.url), "utf8");
+	const cacheFile = ts.createSourceFile("src/agent/subagents/pdf-cache.ts", cacheText, ts.ScriptTarget.Latest, true);
+	const fsCalls: ts.CallExpression[] = [];
+	const visitFs = (node: ts.Node) => {
+		if (
+			ts.isCallExpression(node) &&
+			ts.isPropertyAccessExpression(node.expression) &&
+			node.expression.expression.getText(cacheFile) === "fs" &&
+			["stat", "lstat", "open", "readdir", "mkdir", "unlink", "utimes", "rename"].includes(node.expression.name.text)
+		) {
+			fsCalls.push(node);
+		}
+		ts.forEachChild(node, visitFs);
+	};
+	visitFs(cacheFile);
+	assert.ok(fsCalls.length > 0, "expected dynamic fs.* calls in pdf-cache.ts");
+	for (const call of fsCalls) {
+		assert.match(
+			cacheText.slice(call.expression.end, call.arguments[0]!.getStart(cacheFile)),
+			/\/\*\s*turbopackIgnore:\s*true\s*\*\//,
+			`pdf-cache fs call must opt out of tracing: ${call.getText(cacheFile)}`,
+		);
+	}
+
+	const ops = paths("src/agent/subagents/pdf-ops.ts");
+	const shippedAssets = ops.calls.filter(call => call.getText(ops.file).includes("pdfjs-dist"));
+	assert.equal(shippedAssets.length, 2, "standardFontsDir and pdfWasmDir must remain traceable");
+	for (const call of shippedAssets) {
+		assert.equal(ops.ignored(call), false, `pdfjs asset must remain traceable: ${call.getText(ops.file)}`);
+	}
+	const runtimeOps = ops.calls.filter(call => !shippedAssets.includes(call));
+	assert.ok(runtimeOps.length >= 1, "expected runtime path calls in pdf-ops.ts");
+	for (const call of runtimeOps) {
+		assert.ok(ops.ignored(call), `pdf-ops runtime path must not be traced: ${call.getText(ops.file)}`);
+	}
+});
