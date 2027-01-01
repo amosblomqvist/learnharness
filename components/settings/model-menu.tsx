@@ -25,6 +25,7 @@ import type { ModelCatalogEntry } from "@/src/core";
 import { ANTIGRAVITY_PROVIDER, CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER, fuzzyScore, subscriptionLabel } from "@/src/core";
 import { formatTokens } from "@/components/usage-format";
 import { CATALOG_REFRESH_MESSAGES, refreshRemoteModelCatalog } from "@/components/model-catalog";
+import { claudeCodeBillingLabel, useClaudeCodeAccount } from "@/components/claude-code-account";
 import { SearchMenuList } from "./search-menu-list";
 
 function priceLabel(cost: ModelCatalogEntry["cost"]): string {
@@ -73,6 +74,8 @@ export function ModelMenuList({
 		try { setRefreshState(await refreshRemoteModelCatalog()); }
 		catch { setRefreshState("failed"); }
 	}
+	const claudeAccount = useClaudeCodeAccount(models?.some((m) => m.provider === CLAUDE_CODE_PROVIDER) ?? false);
+	const claudeBilling = claudeCodeBillingLabel(claudeAccount);
 	// Vision slot: built-ins must report image input; custom-endpoint models
 	// stay selectable (the endpoint may not report a modality). Image-capable
 	// ones float to the top of the list.
@@ -113,8 +116,8 @@ export function ModelMenuList({
 				renderItem={(m) => <>
 					<span className="flex items-center justify-between gap-2">
 						<span className="truncate text-card-foreground">{m.name}</span>
-						<span className="shrink-0 tabular-nums text-muted-foreground" title={m.provider === CLAUDE_CODE_PROVIDER || m.provider === ANTIGRAVITY_PROVIDER ? "Billing is determined by your external CLI configuration; LearnHarness does not estimate it." : subscriptionLabel(`${m.provider}:${m.id}`) ? "Subscription connection" : m.cost ? "USD per 1M tokens in/out" : "Price unavailable"}>
-							{m.provider === CLAUDE_CODE_PROVIDER || m.provider === ANTIGRAVITY_PROVIDER ? "CLI billing" : subscriptionLabel(`${m.provider}:${m.id}`) ?? priceLabel(m.cost)}
+						<span className="shrink-0 tabular-nums text-muted-foreground" title={m.provider === CLAUDE_CODE_PROVIDER ? claudeBilling.title : m.provider === ANTIGRAVITY_PROVIDER ? "Billing is determined by your external CLI configuration; LearnHarness does not estimate it." : subscriptionLabel(`${m.provider}:${m.id}`) ? "Subscription connection" : m.cost ? "USD per 1M tokens in/out" : "Price unavailable"}>
+							{m.provider === CLAUDE_CODE_PROVIDER ? claudeBilling.label : m.provider === ANTIGRAVITY_PROVIDER ? "CLI billing" : subscriptionLabel(`${m.provider}:${m.id}`) ?? priceLabel(m.cost)}
 						</span>
 					</span>
 					<span className="flex items-center justify-between gap-2 text-muted-foreground">

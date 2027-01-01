@@ -94,6 +94,12 @@ type ClaudeArgsInput = {
 	allowedTools: string[];
 };
 
+/** Neutral values for personal preferences that would otherwise change the
+ * tutor's language, effort, or thinking. An empty value reads as unset, and
+ * settings env also replaces a variable inherited from the shell. */
+const LESSON_SETTINGS = { language: "", alwaysThinkingEnabled: true };
+const LESSON_ENV = { CLAUDE_CODE_EFFORT_LEVEL: "", MAX_THINKING_TOKENS: "", CLAUDE_CODE_DISABLE_THINKING: "" };
+
 export function toClaudeArgs(input: ClaudeArgsInput): string[] {
 	return [
 		"-p",
@@ -119,7 +125,7 @@ export function toClaudeArgs(input: ClaudeArgsInput): string[] {
 		"--setting-sources",
 		"user",
 		"--settings",
-		JSON.stringify({ disableAllHooks: true, outputStyle: "default", env: { CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" } }),
+		JSON.stringify({ disableAllHooks: true, outputStyle: "default", ...LESSON_SETTINGS, env: { CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1", ...LESSON_ENV } }),
 		"--disable-slash-commands",
 		"--no-session-persistence",
 		"--permission-mode",

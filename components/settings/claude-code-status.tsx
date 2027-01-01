@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CLAUDE_CODE_MINIMUM_VERSION, CLAUDE_CODE_MODEL_ALIASES, type ClaudeCodeStatus, type UserSettings } from "@/src/core";
 import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
 import { Button } from "@/components/ui/button";
+import { claudeCodeAccountLabel, isClaudeCodeAccount } from "@/components/claude-code-account";
+import type { ClaudeCodeStatusResponse } from "@/src/core";
 import { Toggle } from "./controls";
 
 export function claudeCodeStatusLabel(status: ClaudeCodeStatus | null): string {
@@ -19,7 +21,7 @@ export function ClaudeCodeInstallationStatus({ onReadyChange }: { onReadyChange?
 	const [loaded, setLoaded] = useState(false);
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	const [status, setStatus] = useState<ClaudeCodeStatus | null>(null);
+	const [status, setStatus] = useState<ClaudeCodeStatusResponse | null>(null);
 	const [busy, setBusy] = useState(false);
 	const request = useRef<AbortController | null>(null);
 	const settingsRead = useRef<AbortController | null>(null);
@@ -81,10 +83,11 @@ export function ClaudeCodeInstallationStatus({ onReadyChange }: { onReadyChange?
 		try {
 			const response = await fetch("/api/claude-code", { cache: "no-store", signal: controller.signal, headers: { "x-learnharness-claude-code": "1" } });
 			if (!response.ok) throw new Error("status unavailable");
-			const value = await response.json() as ClaudeCodeStatus;
+			const value = await response.json() as ClaudeCodeStatusResponse;
 			if (!["not-found", "meets-minimum", "update-required", "version-unchecked"].includes(value.state)
 				|| value.minimumVersion !== CLAUDE_CODE_MINIMUM_VERSION
-				|| (value.version !== null && (typeof value.version !== "string" || !/^\d+\.\d+\.\d+$/.test(value.version)))) throw new Error("invalid status");
+				|| (value.version !== null && (typeof value.version !== "string" || !/^\d+\.\d+\.\d+$/.test(value.version)))
+				|| (value.account !== undefined && !isClaudeCodeAccount(value.account))) throw new Error("invalid status");
 			if (!controller.signal.aborted) setStatus(value);
 		} catch {
 			if (!controller.signal.aborted) setStatus(null);
@@ -98,7 +101,7 @@ export function ClaudeCodeInstallationStatus({ onReadyChange }: { onReadyChange?
 		return () => request.current?.abort();
 	}, [enabled, refresh]);
 	// The catalog has a static alias list as soon as the executable is found.
-	// Setup must wait for this check, which says nothing about sign-in.
+	// Setup must wait for this check, whatever account it reports.
 	const ready = enabled && loaded && !saving && !busy && status?.state === "meets-minimum";
 	useEffect(() => { onReadyChange?.(ready); }, [onReadyChange, ready]);
 	useEffect(() => () => onReadyChange?.(false), [onReadyChange]);
@@ -114,8 +117,9 @@ export function ClaudeCodeInstallationStatus({ onReadyChange }: { onReadyChange?
 				<span role="status" className="text-xs text-muted-foreground">{busy ? "Checking…" : claudeCodeStatusLabel(status)}</span>
 				<Button type="button" size="xs" variant="outline" className="cursor-pointer disabled:cursor-not-allowed" disabled={busy} onClick={() => void refresh()} data-testid="claude-code-check-again">Check again</Button>
 			</div>
+			{!busy && status?.account && <p className="text-xs text-muted-foreground" data-testid="claude-code-account">{claudeCodeAccountLabel(status.account)}</p>}
 			<p className="text-xs leading-relaxed text-muted-foreground"><strong className="font-medium">Install and authenticate Claude Code in your terminal, then select a model in Models.</strong> LearnHarness starts it on demand; no background process required.</p>
-			<p className="text-xs leading-relaxed text-muted-foreground">Checks version only—not authentication, model access, or quota. Claude Code controls billing. Requires v{CLAUDE_CODE_MINIMUM_VERSION}+. <a href="https://code.claude.com/docs/en/setup" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">Setup ↗</a></p>
+			<p className="text-xs leading-relaxed text-muted-foreground">Checks the version and account source, not model access or quota. Claude Code controls billing. Requires v{CLAUDE_CODE_MINIMUM_VERSION}+. <a href="https://code.claude.com/docs/en/setup" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">Setup ↗</a></p>
 			<p className="text-xs leading-relaxed text-muted-foreground">Independently verify factual AI claims; they may be inaccurate, incomplete, misleading or outdated.</p>
 		</>}
 	</div>;

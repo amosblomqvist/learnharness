@@ -307,7 +307,7 @@ test("toClaudeArgs includes every isolation flag from Global Constraints", () =>
 		"--setting-sources",
 		"user",
 		"--settings",
-		'{"disableAllHooks":true,"outputStyle":"default","env":{"CLAUDE_CODE_DISABLE_CLAUDE_MDS":"1"}}',
+		'{"disableAllHooks":true,"outputStyle":"default","language":"","alwaysThinkingEnabled":true,"env":{"CLAUDE_CODE_DISABLE_CLAUDE_MDS":"1","CLAUDE_CODE_EFFORT_LEVEL":"","MAX_THINKING_TOKENS":"","CLAUDE_CODE_DISABLE_THINKING":""}}',
 		"--disable-slash-commands",
 		"--no-session-persistence",
 		"--permission-mode",
@@ -1200,8 +1200,10 @@ for (const inherited of [undefined, "0", "1"]) test(`spawn pins the memory switc
 	assert.deepEqual(JSON.parse(getFlagValue(call.args, "--settings")), {
 		disableAllHooks: true,
 		outputStyle: "default",
-		env: { CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" },
-	}, "inline settings pin only the memory switch, leaving unrelated user settings available");
+		language: "",
+		alwaysThinkingEnabled: true,
+		env: { CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1", CLAUDE_CODE_EFFORT_LEVEL: "", MAX_THINKING_TOKENS: "", CLAUDE_CODE_DISABLE_THINKING: "" },
+	}, "inline settings name only instruction and preference overrides, never auth or routing");
 });
 
 test("a held process remains reusable when the overridden inherited memory switch changes", async (t) => {
