@@ -1501,9 +1501,19 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					wrappedMathScrolls: true, displayMathScrolls: true, calloutMathScrolls: true, optionMathScrolls: true, excess: [0, 0, 0] });
 
 				await page.evaluate(() => window.dispatchEvent(new Event('lh:kbd-find')));
-				const find = page.locator('[aria-label="Find in session"]');
+				const findSelector = '[aria-label="Find in session"]';
+				await page.waitForSelector(findSelector, { visible: true });
+				const typeFindQuery = async query => {
+					// Replace via normal input events; Locator.fill can clear a controlled field silently.
+					await page.$eval(findSelector, input => {
+						input.focus({ preventScroll: true });
+						input.select();
+					});
+					await page.keyboard.type(query);
+					assert.equal(await page.$eval(findSelector, input => input.value), query, "Find input contains the exact query");
+				};
 				for (const phrase of ['formula x stays', 'formula (x+y), stays']) {
-					await find.fill(phrase);
+					await typeFindQuery(phrase);
 					await page.waitForFunction(query => {
 						const range = [...(CSS.highlights.get('lh-session-find-active') ?? [])][0];
 						return document.querySelector('[aria-label="Find in session"]')?.value === query &&
@@ -1513,7 +1523,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					}, { timeout: 5000 }, phrase);
 				}
 				const ensureVisible = async word => {
-					await find.fill(word);
+					await typeFindQuery(word);
 					try {
 						await page.waitForFunction(query => [...(CSS.highlights.get('lh-session-find-active') ?? [])][0]?.toString() === query, { timeout: 5000 }, word);
 					} catch (error) {
