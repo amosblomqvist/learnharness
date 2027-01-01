@@ -46,6 +46,19 @@ export function healStringifiedArrays(raw: unknown): unknown {
 	return out;
 }
 
+/** A stage ended without an accepted submit. The model comes from the
+ *  resolved stage engine, not from provider error text or model output. */
+export class SubmitMissingError extends Error {
+	constructor(
+		message: string,
+		public readonly role: ModelRole,
+		public readonly model: string | undefined,
+	) {
+		super(message);
+		this.name = "SubmitMissingError";
+	}
+}
+
 export async function runSubmitAgent<T>(opts: {
 	role: ModelRole;
 	toolName: string;
@@ -81,7 +94,7 @@ export async function runSubmitAgent<T>(opts: {
 	let nativeStep = 0;
 	const model = opts.engine?.model;
 	const native = model?.provider === ANTIGRAVITY_PROVIDER;
-	const result = await runSubagent(
+	await runSubagent(
 		[
 			// healToolRecord (owner, 2026-10-09): the standard argument heal
 		// over the extra tools (the auditor's graph set) — same as every
@@ -134,7 +147,6 @@ export async function runSubmitAgent<T>(opts: {
 			shouldStop: (_message, toolResults) => toolResults.some((r) => r.toolName === opts.toolName && !r.isError),
 		},
 	);
-	void result;
-	if (!submitted) throw new Error(opts.neverSubmitted);
+	if (!submitted) throw new SubmitMissingError(opts.neverSubmitted, opts.role, model ? `${model.provider}:${model.id}` : undefined);
 	return submitted;
 }
