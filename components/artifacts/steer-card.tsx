@@ -8,6 +8,7 @@ import { DemoOutputCard } from "@/components/artifacts/demo-card";
 import { PdfBriefCard, ResearchBriefCard } from "@/components/artifacts/job-card";
 import { VisualOutputCard } from "@/components/artifacts/visual-card";
 import { PluginWorkerCard } from "@/components/artifacts/plugin-worker-card";
+import { FreeSearchNotice } from "@/components/artifacts/free-search-notice";
 import { WorkerResultDetails } from "@/components/artifacts/worker-result-presentation";
 import { TranscriptNote } from "@/components/transcript-entry";
 
@@ -74,12 +75,17 @@ export function SubagentSteerCard({ message, presentation = describeSubagentStee
 			const meta = (message.metadata as { subagentResult?: SubagentResultMeta } | undefined)?.subagentResult;
 			return <PluginWorkerCard result={data.result as PluginBackgroundResult} toolCallId={meta?.toolCallId ?? ""} />;
 		}
-		case "research":
-			return failedBrief ? (
-				<ResearchBriefCard output={data.result} />
-			) : (
-				<ResearchCompleteBadge result={data.result as ResearchResult} />
-			);
+		case "research": {
+			const { freeSearch } = data.result as ResearchResult;
+			return <>
+				{failedBrief ? (
+					<ResearchBriefCard output={data.result} />
+				) : (
+					<ResearchCompleteBadge result={data.result as ResearchResult} />
+				)}
+				{freeSearch && <FreeSearchNotice used={freeSearch} />}
+			</>;
+		}
 		case "pdf":
 			return failedBrief ? (
 				<PdfBriefCard output={data.result} />

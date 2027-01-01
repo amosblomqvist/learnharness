@@ -25,7 +25,7 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { ModelRole } from "../../config.ts";
 import type { ChatSettings } from "./contracts/chat.ts";
-import type { SearchEngineId } from "./search.ts";
+import type { SearchSettings } from "./search.ts";
 import {
 	BACKGROUND_MODEL_ROLES,
 	DISCLOSURE_KINDS,
@@ -90,9 +90,9 @@ export interface EffectiveSettings {
 		/** Delta map as stored — absent key → override off. */
 		prompts: Record<string, boolean>;
 		/** The search-engine preference as stored (search wave, 2026-09-20):
-		 *  passthrough delta — engine resolution (pin → auto → unavailable)
+		 *  passthrough delta — engine resolution (pin → auto → free)
 		 *  lives in server/search.ts, where keys are visible. */
-		search: { engine?: SearchEngineId };
+		search: SearchSettings;
 		/** Prober graph tools (wave 7): passthrough delta as stored —
 		 * absent/undefined enabled = ON; consumers use graphToolsEnabled. */
 		graphTools: { enabled?: boolean };
