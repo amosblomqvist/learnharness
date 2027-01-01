@@ -65,7 +65,7 @@ import { readSettings } from "../store/settings.ts";
 
 // Shared HMR-stable provenance lets external CLIs exclude file-only injections
 // without importing this store-backed module into the agent layer.
-import { authEnvRecord as boot } from "../core/auth-env.ts";
+import { authEnvRecord as boot, reloadAuthEnv as reloadSharedAuthEnv } from "../core/auth-env.ts";
 
 /** Ordinary writable key names. Custom auth writes must use the atomic
  * endpoint-binding seam, never the generic single-key API. */
@@ -94,10 +94,8 @@ export function envKeysIgnored(): boolean {
  * vars still unset in the env, so a var deleted through the API never
  * resurrects (its file entry is gone too).
  */
-export function initAuthEnv(): void {
-	const record = boot();
-	const fileVars = Object.fromEntries(Object.entries(authStore.authVars()).filter(([name]) => name !== CUSTOM_AUTH_BINDING));
-	const managed = new Set<string>([
+function managedAuthNames(fileVars: Record<string, string>): Set<string> {
+	return new Set<string>([
 		...Object.keys(fileVars),
 		...AUTH_KEYS.map((k) => k.id),
 		// Provider env vars are managed names too (provider-keys interlude):
@@ -106,6 +104,28 @@ export function initAuthEnv(): void {
 		...AUTH_PROVIDER_ENV_VARS,
 		CUSTOM_PROVIDER.envVar,
 	]);
+}
+
+function fileAuthVars(): Record<string, string> {
+	return Object.fromEntries(Object.entries(authStore.authVars()).filter(([name]) => name !== CUSTOM_AUTH_BINDING));
+}
+
+/** Reflect the active auth file's vars into the gaps of the env. */
+function fillGapFromFile(fileVars: Record<string, string>): void {
+	const record = boot();
+	for (const [name, value] of Object.entries(fileVars)) {
+		if (!isManagedName(name)) continue;
+		if (process.env[name] === undefined) {
+			process.env[name] = value;
+			record.fillGap.add(name);
+		}
+	}
+}
+
+export function initAuthEnv(): void {
+	const record = boot();
+	const fileVars = fileAuthVars();
+	const managed = managedAuthNames(fileVars);
 	if (envKeysIgnored()) {
 		// THE FRESH-USER SWITCH: delete every managed env var (re-run on
 		// every call — a reintroduced var never resurrects). realEnv stays
@@ -120,13 +140,32 @@ export function initAuthEnv(): void {
 			if (process.env[name] !== undefined) record.realEnv.add(name);
 		}
 	}
-	for (const [name, value] of Object.entries(fileVars)) {
-		if (!isManagedName(name)) continue;
-		if (process.env[name] === undefined) {
-			process.env[name] = value;
-			record.fillGap.add(name);
+	fillGapFromFile(fileVars);
+}
+
+/**
+ * Re-apply the env reflection from the ACTIVE workspace's auth file
+ * (workspaces wave): the previous workspace's fill-gap vars are removed
+ * first (real launch-env vars are never touched — they keep winning),
+ * then the new file's vars fill the gaps. The boot real-env snapshot is
+ * preserved as-is; only the reflection changes hands.
+ */
+export function reloadAuthEnv(): void {
+	reloadSharedAuthEnv(() => {
+		const fileVars = fileAuthVars();
+		if (envKeysIgnored()) {
+			for (const name of managedAuthNames(fileVars)) delete process.env[name];
+			recordFillGapClear();
 		}
-	}
+		fillGapFromFile(fileVars);
+	});
+}
+
+function recordFillGapClear(): void {
+	// Under the fresh-user switch every managed name was just deleted from
+	// the env (including anything a previous fill left behind); drop any
+	// stale fill-gap claims so externalCliEnv stays truthful.
+	boot().fillGap.clear();
 }
 
 /** Is this env-var name one the keys system manages (curated, provider,

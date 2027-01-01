@@ -19,7 +19,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { SETTINGS_FILE } from "../../config.ts";
+import { getSettingsFile } from "../../config.ts";
 import {
 	sanitizeUserSettings,
 	type UserSettings,
@@ -51,7 +51,8 @@ function fileAccessFromRecord(raw: unknown): FileAccessSettingsResult {
 /** ENOENT from a dangling settings/ancestor symlink is NOT first boot.
  * Find the nearest existing entry and verify its directory is usable. */
 function settingsAreAbsent(): boolean {
-	let candidate = SETTINGS_FILE;
+	const file = getSettingsFile();
+	let candidate = file;
 	for (;;) {
 		try { fs.lstatSync(/* turbopackIgnore: true */ candidate); }
 		catch (error) {
@@ -61,7 +62,7 @@ function settingsAreAbsent(): boolean {
 			candidate = parent;
 			continue;
 		}
-		if (candidate === SETTINGS_FILE) return false;
+		if (candidate === file) return false;
 		try {
 			if (!fs.statSync(/* turbopackIgnore: true */ candidate).isDirectory()) return false;
 			fs.accessSync(/* turbopackIgnore: true */ candidate, fs.constants.R_OK | fs.constants.X_OK);
@@ -72,7 +73,7 @@ function settingsAreAbsent(): boolean {
 
 export function readFileAccessSettings(): FileAccessSettingsResult {
 	let raw: string;
-	try { raw = fs.readFileSync(SETTINGS_FILE, "utf-8"); }
+	try { raw = fs.readFileSync(getSettingsFile(), "utf-8"); }
 	catch (error) {
 		return (error as NodeJS.ErrnoException).code === "ENOENT" && settingsAreAbsent()
 			? { ok: true, settings: { restricted: false, folders: [] } }
@@ -99,7 +100,7 @@ function dictationRoutingValid(raw: unknown): boolean {
 export function readSettingsSnapshot(): { settings: UserSettings | null; dictationRoutingValid: boolean } {
 	let raw: string;
 	try {
-		raw = fs.readFileSync(SETTINGS_FILE, "utf-8");
+		raw = fs.readFileSync(getSettingsFile(), "utf-8");
 	} catch (error) {
 		return { settings: null, dictationRoutingValid: (error as NodeJS.ErrnoException).code === "ENOENT" && settingsAreAbsent() };
 	}
@@ -148,8 +149,9 @@ export function writeSettings(raw: unknown): UserSettings {
 		// the write explicitly supplies a valid file-access preference.
 		settings.agent = { ...settings.agent, fileAccess: { restricted: true, folders: [] } };
 	}
-	fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true });
-	writeFileAtomicSync(SETTINGS_FILE, JSON.stringify(settings, null, "\t"), { allowInPlaceFallback: true });
+	const file = getSettingsFile();
+	fs.mkdirSync(path.dirname(file), { recursive: true });
+	writeFileAtomicSync(file, JSON.stringify(settings, null, "\t"), { allowInPlaceFallback: true });
 	for (const observer of commitObservers) {
 		try { observer(settings); } catch { /* Do not misreport an already-committed write. */ }
 	}

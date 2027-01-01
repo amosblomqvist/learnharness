@@ -1,5 +1,5 @@
 import path from "node:path";
-import { DICTATION_MODELS_DIR } from "../../../config.ts";
+import { getDictationModelsDir } from "../../../config.ts";
 import type { LocalSttStatus } from "../../core/local-stt.ts";
 import { createLocalSttModel, PARAKEET_V3, type LocalSttModel } from "./model.ts";
 import { createLocalTranscriber, type LocalTranscriber } from "./runtime.ts";
@@ -15,7 +15,7 @@ const GLOBAL_KEY = Symbol.for("learnharness.localStt");
 function localSttDeps(): LocalSttDeps {
 	const store = globalThis as unknown as Record<symbol, LocalSttDeps | undefined>;
 	return (store[GLOBAL_KEY] ??= {
-		model: createLocalSttModel({ spec: PARAKEET_V3, dir: path.join(/* turbopackIgnore: true */ DICTATION_MODELS_DIR, PARAKEET_V3.id) }),
+		model: createLocalSttModel({ spec: PARAKEET_V3, dir: path.join(/* turbopackIgnore: true */ getDictationModelsDir(), PARAKEET_V3.id) }),
 		transcriber: createLocalTranscriber(),
 	});
 }

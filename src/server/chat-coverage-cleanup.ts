@@ -2,7 +2,7 @@
  * never authorize model work or a plugin purge hook. */
 import fs from "node:fs";
 import path from "node:path";
-import { AUTH_FILE } from "../../config.ts";
+import { getActiveAuthFile } from "../../config.ts";
 import corePluginIds from "../../core-plugins.json";
 import type { SavedChatRecord } from "../core/contracts.ts";
 import { NATIVE_GRAPH_RECORD_KIND } from "../core/record-kinds.ts";
@@ -38,7 +38,7 @@ export function cleanupChatCoverage(chat: SavedChatRecord, requireActive: () => 
 	};
 	const attempt = (pluginId: string, localId: string) => {
 		try {
-			const ledger = createPluginRecordCoverage({ resolveRoot: () => dataRootFor(pluginId), localRecordId: localId, authFile: AUTH_FILE });
+			const ledger = createPluginRecordCoverage({ resolveRoot: () => dataRootFor(pluginId), localRecordId: localId, authFile: getActiveAuthFile });
 			removedRows += ledger.invalidateChat(chat.id, requireActive);
 		} catch (error) { skip(`${pluginId}:${localId}`, error); }
 	};

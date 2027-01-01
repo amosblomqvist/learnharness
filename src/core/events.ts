@@ -41,6 +41,11 @@ export interface ServerEvents {
 	"plugins-changed": { communityEnabled?: boolean };
 	/** Live-only, plugin-scoped notifications. Reconnect requires snapshot resync. */
 	"plugin-message": { pluginId: string; topic: string; data?: unknown };
+	/** The active workspace switched server-side. Notify-then-fetch: every
+	 *  view refetches against the new workspace (chats, graph, settings,
+	 *  plugins) and drops workspace-scoped state; `epoch` is the config.ts
+	 *  workspace epoch the switch landed on. */
+	"workspace-changed": { workspaceId: string; workspaceName: string; epoch: number };
 }
 
 export type ServerEventType = keyof ServerEvents;
@@ -61,6 +66,7 @@ export const SERVER_EVENT_TYPES = [
 	"side-chats-changed",
 	"plugins-changed",
 	"plugin-message",
+	"workspace-changed",
 ] as const satisfies readonly ServerEventType[];
 
 /** One notification: distribute over the vocabulary so narrowing `type`

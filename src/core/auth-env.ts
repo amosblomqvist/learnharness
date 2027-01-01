@@ -13,6 +13,27 @@ export function authEnvRecord(): AuthBoot {
 	return g[BOOT_KEY];
 }
 
+/** Remove every var the key store reflected into `env` (the fill-gap set),
+ *  never a real launch-env var. Used when the active workspace (and thus
+ *  the active auth file) changes: the old workspace's keys must stop
+ *  being visible before the new file's are applied. */
+export function clearFillGapEnvVars(env: NodeJS.ProcessEnv = process.env): void {
+	const { realEnv, fillGap } = authEnvRecord();
+	for (const name of [...fillGap]) {
+		if (!realEnv.has(name)) delete env[name];
+		fillGap.delete(name);
+	}
+}
+
+/** Clear the previously applied fill-gap reflection, then run `apply` to
+ *  re-apply from the current store. The apply half lives with the store
+ *  (src/server/keys.ts reads the active auth file); this half owns only
+ *  the provenance bookkeeping. */
+export function reloadAuthEnv(apply: () => void = () => {}, env: NodeJS.ProcessEnv = process.env): void {
+	clearFillGapEnvVars(env);
+	apply();
+}
+
 /** External CLIs own their authentication. Never pass LearnHarness-only injections. */
 export function externalCliEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
 	const result = { ...env };

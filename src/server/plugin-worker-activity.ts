@@ -62,6 +62,13 @@ export function pluginWorkerActivities(): PluginWorkerActivity[] {
 	return [...registry().values()].flatMap(activation => [...activation.rows.values()].map(row => structuredClone(row)));
 }
 
+/** True while any plugin worker is queued or running (the workspace
+ *  busy-guard's read). */
+export function hasActivePluginWorkers(): boolean {
+	for (const activation of registry().values()) if (activation.rows.size > 0) return true;
+	return false;
+}
+
 /** Only the currently active service may receive END. Storage/cancellation errors propagate. */
 export function abortPluginWorkerActivity(id: string): boolean {
 	const separator = id.indexOf(":");

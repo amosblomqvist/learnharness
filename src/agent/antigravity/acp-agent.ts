@@ -7,7 +7,7 @@ import type { Agent, AgentContext, AgentEvent, AgentMessage, AgentState, Thinkin
 import type { Api, AssistantMessage, ImageContent, JsonValue, Model, StopReason, ToolCall, ToolResultMessage } from "@earendil-works/pi-ai";
 
 import packageMetadata from "../../../package.json" with { type: "json" };
-import { PATHS } from "../../../config.ts";
+import { getActiveDataDir } from "../../../config.ts";
 import { externalCliEnv } from "../../core/auth-env.ts";
 import { ANTIGRAVITY_LEARNER_WRITE_FAILED } from "../../core/contracts/antigravity.ts";
 import { validAntigravityResume, type AntigravityResumeReference } from "../../core/antigravity-resume.ts";
@@ -212,7 +212,7 @@ function legacyFingerprint(chatId: string, sessionId: string, config: ResumeConf
 	return hash({ version: 2, chatId, sessionId, cwd: config.cwd, model: config.modelId, thinking: config.thinkingLevel, prompt: config.systemPrompt, tools: config.toolSignature, messages: toLlmMessages(canonicalMessages(messages)) });
 }
 function resumeScratchCwd(owner: string): string {
-	const scratchId = createHash("sha256").update(JSON.stringify([PATHS.data, owner])).digest("hex");
+	const scratchId = createHash("sha256").update(JSON.stringify([getActiveDataDir(), owner])).digest("hex");
 	return join(tmpdir(), `lh-agy-acp-${scratchId}`);
 }
 function resumeBinding(chatId: string, sessionId: string, config: Pick<ResumeConfig, "cwd" | "modelId" | "thinkingLevel">, messages: readonly AgentMessage[], promptHash: string, toolsHash: string, annotations: readonly unknown[]): string {
@@ -359,6 +359,21 @@ export async function closeLiveAcpSession(chatId: string): Promise<void> {
 	const live = liveChatSessions.get(chatId);
 	if (live) { live.invalidated = true; await live.cleanup(); }
 	await retiringSessions.get(chatId);
+}
+
+/** Close every live session and forget all resume/candidate state and
+ *  workspace claims (workspace switch: the sessions belong to chats in
+ *  the old workspace; their scratch working folders must be claimable
+ *  again). One session's cleanup failure never blocks the others. */
+export async function closeAllLiveAcpSessions(): Promise<void> {
+	const ids = new Set<string>([
+		...liveChatSessions.keys(), ...candidates.keys(),
+		...ephemeralReferences.keys(), ...retiringSessions.keys(),
+	]);
+	await Promise.allSettled([...ids].map((chatId) => closeLiveAcpSession(chatId)));
+	candidates.clear();
+	ephemeralReferences.clear();
+	claimedWorkspaces.clear();
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

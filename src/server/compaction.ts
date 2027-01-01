@@ -143,6 +143,11 @@ export function compactionInFlight(chatId: string): boolean {
 	return state().inFlight.has(chatId);
 }
 
+/** Compactions running for any chat (the workspace busy-guard's read). */
+export function activeCompactionCount(): number {
+	return state().inFlight.size;
+}
+
 /** Await any in-flight compaction for the chat — the structural gate
  *  every model interaction for the chat passes through. */
 export async function awaitCompaction(chatId: string): Promise<void> {

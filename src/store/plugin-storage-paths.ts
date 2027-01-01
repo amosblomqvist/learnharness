@@ -82,10 +82,13 @@ function credentialLocation(file: string, links = 40): string {
 
 /** Auth configuration may itself be inside a plugin's root, or alias it.
  * Reserve the actual configured files and writer-temp names, not every
- * ordinary sibling in the subscription directory. */
-export function credentialPathGuard(authFile: string | undefined): (candidate: string) => void {
-	if (authFile === undefined) return () => {};
-	const configured = path.resolve(/* turbopackIgnore: true */ authFile);
+ * ordinary sibling in the subscription directory. A resolver function is
+ * evaluated when the guard is built (per storage operation at the call
+ * sites), so the guard follows the active workspace's auth file. */
+export function credentialPathGuard(authFile: string | (() => string | undefined) | undefined): (candidate: string) => void {
+	const resolvedAuthFile = typeof authFile === "function" ? authFile() : authFile;
+	if (resolvedAuthFile === undefined) return () => {};
+	const configured = path.resolve(/* turbopackIgnore: true */ resolvedAuthFile);
 	const directory = path.dirname(configured);
 	const actualDirectory = credentialLocation(directory);
 	const named = [configured, ...SUBSCRIPTION_FILES.map(name => path.join(/* turbopackIgnore: true */ directory, name))];

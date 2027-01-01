@@ -60,7 +60,7 @@ function readRows(leaf: CoveragePath): SavedRow[] {
 export function createPluginRecordCoverage(deps: {
 	resolveRoot(): string | null;
 	readonly localRecordId: string;
-	readonly authFile?: string;
+	readonly authFile?: string | (() => string | undefined);
 }) {
 	const { localRecordId, authFile } = deps;
 	if (typeof localRecordId !== "string" || !PLUGIN_KIND_LOCAL_ID_PATTERN.test(localRecordId)) throw new Error("Invalid local record kind id");

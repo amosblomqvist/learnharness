@@ -35,8 +35,18 @@ const CAP_BYTES = 20 * 1024 * 1024;
 /** Test seam (the toolTimeoutMs idiom): shrink the cap to exercise it. */
 export const providerEventsCap = { current: CAP_BYTES };
 
-/** Test seam (the toolTimeoutMs idiom): redirect the output directory. */
-export const providerEventsDir = { current: path.join(PATHS.debug, "provider-events") };
+/** Test seam (the toolTimeoutMs idiom): redirect the output directory.
+ *  Unset, `current` follows the ACTIVE workspace's debug dir (PATHS.debug
+ *  is a dynamic getter); assigning `current` pins it until reassigned. */
+let providerEventsDirOverride: string | undefined;
+export const providerEventsDir = {
+	get current(): string {
+		return providerEventsDirOverride ?? path.join(PATHS.debug, "provider-events");
+	},
+	set current(value: string) {
+		providerEventsDirOverride = value;
+	},
+};
 
 /** The model shape the observer receives (structural — pi passes Model). */
 export interface ProviderEventModel {

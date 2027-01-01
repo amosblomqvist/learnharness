@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { isDeepStrictEqual } from "node:util";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import { AUTH_FILE } from "../../config.ts";
+import { getActiveAuthFile } from "../../config.ts";
 import { COMMUNITY_STAGE_PREFIX, PLUGIN_API_VERSION, PLUGIN_ID_PATTERN, parsePluginManifest } from "../core/plugins.ts";
 import { validatePluginSchema } from "../core/plugin-validation.ts";
 import { createPluginQuestionParameters, preparePluginQuestionType, prepareSessionKindFilter } from "../core/plugin-questions.ts";
@@ -50,6 +50,15 @@ export function isPluginHostError(error: unknown): error is { status: number; me
 
 export interface PluginHostDependencies {
 	directory: string;
+	/** The enabled/catalog state record. Defaults to
+	 *  `<directory>/../plugins-state.json` (the pre-workspaces layout);
+	 *  workspaces pass the active workspace's file so plugin enablement
+	 *  is per-workspace while installed packages stay shared. */
+	stateFile?: string;
+	/** Where COMMUNITY plugin data directories live (`<root>/<id>/data`).
+	 *  Defaults to `directory` (the historic plugins/<id>/data layout);
+	 *  non-default workspaces pass `<wsDir>/plugin-data`. */
+	communityDataRoot?: string;
 	/** App-owned flat built packages and a separate writable data root. */
 	core?: { directory: string; dataDirectory: string; ids: readonly string[] };
 	appVersion: string;
@@ -273,7 +282,12 @@ export function createPluginHost(deps: PluginHostDependencies) {
 	// Keep the runtime dist joins annotated too: a dynamic root plus a literal
 	// "dist" otherwise picks up test fixture builds in the standalone trace.
 	const directory = path.resolve(/* turbopackIgnore: true */ deps.directory);
-	const stateFile = path.resolve(/* turbopackIgnore: true */ directory, "..", "plugins-state.json");
+	const stateFile = deps.stateFile
+		? path.resolve(/* turbopackIgnore: true */ deps.stateFile)
+		: path.resolve(/* turbopackIgnore: true */ directory, "..", "plugins-state.json");
+	const communityDataRoot = deps.communityDataRoot
+		? path.resolve(/* turbopackIgnore: true */ deps.communityDataRoot)
+		: directory;
 	const updates = createCommunityUpdateStore(directory);
 	const bootUpdateHolds = new Set<string>();
 	const updatesInFlight = new Map<string, AbortSignal>();
@@ -416,7 +430,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		try {
 			if (manifest.backend) {
 				pluginRoot(pkg.rootDirectory);
-				const dataDirectory = safePluginDataDirectory(directory, manifest.id, coreData, true)!;
+				const dataDirectory = safePluginDataDirectory(communityDataRoot, manifest.id, coreData, true)!;
 				activation.dataDirectory = dataDirectory;
 				const services = deps.createServices({ manifest, directory: pkg.directory, dataDirectory, signal: activation.controller.signal, cleanup });
 				cleanup(() => services.agents.dispose());
@@ -424,8 +438,8 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				const ctx: PluginBackendContext = {
 					manifest, directory: pkg.directory, dataDirectory, signal: activation.controller.signal, cleanup, ...services,
 					storage: createPluginStorage({
-						resolveRoot: () => safePluginDataDirectory(directory, manifest.id, coreData),
-						authFile: deps.authFile ?? AUTH_FILE,
+						resolveRoot: () => safePluginDataDirectory(communityDataRoot, manifest.id, coreData),
+						authFile: deps.authFile ?? getActiveAuthFile,
 						signal: activation.controller.signal,
 						requireActive: requireLive,
 						captureAuthority: () => captureRecordStorageAuthority(activation),
@@ -1364,8 +1378,8 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			return { status: "available", pluginId, definition,
 				get coverage() {
 					return ledger ??= createPluginRecordCoverage({
-						resolveRoot: () => safePluginDataDirectory(directory, pluginId, coreData),
-						localRecordId: localId, authFile: deps.authFile ?? AUTH_FILE,
+						resolveRoot: () => safePluginDataDirectory(communityDataRoot, pluginId, coreData),
+						localRecordId: localId, authFile: deps.authFile ?? getActiveAuthFile,
 					});
 				},
 				signal: activation.controller.signal, registrationSignal: recordKindControllers.get(definition)!.signal, storageOwner: activation,

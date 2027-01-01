@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { PATHS, GRAPH_FORMAT_FILE, RENDER_SETTINGS_FILE } from "../../config.ts";
+import { PATHS, getActiveCommunityPluginDataRoot, getActiveCorePluginDataDir, getActiveDataDir, getActivePluginStateFile, getGraphFormatFile, getRenderSettingsFile, getSharedPluginsDir } from "../../config.ts";
 import packageJson from "../../package.json";
 import { emit, subscribe } from "../core/events.ts";
 import { createPluginAgentService } from "../agent/plugin-agents.ts";
@@ -28,17 +28,22 @@ import type { PluginToolContext } from "../core/plugins.ts";
 import { isNativeSessionKind } from "../core/session-kinds.ts";
 import { chatDeletionReserved } from "./chat-deletion-reservation.ts";
 
-export const pluginDirectory = path.join(/* turbopackIgnore: true */ PATHS.data, "plugins");
+/** Installed plugin PACKAGES: always the shared <base>/plugins dir, in
+ *  every workspace (plugin code is not per-workspace data). */
+export const pluginDirectory = getSharedPluginsDir();
 // Explicitly staged by build-server, not discovered by Next's filesystem tracer.
 const core = {
 	directory: path.join(/* turbopackIgnore: true */ PATHS.root, "core-plugins"),
-	dataDirectory: path.join(/* turbopackIgnore: true */ PATHS.data, "core-plugin-data"),
 	ids: corePluginIds,
 };
-const coreData = { directory: core.dataDirectory, ids: core.ids };
-/** Where plugin data directories live (community plugins/<id>/data, core
- *  core-plugin-data/<id>) — for host bookkeeping that spans every plugin. */
-export const pluginDataRoots = Object.freeze({ community: pluginDirectory, core: core.dataDirectory });
+/** Where plugin data directories live for the ACTIVE workspace (community:
+ *  plugins/<id>/data for "default", <wsDir>/plugin-data/<id>/data for
+ *  non-default workspaces; core: <wsDir>/core-plugin-data/<id>) — getters,
+ *  so bookkeeping that spans every plugin follows a workspace switch. */
+export const pluginDataRoots = Object.freeze({
+	get community() { return getActiveCommunityPluginDataRoot(); },
+	get core() { return getActiveCorePluginDataDir(); },
+});
 type Host = ReturnType<typeof createPluginHost>;
 interface Runtime {
 	host: Host;
@@ -57,12 +62,18 @@ function nativeBackgroundSourceCurrent(chatId: string): boolean {
 function runtime(): Runtime {
 	const global = globalThis as typeof globalThis & PluginGlobal;
 	if (global.__lhPlugins) return global.__lhPlugins;
+	// Per-workspace roots, resolved when this runtime is built (a switch
+	// disposes and reinitializes the runtime, so these never go stale):
+	// packages shared, state file + plugin data of the active workspace.
+	const sharedPluginsDir = getSharedPluginsDir();
+	const communityDataRoot = getActiveCommunityPluginDataRoot();
+	const coreData = { directory: getActiveCorePluginDataDir(), ids: corePluginIds };
 	const learning = createPluginLearningData({
-		directory: PATHS.data, chatStore: stores.chatStore, graphStore: stores.graphStore, coverage: stores.coverage,
+		directory: getActiveDataDir(), chatStore: stores.chatStore, graphStore: stores.graphStore, coverage: stores.coverage,
 		isBusy: isTurnRunning, isCompacting: compactionInFlight, projectSideThreads: sideChats.projectThreads,
 		readMetadata(name) {
 			assertGraphFormat();
-			try { return JSON.parse(fs.readFileSync(name === "format.json" ? GRAPH_FORMAT_FILE : RENDER_SETTINGS_FILE, "utf8")); }
+			try { return JSON.parse(fs.readFileSync(name === "format.json" ? getGraphFormatFile() : getRenderSettingsFile(), "utf8")); }
 			catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
 		},
 	});
@@ -71,10 +82,12 @@ function runtime(): Runtime {
 	// not on the SDK context or on a mutable plugin registration.
 	let origin: { context: PluginToolContext; authority: JobDeliveryAuthority } | undefined;
 	const host = createPluginHost({
-		directory: pluginDirectory, core, appVersion: packageJson.version,
+		directory: sharedPluginsDir, stateFile: getActivePluginStateFile(), communityDataRoot,
+		core: { directory: core.directory, dataDirectory: coreData.directory, ids: core.ids },
+		appVersion: packageJson.version,
 		// The host first restores any interrupted build swap, then sweeps
 		// task records (including disabled packages), then discovers code.
-		recoverTaskRecords: () => Object.fromEntries(Object.entries(recoverPluginTaskRecords(pluginDirectory, coreData)).map(([id, error]) => [id, `Task recovery failed: ${error}`])),
+		recoverTaskRecords: () => Object.fromEntries(Object.entries(recoverPluginTaskRecords(communityDataRoot, coreData)).map(([id, error]) => [id, `Task recovery failed: ${error}`])),
 		readCommunityCatalog: communityPluginCatalog.readFeed,
 		downloadCommunityUpdate: communityPluginCatalog.downloadUpdate,
 		// The process-global runtime owns one admission slot across all plugins
@@ -127,7 +140,7 @@ function runtime(): Runtime {
 		// even if a compatible kind is live. Only native recovery imports content.
 		setPluginJobRecovery(job => recoverPluginBackgroundJob(job, {
 			jobStore: stores.jobStore, sourceCurrent: nativeBackgroundSourceCurrent, deliver: deliverJobResult,
-			readTask: (pluginId, taskId, requestId) => readPluginTaskRecord(pluginDirectory, pluginId, taskId, requestId, coreData),
+			readTask: (pluginId, taskId, requestId) => readPluginTaskRecord(communityDataRoot, pluginId, taskId, requestId, coreData),
 			registerAbort: registerJobAbort, unregisterAbort: unregisterJobAbort,
 		}));
 		// List and Off stay available during asynchronous saved community activation.
@@ -143,6 +156,30 @@ function runtime(): Runtime {
 }
 
 export async function initializePlugins(): Promise<void> { await runtime().ready; }
+
+/** Tear the process-wide plugin runtime down (workspace switch): the host
+ *  is disposed and forgotten, so the next getPluginHost()/initializePlugins()
+ *  rebuilds it against the then-active workspace's state file and plugin
+ *  data roots. A no-op when no runtime was ever built. */
+export async function disposePluginsRuntime(): Promise<void> {
+	const global = globalThis as typeof globalThis & PluginGlobal;
+	const current = global.__lhPlugins;
+	if (!current) return;
+	delete global.__lhPlugins;
+	// The recovery closure captured the OLD workspace's roots; retire it
+	// until a reinitialized runtime installs its own.
+	setPluginJobRecovery(async () => {});
+	await current.host.dispose();
+}
+
+/** Dispose and rebuild the plugin runtime (workspace switch, after the
+ *  active workspace has been repointed). Throws when the new runtime's
+ *  startup fails — callers treat that as non-fatal (the instrumentation
+ *  precedent: existing learning data stays reachable without plugins). */
+export async function reinitializePluginsRuntime(): Promise<void> {
+	await disposePluginsRuntime();
+	await initializePlugins();
+}
 export async function getPluginHost(): Promise<Host> {
 	const { host, ready } = runtime();
 	await ready;

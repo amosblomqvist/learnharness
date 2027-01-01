@@ -40,6 +40,7 @@ export type KeyAction =
 	| "question-pick-number"
 	| "question-submit"
 	| "open-settings"
+	| "switch-workspace"
 	| "toggle-user-thinking"
 	| "toggle-why"
 	| "toggle-agent-thinking"
@@ -72,6 +73,7 @@ export interface KeyActionDef {
 export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "toggle-dictation", label: "Toggle dictation", scope: "global", binding: "mod+d" },
 	{ id: "open-settings", label: "Open settings", scope: "global", binding: "mod+," },
+	{ id: "switch-workspace", label: "Switch workspace", scope: "global", binding: "mod+shift+w" },
 	{ id: "open-model-picker", label: "Model selector", scope: "chat", binding: "mod+k" },
 	{ id: "cycle-thinking", label: "Cycle thinking level", scope: "chat", binding: "shift+tab" },
 	{ id: "toggle-sidebar", label: "Toggle sessions sidebar", scope: "global", binding: "mod+b" },

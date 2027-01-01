@@ -90,6 +90,17 @@ export function clearTurnFailureNotice(chatId: string): void {
 	else clearTurnFailure(chatId);
 }
 
+/** Running turns across every chat (the workspace busy-guard's read). */
+export function runningTurnCount(): number {
+	return runs().size;
+}
+
+/** Drop every retained failure notice (workspace switch: the notices name
+ *  chats in the OLD workspace and must not surface in the new one). */
+export function clearAllTurnFailures(): void {
+	failures().clear();
+}
+
 export function clearForegroundTurnRequirement(chatId: string): void {
 	const entries = failures();
 	const entry = entries.get(chatId);

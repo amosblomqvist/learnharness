@@ -19,7 +19,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { AUTH_FILE } from "../../config.ts";
+import { getActiveAuthFile } from "../../config.ts";
 import type { AuthStore } from "../core/ports.ts";
 import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { CUSTOM_AUTH_BINDING, parseCustomAuthBinding, type CustomAuthBinding } from "../core/custom-provider-auth.ts";
@@ -41,7 +41,8 @@ export class AuthStorageError extends Error {
  * Confirm that the nearest existing parent is a usable directory, as for
  * the strict settings reader. */
 function authFileIsAbsent(): boolean {
-	let candidate = AUTH_FILE;
+	const file = getActiveAuthFile();
+	let candidate = file;
 	for (;;) {
 		try { fs.lstatSync(/* turbopackIgnore: true */ candidate); }
 		catch (error) {
@@ -51,7 +52,7 @@ function authFileIsAbsent(): boolean {
 			candidate = parent;
 			continue;
 		}
-		if (candidate === AUTH_FILE) return false;
+		if (candidate === file) return false;
 		try {
 			if (!fs.statSync(/* turbopackIgnore: true */ candidate).isDirectory()) return false;
 			fs.accessSync(/* turbopackIgnore: true */ candidate, fs.constants.R_OK | fs.constants.X_OK);
@@ -66,7 +67,7 @@ function authFileIsAbsent(): boolean {
 function readStoredMap(): Record<string, unknown> {
 	let text: string;
 	try {
-		text = fs.readFileSync(AUTH_FILE, "utf8");
+		text = fs.readFileSync(getActiveAuthFile(), "utf8");
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT" && authFileIsAbsent()) return {};
 		throw new AuthStorageError();
@@ -110,8 +111,9 @@ export function readStoredAuthPresence(ids: readonly string[]): boolean | null {
  *  the mode never exists relaxed on the final path. */
 function writeMap(map: Record<string, unknown>): void {
 	try {
-		fs.mkdirSync(path.dirname(AUTH_FILE), { recursive: true });
-		writeFileAtomicSync(AUTH_FILE, `${JSON.stringify(map, null, "\t")}\n`, { mode: 0o600 });
+		const file = getActiveAuthFile();
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		writeFileAtomicSync(file, `${JSON.stringify(map, null, "\t")}\n`, { mode: 0o600 });
 	} catch (error) {
 		throw new AuthStorageError((error as NodeJS.ErrnoException).code);
 	}

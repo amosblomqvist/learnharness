@@ -49,6 +49,7 @@ import { dialogSignStop } from "./recording-sign";
 import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
 import { usePlugins } from "./plugins";
 import { dispatchPluginActionShortcut, pluginShortcutScopeLabel, usePluginShortcutRows } from "./plugin-shortcuts";
+import { useOptionalWorkspaces } from "@/components/workspaces";
 
 // Re-exported for the contract pin (tests/keyboard-toggle-sidebar.test.ts):
 // the dispatcher composes event names through the ONE helper — a second
@@ -63,6 +64,9 @@ export function KeyboardShortcuts() {
 	const { open: openSettings } = useSettingsDialog();
 	const controller = useOptionalInteractionLayers();
 	const { manager } = usePlugins();
+	// Mod+Shift+W opens the workspace manager. Optional: unit fixtures render
+	// this dispatcher without a WorkspaceProvider — the shortcut then no-ops.
+	const workspaces = useOptionalWorkspaces();
 
 	// Router + cheat + settings state inside a ref so the keydown listener
 	// (attached once) never goes stale.
@@ -70,8 +74,9 @@ export function KeyboardShortcuts() {
 		router: ReturnType<typeof useRouter>;
 		setCheatOpen: (v: boolean) => void;
 		openSettings: () => void;
-	}>({ router, setCheatOpen, openSettings });
-	handlersRef.current = { router, setCheatOpen, openSettings };
+		openWorkspaces: () => void;
+	}>({ router, setCheatOpen, openSettings, openWorkspaces: () => workspaces?.openModal() });
+	handlersRef.current = { router, setCheatOpen, openSettings, openWorkspaces: () => workspaces?.openModal() };
 
 	useLayoutEffect(() => installEnterDispatch(window), []);
 	useLayoutEffect(() => trackPanels(window), []);
@@ -185,6 +190,9 @@ export function KeyboardShortcuts() {
 					break;
 				case "cheat-sheet":
 					handlersRef.current.setCheatOpen(true);
+					break;
+				case "switch-workspace":
+					handlersRef.current.openWorkspaces();
 					break;
 				case "toggle-sidebar":
 				case "sessions-search":

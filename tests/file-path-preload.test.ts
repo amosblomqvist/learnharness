@@ -78,7 +78,7 @@ describe("path-only preload bridge", () => {
 		const f = fixture(() => "");
 		assert.deepEqual(Object.keys(f.bridge).sort(), [
 			"chatgpt", "checkForUpdates", "chooseAttachmentFolder", "dismissStartupMessage", "expandWindow", "getPathForFile", "getUpdateState", "getZoom",
-			"installUpdate", "onOpenSettings", "onUpdateStatus", "onZoom", "openPluginsFolder", "platform", "setAppearance", "subscriptions", "takeStartupMessage", "uiPreferences",
+			"installUpdate", "onOpenSettings", "onUpdateStatus", "onZoom", "openPluginsFolder", "platform", "setAppearance", "subscriptions", "takeStartupMessage", "uiPreferences", "workspace",
 		]);
 		assert.deepEqual(Object.keys(f.bridge.uiPreferences as object).sort(), ["read", "write"]);
 		assert.equal(f.bridge.platform, "darwin");
@@ -100,6 +100,20 @@ describe("path-only preload bridge", () => {
 		await f.bridge.chooseAttachmentFolder({ properties: ["openFile", "multiSelections"], defaultPath: "/private" });
 		assert.deepEqual(f.invoked, [["lh:attachment:pick", "folder"]]);
 		assert.deepEqual(f.supplied, []);
+	});
+
+	it("workspace sync forwards only the workspace id — renderer paths and extra fields are dropped", async () => {
+		const f = fixture(() => "");
+		const sync = (f.bridge.workspace as { sync(args?: unknown): Promise<void> }).sync;
+		await sync({ workspaceId: "work-a", path: "/fixture/evil", dataDir: "/fixture/evil" });
+		await sync();
+		await sync(null);
+		// VM-realm object literals: compare channel + id + key set, not prototypes.
+		assert.deepEqual(f.invoked.map(([channel, payload]) => [channel, (payload as { workspaceId?: unknown }).workspaceId, Object.keys(payload as object)]), [
+			["lh:workspace:sync", "work-a", ["workspaceId"]],
+			["lh:workspace:sync", undefined, ["workspaceId"]],
+			["lh:workspace:sync", undefined, ["workspaceId"]],
+		]);
 	});
 
 	it("retains context isolation, sandbox and disabled Node integration in the production window", () => {

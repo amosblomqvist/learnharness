@@ -6,6 +6,9 @@ const reservations = host.__lhChatDeletionReservations ??= new Map();
 
 export const deletionPending = { code: "chat_deletion_pending", error: "This session is being deleted — try again when deletion finishes." } as const;
 export const chatDeletionReserved = (id: string): boolean => reservations.has(id);
+/** Forget every reservation (workspace switch: the busy-guard has already
+ *  established quiescence, so any entry here names an old-workspace chat). */
+export const clearAllChatDeletionReservations = (): void => { reservations.clear(); };
 export const deletionPendingResponse = () => Response.json(deletionPending, { status: 409 });
 
 export interface ChatDeletionReservation {

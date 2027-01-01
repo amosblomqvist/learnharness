@@ -35,25 +35,29 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 export const isCoverageEntry = (v: unknown): v is CoverageEntry =>
 	isRecord(v) && typeof v.chatId === "string" && typeof v.fp === "string" && typeof v.tokens === "number" && typeof v.foldedAt === "string";
 
-export function createCoverageLedger(file: string, guards: CoverageLedgerGuards = {}): CoverageLedger {
+export function createCoverageLedger(file: string | (() => string), guards: CoverageLedgerGuards = {}): CoverageLedger {
+	// A resolver function is re-evaluated per operation (the wired graph
+	// ledger follows the active workspace); a plain string stays pinned —
+	// the plugin-kind ledgers resolve their own root per call already.
+	const resolveFile = () => (typeof file === "function" ? file() : file);
 	return {
 		read(): CoverageEntry[] {
 			guards.beforeRead?.();
-			return readJsonlLines(file).filter(isCoverageEntry);
+			return readJsonlLines(resolveFile()).filter(isCoverageEntry);
 		},
 		append(entry: CoverageEntry): void {
 			guards.beforeAppend?.();
-			appendJsonlLine(file, entry);
+			appendJsonlLine(resolveFile(), entry);
 		},
 		rewrite(entries: CoverageEntry[]): void {
-			writeJsonlAtomic(file, entries);
+			writeJsonlAtomic(resolveFile(), entries);
 		},
 	};
 }
 
 /** The native graph record's ledger — data/graph/coverage.jsonl, under the
  *  graph-family format stamp exactly as before the extraction. */
-export const graphCoverage: CoverageLedger = createCoverageLedger(LEDGER_FILES.coverage, {
+export const graphCoverage: CoverageLedger = createCoverageLedger(() => LEDGER_FILES.coverage, {
 	beforeRead: assertGraphFormat,
 	beforeAppend: ensureGraphFormat,
 });

@@ -63,6 +63,18 @@ export function isJobLive(jobId: string): boolean {
 	return registry().has(jobId);
 }
 
+/** Jobs whose loop is currently executing (the workspace busy-guard's read). */
+export function activeJobAbortCount(): number {
+	return registry().size;
+}
+
+/** Forget every registration without firing controllers (workspace switch
+ *  teardown — the busy-guard has already established quiescence; the
+ *  runners hold their own controllers, this only drops the index). */
+export function clearAllJobAborts(): void {
+	registry().clear();
+}
+
 /** Abort a running job's loop. Returns false when no controller is live —
  * the job's loop is not executing. The endpoint separately refuses abort
  * for a finished worker, even while its session delivery remains pending. */

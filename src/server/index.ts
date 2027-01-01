@@ -57,12 +57,13 @@ export * from "./compaction.ts";
 export { sideChats, createSideChatService, type SideChatService, type SideChatDeps, type SideStreamEvent } from "./side-chat.ts";
 export { runPiTurn, piTurnResponse, type PiTurnHandle, type PiTurnSpec } from "./pi/ui-stream.ts";
 export * from "./observability.ts";
-export { abortPluginWorkerActivity } from "./plugin-worker-activity.ts";
+export { abortPluginWorkerActivity, hasActivePluginWorkers } from "./plugin-worker-activity.ts";
 export * from "./model-catalog.ts";
-export { refreshModelCatalog } from "./remote-model-catalog.ts";
+export { initializeModelCatalog, refreshModelCatalog, resetRemoteModelCatalog } from "./remote-model-catalog.ts";
+export * from "./workspaces.ts";
 export { subscriptionControlsResponse, subscriptionBrowserResponse } from "./web-subscription-http.ts";
 export { sessionCost } from "./pricing.ts";
-export { initializePlugins, getPluginHost, getPluginAgentContributions, getPluginQuestionTypeResolver, pluginTransport, communityPluginCatalog } from "./plugins.ts";
+export { initializePlugins, getPluginHost, getPluginAgentContributions, getPluginQuestionTypeResolver, pluginTransport, communityPluginCatalog, disposePluginsRuntime, reinitializePluginsRuntime } from "./plugins.ts";
 export { createPluginDocumentRoute } from "./plugin-transport.ts";
 // Session/record kinds (stage B): kind resolution for routes and pages.
 export { classifyChatSessionKind, createBoundPluginSession, resolveChatSessionKind, resolveDraftSessionKind, sessionKindHost, sessionKindStatus, sessionKindStillCurrent, sessionKindUnavailableReason, sessionKindUnavailableResponse, sessionShape, type ChatSessionKind, type SessionKindStatus } from "./session-kinds.ts";
