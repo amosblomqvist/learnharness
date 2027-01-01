@@ -9,14 +9,16 @@ import { useDictationLanguage } from "@/components/dictation-preference";
 import { publishRecording, setDictationActive } from "@/components/dictation-state";
 import { dispatchFocusedPluginShortcut } from "@/components/plugin-input-focus";
 import { DictationSetupError, DictationTransportError, startDictationSession, warmDeepgram, type DictationSession } from "@/components/dictation-engines";
-import { forgetLive, settleLive, writeLive } from "@/components/live-dictation";
-export { joinDictation } from "@/components/live-dictation";
+import { liveDraft, type Dictated, type LiveDraft } from "@/components/live-dictation";
+import { isPathInputComposing } from "@/components/path-input";
+export { joinDictation, type Dictated } from "@/components/live-dictation";
 export { isDictationActive } from "@/components/dictation-state";
 export { DICTATION_KEYLESS, WARM_TOKEN_TTL_MS, createWarmMinter, type WarmMinter } from "@/components/dictation-engines";
 
 /** Shared recorder: one mic and a fixed destination. Text arrives in one
- * append after Stop, or from a live engine as it is heard. Engine sessions own transport and transcription, never
- * the input. The generation guard retires every pending await on cancellation.
+ * append after Stop, or as it is heard where both the engine and the field
+ * support that. Engine sessions own transport and transcription, never the
+ * input. The generation guard retires every pending await on cancellation.
  * Preserve the warmed audio graph and the owner's meter tuning. */
 const METER_FLOOR_DB = -50;
 const METER_CEILING_DB = -10;
@@ -70,12 +72,15 @@ export function rmsToMeter(rms: number): number {
 	return Math.max(0, Math.min(1, (db - METER_FLOOR_DB) / (METER_CEILING_DB - METER_FLOOR_DB)));
 }
 
-let questionTarget: ((text: string) => void | Promise<void>) | null = null;
+/** `live` also takes a recording's changes to what it wrote. Plugin code and
+ * side chats leave it out and receive finished text only. */
+interface AppendTarget { append: (text: string) => void | Promise<void>; live?: (text: Dictated) => void }
+let questionTarget: AppendTarget | null = null;
 let composerTarget: ((text: string) => void) | null = null;
 
 /** File references use the same default destination as dictation. */
 export function appendToPrimaryInput(text: string): boolean {
-	const target = questionTarget ?? composerTarget;
+	const target = questionTarget?.append ?? composerTarget;
 	if (!target) return false;
 	target(text);
 	return true;
@@ -84,31 +89,28 @@ let dictationFinisher: (() => Promise<void>) | null = null;
 export function finishDictation(): Promise<void> {
 	return dictationFinisher ? dictationFinisher() : Promise.resolve();
 }
-/** Plugin code receives finished text only, never a sentence still changing. */
-const finishedTextOnly = new WeakSet<(text: string) => unknown>();
 export function usePluginQuestionDictationTarget(append: (text: string) => void | Promise<void>, claimed: boolean) {
 	useEffect(() => {
 		if (!claimed) return;
-		finishedTextOnly.add(append);
-		questionTarget = append;
+		questionTarget = { append };
 		return () => {
-			if (questionTarget === append) {
+			if (questionTarget?.append === append) {
 				if (recordingTarget === append) cancelGlobalDictation();
 				questionTarget = null;
 			}
 		};
 	}, [append, claimed]);
 }
-export function useDictationTarget(append: (text: string) => void, claimed: boolean) {
+export function useDictationTarget(append: (text: Dictated) => void, claimed: boolean) {
 	useEffect(() => {
 		if (!claimed) return;
-		questionTarget = append;
-		return () => { if (questionTarget === append) questionTarget = null; };
+		questionTarget = { append, live: append };
+		return () => { if (questionTarget?.append === append) questionTarget = null; };
 	}, [append, claimed]);
 }
 
 export type DictationPhase = "idle" | "connecting" | "recording" | "stopping";
-export interface DictationDestination { id: string; append: (text: string) => void | Promise<void> }
+export interface DictationDestination extends AppendTarget { id: string }
 export type DictationSetupRequest = { focusRevision: number | undefined };
 export type Dictation = {
 	phase: DictationPhase;
@@ -131,11 +133,9 @@ export type Dictation = {
 	controlRef?: (node: HTMLElement | null) => void | (() => void);
 };
 
-export function useDictation({ append, destination = "primary", disabled = false }: {
-	append: (text: string) => void;
-	destination?: "primary" | "explicit";
-	disabled?: boolean;
-}): Dictation {
+export function useDictation({ append, destination = "primary", disabled = false }: { disabled?: boolean } & (
+	{ append: (text: Dictated) => void; destination?: "primary" } | { append: (text: string) => void | Promise<void>; destination: "explicit" }
+)): Dictation {
 	const primary = destination === "primary";
 	const owner = useRef(Symbol("dictation")).current;
 	const { confirmRecordingConfig, selectedEngine } = useDictationLanguage();
@@ -152,17 +152,18 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const startFocus = useRef<number | undefined>(undefined);
 	const clearError = useCallback(() => { setSetupRequest(null); setError(null); }, []);
 	const levelRef = useRef(0);
-	const appendRef = useRef(append);
+	const appendRef = useRef<(text: string) => void | Promise<void>>(append);
 	appendRef.current = append;
 	useEffect(() => {
 		if (!primary) return;
-		const target = (text: string) => appendRef.current(text);
+		const target = (text: string) => { void appendRef.current(text); };
 		composerTarget = target;
 		return () => { if (composerTarget === target) composerTarget = null; };
 	}, [primary]);
 
 	const controllerRef = useRef<AbortController | null>(null);
 	const sessionRef = useRef<DictationSession | null>(null);
+	const liveRef = useRef<LiveDraft | null>(null);
 	const streamRef = useRef<MediaStream | null>(null);
 	const sourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
 	const workletRef = useRef<AudioWorkletNode | null>(null);
@@ -185,11 +186,13 @@ export function useDictation({ append, destination = "primary", disabled = false
 	}, []);
 
 	/** Tear down once; preserve finalized streaming words even on failure.
-	 * Live text already in the draft stays there on failure and unmount; an
-	 * empty result (a cancel, or silence) removes it. */
+	 * Live text is already in the draft: a failure keeps its finished
+	 * sentences, and an empty result (a cancel, or silence) removes it. */
 	const cleanup = useCallback((text = "", failure?: { error: unknown }, warmNext = true) => {
 		const endGen = ++genRef.current;
 		const wasOwner = recordingOwner === owner;
+		const live = liveRef.current;
+		liveRef.current = null;
 		controllerRef.current?.abort(); controllerRef.current = null;
 		sessionRef.current?.cancel(); sessionRef.current = null;
 		flushRef.current?.(); flushRef.current = null;
@@ -200,11 +203,15 @@ export function useDictation({ append, destination = "primary", disabled = false
 		let deliveryFailure = appendPendingRef.current;
 		if (deliveryFailure) failure = { error: new DOMException("Dictation transcript delivery canceled", "AbortError") };
 		appendPendingRef.current = false;
-		if (!deliveryFailure && (text || (wasOwner && !failure && warmNext))) {
-			try { appended = settleLive(destinationRef.current?.append ?? appendRef.current, text); }
+		if (!deliveryFailure && (text || live)) {
+			try {
+				if (!live) appended = (destinationRef.current?.append ?? appendRef.current)(text);
+				else if (text) live.write(text, text.length);
+				else if (failure) live.settle();
+				else if (warmNext) live.cancel(); // not on unmount
+			}
 			catch (error) { failure = { error }; deliveryFailure = true; }
 		}
-		if (wasOwner) forgetLive();
 		const complete = (failed?: { error: unknown }) => {
 			if (endGen !== genRef.current) return;
 			appendPendingRef.current = false;
@@ -264,9 +271,8 @@ export function useDictation({ append, destination = "primary", disabled = false
 
 	const start = useCallback(async (destination?: DictationDestination) => {
 		if (disabledRef.current || phaseRef.current !== "idle") return;
-		// Through the ref: a field may pass a new closure over its draft on every render.
-		const latest = (text: string) => appendRef.current(text);
-		const target = destination ?? { id: "main", append: primary ? questionTarget ?? latest : latest };
+		const append = appendRef.current;
+		const target: DictationDestination = destination ?? { id: "main", ...(!primary ? { append } : questionTarget ?? { append, live: append as AppendTarget["live"] }) };
 		if (recordingOwner !== null && recordingOwner !== owner) {
 			// Report on the mic that was pressed, not the last destination.
 			setDestinationId(target.id); setSetupRequest(null); setError(DICTATION_ACTIVE_ELSEWHERE);
@@ -287,9 +293,11 @@ export function useDictation({ append, destination = "primary", disabled = false
 			const session = await startDictationSession(config, {
 				ready: () => { if (gen === genRef.current && phaseRef.current === "connecting") setPhase("recording"); },
 				limit: () => { if (gen === genRef.current) stop(); },
-				live: ({ text, settled }) => {
-					if (gen === genRef.current && primary && !finishedTextOnly.has(target.append)) void writeLive(target.append, text, settled);
-				},
+				live: target.live && (({ text, settled }) => {
+					// An IME owns the field while it composes; the next update has these words too.
+					if (gen !== genRef.current || isPathInputComposing(document.activeElement as HTMLDivElement | null)) return;
+					(liveRef.current ??= liveDraft(target.live!)).write(text, settled);
+				}),
 			}, controller.signal);
 			if (gen !== genRef.current) { session.cancel(); return; }
 			sessionRef.current = session;

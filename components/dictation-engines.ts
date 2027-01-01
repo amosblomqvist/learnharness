@@ -2,7 +2,7 @@
 
 import { deepgramListenUrl, DICTATION_MAX_PCM_BYTES, DICTATION_ENGINES, tinyAsrModelId, tinyAsrPack, type DictationEngineId, type DictationSettings, type LivePiece, type LiveText } from "@/src/core";
 import type { ConfirmedDictationRunConfig, DictationRunConfig } from "./dictation-preference";
-import { liveSession } from "./live-dictation";
+import { livePieces } from "./live-dictation";
 
 export const DICTATION_KEYLESS = "Dictation needs a Deepgram key";
 export const WARM_TOKEN_TTL_MS = 3 * 60_000;
@@ -58,7 +58,7 @@ export interface DictationSession {
 	cancel(): void;
 	result: Promise<string>;
 }
-interface SessionEvents { ready(): void; limit(): void; /** Text so far, from an engine that hears while the learner speaks. */ live?(text: LiveText): void }
+interface SessionEvents { ready(): void; limit(): void; /** Text so far, from an engine that hears while the learner speaks. Without it the text comes after Stop. */ live?(text: LiveText): void }
 
 /** A terminal streaming failure can still carry finalized speech. Unlike
  * cancel, transport failure must deliver these words before rejecting Finish. */
@@ -169,6 +169,8 @@ function batchSession(config: DictationRunConfig, events: SessionEvents): Dictat
 	let bytes = 0;
 	let finishing = false;
 	const label = DICTATION_ENGINES.find(engine => engine.id === config.engine)!.label;
+	const live = config.engine === "tinyasr" && events.live
+		? livePieces((pcm, piece) => sendLivePiece(config, pcm, piece, controller.signal), events.live) : null;
 	return {
 		result: done.result,
 		connect: events.ready,
@@ -176,7 +178,7 @@ function batchSession(config: DictationRunConfig, events: SessionEvents): Dictat
 			if (finishing || controller.signal.aborted) return;
 			const remaining = DICTATION_MAX_PCM_BYTES - bytes;
 			if (frame.byteLength > remaining) frame = frame.slice(0, remaining / 2);
-			if (frame.length) { frames.push(frame); bytes += frame.byteLength; }
+			if (frame.length) { frames.push(frame); bytes += frame.byteLength; live?.push(frame); }
 			if (bytes >= DICTATION_MAX_PCM_BYTES) events.limit();
 		},
 		finish() {
@@ -192,13 +194,16 @@ function batchSession(config: DictationRunConfig, events: SessionEvents): Dictat
 			if (!pcm.length) { done.resolve(""); return; }
 			void (async () => {
 				try {
+					const heard = live && await live.finish();
+					const rest = pcm.subarray((heard?.from ?? 0) * 2);
+					if (heard && (heard.from === undefined || !rest.length)) { done.resolve(heard.text); return; }
 					const response = await fetch(`/api/stt/transcribe/${config.engine}`, {
 						method: "POST", headers: { "Content-Type": "application/octet-stream", "x-dictation-config": encodeURIComponent(JSON.stringify(config)) },
-						body: pcm, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(300_000)]),
+						body: rest, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(300_000)]),
 					});
 					const body = await response.json() as { text?: unknown; message?: unknown };
 					if (!response.ok || typeof body.text !== "string") throw new Error(typeof body.message === "string" ? body.message : `${label} transcription failed`);
-					done.resolve(body.text);
+					done.resolve(heard?.text ? `${heard.text} ${body.text}`.trim() : body.text);
 				} catch (error) { done.reject(error); }
 			})();
 		},
@@ -212,8 +217,8 @@ async function sendLivePiece(config: DictationRunConfig, pcm: Int16Array, piece:
 		body: pcm as Int16Array<ArrayBuffer>, signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
 	});
 	const body = await response.json() as Partial<LiveText>;
-	if (!response.ok || typeof body.text !== "string" || typeof body.settled !== "number") throw new Error("Live transcription failed");
-	return { text: body.text, settled: body.settled };
+	if (!response.ok || typeof body.text !== "string" || typeof body.settled !== "number" || typeof body.until !== "number") throw new Error("Live transcription failed");
+	return { text: body.text, settled: body.settled, until: body.until };
 }
 
 /** Refuse missing setup before opening the mic. No other engine is tried. */
@@ -237,8 +242,5 @@ export async function startDictationSession(config: ConfirmedDictationRunConfig,
 		if (!response.ok || !Array.isArray(body.keys)) throw new Error("Could not check dictation credentials");
 		if (!dictationSetupReady(config.engine, config, body.keys, false)) throw new DictationSetupError(`Dictation needs ${config.engine === "openai" ? "an OpenAI" : "a Groq"} API key`);
 	}
-	const whole = batchSession(config, events);
-	return config.engine === "tinyasr"
-		? liveSession((pcm, piece, liveSignal) => sendLivePiece(config, pcm, piece, liveSignal), text => events.live?.(text), whole)
-		: whole;
+	return batchSession(config, events);
 }

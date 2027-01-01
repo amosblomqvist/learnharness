@@ -8,6 +8,9 @@ const { pcm16ToFloat32 } = require("./split.cjs");
 
 const CHUNK = 16_000;
 const ERROR_BYTES = 512;
+const SAMPLE_RATE = 16_000;
+// Pieces arrive about every second, so after this the learner has cancelled or closed the window.
+const ABANDONED_MS = 30_000;
 let loaded = null;
 
 function start(dir) {
@@ -52,21 +55,31 @@ function start(dir) {
 	}
 
 	let current = null;
+	function drop() {
+		if (!current) return;
+		clearTimeout(current.timer);
+		wasm.tinyasr_session_free(current.job);
+		current = null;
+	}
 	/** The next piece of a recording in progress. Text up to `settled` is final;
 	 * the engine may still rewrite the rest as it hears more of the sentence. */
 	function live(samples, language, { id, offset, last }) {
 		if (offset === 0) {
-			if (current) wasm.tinyasr_session_free(current.job);
-			current = null;
-			current = { id, received: 0, settled: "", text: "",
+			drop();
+			current = { id, received: 0, settled: "", until: 0, text: "",
 				job: create(language, (code) => wasm.tinyasr_session_new(model, code, wasm.tinyasr_clock(), 0, 0, error, ERROR_BYTES)) };
 		}
-		// Another recording took over, or this process restarted in between.
-		if (current?.id !== id || current.received !== offset) throw new Error("Live dictation was interrupted");
+		// A piece is missing, another recording took over, or this process restarted in between.
+		if (current?.id === id && current.received !== offset) drop();
+		if (current?.id !== id) throw new Error("Live dictation was interrupted");
 		const session = current;
+		clearTimeout(session.timer);
 		const hear = (events) => {
 			for (const event of JSON.parse(read(events))) {
-				if (event.type === "commit") session.text = session.settled = write(session.settled, event.words);
+				if (event.type === "commit") {
+					session.text = session.settled = write(session.settled, event.words);
+					if (event.words.length) session.until = Math.round(event.words.at(-1).end * SAMPLE_RATE);
+				}
 				else if (event.type === "partial") session.text = write(session.settled, [...event.open, ...event.tail]);
 			}
 		};
@@ -74,12 +87,12 @@ function start(dir) {
 		session.received += samples.length;
 		if (last) {
 			hear(wasm.tinyasr_session_finish(session.job));
-			wasm.tinyasr_session_free(session.job);
-			current = null;
-		}
-		return { text: session.text, settled: last ? session.text.length : session.settled.length };
+			drop();
+		} else session.timer = setTimeout(() => { if (loaded?.engine === engine) drop(); }, ABANDONED_MS).unref();
+		return { text: session.text, settled: last ? session.text.length : session.settled.length, until: session.until };
 	}
-	return { recording, live };
+	const engine = { recording, live };
+	return engine;
 }
 
 /** Synchronous: the parent cancels by killing this process. Resolves a whole
@@ -91,7 +104,8 @@ function transcribeTinyAsr(dir, pcm, language, live) {
 		return live ? loaded.engine.live(samples, language, live) : loaded.engine.recording(samples, language);
 	} catch (error) {
 		// A trap leaves the instance unusable; the next clip starts a new one.
-		loaded = null;
+		// Any other error is a refusal, and the loaded model is still good.
+		if (error instanceof WebAssembly.RuntimeError || error instanceof RangeError) loaded = null;
 		throw error;
 	}
 }

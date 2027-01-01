@@ -14,8 +14,9 @@ export interface LocalSttStatus {
  * `offset` counts the samples sent before it. */
 export interface LivePiece { id: string; offset: number; last: boolean }
 
-/** The recording's text so far. Only the part after `settled` can change. */
-export interface LiveText { text: string; settled: number }
+/** The recording's text so far. Only the part after `settled` can change;
+ * the part before it covers the recording's first `until` samples. */
+export interface LiveText { text: string; settled: number; until: number }
 
 export const LOCAL_STT_SAMPLE_RATE = DICTATION_SAMPLE_RATE;
 export const LOCAL_STT_MAX_BYTES = DICTATION_MAX_PCM_BYTES;

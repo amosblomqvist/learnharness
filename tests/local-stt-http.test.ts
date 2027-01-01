@@ -20,7 +20,7 @@ function fixture() {
 		},
 		transcriber: {
 			async transcribe() { transcriptions++; return "hello"; },
-			async live() { return { text: "hello", settled: 5 }; },
+			async live() { return { text: "hello", settled: 5, until: 0 }; },
 			stop: () => stopped,
 		},
 	};

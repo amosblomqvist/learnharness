@@ -43,9 +43,10 @@ function recordingConfig(request: Request): Config | undefined {
 function livePiece(request: Request): LivePiece | null | undefined {
 	const header = request.headers.get("x-dictation-live");
 	if (header === null) return undefined;
+	if (header.length > HEADER_LIMIT) return null;
 	try {
 		const { id, offset, last } = JSON.parse(header) as Record<string, unknown>;
-		if (typeof id !== "string" || !/^[\w-]{1,64}$/.test(id) || typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0 || typeof last !== "boolean") return null;
+		if (typeof id !== "string" || !/^[\w-]{1,64}$/.test(id) || typeof offset !== "number" || !Number.isInteger(offset) || offset < 0 || offset > DICTATION_MAX_PCM_BYTES / 2 || typeof last !== "boolean") return null;
 		return { id, offset, last };
 	} catch { return null; }
 }

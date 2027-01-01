@@ -136,6 +136,21 @@ test("removing a model never loses a clip that another model is transcribing", a
 	assert.ok(child(0).killed, "an idle child closes its files before any removal");
 });
 
+test("a live reply must say how much of its text is final", async () => {
+	const live = { id: "a-1", offset: 0, last: false };
+	for (const [reply, valid] of [[{ settled: 2, until: 9 }, true], [{}, false], [{ settled: null, until: 9 }, false], [{ settled: 2 }, false]] as const) {
+		const { child, transcriber, clip } = fixture();
+		const pending = transcriber.live("m", clip, signal(), "fa", live);
+		await delay(0);
+		child(0).emit("message", { id: child(0).message!.id, text: "hi there", ...reply });
+		if (valid) assert.deepEqual(await pending, { text: "hi there", settled: 2, until: 9 });
+		else await assert.rejects(pending);
+		const stopping = transcriber.stop();
+		child(0).close();
+		await stopping;
+	}
+});
+
 test("spawn failure without exit still releases worker on close", async () => {
 	const { transcriber, child, clip } = fixture();
 	const first = transcriber.transcribe("model", clip, signal());

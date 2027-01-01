@@ -17,13 +17,13 @@ export function transcriberEnv(env: Record<string, string | undefined>): NodeJS.
 	return out as NodeJS.ProcessEnv;
 }
 
-type Reply = { id?: number; text?: string; settled?: number; error?: string };
+type Reply = { id?: number; error?: string } & Partial<LiveText>;
 interface Clip { dir: string; pcm: Uint8Array; language?: string; live?: LivePiece }
 interface Worker {
 	proc: ChildProcess;
 	closed: Promise<void>;
 	stopping: boolean;
-	pending?: { id: number; resolve: (result: LiveText) => void; reject: (error: Error) => void };
+	pending?: { id: number; live: boolean; resolve: (result: LiveText) => void; reject: (error: Error) => void };
 }
 
 export interface LocalTranscriberOptions {
@@ -84,7 +84,8 @@ export function createLocalTranscriber(options: LocalTranscriberOptions = {}) {
 			if (current.stopping || !waiter || message?.id !== waiter.id) return;
 			current.pending = undefined;
 			if (typeof message.error === "string") waiter.reject(new Error(message.error.slice(0, 300)));
-			else if (typeof message.text === "string") waiter.resolve({ text: message.text, settled: message.settled ?? message.text.length });
+			else if (typeof message.text === "string" && !waiter.live) waiter.resolve({ text: message.text, settled: message.text.length, until: 0 });
+			else if (typeof message.text === "string" && typeof message.settled === "number" && typeof message.until === "number") waiter.resolve({ text: message.text, settled: message.settled, until: message.until });
 			else waiter.reject(new Error("Invalid on-device transcription response"));
 		});
 		proc.on("error", () => terminate(current, new Error(LOCAL_STT_CRASHED)));
@@ -115,7 +116,7 @@ export function createLocalTranscriber(options: LocalTranscriberOptions = {}) {
 		signal.addEventListener("abort", abort, { once: true });
 		try {
 			return await new Promise<LiveText>((resolve, reject) => {
-				current.pending = { id, resolve, reject };
+				current.pending = { id, live: !!clip.live, resolve, reject };
 				try {
 					current.proc.send({ id, type: "transcribe", ...clip }, (error) => {
 						if (error && current.pending?.id === id) terminate(current, new Error(LOCAL_STT_CRASHED));
@@ -134,7 +135,7 @@ export function createLocalTranscriber(options: LocalTranscriberOptions = {}) {
 		signal.throwIfAborted();
 		if (clip.pcm.byteLength > LOCAL_STT_MAX_BYTES || clip.pcm.byteLength % 2) throw new Error("Invalid on-device audio size");
 		if (busy || stopping) throw new Error("On-device dictation is already busy");
-		if (!clip.pcm.byteLength && !clip.live) return { text: "", settled: 0 };
+		if (!clip.pcm.byteLength && !clip.live) return { text: "", settled: 0, until: 0 };
 		busy = true;
 		clearIdle();
 		operation = new AbortController();

@@ -11,7 +11,7 @@ import { createPluginUiStore, PluginUiHost } from "../components/plugin-ui-host.
 import { mountChoiceEditor } from "./helpers/plugin-choice-editor.ts";
 import type { PreparePluginQuestionSubmission } from "../components/plugin-submission-adapters.ts";
 import { ReadingThinkingField } from "../components/reading-thinking.tsx";
-import { DictationBar, useDictation, type Dictation } from "../components/dictation.tsx";
+import { DictationBar, joinDictation, useDictation, type Dictation } from "../components/dictation.tsx";
 import { DictationNotice } from "../components/dictation-notice.tsx";
 import { capturePluginQuestionKey, pluginQuestionKeySuppressed } from "../components/plugin-question-keys.ts";
 import type { PluginQuestionDraft } from "../components/session-core.ts";
@@ -75,7 +75,7 @@ async function fixture(options: { prepareSubmission?: PreparePluginQuestionSubmi
 	function Harness() {
 		const reading = useRef<HTMLDivElement>(null);
 		const [mic, setMic] = useState(false); state.mic = mic;
-		dictation = useDictation({ append: text => { state.fallback.push(text); }, disabled: !mic });
+		dictation = useDictation({ append: text => { state.fallback.push(joinDictation("", text)); }, disabled: !mic });
 		return <>
 			<div data-dictation-scope="">
 				<DictationNotice {...dictation} />

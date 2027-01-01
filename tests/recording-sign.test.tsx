@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { parseHTML } from "linkedom";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
-import { DictationBar, useDictation, type Dictation } from "../components/dictation.tsx";
+import { DictationBar, joinDictation, useDictation, type Dictation } from "../components/dictation.tsx";
 import { InteractionLayersProvider, useInteractionLayer } from "../components/interaction-layers.tsx";
 import { KeyboardShortcuts } from "../components/keyboard-shortcuts.tsx";
 import { ChainTableOverlay } from "../components/chain-table.tsx";
@@ -87,7 +87,7 @@ async function fixture() {
 	let core!: Dictation, mic!: Dictation;
 	let scene: Scene = {};
 	function Harness() {
-		core = useDictation({ append: (text) => { main.push(text); } });
+		core = useDictation({ append: (text) => { main.push(joinDictation("", text)); } });
 		mic = usePluginDictation({ append: (text) => { plugin.push(text); } });
 		const shown: Dictation = { ...core, active: core.destinationId === "main" && core.active };
 		const barMic: Dictation = { ...mic };
