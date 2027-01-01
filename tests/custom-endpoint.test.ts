@@ -88,6 +88,20 @@ describe("sanitizeUserSettings — customProvider", () => {
 		});
 		assert.deepEqual(out?.customProvider?.models, [{ id: "thinker", reasoning: true }, { id: "plain" }]);
 	});
+	it("drops unknown-only stored effort arrays without losing explicit Off-only reports", () => {
+		const out = sanitizeUserSettings({ customProvider: { models: [
+			{ id: "unknown", reasoning: true, thinkingLevels: ["auto", 42] },
+			{ id: "empty", reasoning: true, thinkingLevels: [], canTurnOff: true },
+			{ id: "off", reasoning: true, thinkingLevels: ["OFF"], canTurnOff: true },
+			{ id: "mixed", reasoning: true, thinkingLevels: ["auto", "high"] },
+		] } });
+		assert.deepEqual(out?.customProvider?.models, [
+			{ id: "unknown", reasoning: true },
+			{ id: "empty", reasoning: true, thinkingLevels: [], canTurnOff: true },
+			{ id: "off", reasoning: true, thinkingLevels: [], canTurnOff: true },
+			{ id: "mixed", reasoning: true, thinkingLevels: ["high"] },
+		]);
+	});
 });
 
 // ─── per-model pins: the read side + THE prune law ───────────────────────────

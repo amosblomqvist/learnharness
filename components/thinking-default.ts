@@ -12,7 +12,7 @@
  * wins, and after a swap the WRITE clamps server-side, the signal
  * re-reads, and the clamped truth displays).
  */
-import { CUSTOM_PROVIDER, DEFAULT_THINKING_ORDER, THINKING_LEVELS, type ModelCatalogEntry } from "@/src/core";
+import { CUSTOM_PROVIDER, DEFAULT_THINKING_ORDER, THINKING_LEVELS } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 
 /** Display labels for the levels (shared by every trigger that shows
@@ -52,7 +52,7 @@ export function defaultOrderLevel(supported: readonly ThinkingLevel[]): Thinking
  * then the highest supported level below it. The catalog is already in Pi order. */
 export function displayedThinkingLevel(
 	preferred: ThinkingLevel | undefined,
-	model?: Pick<ModelCatalogEntry, "provider" | "supportedLevels">,
+	model?: { provider: string; supportedLevels: readonly ThinkingLevel[] },
 ): ThinkingLevel | undefined {
 	if (!preferred || model?.provider !== CUSTOM_PROVIDER.id) return preferred;
 	const levels = model.supportedLevels;

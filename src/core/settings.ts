@@ -808,7 +808,12 @@ function sanitizeCustomProvider(raw: Record<string, unknown>): CustomProviderSet
 			if (context) model.context = context;
 			const maxTokens = positiveInt(rec.maxTokens);
 			if (maxTokens) model.maxTokens = maxTokens;
-			if (Array.isArray(rec.thinkingLevels)) model.thinkingLevels = parseThinkingLevels(rec.thinkingLevels).filter((level) => level !== "off");
+			if (Array.isArray(rec.thinkingLevels)) {
+				const levels = parseThinkingLevels(rec.thinkingLevels);
+				// An actual [] (or recognized Off alone) is meaningful; a
+				// nonempty array of only unknown names is no usable report.
+				if (rec.thinkingLevels.length === 0 || levels.length > 0) model.thinkingLevels = levels.filter((level) => level !== "off");
+			}
 			if (typeof rec.canTurnOff === "boolean") model.canTurnOff = rec.canTurnOff;
 			byId.set(id, model);
 		}

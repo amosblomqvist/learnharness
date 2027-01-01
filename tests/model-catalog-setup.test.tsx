@@ -13,7 +13,10 @@ import { checkAntigravityStatus, refreshRemoteModelCatalog, useModelCatalog } fr
 import { notifySettingsSaved } from "../components/settings-signal.ts";
 import { useModelSetup, savedSlotsConfigured, selectedModelUnavailable, strongKeyless, openModelPicker } from "../components/setup-cta.tsx";
 import { StatsBar } from "../components/stats-bar.tsx";
-import { CLAUDE_CODE_MINIMUM_VERSION, CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER, type ModelCatalogEntry, type ModelCatalogHttpResponse, type ModelsSettings } from "../src/core/index.ts";
+import { ComposerModelDisplay } from "../components/model-picker.tsx";
+import { dispatchFocusedPluginShortcut } from "../components/plugin-input-focus.ts";
+import { createPluginUiStore, PluginUiHost } from "../components/plugin-ui-host.tsx";
+import { CLAUDE_CODE_MINIMUM_VERSION, CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER, type ModelCatalogEntry, type ModelCatalogHttpResponse, type ModelsSettings, type PluginThinkingPickerProps } from "../src/core/index.ts";
 
 const dom = parseHTML("<html><body></body></html>");
 Object.assign(globalThis, {
@@ -430,6 +433,84 @@ test("custom reconnect shows the level Pi will run without rewriting a session o
 	assert.deepEqual(sessionWrites, []);
 	assert.equal(tierWrites, 0);
 	assert.deepEqual(writes, []);
+});
+
+test("the composer seed displays effective effort through delayed and failed catalog hydration without enabling a pick", async () => {
+	installFetch();
+	const entry: ModelCatalogEntry = { ...a, provider: CUSTOM_PROVIDER.id, supportedLevels: ["low", "high"] };
+	const stored = { model: { provider: entry.provider, id: entry.id }, thinkingLevel: "off" } as const;
+	const seed = { ...stored, thinkingLevel: "low" as const, levels: entry.supportedLevels };
+	const session = deferred<Response>();
+	const requestsOnly = globalThis.fetch;
+	const sessionWrites: unknown[] = [];
+	globalThis.fetch = async (input, init) => {
+		if (input === "/api/settings") return Response.json({ settings: null });
+		if (input === "/api/chats/fixture") return session.promise;
+		if (input === "/api/chats/fixture/settings") { sessionWrites.push(init?.body); return Response.json({ settings: stored }); }
+		return requestsOnly(input, init);
+	};
+	let identity: string | undefined;
+	await render(<><Reader /><ComposerModelDisplay seed={seed}><StatsBar turns={[]} chatId="fixture" onModelChange={(value) => { identity = value; }} /></ComposerModelDisplay></>);
+	assert.match(element("stats-thinking").textContent ?? "", /^low/);
+	assert.equal(identity, undefined, "the seed cannot confirm a session model");
+	await act(async () => session.resolve(Response.json({ settings: stored })));
+	assert.equal(identity, `${stored.model.provider}:${stored.model.id}`);
+	assert.match(element("stats-thinking").textContent ?? "", /^low/, "the raw Off record arrived before the catalog");
+	await answer(0, null);
+	assert.match(element("stats-thinking").textContent ?? "", /^low/);
+	await click("stats-thinking");
+	assert.equal(document.querySelector('[data-testid="thinking-menu"]'), null);
+	await act(async () => window.dispatchEvent(new CustomEvent("lh:kbd-cycle-thinking")));
+	assert.deepEqual(sessionWrites, []);
+	assert.deepEqual(writes, []);
+	await act(async () => snapshot.refresh());
+	await answer(1, { ...catalog(), models: [{ ...entry, supportedLevels: ["high"] }] });
+	assert.match(element("stats-thinking").textContent ?? "", /^high/, "live metadata supersedes the seed");
+	await click("stats-thinking");
+	assert.deepEqual(levels(), ["high✓"]);
+});
+
+test("the mounted plugin thinking picker projects explicit Custom effort without changing the controlled value", async () => {
+	installFetch();
+	const entry: ModelCatalogEntry = { ...a, provider: CUSTOM_PROVIDER.id, offUsesServerDefault: true };
+	const body = { ...catalog(), models: [entry] };
+	const store = createPluginUiStore(), lifetime = new AbortController();
+	const ui = store.createUi({ signal: lifetime.signal });
+	const picks: unknown[] = [];
+	const props: PluginThinkingPickerProps = { model: { provider: entry.provider, id: entry.id }, value: "off", onChange: (level) => { picks.push(level); } };
+	await render(<><Reader /><div data-testid="plugin-thinking-target" /><PluginUiHost store={store} /></>);
+	const target = element("plugin-thinking-target");
+	const pill = () => {
+		const button = target.querySelector<HTMLButtonElement>('[aria-label="Thinking"]');
+		assert.ok(button);
+		return button;
+	};
+	let handle!: ReturnType<typeof ui.mountThinkingPicker>;
+	try {
+		await act(async () => { handle = ui.mountThinkingPicker(target, props, { signal: lifetime.signal }); });
+		await answer(0, body);
+		assert.match(pill().textContent ?? "", /^server default/);
+		await act(async () => notifySettingsSaved("keys"));
+		await answer(requests.length - 1, { ...body, models: [{ ...entry, supportedLevels: ["low", "high"], offUsesServerDefault: undefined }] });
+		assert.match(pill().textContent ?? "", /^low/);
+		await act(async () => pill().click());
+		assert.deepEqual(levels(), ["low✓", "high"]);
+		assert.deepEqual(picks, []);
+		await click("thinking-option-high");
+		assert.deepEqual(picks, ["high"]);
+		assert.match(pill().textContent ?? "", /^low/, "a callback does not change the supplied value");
+		await act(async () => {
+			pill().focus();
+			assert.equal(dispatchFocusedPluginShortcut("cycle-thinking"), true);
+		});
+		assert.deepEqual(picks, ["high", "low"], "the shortcut still starts from the supplied Off value");
+		await act(async () => notifySettingsSaved("keys"));
+		await answer(requests.length - 1, body);
+		assert.match(pill().textContent ?? "", /^server default/, "the original Off value returns when supported");
+		await act(async () => handle.update({ ...props, value: undefined }));
+		assert.match(pill().textContent ?? "", /^—/);
+		assert.deepEqual(picks, ["high", "low"]);
+	} finally { await act(async () => lifetime.abort()); }
 });
 
 test("saved completeness follows ordinary repairs and survives temporary connection invalidation", async () => {

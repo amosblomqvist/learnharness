@@ -149,21 +149,27 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 	const displayModel = recordReady ? override?.model : seed?.model;
 	const displayId = displayModel?.id;
 	const displayProvider = displayModel?.provider;
-	const seededLevel = seed?.levels && displayId === seed.model?.id && displayProvider === seed.model?.provider
-		? defaultOrderLevel(seed.levels) : undefined;
-	const displayLevel = (recordReady ? effectiveLevel : seed?.thinkingLevel) ?? seededLevel;
+	const displayEntry = recordReady ? entry : catalog?.models.find((m) => m.id === displayId && m.provider === displayProvider);
+	// The record can arrive before the catalog. Keep projecting its saved
+	// preference against the seed's ladder for that exact identity until the
+	// catalog answers. Menu choices and cycle still require the live entry.
+	const displaySeed = !catalog && displayModel && seed?.model?.id === displayModel.id && seed.model.provider === displayModel.provider
+		? seed : undefined;
+	const displayLevels = displayEntry?.supportedLevels ?? displaySeed?.levels;
+	const displayPreference = recordReady ? storedLevel : seed?.thinkingLevel;
+	const displayLevel = displayedThinkingLevel(displayPreference, displayLevels && displayProvider
+		? { provider: displayProvider, supportedLevels: displayLevels } : undefined)
+		?? (displayLevels ? defaultOrderLevel(displayLevels) : undefined);
 	const displayLabel = composerModelLabel(displayId);
-	// The seed describes only its own model, and only until the catalog loads.
-	const labelModel = entry && displayId === entry.id && displayProvider === entry.provider ? entry
-		: displayId === seed?.model?.id && displayProvider === seed?.model?.provider ? seed : undefined;
+	const labelModel = displayEntry ?? displaySeed;
 	const levelLabel = displayLevel === undefined ? "—" : thinkingLabel(displayLevel, labelModel);
 	const fitIdentity = useRef(seed?.model ? `${seed.model.provider}:${seed.model.id}` : undefined);
 	useLayoutEffect(() => {
 		const identity = displayProvider && displayId ? `${displayProvider}:${displayId}` : undefined;
 		if (fitIdentity.current === identity) return;
 		fitIdentity.current = identity;
-		onFit?.(modelLabelCells(displayLabel), longestThinkingLabel(entry?.supportedLevels, displayLevel, entry));
-	}, [displayProvider, displayId, displayLabel, entry, displayLevel, onFit]);
+		onFit?.(modelLabelCells(displayLabel), longestThinkingLabel(displayLevels, displayLevel, labelModel));
+	}, [displayProvider, displayId, displayLabel, displayLevels, displayLevel, labelModel, onFit]);
 
 	// The intuitive dropdown contract (owner, stats-control round 1): any
 	// click outside the open menu — or an Esc keypress — closes it. The
