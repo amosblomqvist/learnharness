@@ -38,7 +38,7 @@ const prepareDom: NonNullable<NonNullable<Parameters<typeof mountPluginChrome>[2
 function fixtureFetch(record: { id: string; messages: LhMessage[]; pluginProblemAvailability?: { problemId: string; status: "available" }; sessionKind?: { available: boolean; shape: string; reason?: string } }): typeof fetch {
   return async input => {
     const url = String(input);
-    if (url === "/api/models") return Response.json({ providers: [], models: [], slots: {} });
+    if (url === "/api/models") return Response.json({ providers: [{ id: "fixture", keyPresent: true }], models: [], slots: {} });
     if (url === "/api/settings") return Response.json({});
     if (url === "/api/chats/one") return Response.json(record);
     if (url === "/api/chats/one/side-chats") return Response.json({ threads: [] });

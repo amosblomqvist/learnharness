@@ -75,7 +75,7 @@ async function fixture(pathname: string, component: React.ReactNode, messages = 
 			if (url === "/api/stt/local") return Response.json({ model: { state: "ready" } });
 			if (url === "/api/stt/transcribe/parakeet") { uploads++; return new Promise<Response>(resolve => { rejectClip = resolve; }); }
 			if (init?.method === "POST") { posts++; return Response.json({ message: "Unexpected POST" }, { status: 500 }); }
-			if (url === "/api/models") return Response.json({ providers: [], models: [], slots: {} });
+			if (url === "/api/models") return Response.json({ providers: [{ id: "fixture", keyPresent: true }], models: [], slots: {} });
 			if (url === "/api/chats/one") return Response.json({ id: "one", messages, sessionKind: sessionKind?.() });
 			if (url === "/api/chats/one/side-chats") return Response.json({ threads: [], answering: {} });
 			if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [], turnInFlight: false });

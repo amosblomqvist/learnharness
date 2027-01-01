@@ -1,6 +1,7 @@
 import { chainsForSelection, formatChainLine } from "@/src/core";
 import { isPluginSessionKindId, newGraphContextMessage, type ChatListItem, type GraphContextPick } from "@/src/core";
 import { compactionInFlight, createBoundPluginSession, createChat, isTurnRunning, listChats, readSettingsRecord, stores, titleFromPrompt } from "@/src/server";
+import { clampChatLevel, effectiveSettings, parseSettingsBody, validateChatSettings } from "@/src/server";
 
 /** The session picker's list: record-derived summaries (phase, pending
  *  question) + live liveness — a running turn marks the session busy
@@ -19,8 +20,13 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-	const body = (await req.json().catch(() => ({}))) as { title?: unknown; kind?: unknown; graphContext?: unknown } | null;
+	const body = (await req.json().catch(() => ({}))) as { title?: unknown; kind?: unknown; graphContext?: unknown; settings?: unknown } | null;
 	if (body === null) return Response.json({ error: "Invalid JSON body" }, { status: 400 });
+	// Refuse a bad model choice before creating anything.
+	const chosen = body.settings === undefined ? undefined : parseSettingsBody(body.settings);
+	if (chosen && !chosen.ok) return Response.json({ error: chosen.error }, { status: 400 });
+	const verdict = chosen && validateChatSettings(chosen.settings);
+	if (verdict && !verdict.ok) return Response.json({ error: verdict.error, supported: verdict.supported }, { status: 400 });
 	const title = typeof body.title === "string" ? body.title : "";
 	// Practice sessions (owner, 2026-10-04): kind "practice" marks the
 	// record — the practice agent + its tools from turn 1, no extraction.
@@ -36,15 +42,18 @@ export async function POST(req: Request) {
 		chat = await createBoundPluginSession(body.kind, (kind, binding) => createChat(chatTitle, kind, binding));
 		if (!chat) return sessionUnavailable();
 	}
-	// PER-SESSION MODELS (owner, 2026-09-28): a session owns its model +
-	// thinking level from birth — stamped verbatim from the STRONG slot,
-	// the new-session default. From here the strong slot never reaches
-	// this session again: in-session picks write the session's own record
-	// (PUT /api/chats/:id/settings). No strong slot configured (fresh BYOK
-	// boot) → no stamp; the turn gate's 503 models_not_configured envelope
-	// refuses honestly until the setup flow fills the slot.
+	// PER-SESSION MODELS: a session owns its model + thinking level from
+	// birth. A pick made on the draft applies to this session alone (owner,
+	// 2026-12-29); without one it is stamped verbatim from the STRONG slot,
+	// the new-session default. From here the strong slot never reaches this
+	// session again: in-session picks write the session's own record (PUT
+	// /api/chats/:id/settings). Neither configured (fresh BYOK boot) → no
+	// stamp; the turn gate's 503 models_not_configured envelope refuses
+	// honestly until the setup flow fills the slot.
 	const strong = readSettingsRecord()?.models?.strong;
-	if (strong?.model) {
+	if (chosen?.settings.model) {
+		stores.chatStore.saveSettings(chat.id, clampChatLevel(chosen.settings, effectiveSettings().models.strong));
+	} else if (strong?.model) {
 		stores.chatStore.saveSettings(chat.id, {
 			model: { provider: strong.model.provider, id: strong.model.id },
 			thinkingLevel: strong.thinkingLevel,

@@ -987,7 +987,7 @@ for (const action of ["Answer", "Dismiss"] as const) test(`a held crossed pose o
 							}
 							case `/api/chats/${id}/stream`: return getStream(new Request(`http://localhost/api/chats/${id}/stream`, init), { params: Promise.resolve({ id }) });
 							case `/api/chats/${id}`: return Response.json(await get(id));
-							case "/api/models": return Response.json({ providers: [], models: [], slots: {} });
+							case "/api/models": return Response.json({ providers: [{ id: "antigravity", keyPresent: true }], models: [{ provider: "antigravity", id: "fixture-model", supportedLevels: ["off"], input: ["text"] }], slots: {} });
 							case `/api/jobs?chatId=${id}`: return Response.json({ jobs: [], turnInFlight: false });
 							case `/api/chats/${id}/side-chats`: return Response.json({ threads: [] });
 							default: return Response.json({});

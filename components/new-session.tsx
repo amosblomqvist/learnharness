@@ -13,7 +13,9 @@ import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { SidebarToggle } from "@/components/sidebar";
 import { SetupDialog } from "@/components/setup-dialog";
-import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
+import { useModelSetup, ZeroKeysPill } from "@/components/setup-cta";
+import { ModelNotice, useModelProblem } from "@/components/model-notice";
+import { DraftModelContext, useDraftModel } from "@/components/draft-model";
 import { StatsBar } from "@/components/stats-bar";
 import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
@@ -36,9 +38,9 @@ export type DraftPick = { id: string; name: string; statement: string };
  * the session's title (the exact create-then-redirect contract the home
  * composer established). Visually identical to a fresh chat: same header
  * (title + probe chip), the same empty state, the same composer blob +
- * stats dock. The draft's model control binds the strong slot (the
- * new-session default); the created session is stamped from it
- * server-side (per-session models, owner 2026-09-28).
+ * stats dock. The draft's model control starts from the strong slot (the
+ * new-session default); a pick there rides the create and applies to that
+ * session alone (owner, 2026-12-29).
  */
 
 const DOCK = "mx-auto w-full max-w-[46rem] px-4";
@@ -47,7 +49,8 @@ const DOCK = "mx-auto w-full max-w-[46rem] px-4";
  * Create, safely hand over the full opening draft, then return a short
  * /chat/<id> target. Storage/creation failures leave the caller's draft
  * intact. A per-composer starter reuses an already-created session on an
- * unchanged retry. The server stamps settings at birth; no settings PUT.
+ * unchanged retry. The server stamps settings at birth, from the draft's
+ * own pick or the Strong slot; no settings PUT.
  */
 export async function startDraftSession(
 	text: string,
@@ -61,6 +64,7 @@ export async function startDraftSession(
 	/** Whether the picks ride the create: native practice always; a plugin
 	 *  kind only when it offers graph picks (graphPicksFor). */
 	graphPicks = mode === "practice",
+	settings?: ChatSettings,
 ): Promise<string | null> {
 	const t = text.trim();
 	if (!t && !files.length) return null;
@@ -70,7 +74,10 @@ export async function startDraftSession(
 	// [id] name: statement lines, target validation's truth set).
 	// A practice-shaped plugin kind that records to the graph takes the same picks.
 	return starter.start(
-		mode ? { title: t, kind: mode, ...(graphPicks && picks && picks.length > 0 ? { graphContext: { propositions: picks } } : {}) } : { title: t },
+		{
+			...(mode ? { title: t, kind: mode, ...(graphPicks && picks && picks.length > 0 ? { graphContext: { propositions: picks } } : {}) } : { title: t }),
+			...(settings ? { settings } : {}),
+		},
 		fetchLike,
 		settingsIdentity,
 		files,
@@ -90,6 +97,7 @@ export function DraftShell({
 	onSend,
 	startError = false,
 	setupCta,
+	modelNotice,
 	inputRef,
 	mode = "teach",
 	picks = [],
@@ -117,6 +125,8 @@ export function DraftShell({
 	 *  affordance home carries, rendered above the draft shell — passed by
 	 *  NewSession, which owns the configured state and the SetupDialog. */
 	setupCta?: ReactNode;
+	/** Why the selected model can't run, with its replacement action. */
+	modelNotice?: ReactNode;
 	inputRef?: RefObject<HTMLDivElement | null>;
 	/** THE PICK BAR (owner round 10): the SAME pill the home screen
 	 *  carries above its composer — dashed "Pick nodes" when empty,
@@ -225,6 +235,7 @@ export function DraftShell({
 									)}
 									setup={setupCta}
 								/>
+								{modelNotice}
 								{startError && <p role="alert" className="pointer-events-auto mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
 								{pluginKind && !pluginKind.available ? (
 									<p role="status" data-testid="session-kind-unavailable" className="pointer-events-auto rounded-sm border border-border bg-card px-4 py-3 font-ui text-sm text-muted-foreground">
@@ -347,6 +358,8 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 	// Save stores the slots and never sends (owner ruling 2026-10-09) —
 	// the learner sends the draft themselves.
 	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
+	const { draft: draftModel, selected } = useDraftModel(catalog);
+	const { problem, blockedByModel } = useModelProblem(selected);
 	const [setupOpen, setSetupOpen] = useState(false);
 	const composerInputRef = useRef<HTMLDivElement>(null);
 
@@ -364,23 +377,19 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 		// BEFORE startDraftSession creates the record — a refused first
 		// send would otherwise leave an orphan error-shell chat in the
 		// sidebar. Zero providers opens connection setup; an unavailable
-		// selection with another provider opens the ordinary Strong picker.
+		// selection with another provider opens the draft's model picker.
 		// The server's admission gate remains the belt.
 		if (zeroKeys) {
 			setSetupOpen(true);
 			return;
 		}
-		const strong = catalog?.slots.strong?.model;
-		if (selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
-			openModelPicker();
-			return; // The learner replaces it explicitly, then sends again.
-		}
+		if (blockedByModel()) return; // The learner replaces it explicitly, then sends again.
 		const start = new AbortController();
 		startingRef.current = start;
 		setBusy(true);
 		setStartError(false);
 		void startDraftSession(draft, fetch, mode === "practice" || pluginKindId ? (pluginKindId ?? "practice") : undefined, graphPicks ? picksRef.current : undefined,
-			starterRef.current, JSON.stringify(catalog?.slots.strong), files, start.signal, graphPicks)
+			starterRef.current, JSON.stringify(catalog?.slots.strong), files, start.signal, graphPicks, draftModel.pick)
 			.then((target) => {
 				start.signal.throwIfAborted();
 				if (target) router.push(target);
@@ -391,10 +400,10 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 				setBusy(false);
 				if (!start.signal.aborted) setStartError(true);
 			});
-	}, [router, configured, zeroKeys, catalog, mode, pluginKindId, kindAvailable, graphPicks]);
+	}, [router, configured, zeroKeys, catalog, mode, pluginKindId, kindAvailable, graphPicks, blockedByModel, draftModel.pick]);
 
 	return (
-		<>
+		<DraftModelContext.Provider value={draftModel}>
 			<DraftShell
 				busy={busy}
 				startError={startError}
@@ -433,6 +442,7 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 					/>
 				}
 				inputRef={composerInputRef}
+				modelNotice={configured && !zeroKeys && <ModelNotice problem={problem} />}
 				setupCta={
 					zeroKeys ? (
 						<ZeroKeysPill inline onOpen={() => setSetupOpen(true)} />
@@ -460,6 +470,6 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 					// waits in the composer; the learner sends it.
 				}}
 				/>
-		</>
+		</DraftModelContext.Provider>
 	);
 }

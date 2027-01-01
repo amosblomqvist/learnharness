@@ -9,7 +9,9 @@ import { GraphView } from "@/components/graph-view";
 import { MinimalHome } from "@/components/minimal-home";
 import { SetupDialog } from "@/components/setup-dialog";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
-import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
+import { useModelSetup, ZeroKeysPill } from "@/components/setup-cta";
+import { ModelNotice, useModelProblem } from "@/components/model-notice";
+import { DraftModelContext, useDraftModel } from "@/components/draft-model";
 import { DictationBar, joinDictation, useDictation } from "@/components/dictation";
 import { DictationNotice } from "@/components/dictation-notice";
 import { useFieldCycle } from "@/components/field-cycle";
@@ -144,6 +146,8 @@ export function Home({
 	// a topic opens the setup dialog WITH THE DRAFT PRESERVED (Save
 	// stores slots only; the learner sends the message themselves).
 	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
+	const { draft: draftModel, selected: selectedModel } = useDraftModel(catalog);
+	const { problem, blockedByModel } = useModelProblem(selectedModel);
 	const [setupOpen, setSetupOpen] = useState(false);
 	// Voice dictation (STT wave, 2026-09-17): finals append at the end of the
 	// topic draft; the strip lives in the stats bar's middle slot.
@@ -260,11 +264,7 @@ export function Home({
 			setSetupOpen(true);
 			return;
 		}
-		const strong = catalog?.slots.strong?.model;
-		if (selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
-			openModelPicker();
-			return; // Preserve the draft and never create an orphan session.
-		}
+		if (blockedByModel()) return; // Preserve the draft and never create an orphan session.
 		const start = new AbortController();
 		startingRef.current = start;
 		setBusy(true);
@@ -280,6 +280,7 @@ export function Home({
 			const target = await starterRef.current.start({
 				title: t,
 				...(mode !== "teach" ? { kind: mode } : {}),
+				...(draftModel.pick ? { settings: draftModel.pick } : {}),
 				...(onGraph && practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
 			}, fetch, JSON.stringify(catalog?.slots.strong), files, start.signal);
 			start.signal.throwIfAborted();
@@ -381,6 +382,7 @@ export function Home({
 							)
 						)}
 					/>
+					{configured && !zeroKeys && <ModelNotice problem={problem} />}
 					{startError && <p role="alert" className="mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
 					<div data-attachment-composer="" className="rounded-2xl border bg-card shadow-lg">
 						<Composer
@@ -403,8 +405,8 @@ export function Home({
 					</div>
 					{/* Same as the chat view's under-composer stats bar (owner) — no
 					    session yet, so the LEFT side renders nothing (wave 7 sweep)
-					    while the RIGHT keeps the strong-slot control (fix wave: the
-					    pills write /api/settings/models). */}
+					    while the RIGHT keeps the draft's own model control. */}
+					<DraftModelContext.Provider value={draftModel}>
 					<StatsBar
 						dictationSlot={<DictationBar dictation={dictation} disabled={busy} />}
 						turns={[] as TurnUsage[]}
@@ -432,6 +434,7 @@ export function Home({
 							</div>
 						) : undefined}
 					/>
+					</DraftModelContext.Provider>
 				</div>
 			</div>}
 

@@ -1,6 +1,6 @@
 "use client";
 /** The composer preserves its draft throughout setup. Connecting a
- * provider enables Next (or Done if the slots are already saved), but
+ * provider enables Next (or Done if the saved slots need no review), but
  * never advances setup or sends the draft. Model choices are explicit. */
 
 import { useEffect, useRef, useState } from "react";
@@ -12,7 +12,8 @@ import { ModelMenuList } from "@/components/settings/model-menu";
 import { MenuShell } from "@/components/menu-shell";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { MODEL_CATALOG_LOAD_ERROR, useModelCatalog } from "@/components/model-catalog";
-import { savedSlotsConfigured } from "@/components/setup-cta";
+import { savedSlotsConfigured, selectedModelUnavailable } from "@/components/setup-cta";
+import { useNewProviders } from "@/components/new-providers";
 import { Hint } from "@/components/ui/hint";
 import { ProviderSections } from "@/components/settings/keys-section";
 import { ChatGPTBackgroundAccess } from "@/components/settings/chatgpt-connection";
@@ -91,6 +92,8 @@ interface SetupDialogProps {
 	onClose: () => void;
 	/** Saving never sends the caller's draft. */
 	onDone: (models: ModelsSettings) => void;
+	/** Saves through a caller that keeps its own settings record. */
+	persist?: (models: ModelsSettings) => Promise<boolean>;
 	returnFocusFallback?: HTMLElement;
 }
 
@@ -100,7 +103,7 @@ export function SetupDialog(props: SetupDialogProps) {
 	return props.open ? <OpenSetupDialog {...props} /> : null;
 }
 
-function OpenSetupDialog({ onClose, onDone, returnFocusFallback }: SetupDialogProps) {
+function OpenSetupDialog({ onClose, onDone, persist, returnFocusFallback }: SetupDialogProps) {
 	const controller = useInteractionLayers();
 	const { catalog, failed, refresh } = useModelCatalog();
 	const catalogFailure = failed
@@ -158,7 +161,11 @@ function OpenSetupDialog({ onClose, onDone, returnFocusFallback }: SetupDialogPr
 	if (stage !== "pickers" && openMenu !== null) setOpenMenu(null);
 	const alreadyConfigured = catalog ? savedSlotsConfigured(catalog.slots) : lastConfigured;
 	const canContinue = !failed && hasConnectedModels(catalog, claudeReady);
-	const title = stage === "providers" ? "Set up your providers" : "Set up your models";
+	const unavailable = (model: ModelSelection | undefined) => selectedModelUnavailable(catalog, model && `${model.provider}:${model.id}`);
+	const { added } = useNewProviders(catalog);
+	// Saved slots skip the model step, unless there is something to decide.
+	const doneAfterProviders = alreadyConfigured && !added.length && !SLOT_ORDER.some((slot) => unavailable(catalog?.slots[slot]?.model));
+	const title = stage === "providers" ? "Set up your providers" : alreadyConfigured ? "Review your models" : "Set up your models";
 
 	function closeMenu(restoreFocus: boolean) {
 		const trigger = controller.getTopLayer()?.anchorRef?.current ?? null;
@@ -200,6 +207,11 @@ function OpenSetupDialog({ onClose, onDone, returnFocusFallback }: SetupDialogPr
 				...(level ? { thinkingLevel: level } : {}),
 			};
 		}
+		if (persist) {
+			if (await persist(models)) onDone(models);
+			else { setSaving(false); setError("Save failed. Try again."); }
+			return;
+		}
 		const res = await fetch("/api/settings/models", {
 			method: "PUT",
 			headers: { "content-type": "application/json" },
@@ -228,7 +240,9 @@ function OpenSetupDialog({ onClose, onDone, returnFocusFallback }: SetupDialogPr
 				) : (
 					<div className="flex flex-col gap-4" data-testid="setup-stage-pickers">
 						<p className="text-xs text-muted-foreground">
-							Pick the model for each tier. All three are required before chats can start.
+							{alreadyConfigured
+								? "Check the model for each tier. Nothing changes until you save."
+								: "Pick the model for each tier. All three are required before chats can start."}
 						</p>
 						{SLOT_ORDER.map((slot) => {
 							const entry = picked[slot];
@@ -354,6 +368,9 @@ function OpenSetupDialog({ onClose, onDone, returnFocusFallback }: SetupDialogPr
 											)}
 										</div>
 									</div>
+									{unavailable(entry) && (
+										<p data-testid={`setup-unavailable-${slot}`} className="text-xs text-error">Not available. Choose another model.</p>
+									)}
 								</div>
 							);
 						})}
@@ -361,8 +378,8 @@ function OpenSetupDialog({ onClose, onDone, returnFocusFallback }: SetupDialogPr
 				)}
 			</SetupDialogBody>
 			{stage === "providers" && <SetupDialogFooter testid="setup-next" disabled={!canContinue}
-				onConfirm={() => { if (canContinue) { if (alreadyConfigured) onClose(); else setOnProviderScreen(false); } }}>
-				{alreadyConfigured ? "Done" : "Next"}
+				onConfirm={() => { if (canContinue) { if (doneAfterProviders) onClose(); else setOnProviderScreen(false); } }}>
+				{doneAfterProviders ? "Done" : "Next"}
 			</SetupDialogFooter>}
 			{stage === "pickers" && <SetupDialogFooter testid="setup-save" disabled={!allPicked || saving} error={error} onConfirm={() => void save()}>
 				{saving ? "Saving…" : "Save models"}

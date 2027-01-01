@@ -6,6 +6,10 @@ import { installModalDom } from "./modal-dom.ts";
 import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { SetupDialog } from "../components/setup-dialog.tsx";
+import { ProviderModelReview } from "../components/model-review.tsx";
+import { modelProblem } from "../components/model-notice.tsx";
+import { DraftModelContext, useDraftModel } from "../components/draft-model.tsx";
+import { isModelRejection } from "../src/core/index.ts";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { AgentSection } from "../components/settings/agent-section.tsx";
 import { providerKeyLabel, classifyKeys } from "../components/settings/keys-section.tsx";
@@ -179,7 +183,7 @@ test("cached setup is immediately usable; fresh metadata/untouched slots update 
 	});
 });
 
-test("reconnect with saved slots requires Done even if every saved selection remains unavailable", async () => {
+test("reconnecting without the saved models leads to the model step and marks what is unavailable", async () => {
 	installFetch(); await warm();
 	let closed = 0, completed = 0;
 	function Dialog() {
@@ -195,7 +199,7 @@ test("reconnect with saved slots requires Done even if every saved selection rem
 	assert.ok(element("setup-stage-keys"));
 	assert.equal(document.querySelector('[data-testid="setup-stage-pickers"]'), null);
 	assert.equal(document.querySelector('[data-testid="setup-save"]'), null);
-	assert.equal(element("setup-next").textContent, "Done");
+	assert.equal(element("setup-next").textContent, "Next");
 	await act(async () => notifySettingsSaved("keys"));
 	const other = catalog(false); other.providers = [{ id: "other", envVar: "OTHER_KEY", keyPresent: true }];
 	await answer(3, other);
@@ -206,8 +210,82 @@ test("reconnect with saved slots requires Done even if every saved selection rem
 	assert.equal(closed, 0);
 	assert.equal(document.querySelector('[data-testid="setup-stage-pickers"]'), null);
 	await click("setup-next");
-	assert.equal(closed, 1); assert.equal(completed, 0); assert.deepEqual(writes, []);
-	assert.equal(document.querySelector('[data-testid="setup-dialog"]'), null, "no intermediate picker frame after reconnect");
+	for (const slot of ["strong", "cheap", "vision"]) assert.ok(element(`setup-unavailable-${slot}`));
+	assert.equal(closed, 0); assert.equal(completed, 0); assert.deepEqual(writes, [], "nothing changes until Save models");
+});
+
+test("reconnecting the provider the saved models use closes with Done", async () => {
+	installFetch(); await warm(catalog(false));
+	let closed = 0;
+	await render(<><Reader />{setup(() => { closed++; })}</>);
+	await act(async () => notifySettingsSaved("keys"));
+	await answer(requests.length - 1, catalog());
+	assert.equal(element("setup-next").textContent, "Done");
+	await click("setup-next");
+	assert.equal(closed, 1); assert.deepEqual(writes, []);
+});
+
+test("Settings offers a model review after a new provider connects, and names the slots a lost one leaves behind", async () => {
+	installFetch(); await warm();
+	const saved: ModelsSettings[] = [];
+	await render(<><Reader /><ProviderModelReview onSave={async (next) => { saved.push(next); return true; }} /></>);
+	const notice = () => document.querySelector('[data-testid="provider-model-review"] p')?.textContent;
+	const reload = async (body: ModelCatalogHttpResponse) => { await act(async () => notifySettingsSaved("keys")); await answer(requests.length - 1, body); };
+	assert.equal(notice(), undefined);
+	const both = catalog();
+	both.providers.push({ id: CLAUDE_CODE_PROVIDER, envVar: "", keyPresent: true });
+	both.models.push({ ...b, provider: CLAUDE_CODE_PROVIDER });
+	await reload(both);
+	assert.match(notice()!, /^Claude Code is turned on\. Strong, Cheap and Vision still use /);
+	await click("provider-model-keep");
+	assert.equal(notice(), undefined);
+	await reload({ ...both, models: both.models.slice(-1), providers: both.providers.slice(-1) });
+	assert.match(notice()!, /^Strong, Cheap and Vision use .+, which isn't connected\.$/);
+	await click("provider-model-review-open");
+	assert.ok(element("setup-unavailable-strong"));
+	await click("setup-trigger-strong"); await click(`model-option-${b.id}`);
+	assert.equal(document.querySelector('[data-testid="setup-unavailable-strong"]'), null);
+	await click("setup-save");
+	assert.deepEqual(saved.map((next) => next.strong?.model), [{ provider: CLAUDE_CODE_PROVIDER, id: b.id }]);
+	assert.deepEqual(writes, [], "Settings saves through its own record");
+});
+
+test("a new-session pick stays with the draft until Use for new sessions saves it as Strong", async () => {
+	installFetch(); await warm();
+	const requestsOnly = globalThis.fetch;
+	const models = catalog().slots as ModelsSettings;
+	globalThis.fetch = async (input, init) => input === "/api/settings" ? Response.json({ settings: { models: writes.at(-1) ?? models } }) : requestsOnly(input, init);
+	let draft: ReturnType<typeof useDraftModel>;
+	function Draft() {
+		draft = useDraftModel(useModelCatalog().catalog);
+		return <DraftModelContext.Provider value={draft.draft}><StatsBar turns={[]} /></DraftModelContext.Provider>;
+	}
+	await render(<><Reader /><Draft /></>);
+	await click("stats-model");
+	assert.ok(element("model-use-for-new").hasAttribute("disabled"), "already the default");
+	await click(`model-option-${b.id}`);
+	assert.deepEqual(draft!.draft.pick, { model: { provider: b.provider, id: b.id }, thinkingLevel: "medium" }, "level follows the model's own ladder");
+	assert.deepEqual(writes, []);
+	assert.ok(element("model-menu"), "the picker stays open for the button");
+	await click("model-use-for-new");
+	assert.deepEqual(writes, [{ ...models, strong: { model: { provider: b.provider, id: b.id }, thinkingLevel: "medium" } }]);
+	assert.ok(element("model-use-for-new").hasAttribute("disabled"));
+});
+
+test("the model notice tells unavailable, disconnected and unloaded models apart", () => {
+	const body = catalog();
+	const selected = "chatgpt:gpt-5";
+	assert.equal(modelProblem(body, `${a.provider}:${a.id}`), undefined);
+	assert.equal(modelProblem(body, `${a.provider}:${a.id}`, true)?.kind, "unavailable", "the provider's own refusal counts");
+	assert.equal(modelProblem(body, selected)?.text, "gpt-5 needs ChatGPT, which isn't connected. Reconnect it or choose another model.");
+	body.providers.push({ id: "chatgpt", envVar: "", keyPresent: true });
+	assert.equal(modelProblem(body, selected)?.text, "gpt-5 isn't available on your ChatGPT account. Choose another model to continue.");
+	body.providers.at(-1)!.catalogError = "offline";
+	assert.deepEqual(modelProblem(body, selected), { kind: "list-failed", text: "Couldn't load your ChatGPT models." });
+	for (const [message, rejected] of [
+		["404 model_not_found", true], ["The model `gpt-5` does not exist or you do not have access to it.", true],
+		["429 rate limit reached for gpt-5", false], ["fetch failed", false], [undefined, false],
+	] as const) assert.equal(isModelRejection(message), rejected, message);
 });
 
 test("Claude Code aliases do not enable Next before the version check passes", async () => {
@@ -389,7 +467,7 @@ for (const chatId of [undefined, "fixture"] as const) test(`${chatId ? "session"
 	await click("stats-thinking");
 	await click("stats-model");
 	assert.ok(element("model-option-claude-opus-5-5"));
-	assert.ok(element("model-menu").lastElementChild === element("model-list"), "no trailing footer or divider");
+	assert.ok(element("model-menu").lastElementChild?.contains(element("model-use-for-new")), "only the new-session default follows the options");
 	await answer(requests.length - 1, catalog(false));
 	assert.match(element("model-menu").textContent ?? "", /No models — add a provider key in Providers/);
 });

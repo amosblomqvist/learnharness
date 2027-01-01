@@ -15,6 +15,10 @@ import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-sig
 import { useModelCatalog } from "@/components/model-catalog";
 export { useModelCatalog } from "@/components/model-catalog";
 import { defaultOrderLevel, populateLevel, THINKING_LABEL } from "@/components/thinking-default";
+import { useContext } from "react";
+import { clampLevel } from "@/components/thinking-default";
+import { DraftModelContext } from "@/components/draft-model";
+import { Button } from "@/components/ui/button";
 
 /** A server-read display seed, not the record which authorizes sends/picks. */
 type ModelDisplaySeed = ChatSettings & { levels?: readonly ThinkingLevel[] };
@@ -57,12 +61,16 @@ export function catalogLimits(catalog: Pick<ModelCatalogResponse, "models">): Ma
  * (validated + level-clamped server-side). The session owns its model +
  * thinking level from birth; the strong slot never reaches it again.
  *
- * WITHOUT a chatId (the draft surfaces — home + /chat/new): the pills
- * bind the STRONG SLOT (reads the raw models section, GET /api/settings;
- * writes PUT /api/settings/models via composeSlotModel — the same seam
- * the settings Agent section and the SetupDialog write): picking there IS
- * changing the new-session default. Unpicked reads "—" (the
- * no-factory-fallback language: the UI never presents a default model).
+ * WITHOUT a chatId (the draft surfaces — home + /chat/new): a pick is
+ * the DRAFT'S OWN (DraftModelContext) and travels with the create, so it
+ * applies to that one session (owner, 2026-12-29; it used to rewrite the
+ * strong slot). Until a pick, the pills show the strong slot. Unpicked
+ * reads "—" (the no-factory-fallback language: the UI never presents a
+ * default model).
+ *
+ * "Use for new sessions" is the one control here that writes the STRONG
+ * SLOT (PUT /api/settings/models via composeSlotModel — the same seam the
+ * settings Agent section and the SetupDialog write).
  */
 export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 	chatId?: string;
@@ -77,6 +85,10 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 	const [session, setSession] = useState<{ settings?: ChatSettings }>();
 	const [open, setOpen] = useState<"model" | "thinking" | null>(null);
 	const [error, setError] = useState<string | null>(null);
+	const localPick = useState<ChatSettings>();
+	const sharedDraft = useContext(DraftModelContext);
+	const pick = sharedDraft ? sharedDraft.pick : localPick[0];
+	const setPick = sharedDraft ? sharedDraft.setPick : localPick[1];
 	const containerRef = useRef<HTMLDivElement>(null);
 	const interactions = useInteractionLayers();
 
@@ -115,14 +127,14 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 	// session — EXACTLY what resolveConversationSpec runs. An unresolved or
 	// failed record read must not report a provisional global preference as
 	// this session's identity (including to the Send guard). Draft mode is
-	// the strong slot itself.
+	// its own pick, or the strong slot until there is one.
 	const strong = models?.strong;
 	const override: ChatSettings | undefined = chatId
 		? session ? {
 				model: session.settings?.model ?? strong?.model,
 				thinkingLevel: session.settings?.thinkingLevel ?? strong?.thinkingLevel,
 			} : undefined
-		: strong;
+		: pick ?? strong;
 	const effectiveId = override?.model?.id;
 	const effectiveProvider = override?.model?.provider;
 	useEffect(() => {
@@ -145,7 +157,7 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 	// it; a different model is the only thing that starts a different budget.
 	const recordReady = chatId
 		? !!(session && (models !== undefined || (session.settings?.model && session.settings.thinkingLevel !== undefined)))
-		: models !== undefined;
+		: models !== undefined || pick !== undefined;
 	const displayModel = recordReady ? override?.model : seed?.model;
 	const displayId = displayModel?.id;
 	const displayProvider = displayModel?.provider;
@@ -187,9 +199,7 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 		};
 	}, [open, interactions]);
 
-	// One write seam: composeSlotModel preserves the cheap/vision siblings
-	// (replace-whole-section discipline) and the per-field independence of
-	// model + thinkingLevel within the strong slot.
+	// The strong-slot write seam (replace-whole-section discipline).
 	const save = useCallback(
 		async (next: ModelsSettings) => {
 			setError(null);
@@ -211,7 +221,6 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 					(await res.json().catch(() => null)) as { settings?: UserSettings } | null
 				)?.settings?.models;
 				setModels(stored ?? next);
-				setOpen(null);
 				notifySettingsSaved("models");
 			} catch {
 				setError("Could not reach the server — try again.");
@@ -225,7 +234,10 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 	// truth (a pick riding an unsupported level lands CLAMPED — the pill
 	// shows the stored value). No notifySettingsSaved: the write touches
 	// one session's record, not the slots — no other surface reads it.
-	const saveChat = useCallback(
+	// The model menu stays open across picks, so writes queue: the last pick
+	// is the one that must stick.
+	const chatWrites = useRef(Promise.resolve());
+	const writeChat = useCallback(
 		async (next: ChatSettings) => {
 			setError(null);
 			try {
@@ -241,7 +253,7 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 				}
 				const stored = (await res.json().catch(() => null)) as { settings?: ChatSettings } | null;
 				setSession({ settings: stored?.settings ?? next });
-				setOpen(null);
+				setOpen((current) => (current === "model" ? current : null));
 			} catch {
 				setError("Could not reach the server — try again.");
 			}
@@ -249,21 +261,34 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 		[chatId],
 	);
 
-	// One apply seam over both write paths: a pick names provider + id +
-	// level; chat mode writes the session's own record (any pick pins it),
-	// draft mode composes the strong slot (siblings preserved,
-	// replace-whole-section discipline).
+	const saveChat = useCallback((next: ChatSettings) => {
+		chatWrites.current = chatWrites.current.then(() => writeChat(next));
+	}, [writeChat]);
+
+	// One apply seam: a pick names provider + id + level. Chat mode writes
+	// the session's own record (any pick pins it); draft mode holds it until
+	// the create.
 	const apply = useCallback(
 		(provider: string, id: string, level: ThinkingLevel | undefined) => {
-			if (chatId) {
-				void saveChat({ model: { provider, id }, thinkingLevel: level });
-			} else {
-				// composeSlotModel's empty-string convention: no level = unset.
-				void save(composeSlotModel(models ?? undefined, "strong", provider, id, level ?? ""));
+			const supported = catalog?.models.find((m) => m.provider === provider && m.id === id)?.supportedLevels;
+			if (chatId) saveChat({ model: { provider, id }, thinkingLevel: level });
+			else {
+				setPick({ model: { provider, id }, thinkingLevel: level && supported ? clampLevel(level, supported) : level });
+				setOpen((current) => (current === "model" ? current : null));
 			}
 		},
-		[chatId, models, save, saveChat],
+		[chatId, catalog, saveChat, setPick],
 	);
+
+	const strongEntry = catalog?.models.find((m) => m.id === strong?.model?.id && m.provider === strong?.model?.provider);
+	const isDefault = !!strong?.model && strong.model.id === effectiveId && strong.model.provider === effectiveProvider
+		&& (strong.thinkingLevel ?? (strongEntry ? defaultOrderLevel(strongEntry.supportedLevels) : undefined)) === effectiveLevel;
+	// Unknown settings must not be overwritten, nor an unavailable model promoted.
+	const canUseForNew = models !== undefined && !!entry && !isDefault;
+	// composeSlotModel preserves the cheap/vision siblings.
+	const useForNew = () => {
+		if (canUseForNew) void save(composeSlotModel(models ?? undefined, "strong", entry.provider, entry.id, effectiveLevel ?? ""));
+	};
 
 	// Shortcut seams (keyboard wave A): ⌘K opens the model menu (the
 	// universal command convention); Shift+Tab cycles the thinking level
@@ -373,6 +398,13 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 								: undefined
 						}
 					/>
+					{/* Pinned: the menu itself scrolls in a short window. */}
+					<div className="sticky -bottom-2 -mx-2 -mb-2 mt-1.5 flex items-center justify-between gap-2 rounded-b-xl border-t bg-card px-3 py-2">
+						<span className="text-muted-foreground">{canUseForNew ? "This session only" : ""}</span>
+						<Button type="button" variant="outline" size="xs" data-testid="model-use-for-new" disabled={!canUseForNew} onClick={useForNew}>
+							Use for new sessions
+						</Button>
+					</div>
 				</MenuShell>
 			)}
 
