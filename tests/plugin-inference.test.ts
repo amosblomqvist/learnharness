@@ -606,7 +606,7 @@ function claudeFixture(t: TestContext, first: string[]) {
 		const input = join(directory, `input-${calls.length}.jsonl`);
 		writeFileSync(scenario, (calls.length ? [cliReply] : first).join("\n") + "\n");
 		const child = spawn(process.execPath, [fileURLToPath(new URL("./fixtures/claude-code/fake-claude.mjs", import.meta.url)), ...args], {
-			cwd: options.cwd, env: { FAKE_CLAUDE_SCENARIO: scenario, FAKE_CLAUDE_STDIN: input },
+			cwd: options.cwd, env: { ...options.env, NODE_ENV: "test", FAKE_CLAUDE_SCENARIO: scenario, FAKE_CLAUDE_STDIN: input },
 			stdio: ["pipe", "pipe", "pipe", "ipc"],
 		}) as ChildProcessWithoutNullStreams;
 		const closed = new Promise<void>(resolve => { child.once("close", () => resolve()); });
