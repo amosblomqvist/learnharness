@@ -37,7 +37,7 @@ import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
 
 /** Absolute path for an override file (unchecked — validate first). */
 function overrideFileFor(segmentPath: string): string {
-	return path.join(getPromptsOverrideDir(), ...segmentPath.split("/"));
+	return path.join(/* turbopackIgnore: true */ getPromptsOverrideDir(), ...segmentPath.split("/"));
 }
 
 /** The store adapter (core/ports.ts). */

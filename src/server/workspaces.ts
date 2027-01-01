@@ -206,7 +206,7 @@ function persistRegistry(registry: WorkspacesRegistry): void {
 function loadRegistry(): WorkspacesRegistry {
 	let parsed: unknown;
 	try {
-		parsed = JSON.parse(fs.readFileSync(registryFile(), "utf-8"));
+		parsed = JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ registryFile(), "utf-8"));
 	} catch {
 		return healRegistry();
 	}
@@ -355,7 +355,7 @@ export function listWorkspaces(): {
 function copyDirectoryIfPresent(source: string, target: string): void {
 	if (!fs.existsSync(source)) return;
 	fs.mkdirSync(path.dirname(target), { recursive: true });
-	fs.cpSync(source, target, { recursive: true });
+	fs.cpSync(/* turbopackIgnore: true */ source, target, { recursive: true });
 }
 
 /** The sanitized settings copy a new workspace may start from: source
@@ -366,7 +366,7 @@ function copySanitizedSettings(sourceDir: string, targetDir: string): void {
 	const source = path.join(/* turbopackIgnore: true */ sourceDir, "settings.json");
 	let parsed: unknown;
 	try {
-		parsed = JSON.parse(fs.readFileSync(source, "utf-8"));
+		parsed = JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ source, "utf-8"));
 	} catch {
 		return;
 	}

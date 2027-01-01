@@ -41,7 +41,7 @@ export const providerEventsCap = { current: CAP_BYTES };
 let providerEventsDirOverride: string | undefined;
 export const providerEventsDir = {
 	get current(): string {
-		return providerEventsDirOverride ?? path.join(PATHS.debug, "provider-events");
+		return providerEventsDirOverride ?? path.join(/* turbopackIgnore: true */ PATHS.debug, "provider-events");
 	},
 	set current(value: string) {
 		providerEventsDirOverride = value;
