@@ -119,3 +119,21 @@ test("durable agent PUT refreshes live admission; increases drain, decreases wai
 	sources[11]!.end(message());
 	await resetRequests[8]!.result();
 });
+
+test("agent PUT clamps side-question effort only when its own model is set", async () => {
+	const model = { provider: "openrouter", id: "z-ai/glm-5.3-flash" };
+	const researcher = { model, thinkingLevel: "xhigh" };
+	const models = { researcher, sideQuestion: { model, thinkingLevel: "xhigh" } };
+	for (const prompts of [undefined, { "teacher/99-vanished.md": true }]) {
+		const response = await put({ models, prompts });
+		assert.equal(response.status, 200, await response.clone().text());
+		const agent = JSON.parse(fs.readFileSync(settingsFile, "utf-8")).agent;
+		assert.deepEqual(agent, { models: { researcher, sideQuestion: { model, thinkingLevel: "max" } } });
+	}
+
+	const effortOnly = { models: { sideQuestion: { thinkingLevel: "xhigh" } } };
+	const record = { ...initial, models: { strong: { model } } };
+	fs.writeFileSync(settingsFile, JSON.stringify(record));
+	assert.equal((await put(effortOnly)).status, 200);
+	assert.deepEqual(JSON.parse(fs.readFileSync(settingsFile, "utf-8")).agent, effortOnly);
+});

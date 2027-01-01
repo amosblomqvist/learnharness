@@ -36,6 +36,7 @@ import {
 	allSegmentPaths,
 	clampChatLevel,
 	clampModelsLevels,
+	clampSideQuestionLevel,
 	clearCustomSttKey,
 	effectiveSettings,
 	fileAccessConfigurationError,
@@ -130,16 +131,15 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 	// value is what lands in the record. The chat section's bare levels
 	// clamp against the record's resolved strong slot (the chain's
 	// fallback); the models section's slots each carry their own model.
-	// The agent section lands HEALED when orphaned prompt switches were
-	// found above (the healed copy) — after every write the record and
-	// file reality agree.
+	// The agent section clamps against the side-question model when set,
+	// using the copy with orphaned prompt switches removed when applicable.
 	const sectionOut =
 		section === "chat"
 			? clampChatLevel(parsed.settings as ChatSettings, effectiveSettings().models.strong)
 			: section === "models"
 				? clampModelsLevels(parsed.settings as ModelsSettings)
-				: section === "agent" && agentHealed
-					? agentHealed
+				: section === "agent"
+					? clampSideQuestionLevel(agentHealed ?? (parsed.settings as AgentSettings))
 					: parsed.settings;
 
 	// Read-modify-write ONE section of the record; everything else rides

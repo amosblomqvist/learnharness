@@ -6,9 +6,10 @@
  * Tools / System prompts).
  *
  * Model slots (model-slots wave, 2026-09-20, owner ruling: SLOTS ONLY —
- * the six per-role rows disappeared; per-role overrides remain in the
- * schema for a future advanced surface): Strong = Prober + Teacher, Cheap
- * = the five workhorse roles, Vision = Visual maker + PDF reader. Each
+ * per-role overrides stay in the schema for an advanced surface): Strong =
+ * Prober + Teacher, Cheap = the five workhorse roles, Vision = Visual maker
+ * + PDF reader. Side questions are the one per-role row, shown under
+ * advanced (#1672); its unset fields follow the session. Each
  * slot row carries the shared dropdown (fuzzy search, arrow-walk, Enter
  * pick — ModelMenuList/ThinkingMenuList from ./model-menu.tsx) over the
  * FEDERATED catalog (/api/models serves only keyed providers, fresh per
@@ -72,6 +73,7 @@ import {
 	type GraphSettings,
 	type ModelSlotName,
 	type ModelsSettings,
+	type RoleModelOverride,
 	type SearchEngineId,
 } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
@@ -230,6 +232,24 @@ export function composeSlotModel(
 	return next;
 }
 
+/** Compose the whole agent section, omitting unset side-question fields. */
+export function composeSideQuestionModel(agent: AgentSettings | undefined, override: RoleModelOverride): AgentSettings {
+	const next = { ...agent };
+	const models = { ...agent?.models };
+	const { model, thinkingLevel } = override;
+	if (model === undefined && thinkingLevel === undefined) {
+		delete models.sideQuestion;
+	} else {
+		models.sideQuestion = {
+			...(model !== undefined ? { model } : {}),
+			...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
+		};
+	}
+	if (Object.keys(models).length > 0) next.models = models;
+	else delete next.models;
+	return next;
+}
+
 /** Retention is slot-only; selecting Pi default removes the field entirely. */
 export function composeSlotCacheRetention(models: ModelsSettings | undefined, slot: ModelSlotName, value: CacheRetention | undefined): ModelsSettings {
 	const next = { ...models?.[slot] };
@@ -315,7 +335,7 @@ function MenuTrigger({
 }: {
 	value: string;
 	hint?: string;
-	/** What the trigger shows when there is no override ("Default"). */
+	/** What the trigger shows when there is no override. */
 	emptyLabel: string;
 	ariaLabel: string;
 	testid: string;
@@ -401,9 +421,8 @@ export function AgentSection({
 	const [switchPending, setSwitchPending] = useState(false);
 	const switchingPrompt = useRef(false);
 	const [switchError, setSwitchError] = useState<string | null>(null);
-	/** One open dropdown for the whole section: which slot (or the search
-	 *  row), which kind. */
-	const [openMenu, setOpenMenu] = useState<{ target: ModelSlotName | "search"; kind: "model" | "thinking" | "engine" | "cache" } | null>(null);
+	/** One open dropdown for the whole section. */
+	const [openMenu, setOpenMenu] = useState<{ target: ModelSlotName | "sideQuestion" | "search"; kind: "model" | "thinking" | "engine" | "cache" } | null>(null);
 	const [advancedModels, setAdvancedModels] = useState(false);
 	const [workerConcurrencyError, setWorkerConcurrencyError] = useState<string | null>(null);
 	const menuAnchorRef = useRef<HTMLSpanElement>(null);
@@ -480,7 +499,8 @@ export function AgentSection({
 	useEffect(() => {
 		if (openMenu === null) return;
 		const onPointerDown = (e: PointerEvent) => {
-			const testid = openMenu.target === "search" ? "search-engine-menu" : `slot-${openMenu.kind}-menu-${openMenu.target}`;
+			const prefix = openMenu.target === "sideQuestion" ? "role" : "slot";
+			const testid = openMenu.target === "search" ? "search-engine-menu" : `${prefix}-${openMenu.kind}-menu-${openMenu.target}`;
 			if (!interactions.isElementEligible(document.querySelector<HTMLElement>(`[data-testid="${testid}"]`))) return;
 			const target = e.target as Node;
 			if (menuAnchorRef.current?.contains(target)) return;
@@ -493,6 +513,11 @@ export function AgentSection({
 		document.addEventListener("pointerdown", onPointerDown);
 		return () => document.removeEventListener("pointerdown", onPointerDown);
 	}, [openMenu, interactions]);
+
+	function saveSideQuestion(override: RoleModelOverride) {
+		void onSectionChange(composeSideQuestionModel(agent, override));
+		setOpenMenu(null);
+	}
 
 	async function switchSegment(path: string, on: boolean) {
 		if (switchingPrompt.current || promptListStatus !== "ready") return;
@@ -588,6 +613,11 @@ export function AgentSection({
 	const resolvedCompaction = resolveSettings(
 		compaction === undefined ? null : { version: 1, compaction },
 	).compaction;
+	const sideQuestion = agent?.models?.sideQuestion;
+	const sideQuestionModel = sideQuestion?.model;
+	const sideQuestionEntry = sideQuestionModel && catalog?.find((m) => m.id === sideQuestionModel.id && m.provider === sideQuestionModel.provider);
+	const sideQuestionMenu = openMenu?.target === "sideQuestion" ? openMenu.kind : null;
+	const emptyCatalogFooter = catalog?.length === 0 ? "No models — add a provider key in Providers" : undefined;
 
 	return (
 		<>
@@ -697,11 +727,7 @@ export function AgentSection({
 												onModelsChange(composeSlotModel(models, slot, entry.provider, entry.id, next));
 												setOpenMenu(null);
 											}}
-											footer={
-												catalog && catalog.length === 0
-													? "No models — add a provider key in Providers"
-													: undefined
-											}
+											footer={emptyCatalogFooter}
 										/>
 									</MenuShell>
 								)}
@@ -729,6 +755,79 @@ export function AgentSection({
 						</SettingsRow>
 					);
 				})}
+				{advancedModels && <SettingsRow
+					label="Side questions"
+					hint="Uses the session's model unless you pick one"
+					testid="role-row-sideQuestion"
+				>
+					<span ref={sideQuestionMenu ? menuAnchorRef : undefined} className="relative flex shrink-0 items-center gap-2">
+						<MenuTrigger
+							value={sideQuestionModel ? prettyModel(sideQuestionModel.id) : ""}
+							hint={sideQuestionModel ? `${sideQuestionModel.provider}:${sideQuestionModel.id}` : undefined}
+							emptyLabel="Session"
+							ariaLabel="Side questions model"
+							testid="role-model-sideQuestion"
+							open={sideQuestionMenu === "model"}
+							onClick={() => setOpenMenu(sideQuestionMenu === "model" ? null : { target: "sideQuestion", kind: "model" })}
+							widthClass="min-w-20"
+						/>
+						<MenuTrigger
+							value={sideQuestion?.thinkingLevel ?? ""}
+							emptyLabel="Session"
+							ariaLabel="Side questions thinking"
+							testid="role-thinking-sideQuestion"
+							open={sideQuestionMenu === "thinking"}
+							onClick={() => setOpenMenu(sideQuestionMenu === "thinking" ? null : { target: "sideQuestion", kind: "thinking" })}
+							widthClass="w-20"
+						/>
+						{sideQuestionMenu === "model" && <MenuShell
+							preferredSide="down"
+							anchorTestid="role-model-sideQuestion"
+							testid="role-model-menu-sideQuestion"
+							onClose={() => { setOpenMenu(null); return "closed"; }}
+							menuClass="flex w-[22rem] flex-col rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+						>
+							<button
+								type="button"
+								data-testid="role-model-session"
+								onClick={() => saveSideQuestion({ thinkingLevel: sideQuestion?.thinkingLevel })}
+								className={cn("mb-1.5 flex items-center justify-between rounded-lg px-2 py-1.5 text-left text-card-foreground transition-colors hover:bg-muted", !sideQuestionModel && "bg-muted/60")}
+							>
+								<span>Same as session</span>
+								{!sideQuestionModel && <span aria-hidden>✓</span>}
+							</button>
+							<ModelMenuList
+								models={catalog}
+								effectiveId={sideQuestionModel?.id}
+								effectiveProvider={sideQuestionModel?.provider}
+								onPick={({ provider, id }) => saveSideQuestion({ ...sideQuestion, model: { provider, id } })}
+								footer={emptyCatalogFooter}
+							/>
+						</MenuShell>}
+						{sideQuestionMenu === "thinking" && <MenuShell
+							preferredSide="down"
+							anchorTestid="role-thinking-sideQuestion"
+							testid="role-thinking-menu-sideQuestion"
+							onClose={() => { setOpenMenu(null); return "closed"; }}
+							menuClass="flex w-44 flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+						>
+							<button
+								type="button"
+								data-testid="role-thinking-session"
+								onClick={() => saveSideQuestion({ model: sideQuestionModel })}
+								className={cn("flex items-center justify-between rounded-lg px-2 py-1.5 text-left text-card-foreground transition-colors hover:bg-muted", sideQuestion?.thinkingLevel === undefined && "bg-muted/60")}
+							>
+								<span>Same as session</span>
+								{sideQuestion?.thinkingLevel === undefined && <span aria-hidden>✓</span>}
+							</button>
+							<ThinkingMenuList
+								levels={(sideQuestionEntry?.supportedLevels ?? THINKING_LEVELS).map(String)}
+								effectiveLevel={sideQuestion?.thinkingLevel}
+								onPick={(level) => saveSideQuestion({ ...sideQuestion, thinkingLevel: level as ThinkingLevel })}
+							/>
+						</MenuShell>}
+					</span>
+				</SettingsRow>}
 				<ModelCatalogRefreshRow />
 				<SettingsRow
 					label="Concurrent worker requests"
