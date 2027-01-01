@@ -2,6 +2,7 @@
 
 import { useCallback, useContext, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { ChartNoAxesColumnIcon } from "lucide-react";
 import { ANTIGRAVITY_PROVIDER, CLAUDE_CODE_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
 import { formatTokens, formatUsd, planCostLabel, prettyModel } from "@/components/usage-format";
 import { ComposerModelSeed, ModelControl, catalogLimits, composerModelLabel, longestThinkingLabel, modelLabelCells, useModelCatalog } from "@/components/model-picker";
@@ -176,8 +177,8 @@ export function StatsBar({
 							<span aria-hidden className="mx-1.5">·</span>
 							<span data-testid="stats-cost">{costLabel}</span>
 						</span>
-						<span className="lh-composer-stats-compact hidden">
-							<span aria-hidden>…</span>
+						<span className="lh-composer-stats-compact hidden text-foreground">
+							<ChartNoAxesColumnIcon aria-hidden className="size-3" strokeWidth={3} />
 							<span className="sr-only">Session stats</span>
 						</span>
 					</button>
