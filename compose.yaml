@@ -1,0 +1,38 @@
+# LearnHarness in a container, for local use on one machine.
+#
+#   docker compose up --build        then open http://localhost:3000
+#
+# Usage, limits and the security model: docs/docker.md
+#
+# Optional settings, from the shell or a .env file beside this one:
+#   LH_PORT       host port (default 3000)
+#   LH_NOTES_DIR  host folder of study material, mounted read-only
+
+name: learnharness
+
+services:
+  learnharness:
+    build: .
+    image: learnharness:local
+    init: true
+    restart: unless-stopped
+    ports:
+      # Loopback only. Browser-only mode has no login: anyone who can reach
+      # the port can read chats, change keys and start agent turns.
+      - "127.0.0.1:${LH_PORT:-3000}:3000"
+    volumes:
+      # Chats, graph, settings and saved keys.
+      - data:/var/lib/learnharness
+      # The only host files the agent can read. Unset: an empty volume.
+      - ${LH_NOTES_DIR:-notes}:/home/node/notes:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  data:
+  notes:
