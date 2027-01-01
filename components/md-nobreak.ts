@@ -10,7 +10,7 @@ import type { Element, ElementContent, Root, RootContent, Text } from "hast";
  *
  * Runs in Streamdown's rehype list, after sanitize/harden and BEFORE
  * rehype-katex (the math plugin is appended after the list), so inline math
- * is still a `code.math-inline` element here; KaTeX renders it in place,
+ * is still a `code.language-math` element here; KaTeX renders it in place,
  * inside the wrapper. Inline = any `code` not inside `pre`.
  *
  * A link or emphasis holding only such a span counts as the span itself.
@@ -28,10 +28,10 @@ const TRAILING = /\p{P}+$/u;
  *  "**$x$**"): glued WHOLE, so no text ever moves into or out of a link. */
 const WRAPPERS = new Set(["a", "strong", "em", "b", "i", "del", "s"]);
 
-function isInlineCode(node: RootContent | ElementContent | undefined): node is Element {
-	if (node?.type !== "element") return false;
-	if (node.tagName === "code") return true;
-	return WRAPPERS.has(node.tagName) && node.children.length === 1 && isInlineCode(node.children[0]);
+function inlineCode(node: RootContent | undefined): Element | undefined {
+	if (node?.type !== "element") return;
+	if (node.tagName === "code") return node;
+	if (WRAPPERS.has(node.tagName) && node.children.length === 1) return inlineCode(node.children[0]);
 }
 
 function glueChildren(parent: Root | Element) {
@@ -39,7 +39,7 @@ function glueChildren(parent: Root | Element) {
 	const out: ElementContent[] = [];
 	for (let i = 0; i < children.length; i++) {
 		const node = children[i]!;
-		if (!isInlineCode(node)) {
+		if (!inlineCode(node)) {
 			out.push(node);
 			continue;
 		}
@@ -62,7 +62,7 @@ function glueChildren(parent: Root | Element) {
 			if (next.type !== "text") break;
 			const tail = LEADING.exec(next.value)?.[0];
 			if (!tail) break;
-			if (tail.length === next.value.length && isInlineCode(children[i + 2])) {
+			if (tail.length === next.value.length && inlineCode(children[i + 2])) {
 				group.push(next, children[i + 2]!);
 				i += 2;
 				continue;
@@ -72,8 +72,21 @@ function glueChildren(parent: Root | Element) {
 			if (!next.value) i++;
 			break;
 		}
-		if (group.length === 1) out.push(node);
-		else out.push({ type: "element", tagName: "span", properties: { className: [NOBREAK_CLASS] }, children: group });
+		if (group.length === 1) {
+			out.push(node);
+			continue;
+		}
+		// Safari uses this as one flex item inside the scrolling group. Math
+		// and punctuation still wrap together as inline content inside it.
+		const hasMath = group.some(child => {
+			const classes = inlineCode(child)?.properties.className;
+			// The sanitizer keeps language-* classes and strips math-inline.
+			return Array.isArray(classes) && classes.includes("language-math");
+		});
+		const contents: ElementContent[] = hasMath
+			? [{ type: "element", tagName: "span", properties: { className: ["lh-nobreak-flow"] }, children: group }]
+			: group;
+		out.push({ type: "element", tagName: "span", properties: { className: [NOBREAK_CLASS] }, children: contents });
 	}
 	parent.children = out;
 }

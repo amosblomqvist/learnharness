@@ -115,6 +115,10 @@ interface LiveAcpChatSession {
 }
 
 type PendingQuestion = { toolCallId: string; tool: string };
+/** In-memory proof of a local pose, never authority to resume the native session. */
+export type AcpColdQuestion = PendingQuestion & {
+	matchesSaved(messages: readonly AgentMessage[]): boolean;
+};
 /** Host-only proof for the managed plugin input tool contract. */
 export type AcpPendingExternalInput = { toolCallId: string; toolName: string };
 type ResumeConfig = Pick<LiveAcpChatSession, "modelId" | "thinkingLevel" | "systemPrompt" | "toolSignature"> & { cwd: string };
@@ -444,6 +448,9 @@ export interface AcpFrontendOptions {
 	/** Main tutoring host only: a successful turn must have visible text or an
 	 * actual admitted LearnHarness tool call, not merely native actions. */
 	requireVisibleReply?: boolean;
+	/** Ordinary main teaching host only: preserve a proved local question but
+	 * discard its native continuation if the sole fault is one late tool call. */
+	onColdQuestion?: (proof: AcpColdQuestion) => void;
 	/** Main teaching host's exact ledger-owned annotated question tools. */
 	annotatedQuestionToolNames?: readonly string[];
 	attestAnnotatedQuestionAck?: (assistant: AssistantMessage, call: ToolCall, result: unknown) => NativeAnnotatedQuestionAck | undefined;
@@ -583,6 +590,12 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 		let ordinaryPracticeAck: { assistant: AssistantMessage; call: ToolCall; message: ToolResultMessage } | undefined;
 		let appStopped = false;
 		let lateWork = false;
+		let lateToolCalls = 0;
+		let additionalLateActivity = false;
+		let promptReplaced = false;
+		let questionAck: ToolResultMessage | undefined;
+		let stopResponseDelivered = false;
+		let coldQuestion: AcpColdQuestion | undefined;
 		let turnOpen = false;
 		let dispatched = false;
 		let latestWrite: AcpPromptWrite | undefined;
@@ -710,6 +723,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			let write: AcpPromptWrite;
 			let source: readonly AgentMessage[];
 			const previous = latest;
+			if (previous) promptReplaced = true;
 			let join: typeof pendingJoin;
 			let rollback: (() => void) | undefined;
 			let refusedAutomatic: { error: unknown } | undefined;
@@ -1158,7 +1172,12 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				const decide = () => {
 					if (!live || !hasAuthority()) return undefined;
 					const writer = live, owner = authority, prompt = latestWrite;
-					if (dispatched && params.sessionId === writer.sessionId) actionDiagnostics?.observe(params.toolCall);
+					if (dispatched && params.sessionId === writer.sessionId) {
+						actionDiagnostics?.observe(params.toolCall);
+						// Preserve normal denial, but the cold exception only permits
+						// an announcement, not a further request to run a tool.
+						if (terminal || appStopped) additionalLateActivity = true;
+					}
 					const canAllow = () => dispatched && !terminal && !uncertain && !appStopped && !signal.aborted && params.sessionId === writer.sessionId;
 					const eligible = canAllow();
 					const allowed = eligible && isLearnHarnessPermissionRequest(params, tools);
@@ -1175,8 +1194,11 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			const acceptUpdate = (update: AcpSessionUpdate, sessionId?: string) => {
 				if (sessionId !== live?.sessionId || !dispatched || uncertain || !hasAuthority()) return;
 				if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") actionDiagnostics?.observe(update);
+				// ACP does not identify the corresponding HTTP execution. Count this
+				// as unknown work even when its name and arguments match the local pose.
+				if ((terminal || appStopped) && update.sessionUpdate === "tool_call") lateToolCalls++;
 				if (terminal) {
-					if (["agent_message_chunk", "agent_thought_chunk", "tool_call"].includes(update.sessionUpdate)) lateWork = true;
+					if (update.sessionUpdate === "agent_message_chunk" || update.sessionUpdate === "agent_thought_chunk") lateWork = true;
 					return;
 				}
 				if (base.onProviderStreamEvent && ["usage_update", "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update"].includes(update.sessionUpdate)) {
@@ -1191,7 +1213,6 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					}
 					return;
 				}
-				if (appStopped && update.sessionUpdate === "tool_call") lateWork = true;
 				if (update.sessionUpdate !== "agent_message_chunk" && update.sessionUpdate !== "agent_thought_chunk") return;
 				const content = update.content as { type?: string; text?: unknown } | undefined;
 				if (content?.type !== "text" || typeof content.text !== "string" || !content.text) return;
@@ -1255,7 +1276,10 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 						appStopped = true;
 						if (bufferedUpdates.length) lateWork = true;
 						bufferedUpdates.length = 0;
-						if (!isError && (QUESTION_TOOLS as readonly string[]).includes(toolCall.name)) pendingQuestion = { toolCallId: toolCall.id, tool: toolCall.name };
+						if (!isError && (QUESTION_TOOLS as readonly string[]).includes(toolCall.name)) {
+							pendingQuestion = { toolCallId: toolCall.id, tool: toolCall.name };
+							if (opts.onColdQuestion && result.terminate === true && message.details === null) questionAck = message;
+						}
 						if (externalNames.includes(toolCall.name)) {
 							const pending = { toolCallId: toolCall.id, toolName: toolCall.name };
 							if (result.terminate === true && isEmptyExternalAck(message, pending) && sameExternalInput(finalExternalCall(canonicalMessages(state.messages).slice(0, -1), externalNames), pending)) externalAck = pending;
@@ -1294,6 +1318,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					if (opts.confirmSelectedPracticeAck && assistant && !isError) ordinaryPracticeAck = { assistant, call: toolCall, message };
 					return false;
 				}),
+				onInactiveToolActivity: opts.onColdQuestion ? () => { additionalLateActivity = true; } : undefined,
 				onTransportFailure: error => {
 					uncertain = true;
 					updateError = error;
@@ -1314,6 +1339,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				onStop: () => {
 					inTool = false;
 					// MCP calls this only after the terminating response finishes.
+					stopResponseDelivered = true;
 					if (practiceAck) practiceAck.delivered = true;
 					cancel();
 				},
@@ -1388,20 +1414,24 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			// runs. Do not publish history from an unresolved writer.
 			retired = await live.cleanup();
 			if (!retired) { uncertain = true; throw new Error(RETIREMENT_FAILED); }
-			const requireSynchronizedEnd = () => {
+			const coldPoseAllowed = () => !!opts.onColdQuestion && !!opts.invalidateResume && !!handoff &&
+				lateToolCalls === 1 && !additionalLateActivity && appStopped && stopResponseDelivered && !!pendingQuestion && !!questionAck && state.messages.at(-1) === questionAck &&
+				!current && !promptReplaced && promptAdmitted && !pendingJoin && !failedLearnerWrite && !unapprovedToolRequest &&
+				!steering.length && !followUps.length;
+			const requireSettledEnd = () => {
 				assertCurrent();
 				if (!chatId) return;
 				if (signal.aborted) { uncertain = true; throw new Error("Request was aborted"); }
-				if (!successfulNativeEnd || !closeAcknowledged || uncertain || lateWork || updateError || live?.invalidated || liveChatSessions.get(chatId) !== live || (appStopped && result?.stopReason !== "cancelled" && result?.stopReason !== "end_turn")) {
+				if (!successfulNativeEnd || !closeAcknowledged || uncertain || lateWork || (lateToolCalls !== 0 && !coldPoseAllowed()) || updateError || live?.invalidated || liveChatSessions.get(chatId) !== live || (appStopped && result?.stopReason !== "cancelled" && result?.stopReason !== "end_turn")) {
 					uncertain = true;
 					throw new Error(UNSYNCHRONIZED_END);
 				}
 			};
 			assertCurrent();
 			if (signal.aborted) reason = "aborted";
-			// A successful close/retirement is necessary, not sufficient. Any
-			// known work outside the synchronized transcript forbids success.
-			if (reason === "stop") requireSynchronizedEnd();
+			// Retirement alone does not prove a synchronized transcript. The
+			// narrow cold outcome can settle a local pose but never mint a reference.
+			if (reason === "stop") requireSettledEnd();
 			const silentReply = reason === "stop" && opts.requireVisibleReply && !toolStarts && ![...state.messages.slice(initialCount), current].some(message => message?.role === "assistant" && message.content.some(block => block.type === "text" && !!block.text.trim()));
 			if (silentReply) reason = "error";
 			if (silentReply || current || !state.messages.slice(initialCount).some(message => message.role === "assistant") || (!appStopped && (reason === "error" || reason === "aborted" || reason === "length")) || (chatId && reason === "aborted")) {
@@ -1423,16 +1453,22 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				// Awaited terminal observers may revoke ownership or abort. Recheck
 				// immediately before constructing the candidate, with no await to
 				// final publication. Host canonical equality/publication is separate.
-				requireSynchronizedEnd();
+				requireSettledEnd();
 				try {
 					const expected = structuredClone(canonicalMessages(state.messages).filter(message => !(pendingQuestion && message.role === "toolResult" && message.toolCallId === pendingQuestion.toolCallId && message.toolName === pendingQuestion.tool)));
-					// Refuse a projection which cannot itself be encoded as a valid
-					// reference. A host may still prove its own canonical equality.
-					if (annotatedAck && hash(expected.at(-1)) !== annotatedAck.resultDigest) throw new Error(UNSYNCHRONIZED_END);
-					const reference = { sessionId: live.sessionId, messageCount: expected.length, fingerprint: projectionFingerprint(resumeOwner ?? chatId, live.sessionId, config, expected) };
-					if (!validAntigravityResume(reference, expected.length)) throw new Error(UNSYNCHRONIZED_END);
-					requireSynchronizedEnd();
-					candidate = { ...config, resumeOwner, sessionId: live.sessionId, ephemeral: !opts.invalidateResume, externalAck, annotatedAck, expected };
+					if (lateToolCalls) {
+						// Bind only the last, successfully executed local question. The
+						// late update is deliberately not consulted for its identity.
+						if (!pendingQuestion || !sameExternalInput(finalExternalCall(expected, QUESTION_TOOLS), questionAck)) throw new Error(UNSYNCHRONIZED_END);
+						coldQuestion = { ...pendingQuestion, matchesSaved: messages => equalProjection(expected, messages) };
+					} else {
+						// Refuse a projection which cannot itself be encoded as a valid
+						// reference. The host still proves its own canonical equality.
+						if (annotatedAck && hash(expected.at(-1)) !== annotatedAck.resultDigest) throw new Error(UNSYNCHRONIZED_END);
+						const reference = { sessionId: live.sessionId, messageCount: expected.length, fingerprint: projectionFingerprint(resumeOwner ?? chatId, live.sessionId, config, expected) };
+						if (!validAntigravityResume(reference, expected.length)) throw new Error(UNSYNCHRONIZED_END);
+						candidate = { ...config, resumeOwner, sessionId: live.sessionId, ephemeral: !opts.invalidateResume, externalAck, annotatedAck, expected };
+					}
 				} catch { uncertain = true; throw new Error(UNSYNCHRONIZED_END); }
 			}
 		} catch (error) {
@@ -1464,6 +1500,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			unsubscribe?.();
 			if (chatId && live && liveChatSessions.get(chatId) === live) {
 				liveChatSessions.delete(chatId);
+				if (retired && coldQuestion && !signal.aborted && hasAuthority()) opts.onColdQuestion?.(coldQuestion);
 				if (retired && candidate && hasAuthority()) {
 					candidates.set(chatId, candidate);
 					// Prove native delivery without changing the resume projection.

@@ -152,13 +152,13 @@ export function MenuShell({
 	// bubble here, and the input/textarea guard is belt-and-braces.
 	const onBodyKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
 		if (!controller.isElementEligible(menuRef.current)) return;
-		if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
 		const { key } = e;
-		if (onTab && key === "Tab" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+		if (onTab && key === "Tab" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.nativeEvent.isComposing) {
 			e.preventDefault(); e.stopPropagation();
 			onTab();
 			return;
 		}
+		if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
 		if (key !== "ArrowDown" && key !== "ArrowUp" && key !== "Home" && key !== "End") return;
 		const buttons = Array.from(
 			menuRef.current?.querySelectorAll<HTMLElement>("button:not([disabled])") ?? [],

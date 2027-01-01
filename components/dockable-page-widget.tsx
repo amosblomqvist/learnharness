@@ -110,7 +110,7 @@ export function createDockablePageWidget({ boundary, target, original, signal, o
 	const emit = () => { for (const listener of listeners) listener(); };
 	const canMove = (pin: boolean) => live() && !controller.getActiveModal() && (pin
 		? !entry && panel.canPresentPin(boundary.signal) && target.parentElement === original && isInteractionElementVisible(target)
-		: !!entry && panel.getSnapshot().active === id && panel.getSnapshot().visible && target.parentElement === entry);
+		: !!entry && panel.isShown(id) && target.parentElement === entry);
 	const createRoot = () => {
 		const root = doc.createElement("div");
 		root.tabIndex = -1;

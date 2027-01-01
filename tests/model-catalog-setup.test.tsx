@@ -13,7 +13,7 @@ import { checkAntigravityStatus, refreshRemoteModelCatalog, useModelCatalog } fr
 import { notifySettingsSaved } from "../components/settings-signal.ts";
 import { useModelSetup, savedSlotsConfigured, selectedModelUnavailable, strongKeyless, openModelPicker } from "../components/setup-cta.tsx";
 import { StatsBar } from "../components/stats-bar.tsx";
-import type { ModelCatalogEntry, ModelCatalogHttpResponse, ModelsSettings } from "../src/core/index.ts";
+import { CLAUDE_CODE_MINIMUM_VERSION, CLAUDE_CODE_PROVIDER, type ModelCatalogEntry, type ModelCatalogHttpResponse, type ModelsSettings } from "../src/core/index.ts";
 
 const dom = parseHTML("<html><body></body></html>");
 Object.assign(globalThis, {
@@ -145,8 +145,11 @@ test("a connected ChatGPT account can report a discovery error and recover on Re
 	recovered.providers = [{ id: "chatgpt", envVar: "", keyPresent: true }];
 	recovered.slots = failed.slots;
 	await answer(1, recovered);
-	assert.ok(element("setup-stage-pickers"));
+	assert.equal(element("setup-next").textContent, "Next");
 	assert.equal(document.querySelector('[data-testid="setup-catalog-error"]'), null);
+	assert.equal(document.querySelector('[data-testid="setup-stage-pickers"]'), null);
+	await click("setup-next");
+	assert.ok(element("setup-stage-pickers"));
 });
 
 test("cached setup is immediately usable; fresh metadata/untouched slots update without wiping model or thinking edits; failed refresh still allows exact-ID Save", async () => {
@@ -176,10 +179,14 @@ test("cached setup is immediately usable; fresh metadata/untouched slots update 
 	});
 });
 
-test("zero providers always means exclusive connection stage; reconnect with all saved slots only closes, even if every selection remains unavailable", async () => {
+test("reconnect with saved slots requires Done even if every saved selection remains unavailable", async () => {
 	installFetch(); await warm();
 	let closed = 0, completed = 0;
-	await render(<><Reader />{setup(() => { closed++; }, () => { completed++; })}</>); await answer(1, catalog());
+	function Dialog() {
+		const [open, setOpen] = React.useState(true);
+		return open && setup(() => { closed++; setOpen(false); }, () => { completed++; });
+	}
+	await render(<><Reader /><Dialog /></>); await answer(1, catalog());
 	await click("setup-trigger-strong");
 	await act(async () => notifySettingsSaved("keys"));
 	assert.ok(element("setup-stage-loading"));
@@ -187,13 +194,88 @@ test("zero providers always means exclusive connection stage; reconnect with all
 	await answer(2, catalog(false));
 	assert.ok(element("setup-stage-keys"));
 	assert.equal(document.querySelector('[data-testid="setup-stage-pickers"]'), null);
-	assert.equal(document.querySelector('[data-testid="setup-add-provider"]'), null);
 	assert.equal(document.querySelector('[data-testid="setup-save"]'), null);
+	assert.equal(element("setup-next").textContent, "Done");
 	await act(async () => notifySettingsSaved("keys"));
 	const other = catalog(false); other.providers = [{ id: "other", envVar: "OTHER_KEY", keyPresent: true }];
 	await answer(3, other);
+	assert.equal(element("setup-next").hasAttribute("disabled"), true, "a connected provider still needs models");
+	await act(async () => notifySettingsSaved("keys"));
+	await answer(4, { ...other, models: [{ ...a, provider: "other" }] });
+	assert.equal(element("setup-next").hasAttribute("disabled"), false);
+	assert.equal(closed, 0);
+	assert.equal(document.querySelector('[data-testid="setup-stage-pickers"]'), null);
+	await click("setup-next");
 	assert.equal(closed, 1); assert.equal(completed, 0); assert.deepEqual(writes, []);
 	assert.equal(document.querySelector('[data-testid="setup-dialog"]'), null, "no intermediate picker frame after reconnect");
+});
+
+test("Claude Code aliases do not enable Next before the version check passes", async () => {
+	installFetch();
+	const priorFetch = globalThis.fetch;
+	const checks: ReturnType<typeof deferred<Response>>[] = [];
+	let enabled = false;
+	globalThis.fetch = async (input, init) => {
+		if (input === "/api/settings/claudeCode") {
+			enabled = JSON.parse(String(init?.body)).enabled;
+			return Response.json({ settings: { claudeCode: { enabled } } });
+		}
+		if (input === "/api/settings") return Response.json({ settings: { claudeCode: { enabled } } });
+		if (input === "/api/claude-code") {
+			const check = deferred<Response>(); checks.push(check); return check.promise;
+		}
+		return priorFetch(input, init);
+	};
+	await render(setup());
+	const disconnected = catalog(false); disconnected.slots = { strong: null, cheap: null, vision: null };
+	await answer(0, disconnected);
+	await click("toggle-claude-code");
+	await answer(1, { ...disconnected, models: [{ ...a, provider: CLAUDE_CODE_PROVIDER }],
+		providers: [{ id: CLAUDE_CODE_PROVIDER, envVar: "", keyPresent: true }] });
+	assert.equal(element("setup-next").hasAttribute("disabled"), true);
+	await act(async () => checks[0]!.resolve(Response.json({ state: "update-required", minimumVersion: CLAUDE_CODE_MINIMUM_VERSION, version: "1.0.0" })));
+	assert.match(element("claude-code-installation").textContent ?? "", /update required/);
+	assert.equal(element("setup-next").hasAttribute("disabled"), true);
+	await click("claude-code-check-again");
+	await act(async () => checks[1]!.resolve(Response.json({ state: "meets-minimum", minimumVersion: CLAUDE_CODE_MINIMUM_VERSION, version: CLAUDE_CODE_MINIMUM_VERSION })));
+	assert.equal(element("setup-next").hasAttribute("disabled"), false);
+	assert.ok(element("setup-stage-keys"));
+});
+
+test("Check again refreshes a missing Claude Code catalog once per successful check", async () => {
+	installFetch();
+	const priorFetch = globalThis.fetch;
+	const checks: ReturnType<typeof deferred<Response>>[] = [];
+	globalThis.fetch = async (input, init) => {
+		if (input === "/api/settings") return Response.json({ settings: { claudeCode: { enabled: true } } });
+		if (input === "/api/claude-code") {
+			const check = deferred<Response>(); checks.push(check); return check.promise;
+		}
+		return priorFetch(input, init);
+	};
+	const disconnected = catalog(false); disconnected.slots = { strong: null, cheap: null, vision: null };
+	await render(setup());
+	await answer(0, disconnected);
+	const notFound = { state: "not-found", minimumVersion: CLAUDE_CODE_MINIMUM_VERSION, version: null };
+	const installed = { state: "meets-minimum", minimumVersion: CLAUDE_CODE_MINIMUM_VERSION, version: CLAUDE_CODE_MINIMUM_VERSION };
+	await act(async () => checks[0]!.resolve(Response.json(notFound)));
+	assert.match(element("claude-code-installation").textContent ?? "", /Not found/);
+	assert.equal(element("setup-next").hasAttribute("disabled"), true);
+
+	await click("claude-code-check-again");
+	await act(async () => checks[1]!.resolve(Response.json(installed)));
+	assert.equal(requests.length, 2, "passing Check again must re-read the previously disconnected catalog");
+	await answer(1, disconnected);
+	assert.equal(requests.length, 2, "a still-disconnected result must not trigger a retry loop");
+	assert.equal(element("setup-next").hasAttribute("disabled"), true);
+
+	await click("claude-code-check-again");
+	await act(async () => checks[2]!.resolve(Response.json(installed)));
+	assert.equal(requests.length, 3, "a later explicit check can try again");
+	await answer(2, { ...disconnected, models: [{ ...a, provider: CLAUDE_CODE_PROVIDER }],
+		providers: [{ id: CLAUDE_CODE_PROVIDER, envVar: "", keyPresent: true }] });
+	assert.equal(element("setup-next").hasAttribute("disabled"), false);
+	assert.ok(element("setup-stage-keys"));
 });
 
 test("cold saved disconnected pins still enter the provider stage, without any model-selector frame", async () => {
@@ -231,6 +313,8 @@ for (const count of [0, 1, 2]) test(`connecting with ${count} saved slots only r
 	assert.ok(element("setup-stage-keys"));
 	const connected = { ...before, models: [{ ...b, provider: "other" }], providers: [{ id: "other", envVar: "OTHER_KEY", keyPresent: true }] };
 	await act(async () => notifySettingsSaved("keys")); await answer(2, connected);
+	assert.ok(element("setup-stage-keys"));
+	await click("setup-next");
 	assert.ok(element("setup-stage-pickers")); assert.equal(document.querySelector('[data-testid="setup-stage-keys"]'), null); assert.equal(closed, 0);
 	for (const slot of ["strong", "cheap", "vision"] as const) {
 		if (before.slots[slot]) continue;
@@ -252,6 +336,7 @@ test("a partial setup's model/thinking edits survive exclusive provider recovery
 	await act(async () => notifySettingsSaved("keys")); await answer(2, { ...before, models: [], providers: [] });
 	assert.ok(element("setup-stage-keys")); assert.equal(document.querySelector('[data-testid="setup-stage-pickers"]'), null);
 	await act(async () => notifySettingsSaved("keys")); await answer(3, before);
+	await click("setup-next");
 	assert.equal(element("setup-trigger-strong").textContent, "claude-opus-5-5▾");
 	assert.equal(element("setup-thinking-strong").textContent?.trim(), "medium▾");
 	await render(<Reader />); await render(<><Reader />{setup()}</>);
