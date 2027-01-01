@@ -191,6 +191,7 @@ const jobRunner = createJobRunner({
 	// null = honestly unavailable; the dispatch-level drop (below) uses the
 	// same signal so keyless servers never see the research tool at all.
 	searchProvider,
+	getLanguage: () => effectiveSettings().agent.language,
 });
 /** The app's ONE extraction pipeline instance — both front doors share it:
  *  quiz-triggered session runs (turn-service) and notes imports
@@ -199,6 +200,7 @@ export const extraction = createExtractionPipeline({
 	...stores,
 	canRunChatExtraction: (chatId) => !chatDeletionReserved(chatId),
 	getChunkTokens: () => effectiveSettings().graph.extractionChunkTokens,
+	getLanguage: () => effectiveSettings().agent.language,
 	stageProvider: (role) => resolveStageProvider(role),
 	readProviderKeyMissing: (provider, tier) =>
 		readProviderKeyMissing(provider) ? providerKeyMissingEnvelope(provider, [tier]) : null,
@@ -1011,6 +1013,7 @@ export async function handleChatInput(
 		// The session's kind (stage B): plugin kinds bring their phase prompts
 		// and native tool delta; every plugin contribution sees the exact id.
 		sessionKind: agentSessionKind(sessionKind),
+		language: effective.agent.language,
 	};
 	// PRACTICE BRANCH (owner design, 2026-10-04): a practice-shaped
 	// session (native practice or a practice-shaped plugin kind) builds
