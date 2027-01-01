@@ -235,19 +235,54 @@ export function capOutput(lines: string[]): { content: string; truncated: boolea
 	return { content: out.join("\n"), truncated: false };
 }
 
-/** Expand top-level brace alternatives: '*.{ts,tsx}' → ['*.ts', '*.tsx'].
- *  Nested braces are out of scope (pi's fd handles them; models rarely
- *  emit them — a non-expanding literal match is the graceful fallback). */
+/** Expand brace alternatives (including nested braces): '*.{ts,tsx}' → ['*.ts', '*.tsx'],
+ *  '{a,{b,c}}.md' → ['a.md', 'b.md', 'c.md']. Brace groups without a top-level
+ *  comma (e.g. '{{name}}.md' or '{name}.md') stay literal. */
 export function expandBraces(pattern: string): string[] {
 	const open = pattern.indexOf("{");
 	if (open === -1) return [pattern];
-	const close = pattern.indexOf("}", open);
+
+	let depth = 0;
+	let close = -1;
+	const parts: string[] = [];
+	let partStart = open + 1;
+
+	for (let i = open; i < pattern.length; i++) {
+		const ch = pattern[i]!;
+		if (ch === "{") {
+			depth++;
+		} else if (ch === "}") {
+			depth--;
+			if (depth === 0) {
+				parts.push(pattern.slice(partStart, i));
+				close = i;
+				break;
+			}
+		} else if (ch === "," && depth === 1) {
+			parts.push(pattern.slice(partStart, i));
+			partStart = i + 1;
+		}
+	}
+
 	if (close === -1) return [pattern];
+
 	const before = pattern.slice(0, open);
 	const after = pattern.slice(close + 1);
+
+	// A brace group with no comma at its level (e.g. '{name}' or '{{name}}')
+	// is literal text, not an alternation; still expand any braces after it.
+	if (parts.length === 1) {
+		const literal = pattern.slice(open, close + 1);
+		return expandBraces(after).map((rest) => before + literal + rest);
+	}
+
 	const alts: string[] = [];
-	for (const alt of pattern.slice(open + 1, close).split(",")) {
-		alts.push(...expandBraces(before + alt + after));
+	for (const alt of parts) {
+		for (const expandedAlt of expandBraces(alt)) {
+			for (const expandedAfter of expandBraces(after)) {
+				alts.push(before + expandedAlt + expandedAfter);
+			}
+		}
 	}
 	return alts;
 }

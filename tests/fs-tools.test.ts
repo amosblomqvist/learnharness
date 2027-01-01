@@ -80,6 +80,34 @@ describe("glob helpers (fs-shared)", () => {
 		assert.equal(matchGlob("code/main.ts", "*.{js,jsx}"), false);
 	});
 
+	it("nested braces and comma-free braces stay literal or expand at matching depth", () => {
+		assert.deepEqual(expandBraces("{{name}}.md"), ["{{name}}.md"]);
+		assert.deepEqual(expandBraces("{name}.md"), ["{name}.md"]);
+		assert.deepEqual(expandBraces("{name}.{ts,tsx}"), ["{name}.ts", "{name}.tsx"]);
+		assert.deepEqual(expandBraces("{a,{b,c}}.md"), ["a.md", "b.md", "c.md"]);
+		assert.equal(matchGlob("{{name}}.md", "{{name}}.md"), true);
+		assert.equal(matchGlob("name.md", "{{name}}.md"), false);
+		assert.equal(matchGlob("name.md", "{name}.md"), false);
+		assert.equal(matchGlob("b.md", "{a,{b,c}}.md"), true);
+	});
+
+	it("find and grep match {{name}}.md literally without selecting name.md", async () => {
+		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lh-braces-"));
+		try {
+			await fs.writeFile(path.join(dir, "{{name}}.md"), "needle in braced\n");
+			await fs.writeFile(path.join(dir, "name.md"), "needle in plain\n");
+
+			const found = await runText(findTool, { pattern: "{{name}}.md", path: dir });
+			assert.equal(found, "{{name}}.md");
+
+			const grepped = await runText(grepTool, { pattern: "needle", glob: "{{name}}.md", path: dir });
+			assert.match(grepped, /\{\{name\}\}\.md:1: needle in braced/);
+			assert.doesNotMatch(grepped, /(^|\n)name\.md:/);
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
 	it("question mark is one char, literals are escaped", () => {
 		assert.equal(globToRegex("a?c").test("abc"), true);
 		assert.equal(globToRegex("a?c").test("ac"), false);
