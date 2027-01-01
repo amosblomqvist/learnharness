@@ -54,7 +54,7 @@ import { useInteractionLayers } from "@/components/interaction-layers";
 import { useSettingsSaved } from "@/components/settings-signal";
 import { defaultOrderLevel, populateLevel } from "@/components/thinking-default";
 import { RefreshCw } from "lucide-react";
-import { CATALOG_REFRESH_MESSAGES, MODEL_CATALOG_LOAD_ERROR, refreshRemoteModelCatalog, useModelCatalog } from "@/components/model-catalog";
+import { CATALOG_REFRESH_MESSAGES, MODEL_CATALOG_LOAD_ERROR, checkAntigravityStatus, refreshRemoteModelCatalog, useModelCatalog } from "@/components/model-catalog";
 import { Hint } from "@/components/ui/hint";
 import { Button } from "@/components/ui/button";
 import { PromptSegmentDialog, type PromptDeleteOutcome, type PromptSaveOutcome } from "./prompt-segment-dialog";
@@ -66,7 +66,9 @@ import {
 	QUERY_SESSIONS_TOOL,
 	SEARCH_ENGINES,
 	resolveSettings,
+	antigravityToolBudgetWarning,
 	isFileAccessFolder,
+	type AntigravityToolBudget,
 	type AgentSettings,
 	type CompactionSettings,
 	type GraphSettings,
@@ -357,6 +359,7 @@ export function AgentSection({
 	models,
 	graph,
 	compaction,
+	antigravityEnabled = false,
 	onSectionChange,
 	onDeletePromptOverride,
 	onModelsChange,
@@ -373,6 +376,8 @@ export function AgentSection({
 	/** The `compaction` section — its own PUT (the threshold is engine
 	 *  behavior, not an agent-section key; owner round 14, Agent tab). */
 	compaction: CompactionSettings | undefined;
+	/** Show Antigravity MCP tool-budget warning only while Antigravity is enabled. */
+	antigravityEnabled?: boolean;
 	/** Writes the composed WHOLE agent section (replace-PUT discipline). */
 	onSectionChange: (next: AgentSettings, confirms?: (stored: AgentSettings) => boolean) => boolean | Promise<boolean>;
 	/** Order the override DELETE against Settings' full-record acknowledgements. */
@@ -406,6 +411,19 @@ export function AgentSection({
 	const [openMenu, setOpenMenu] = useState<{ target: ModelSlotName | "search"; kind: "model" | "thinking" | "engine" | "cache" } | null>(null);
 	const [advancedModels, setAdvancedModels] = useState(false);
 	const [workerConcurrencyError, setWorkerConcurrencyError] = useState<string | null>(null);
+	const [antigravityToolBudget, setAntigravityToolBudget] = useState<AntigravityToolBudget | undefined>(undefined);
+	const toolsKey = JSON.stringify(agent?.tools ?? {});
+	useEffect(() => {
+		if (!antigravityEnabled) {
+			setAntigravityToolBudget(undefined);
+			return;
+		}
+		let cancelled = false;
+		void checkAntigravityStatus(false)
+			.then((status) => { if (!cancelled) setAntigravityToolBudget(status.toolBudget); })
+			.catch(() => { if (!cancelled) setAntigravityToolBudget(undefined); });
+		return () => { cancelled = true; };
+	}, [antigravityEnabled, toolsKey]);
 	const menuAnchorRef = useRef<HTMLSpanElement>(null);
 	const interactions = useInteractionLayers();
 
@@ -767,6 +785,11 @@ export function AgentSection({
 			</SettingsGroup>
 
 			<SettingsGroup label="Tools" testid="group-tools">
+				{antigravityEnabled && antigravityToolBudgetWarning(antigravityToolBudget) && (
+					<p role="alert" data-testid="agent-antigravity-tool-budget-warning" className="rounded-md border border-warning/40 bg-warning/10 px-2.5 py-2 text-xs leading-relaxed text-warning">
+						{antigravityToolBudgetWarning(antigravityToolBudget)}
+					</p>
+				)}
 				{/* The prober's graph tools (wave 7, owner ruling 2026-09-23):
 				    FIRST row of the group — its subject is the map, its
 				    mechanism is agent capability, so it lives in Tools but

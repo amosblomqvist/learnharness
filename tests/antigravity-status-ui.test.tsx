@@ -87,3 +87,39 @@ test("failed opt-in stays off and never probes", async () => {
 test("installation status does not claim model access merely from the minimum version", () => {
 	assert.equal(antigravityStatusLabel({ state: "meets-minimum", version: "1.5.28", minimumVersion: ANTIGRAVITY_MINIMUM_VERSION, catalogError: "Discovery failed" }), "Version 1.5.28 · meets minimum");
 });
+
+test("MCP tool-budget warning shows only when Antigravity is enabled and budget is exceeded", async () => {
+	let on = false;
+	globalThis.fetch = (async (url, init) => {
+		if (url === "/api/settings") return Response.json({ settings: { version: 1, ...(on ? { antigravity: { enabled: true } } : {}) } });
+		if (url === "/api/settings/antigravity") {
+			on = JSON.parse(String(init?.body)).enabled;
+			return Response.json({ settings: { version: 1, antigravity: { enabled: on } } });
+		}
+		return Response.json({
+			state: "meets-minimum",
+			version: "1.6.1",
+			minimumVersion: ANTIGRAVITY_MINIMUM_VERSION,
+			modelCount: 2,
+			toolBudget: {
+				bytes: 23_605,
+				limitBytes: 21_000,
+				toolCount: 14,
+				exceeded: true,
+				largestTools: [{ name: "quiz", bytes: 5_037 }, { name: "query_sessions", bytes: 3_374 }],
+			},
+		});
+	}) as typeof fetch;
+
+	await mount();
+	assert.equal(document.querySelector('[data-testid="antigravity-tool-budget-warning"]'), null);
+
+	await act(async () => toggle().click());
+	const warning = document.querySelector('[data-testid="antigravity-tool-budget-warning"]');
+	assert.ok(warning, "warning should render while Antigravity is enabled and over budget");
+	assert.match(warning.textContent ?? "", /23\.6 KB/);
+	assert.match(warning.textContent ?? "", /quiz/);
+
+	await act(async () => toggle().click());
+	assert.equal(document.querySelector('[data-testid="antigravity-tool-budget-warning"]'), null, "warning must disappear when Antigravity is disabled");
+});

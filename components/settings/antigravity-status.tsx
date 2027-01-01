@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ANTIGRAVITY_MINIMUM_VERSION, type AntigravityStatus, type UserSettings } from "@/src/core";
+import { ANTIGRAVITY_MINIMUM_VERSION, antigravityToolBudgetWarning, type AntigravityStatus, type UserSettings } from "@/src/core";
 import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
 import { checkAntigravityStatus } from "@/components/model-catalog";
 import { Button } from "@/components/ui/button";
@@ -48,7 +48,10 @@ export function AntigravityInstallationStatus() {
 		void read();
 		return () => { settingsRead.current?.abort(); settingsWrite.current?.abort(); };
 	}, [read]);
-	useSettingsSaved((section) => { if (section === "antigravity") void read(); });
+	useSettingsSaved((section) => {
+		if (section === "antigravity") void read();
+		else if (section === "agent" && enabled) void refresh(false);
+	});
 
 	const save = async (next: boolean) => {
 		const controller = new AbortController();
@@ -110,6 +113,11 @@ export function AntigravityInstallationStatus() {
 				<Button type="button" size="xs" variant="outline" className="cursor-pointer disabled:cursor-not-allowed" disabled={busy} onClick={() => void refresh(true)} data-testid="antigravity-check-again">Check again</Button>
 			</div>
 			{!busy && status?.catalogError && <p role="alert" className="text-xs text-error">{status.catalogError}</p>}
+			{!busy && antigravityToolBudgetWarning(status?.toolBudget) && (
+				<p role="alert" data-testid="antigravity-tool-budget-warning" className="rounded-md border border-warning/40 bg-warning/10 px-2.5 py-2 text-xs leading-relaxed text-warning">
+					{antigravityToolBudgetWarning(status?.toolBudget)}
+				</p>
+			)}
 			<p className="text-xs leading-relaxed text-muted-foreground"><strong className="font-medium">Install and sign in to Antigravity CLI (agy) in your terminal, then select a model in Models.</strong> LearnHarness starts it on demand; no background process required.</p>
 			<p className="text-xs leading-relaxed text-muted-foreground">Checks version and discovers models without inference—not a guarantee of quota or successful inference. Antigravity controls billing. Requires v{ANTIGRAVITY_MINIMUM_VERSION}+. <a href="https://antigravity.google/docs/getting-started" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">Setup ↗</a></p>
 			<p className="text-xs leading-relaxed text-muted-foreground">Antigravity uses its native tool permissions. Actions already allowed by the CLI may not request LearnHarness approval.</p>
