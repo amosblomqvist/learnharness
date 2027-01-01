@@ -121,6 +121,7 @@ jobs do not make the session busy. These flags are not persisted status.
 export interface ChatListItem extends ChatSummary {
     busy: boolean;
     compacting: boolean;
+    naming?: boolean;
 }
 ```
 
@@ -130,6 +131,7 @@ export interface ChatListItem extends ChatSummary {
 
 - [busy](#chatlistitem-busy)
 - [compacting](#chatlistitem-compacting)
+- [naming](#chatlistitem-naming)
 
 ### ChatListItem busy
 
@@ -146,6 +148,14 @@ Supplied by the live compaction registry, not by saved compaction markers.
 compacting: boolean;
 ```
 
+### ChatListItem naming
+
+True while a model is naming the session.
+
+```ts
+naming?: boolean;
+```
+
 ## ChatRecord
 
 Public SDK type, exported as `ChatRecord`. Import with `import type`; the SDK has no runtime exports.
@@ -158,6 +168,7 @@ Usage, images, plan state and side conversations are session-owned records.
 export interface ChatRecord {
     id: string;
     title: string;
+    titleRenamed?: boolean;
     createdAt: string;
     updatedAt: string;
     messages: LhMessage[];
@@ -178,6 +189,7 @@ export interface ChatRecord {
 
 - [id](#chatrecord-id)
 - [title](#chatrecord-title)
+- [titleRenamed](#chatrecord-titlerenamed)
 - [createdAt](#chatrecord-createdat)
 - [updatedAt](#chatrecord-updatedat)
 - [messages](#chatrecord-messages)
@@ -200,6 +212,15 @@ id: string;
 
 ```ts
 title: string;
+```
+
+### ChatRecord titleRenamed
+
+The learner typed this title, so the first automatic name must not
+replace it. An explicit Regenerate clears it.
+
+```ts
+titleRenamed?: boolean;
 ```
 
 ### ChatRecord createdAt
@@ -917,6 +938,7 @@ export interface TurnUsage {
     at: string;
     model: string;
     steps: CallUsage[];
+    purpose?: "session-name";
 }
 ```
 
@@ -929,6 +951,7 @@ export interface TurnUsage {
 - [at](#turnusage-at)
 - [model](#turnusage-model)
 - [steps](#turnusage-steps)
+- [purpose](#turnusage-purpose)
 
 ### TurnUsage id
 
@@ -969,4 +992,12 @@ One entry per agent step (model call) in this turn.
 
 ```ts
 steps: CallUsage[];
+```
+
+### TurnUsage purpose
+
+Set when the calls named the session instead of running a turn.
+
+```ts
+purpose?: "session-name";
 ```

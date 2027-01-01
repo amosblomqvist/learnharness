@@ -40,6 +40,9 @@ export interface ChatSessionKindBinding {
 export interface ChatRecord {
 	id: string;
 	title: string;
+	/** The learner typed this title, so the first automatic name must not
+	 * replace it. An explicit Regenerate clears it. */
+	titleRenamed?: boolean;
 	createdAt: string;
 	updatedAt: string;
 	messages: LhMessage[];
@@ -220,6 +223,8 @@ export interface TurnUsage {
 	model: string;
 	/** One entry per agent step (model call) in this turn. */
 	steps: CallUsage[];
+	/** Set when the calls named the session instead of running a turn. */
+	purpose?: "session-name";
 }
 
 // ─── Plan blocks (the plan lives in the chat) ────────────────────────────────
@@ -347,6 +352,8 @@ export interface ChatListItem extends ChatSummary {
 	/** True while background context compaction holds the chat's model gate.
 	 * Supplied by the live compaction registry, not by saved compaction markers. */
 	compacting: boolean;
+	/** True while a model is naming the session. */
+	naming?: boolean;
 }
 
 // ─── Learner images in the lesson (issue #363) ──────────────────────────────

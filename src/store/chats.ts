@@ -61,7 +61,7 @@ function invalidateChatObservers(observers?: Set<ChatWriteObserver>): void {
 }
 
 /** THE SILENCE LAW (push S6, 2026-10-02): chats-changed announces ONLY
- *  list-SHAPE mutations — createChat, renameChat, deleteChat (below,
+ *  list-SHAPE mutations — createChat, renameChat, saveGeneratedTitle, deleteChat (below,
  *  each emits post-write). The content writers (saveMessages,
  *  appendTurnUsage, appendExtractionUsage, saveSettings, saveTree) are
  *  DELIBERATELY SILENT: saveMessages fires per turn-persist and would
@@ -264,7 +264,7 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 						console.error(`[chat ${id}] expected updatedAt to be a string — skipping summary`);
 						return null;
 					}
-					const { messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, sessionKindBinding: _sessionKindBinding, antigravityResume: _antigravityResume, hasRecord: _hasRecord, ...summary } = record as StoredChatRecord & { hasRecord?: unknown };
+					const { messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, sessionKindBinding: _sessionKindBinding, antigravityResume: _antigravityResume, hasRecord: _hasRecord, titleRenamed: _titleRenamed, ...summary } = record as StoredChatRecord & { hasRecord?: unknown };
 					const projected = projectMessages?.(record) ?? messages;
 					return {
 						// turns and extractions stay out of the list payload (list =
@@ -405,10 +405,24 @@ function saveSettings(id: string, settings: ChatSettings): void {
 function renameChat(id: string, title: string): StoredChatRecord {
 	const record = getStoredChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
-	record.title = title.trim() || "Untitled session";
+	const next = title.trim() || "Untitled session";
+	if (next !== record.title) record.titleRenamed = true;
+	record.title = next;
 	writeChat(record, "metadata");
 	emit("chats-changed", {});
 	return publicChat(record);
+}
+
+/** Synchronous compare-and-save: a rename that landed first is kept. */
+function saveGeneratedTitle(id: string, title: string, expectedTitle: string): string | null {
+	const record = getStoredChat(id);
+	if (!record) return null;
+	if (record.title !== expectedTitle) return record.title;
+	record.title = title;
+	delete record.titleRenamed;
+	writeChat(record, "metadata");
+	emit("chats-changed", {});
+	return title;
 }
 
 /** Delete the session record file entirely (session-deletion wave 6,
@@ -488,6 +502,7 @@ export const chatStore: ChatStore = {
 	saveTree,
 	saveSettings,
 	renameChat,
+	saveGeneratedTitle,
 	deleteChat,
 	appendTurnUsage,
 	appendExtractionUsage,

@@ -25,7 +25,7 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
  *  section's slot rows. */
 const SLOT_META: Record<ModelSlotName, { label: string; roster: string }> = {
 	strong: { label: "Strong", roster: "Prober, teacher" },
-	cheap: { label: "Cheap", roster: "Researcher, demo builder, extractor, auditor" },
+	cheap: { label: "Cheap", roster: "Researcher, demo builder, extractor, auditor, session names" },
 	vision: { label: "Vision", roster: "Visual maker + PDF reader" },
 };
 const SLOT_ORDER: readonly ModelSlotName[] = ["strong", "cheap", "vision"];
