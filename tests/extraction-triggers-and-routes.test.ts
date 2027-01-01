@@ -207,7 +207,7 @@ it("a full Graph ring follows local model/key setup without extraction, even aft
 
 it("only claims a custom API key is missing for a matching API-key binding", async () => {
 	const id = chat([assistant("full", "A concept worth extracting. ".repeat(240))]);
-	const endpoint = { baseUrl: "http://fixture.invalid/v1", authMode: "apiKey" as const, models: [{ id: "fixture" }] };
+	const endpoint = { id: CUSTOM_PROVIDER.id, baseUrl: "http://fixture.invalid/v1", authMode: "apiKey" as const, models: [{ id: "fixture" }] };
 	const settings = { version: 1, graph: { extractionChunkTokens: 500 }, models: { cheap: { model: { provider: CUSTOM_PROVIDER.id, id: "fixture" } } } };
 	try {
 		const bound = authorizeFixture(endpoint, "synthetic-test-key-not-a-credential");
@@ -219,7 +219,7 @@ it("only claims a custom API key is missing for a matching API-key binding", asy
 		assert.equal((await readCoverage(id))?.setupHint, providerKeyMissing(CUSTOM_PROVIDER.id, ["cheap"]).error);
 		stores.settingsStore.writeSettings({ ...settings, customProvider: authorizeFixture({ ...endpoint, authMode: "keyless" }) });
 		assert.equal((await readCoverage(id))?.setupHint, undefined, "an explicitly keyless endpoint does not need a key");
-	} finally { persistCustomAuth(undefined, undefined); }
+	} finally { persistCustomAuth(CUSTOM_PROVIDER.id, undefined, undefined); }
 });
 
 it("exposes no setup hint below budget, while starting, on deletion, or with Graph off or unavailable", async () => {
