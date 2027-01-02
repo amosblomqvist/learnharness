@@ -16,6 +16,7 @@ import { createInteractionLayers, useInteractionLayers, type InteractionLayersCo
 import { isShownOnPage } from "../components/plugin-input-focus.ts";
 import { KeyboardShortcuts } from "../components/keyboard-shortcuts.tsx";
 import { PluginWidgets } from "../components/plugins.tsx";
+import type { ChatSettings } from "../src/core";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import type { PluginFrontendContext } from "../src/core/plugins.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
@@ -57,6 +58,7 @@ async function withPage(pathname: string, page: ReactNode, messages: LhMessage[]
 		</HostRouteLifetimeContext.Provider></HostContentRootContext.Provider>;
 	}
 	const writes: string[] = [];
+	let sessionSettings: ChatSettings = { model, thinkingLevel: "low" };
 	const savedObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
 	Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, writable: true, value: class { observe() {} unobserve() {} disconnect() {} } });
 	let fixture: Awaited<ReturnType<typeof mountPluginChrome>> | undefined;
@@ -80,10 +82,16 @@ async function withPage(pathname: string, page: ReactNode, messages: LhMessage[]
 				return () => { for (const [object, key, descriptor] of saved) { if (descriptor) Object.defineProperty(object, key, descriptor); else Reflect.deleteProperty(object, key); } };
 			}, fetch: async (input, init) => {
 				const url = String(input);
-				if (init?.method && init.method !== "GET") writes.push(`${init.method} ${url}`);
+				const method = init?.method ?? "GET";
+				if (method !== "GET") writes.push(`${method} ${url}`);
 				if (url === "/api/models") return Response.json(catalog);
 				if (url === "/api/settings") return Response.json({ settings: { models: slots } });
-				if (url === "/api/chats/one") return Response.json({ id: "one", messages, settings: { model, thinkingLevel: "low" } });
+				if (url === "/api/chats/one") return Response.json({ id: "one", messages, settings: sessionSettings });
+				if (url === "/api/chats/one/settings" && method === "GET") return Response.json({ settings: sessionSettings, strong: slots.strong });
+				if (url === "/api/chats/one/settings" && method === "PUT") {
+					sessionSettings = JSON.parse(String(init?.body)) as ChatSettings;
+					return Response.json({ settings: sessionSettings });
+				}
 				if (url === "/api/chats/one/side-chats") return Response.json({ threads: [] });
 				if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [], turnInFlight: false });
 				if (url === "/api/graph") return Response.json({ nodes: [], propositions: [], edges: [], logicalEdges: [], impLinks: [], chains: [], sessions: {}, fileSources: {} });

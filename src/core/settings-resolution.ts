@@ -112,6 +112,25 @@ export interface EffectiveSettings {
 	customProvider: { baseUrl: string; models: CustomModel[]; overrides: Record<string, CustomModelOverride>; manualModels: string[] };
 }
 
+/** A confirmed session (including an unstamped one) and the only global
+ * fallback the picker reads. Never send the rest of the session or slots. */
+export interface SessionModelSnapshot {
+	settings: ChatSettings;
+	strong?: ChatSettings;
+}
+
+export function sessionModelSnapshot(settings: ChatSettings | undefined, strong: ModelSlot | undefined): SessionModelSnapshot {
+	const pick = ({ model, thinkingLevel }: ChatSettings): ChatSettings => ({
+		model: model && { provider: model.provider, id: model.id },
+		thinkingLevel,
+	});
+	const slot = resolveSlot(strong);
+	return {
+		settings: pick(settings ?? {}),
+		strong: slot ? { model: { provider: slot.provider, id: slot.id }, thinkingLevel: slot.thinkingLevel } : undefined,
+	};
+}
+
 /** The conversation pair's chain (BYOK, owner 2026-09-22): the chat's own
  *  model override over the STRONG slot, each field independent (a bare
  *  chat thinking level rides the strong slot's model). null = no model

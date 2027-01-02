@@ -12,8 +12,8 @@ import { providerKeyLabel, classifyKeys } from "../components/settings/keys-sect
 import { checkAntigravityStatus, refreshRemoteModelCatalog, useModelCatalog } from "../components/model-catalog.ts";
 import { notifySettingsSaved } from "../components/settings-signal.ts";
 import { useModelSetup, savedSlotsConfigured, selectedModelUnavailable, strongKeyless, openModelPicker } from "../components/setup-cta.tsx";
-import { StatsBar } from "../components/stats-bar.tsx";
 import { ComposerModelDisplay } from "../components/model-picker.tsx";
+import { StatsBar } from "../components/stats-bar.tsx";
 import { dispatchFocusedPluginShortcut } from "../components/plugin-input-focus.ts";
 import { createPluginUiStore, PluginUiHost } from "../components/plugin-ui-host.tsx";
 import { CLAUDE_CODE_MINIMUM_VERSION, CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER, type ModelCatalogEntry, type ModelCatalogHttpResponse, type ModelsSettings, type PluginThinkingPickerProps } from "../src/core/index.ts";
@@ -381,7 +381,7 @@ for (const chatId of [undefined, "fixture"] as const) test(`${chatId ? "session"
 	const requestsOnly = globalThis.fetch;
 	globalThis.fetch = async (input, init) => {
 		if (input === "/api/settings") return Response.json({ settings: { models: { strong } } });
-		if (input === "/api/chats/fixture") return Response.json({ settings: strong });
+		if (input === "/api/chats/fixture/settings") return Response.json({ settings: strong });
 		return requestsOnly(input, init);
 	};
 	await warm(body);
@@ -409,7 +409,7 @@ test("custom reconnect shows the level Pi will run without rewriting a session o
 	const sessionWrites: unknown[] = [];
 	globalThis.fetch = async (input, init) => {
 		if (input === "/api/settings") return Response.json({ settings: { models } });
-		if (input === "/api/chats/fixture") return Response.json({ settings: strong });
+		if (input === "/api/chats/fixture/settings" && !init?.method) return Response.json({ settings: strong });
 		if (input === "/api/chats/fixture/settings") { sessionWrites.push(init?.body); return Response.json({ settings: strong }); }
 		return requestsOnly(input, init);
 	};
@@ -445,7 +445,7 @@ test("the composer seed displays effective effort through delayed and failed cat
 	const sessionWrites: unknown[] = [];
 	globalThis.fetch = async (input, init) => {
 		if (input === "/api/settings") return Response.json({ settings: null });
-		if (input === "/api/chats/fixture") return session.promise;
+		if (input === "/api/chats/fixture/settings" && !init?.method) return session.promise;
 		if (input === "/api/chats/fixture/settings") { sessionWrites.push(init?.body); return Response.json({ settings: stored }); }
 		return requestsOnly(input, init);
 	};
@@ -533,6 +533,125 @@ test("saved completeness follows ordinary repairs and survives temporary connect
 	assert.equal(state!.configured, true); assert.equal(state!.zeroKeys, true, "saved is not connected");
 });
 
+test("Back can paint a cached lesson seed but changing thinking only writes the current session model", async () => {
+	installFetch();
+	const body = catalog();
+	body.models = [a, { ...b, supportedLevels: ["off", "low", "medium"] }];
+	const strong = body.slots.strong!;
+	const switched = { model: { provider: b.provider, id: b.id }, thinkingLevel: "low" };
+	const reads: string[] = [];
+	const puts: unknown[] = [];
+	const back = deferred<Response>();
+	const prior = globalThis.fetch;
+	globalThis.fetch = async (input, init) => {
+		if (input === "/api/models") return prior(input, init);
+		const path = String(input);
+		if (init?.method === "PUT") {
+			assert.equal(path, "/api/chats/lesson/settings");
+			const settings = JSON.parse(String(init.body));
+			puts.push(settings);
+			return Response.json({ settings });
+		}
+		reads.push(path);
+		return path === "/api/chats/lesson/settings" && reads.filter(p => p === path).length === 2
+			? back.promise : Response.json({ settings: strong });
+	};
+	await warm(body);
+	const identities: Array<string | undefined> = [];
+	const record = (id: string | undefined) => identities.push(id);
+	const lesson = (id: string) => <ComposerModelDisplay seed={strong}>
+		<StatsBar turns={[]} chatId={id} onModelChange={record} />
+	</ComposerModelDisplay>;
+	await render(lesson("lesson"));
+	await click("stats-model"); await click("model-option-claude-opus-5-5");
+	assert.deepEqual(puts, [switched]);
+	await render(lesson("other"));
+	await render(lesson("lesson")); // Back: the original RSC display seed, not a new server render.
+	assert.equal(identities.at(-1), undefined, "a cached display cannot authorize the Send guard");
+	await click("stats-thinking");
+	assert.equal(document.querySelector('[data-testid="thinking-menu"]'), null, "pending Back read must not allow a stale read-modify-write");
+	await act(async () => { window.dispatchEvent(new CustomEvent("lh:kbd-cycle-thinking")); });
+	assert.deepEqual(puts, [switched], "the keyboard shortcut also waits for the current model");
+	await act(async () => back.resolve(Response.json({ settings: switched })));
+	assert.equal(identities.at(-1), `${b.provider}:${b.id}`);
+	await click("stats-thinking"); await click("thinking-option-off");
+	assert.deepEqual(puts, [switched, { model: switched.model, thinkingLevel: "off" }]);
+	assert.deepEqual(reads, ["lesson", "other", "lesson"].map(id => `/api/chats/${id}/settings`));
+});
+
+test("a cached seed is display-only; one narrow read per mount or refresh wins over stale responses", async () => {
+	installFetch();
+	const body = catalog();
+	const strong = body.slots.strong!;
+	const pinned = { model: { provider: b.provider, id: b.id }, thinkingLevel: "medium" as const };
+	const paths: string[] = [];
+	const reads: ReturnType<typeof deferred<Response>>[] = [];
+	const prior = globalThis.fetch;
+	globalThis.fetch = async (input, init) => {
+		if (input === "/api/models") return prior(input, init);
+		paths.push(String(input));
+		const read = deferred<Response>(); reads.push(read);
+		return read.promise;
+	};
+	const identities: Array<string | undefined> = [];
+	const record = (id: string | undefined) => identities.push(id);
+	const lesson = (id: string) => <ComposerModelDisplay seed={pinned}>
+		<StatsBar turns={[]} chatId={id} onModelChange={record} />
+	</ComposerModelDisplay>;
+	await render(lesson("fixture"));
+	assert.deepEqual(paths, ["/api/chats/fixture/settings"]);
+	assert.match(element("stats-model").textContent ?? "", /^claude-opus-5-5/);
+	assert.deepEqual(identities, [undefined], "the first paint is not the session record");
+	await answer(0, body);
+	const reply = (index: number, response: Response) => act(async () => reads[index]!.resolve(response));
+	const refresh = () => act(async () => notifySettingsSaved("models"));
+	await reply(0, new Response(null, { status: 503 }));
+	assert.equal(identities.at(-1), undefined, "a failed mount read cannot promote the cached seed");
+	await refresh(); await reply(1, Response.json({ settings: pinned, strong }));
+	assert.equal(identities.at(-1), `${b.provider}:${b.id}`);
+	await refresh(); await reply(2, new Response(null, { status: 503 }));
+	assert.equal(identities.at(-1), `${b.provider}:${b.id}`, "failed refresh retains the last confirmed model");
+	await refresh(); await refresh();
+	await reply(4, Response.json({ settings: {}, strong }));
+	await reply(3, Response.json({ settings: pinned, strong }));
+	assert.equal(identities.at(-1), `${a.provider}:${a.id}`, "newer confirmed legacy record wins");
+	await refresh(); // keep the previous session's response in flight during navigation
+	await render(lesson("next"));
+	await reply(5, Response.json({ settings: {}, strong }));
+	assert.equal(identities.at(-1), undefined, "the previous session cannot become this lesson's identity");
+	await reply(6, Response.json({ settings: pinned }));
+	assert.equal(identities.at(-1), `${b.provider}:${b.id}`);
+	assert.deepEqual(paths, [...Array(6).fill("/api/chats/fixture/settings"), "/api/chats/next/settings"]);
+});
+
+test("cold picker shows the saved model without inheriting an inert Strong thinking preference", async () => {
+	installFetch();
+	const paths: string[] = [];
+	const prior = globalThis.fetch;
+	const pinned = { model: { provider: b.provider, id: b.id } };
+	globalThis.fetch = async (input, init) => {
+		paths.push(String(input));
+		if (input === "/api/chats/cold/settings") return Response.json({ settings: pinned, strong: { thinkingLevel: "high" } });
+		return prior(input, init);
+	};
+	// This file intentionally shares a stale-while-revalidate cache. Clear
+	// it through the real connection-change path before mounting the picker.
+	await render(<Reader />);
+	await act(async () => notifySettingsSaved("keys"));
+	assert.equal(snapshot.catalog, undefined, "a genuinely cold picker fixture");
+	await render(<><Reader /><ComposerModelDisplay seed={pinned}><StatsBar turns={[]} chatId="cold" /></ComposerModelDisplay></>);
+	assert.equal(element("stats-model").textContent, "claude-opus-5-5▾", "saved label is visible before any catalog reply");
+	assert.equal(element("stats-thinking").textContent, "—▾", "an unconfigured Strong slot cannot supply a thinking level");
+	await click("stats-model");
+	assert.ok(element("model-menu"), "the menu can be opened without waiting for the catalog");
+	assert.equal(document.querySelector('[data-testid="model-option-claude-opus-5-5"]'), null);
+	const catalogRequests = requests.length;
+	for (let i = catalogRequests - 1; i >= 0; i--) await answer(i, catalog());
+	assert.equal(element("model-option-claude-opus-5-5").hasAttribute("disabled"), false, "usable model options appear once catalog data arrives");
+	assert.match(element("stats-thinking").textContent ?? "", /^medium/i, "the displayed level now uses the selected model's ladder");
+	assert.deepEqual(paths.filter(path => path !== "/api/models"), ["/api/chats/cold/settings"], "one narrow read, no full history or global settings GET during fast open");
+});
+
 test("blocked session recovery opens its ordinary picker, never changes Strong or substitutes a model", async () => {
 	installFetch(); const available = { ...b, provider: "other" }; const body = catalog();
 	body.models = [available]; body.providers = [{ id: "other", envVar: "OTHER_KEY", keyPresent: true }];
@@ -540,9 +659,10 @@ test("blocked session recovery opens its ordinary picker, never changes Strong o
 	const globals: ModelsSettings = { strong: body.slots.strong };
 	const session = { model: { provider: a.provider, id: a.id }, thinkingLevel: "xhigh" };
 	const requestsOnly = globalThis.fetch; const sessionWrites: unknown[] = [];
+	const late = deferred<Response>(); let refreshing = false;
 	globalThis.fetch = async (input, init) => {
 		if (input === "/api/settings") return Response.json({ settings: { models: globals } });
-		if (input === "/api/chats/fixture") return Response.json({ settings: session });
+		if (input === "/api/chats/fixture/settings" && !init?.method) return refreshing ? late.promise : Response.json({ settings: session, ...globals });
 		if (input === "/api/chats/fixture/settings") { const next = JSON.parse(String(init?.body)); sessionWrites.push(next); return Response.json({ settings: next }); }
 		return requestsOnly(input, init);
 	};
@@ -551,27 +671,30 @@ test("blocked session recovery opens its ordinary picker, never changes Strong o
 	assert.equal(selected, `${a.provider}:${a.id}`, "current session does not inherit a different Strong pin");
 	assert.equal(selectedModelUnavailable(body, selected), true);
 	assert.deepEqual(sessionWrites, []);
+	refreshing = true;
+	await act(async () => notifySettingsSaved("models"));
 	await act(async () => openModelPicker());
 	assert.ok(element("model-menu")); assert.equal(document.querySelector('[data-testid="setup-dialog"]'), null);
 	assert.equal(document.querySelector('[data-testid="model-option-vendor_model_free"]'), null);
 	await click("model-option-claude-opus-5-5");
 	assert.deepEqual(sessionWrites, [{ model: { provider: "other", id: b.id }, thinkingLevel: "xhigh" }]);
-	assert.equal(selected, `other:${b.id}`); assert.deepEqual(globals, { strong: body.slots.strong });
+	await act(async () => late.resolve(Response.json({ settings: session, ...globals })));
+	assert.equal(selected, `other:${b.id}`, "a late read cannot undo a confirmed pick");
+	assert.deepEqual(globals, { strong: body.slots.strong });
 });
 
 for (const result of ["override", "legacy", "http-failure", "network-failure"] as const) test(`known catalog never enforces provisional Strong on a pending session; session read ${result}`, async () => {
 	installFetch(); const available = { ...b, provider: "other" }; const body = catalog();
 	body.models = [available]; body.providers = [{ id: "other", envVar: "OTHER_KEY", keyPresent: true }];
 	// Global Strong is unavailable, but this existing session owns a valid
-	// model. Resolve global settings first while keeping its record pending.
+	// model. The settings snapshot, including Strong, is still pending.
 	const globals: ModelsSettings = { strong: { model: { provider: a.provider, id: a.id }, thinkingLevel: "xhigh" } };
 	let resolveSession!: (response: Response) => void;
 	let rejectSession!: (reason: Error) => void;
 	const sessionRead = new Promise<Response>((resolve, reject) => { resolveSession = resolve; rejectSession = reject; });
 	const requestsOnly = globalThis.fetch;
 	globalThis.fetch = async (input, init) => {
-		if (input === "/api/settings") return Response.json({ settings: { models: globals } });
-		if (input === "/api/chats/fixture") return sessionRead;
+		if (input === "/api/chats/fixture/settings") return sessionRead;
 		return requestsOnly(input, init);
 	};
 	await warm(body); const identities: Array<string | undefined> = [];
@@ -583,7 +706,7 @@ for (const result of ["override", "legacy", "http-failure", "network-failure"] a
 	await act(async () => {
 		if (result === "network-failure") rejectSession(new Error("fixture connection failure"));
 		else if (result === "http-failure") resolveSession(Response.json({ error: "fixture unavailable" }, { status: 503 }));
-		else resolveSession(Response.json(result === "legacy" ? {} : { settings: { model: { provider: available.provider, id: available.id }, thinkingLevel: "medium" } }));
+		else resolveSession(Response.json(result === "legacy" ? { settings: {}, ...globals } : { ...globals, settings: { model: { provider: available.provider, id: available.id }, thinkingLevel: "medium" } }));
 	});
 	const expected = result === "legacy" ? `${a.provider}:${a.id}` : result === "override" ? `other:${b.id}` : undefined;
 	assert.equal(identities.at(-1), expected);

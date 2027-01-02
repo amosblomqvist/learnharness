@@ -3,10 +3,21 @@ import {
 	effectiveSettings,
 	getChat,
 	parseSettingsBody,
+	readSettingsRecord,
 	stores,
 	validateChatSettings,
 } from "@/src/server";
-import type { ChatSettings } from "@/src/core";
+import { sessionModelSnapshot, type ChatSettings } from "@/src/core";
+
+/** Refresh the picker without projecting or transferring the transcript. */
+export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+	const { id } = await params;
+	const chat = getChat(id);
+	if (!chat) return Response.json({ error: "Not found" }, { status: 404 });
+	return Response.json(sessionModelSnapshot(chat.settings, readSettingsRecord()?.models?.strong), {
+		headers: { "Cache-Control": "no-store" },
+	});
+}
 
 /**
  * The per-chat model control (model-control wave): replace-whole settings —
