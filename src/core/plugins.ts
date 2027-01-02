@@ -240,9 +240,10 @@ export interface PluginFreeSessionKindDefinition extends PluginSessionKindDefini
 /** Other plugins' matching instructions and ordinary tools still apply additively. */
 export type PluginSessionKindDefinition = PluginTeachingSessionKindDefinition | PluginPracticeSessionKindDefinition | PluginFreeSessionKindDefinition;
 type ImmutableRecordJson = null | boolean | number | string | readonly ImmutableRecordJson[] | { readonly [key: string]: ImmutableRecordJson };
-/** One accepted selected practice conclusion in the owning record's batch.
- * All indexes refer to `PluginRecordBatch.context.messages`, not `batch.messages`. */
-export interface PluginRecordPracticeConclusion {
+/** One accepted selected practice problem of the record's own plugin, as the host
+ * admitted it. All indexes refer to `PluginRecordBatch.context.messages`, not
+ * `batch.messages`. */
+export interface PluginRecordPracticeProblem {
 	readonly problem: {
 		readonly problemId: string;
 		readonly pluginId: string;
@@ -252,16 +253,19 @@ export interface PluginRecordPracticeConclusion {
 		readonly resultMessageIndex: number;
 		readonly input: Readonly<Omit<PluginSelectedProblemInput<ImmutableRecordJson>, "target">> & { readonly target?: readonly string[] };
 	};
-	readonly close: {
-		readonly typeId: string;
-		readonly contractVersion: number;
-		readonly occurrence: Readonly<PluginQuestionOccurrence>;
-		readonly resultMessageId: string;
-		readonly resultMessageIndex: number;
-		readonly input: Readonly<PluginConcludeInput<ImmutableRecordJson>>;
-	};
 	/** Admitted attempt markers in saved order, including ones already covered. */
 	readonly attempts: readonly { readonly messageId: string; readonly messageIndex: number }[];
+	/** How the problem ended. Absent while it is open. */
+	readonly end?:
+		| { readonly kind: "concluded"; readonly close: {
+			readonly typeId: string;
+			readonly contractVersion: number;
+			readonly occurrence: Readonly<PluginQuestionOccurrence>;
+			readonly resultMessageId: string;
+			readonly resultMessageIndex: number;
+			readonly input: Readonly<PluginConcludeInput<ImmutableRecordJson>>;
+		} }
+		| { readonly kind: "dismissed"; readonly messageId: string; readonly messageIndex: number };
 }
 /** One host-chunked batch of a session's raw saved transcript. */
 export interface PluginRecordBatch {
@@ -281,9 +285,12 @@ export interface PluginRecordBatch {
 		readonly batchMessageIndexes: readonly number[];
 		/** Opaque saved semantic revision for each member, in the same order. */
 		readonly batchMessageFingerprints: readonly string[];
-		/** Owner-only relations for accepted selected close results in this batch.
-		 * Reading referenced poses/attempts does not give them another coverage credit. */
-		readonly practiceConclusions?: readonly PluginRecordPracticeConclusion[];
+		/** Owner-only: every accepted selected problem in `messages`, in saved order,
+		 * the same in every batch of a run. Absent when there is none. A selected
+		 * pose, attempt or end of this plugin that isn't listed doesn't count in this
+		 * capture, even if it did when it was saved. Reading a listed message does not
+		 * give it another coverage credit. */
+		readonly practiceProblems?: readonly PluginRecordPracticeProblem[];
 	};
 	/** Aborted on Stop, extraction Off, source revocation or kind/plugin deactivation. */
 	readonly signal: AbortSignal;
@@ -538,7 +545,7 @@ export interface PluginRegisteredPageWindow {
 	/** Stable, plugin-local ID. Never encode drafts or content. */
 	id: string;
 	title: string;
-	/** Presentation before Pin and after Unpin. Defaults to floating. */
+	/** Default undocked presentation, also used after Unpin. Defaults to floating. */
 	presentation?: "floating" | "surface";
 	/** Cover background before Pin and after Unpin when presentation is surface.
 	 * Defaults to dimmed. Does not affect floating windows or pinned tabs. */
@@ -552,15 +559,17 @@ export interface PluginRegisteredPageWindow {
 export interface PluginPageWindowRegistration {
 	/** Open once per registration and live page. An explicit open selects the
 	 * tab of a pinned opening, including a restored pin, and requests that the
-	 * right panel show, subject to narrow-width suppression. Omit the target
-	 * to capture the current page synchronously. An expired explicit target
-	 * throws. The handle closes and forgets this opening only. */
+	 * right panel show, subject to narrow-width suppression. Without a saved
+	 * page placement, use the last Pin/Unpin choice if docking is available.
+	 * Omit the target to capture the current page synchronously. An expired
+	 * explicit target throws. The handle closes this opening, not the choice. */
 	open(target?: import("./plugin-ui.ts").PluginSurfaceTarget): { dispose(): void };
 	/** Close and forget this registration's opening on the live page without
-	 * selecting or revealing its tab. No opening on that page is a no-op.
-	 * Omit the target to capture the current page; an expired explicit target throws. */
+	 * selecting or revealing its tab, or changing the Pin/Unpin choice.
+	 * No opening on that page is a no-op. Omit the target to capture the current
+	 * page; an expired explicit target throws. */
 	close(target?: import("./plugin-ui.ts").PluginSurfaceTarget): void;
-	/** Unregister, abort live mounts and forget this window on all pages. */
+	/** Unregister, abort live mounts and forget the openings on all pages. */
 	dispose(): void;
 }
 export type PluginActionContext =

@@ -82,6 +82,18 @@ export interface PluginInputProps extends PluginTextFieldProps {
 	step?: number;
 }
 export interface PluginTextareaProps extends PluginTextFieldProps { rows?: number }
+export interface PluginMarkdownEditorProps extends PluginTextFieldProps {
+	/** Turn on Find in this editor, with its button at the top right and
+	 * Mod+F while the editor has focus. The text names it, for example
+	 * "Find in notes". Off when omitted, and while `disabled`. */
+	find?: string;
+}
+export interface PluginMarkdownEditorHandle extends PluginFocusableWidgetHandle<PluginMarkdownEditorProps> {
+	/** Scroll an editor with its own scrollbar to the end, without moving the
+	 * caret or focus. Does nothing while hidden. Clicking, typing or scrolling in
+	 * the editor first cancels it. Later text does not scroll. */
+	scrollToEnd(): void;
+}
 export interface PluginDisclosureProps {
 	label: string;
 	expanded: boolean;
@@ -265,6 +277,43 @@ export interface PluginFloatingWindowProps {
 	/** User close only, not an asynchronous veto. */
 	onClose?: () => void | Promise<void>;
 }
+export interface PluginSideQuestionMessage {
+	role: "user" | "assistant";
+	/** The learner's plain text, or the reply as Markdown. */
+	text: string;
+	/** assistant only: the learner stopped this reply, so `text` is partial. */
+	stopped?: boolean;
+}
+/** The app's own Side question window over a conversation the plugin owns. The
+ * host renders and places it; it starts no model call and saves nothing. */
+export interface PluginSideQuestionProps {
+	/** Names the window and its right-panel tab. Default "Side question". */
+	title?: string;
+	/** Finished messages, oldest first. */
+	messages: readonly PluginSideQuestionMessage[];
+	/** Shows Stop instead of Send and blocks another question. */
+	answering?: boolean;
+	/** The reply so far, while answering. */
+	partial?: string;
+	/** Inline failure. */
+	error?: string;
+	draft: string;
+	onDraftChange: PluginUiCallback<string>;
+	/** Send. Resolve once the question is accepted, or false to keep the draft.
+	 * Until then, or until `answering`, another Send or Retry does nothing. */
+	onAsk: (question: string) => boolean | Promise<boolean>;
+	/** Adds Retry answer while the last question has no reply. */
+	onRetry?: () => void | Promise<void>;
+	onStop: () => void | Promise<void>;
+	/** Quiet buttons above the input, in order. Reusing a key keeps the button's
+	 * focus when its action changes; a disabled button keeps it too. */
+	actions?: readonly { key: string; label: string; title?: string; disabled?: boolean; onSelect: () => void | Promise<void> }[];
+	/** Shows this text instead of the input, dictation, Send and Retry answer.
+	 * `actions` stay, and so does Stop while `answering`. */
+	readOnlyReason?: string;
+	/** User close only, not an asynchronous veto. */
+	onClose?: () => void | Promise<void>;
+}
 /** Nonmodal right-panel content. The host owns the shared split, active tab,
  * width and close affordance. No native/session state or sizing authority. */
 export interface PluginSidePanelProps {
@@ -375,6 +424,17 @@ export interface PluginUi {
 	mountInput(container: HTMLElement, props: PluginInputProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginInputProps>;
 	/** Live controlled native multiline input. */
 	mountTextarea(container: HTMLElement, props: PluginTextareaProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginTextareaProps>;
+	/** Mount the live Markdown editor: formatted while the learner types, with the
+	 * Markdown itself shown at the caret. onChange runs only when the learner
+	 * edits. The text stays as typed until an update passes `value`; that
+	 * replaces it, without calling onChange. Line endings become LF in
+	 * onChange's text. Tab and Shift+Tab indent. Escape closes Find if it is
+	 * open, and otherwise leaves the editor; the next Escape closes the tab,
+	 * dialog or window around it. The editor has no border and .75rem of
+	 * padding, fills a container with a set height and otherwise grows with its
+	 * text. It loads on first use; updates, focus() and scrollToEnd() made before
+	 * then still apply. */
+	mountMarkdownEditor(container: HTMLElement, props: PluginMarkdownEditorProps, options: PluginWidgetOptions): PluginMarkdownEditorHandle;
 	/** Controlled inline disclosure. No modal layer or persisted expansion. */
 	mountDisclosure(container: HTMLElement, props: PluginDisclosureProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginDisclosureProps>;
 	/** Native question-option presentation and local selection mechanics only.
@@ -431,6 +491,16 @@ export interface PluginUi {
 	openFloatingWindow(props: PluginFloatingWindowProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginFloatingWindowProps>;
 	/** Open a floating window on the exact live page identified by target. */
 	openFloatingWindow(target: PluginSurfaceTarget, props: PluginFloatingWindowProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginFloatingWindowProps>;
+	/** Open the native Side question window from a visible control on the current
+	 * page, at the top right below the page's controls. Opened from inside a
+	 * surface or floating window, it stays in front of it. `anchor` is the
+	 * control, or an element holding only that control: the window closes when
+	 * it is removed, moved off the page or left without a control. Opening from
+	 * a hidden or disabled control, or an element without one, does nothing.
+	 * From a top-bar item it opens from **More plugin actions** too, and stays
+	 * open when the item moves there or back, until the item is unregistered.
+	 * Pass the plugin's own signal there: the item's ends at each move. */
+	openSideQuestion(anchor: HTMLElement, props: PluginSideQuestionProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginSideQuestionProps>;
 	/** Open a nonmodal entry in the current page's shared right panel. Its body
 	 * reflows beside the page; inactive tabs retain mounted content. Page departure,
 	 * abort and disposal remove this entry without a user-close callback. */

@@ -683,14 +683,20 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		assert.equal(ledgers.graphStore.readCheckpoints().length, 0, "no checkpoint — the next trigger re-runs");
 		assert.equal(ledgers.coverage.read().length, 0);
 
+		const nonSubmitting = createFauxCore({ models: [{ id: "fixture-extractor" }] });
+		nonSubmitting.setResponses([fauxAssistantMessage("Unsubmitted findings as prose")]);
 		const failingExtractor = createExtractionPipeline({
 			chatStore,
 			...ledgers,
-			extractor: silentModel(),
+			extractor: { model: nonSubmitting.getModel(), streamFn: nonSubmitting.streamSimple },
 			auditor: submitModel("submit_review", { links: [] }),
 		});
 		assert.deepEqual(await failingExtractor.runExtraction(chatId), { nodes: 0, chains: 0 });
 		assert.equal(ledgers.graphStore.readCheckpoints().length, 0);
+		assert.equal(
+			extractionError(chatId),
+			'The extractor (model "faux:fixture-extractor") ended without submitting findings. Try running extraction again, or choose another model for extraction.',
+		);
 
 		// THE isolation pin: a two-batch chat whose SECOND extractor call
 		// never submits — batch 1 still merges, batch 2 stays uncovered

@@ -97,8 +97,9 @@ export function activityFeed(): {
 	const limits = catalogContextLimits();
 	const jobs: ActivityJob[] = [];
 	if (process.env.NODE_ENV !== "test") recoverStaleJobs();
+	const jobsByChat = stores.jobStore.listJobsByChat(chats.map((chat) => chat.id));
 	for (const chat of chats) {
-		for (const job of stores.jobStore.listJobs(chat.id)) {
+		for (const job of jobsByChat.get(chat.id) ?? []) {
 			if (job.status === "running") {
 				jobs.push({
 					...job,
