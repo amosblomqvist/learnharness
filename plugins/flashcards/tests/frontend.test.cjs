@@ -288,7 +288,7 @@ test('older hosts without file conversion or side questions still support graph 
   } finally { h.dispose(); }
 });
 
-test('the Library footer opens shared history rows and hands a deleted card off to a page-owned window', async () => {
+test('the Library history dialog offers keyboard access to question buttons and hands a deleted card off to a page-owned window', async () => {
   const h = await setup(h => {
     h.overrides['list-side-question-history'] = () => [
       { conversationId: 'recent', target: 'Current card', question: 'How?', createdAt: '2027-01-02T10:00:00Z' },
@@ -317,9 +317,22 @@ test('the Library footer opens shared history rows and hands a deleted card off 
     assert.deepEqual(history.rows.map(row => row.key), ['recent', 'old']);
     assert.ok(history.rows.every(row => !row.selection && !row.disclosure && row.cells.date));
     assert.match(dialog.textContent, /Former card · Card deleted/);
+    const heading = dialog.querySelector('h2'), questions = [...dialog.querySelectorAll('button.fc-tree-label')];
+    let focused = heading;
+    for (const question of questions) question.focus = () => { focused = question; };
+    assert.equal(key(focused, 'ArrowDown').defaultPrevented, true);
+    assert.equal(focused.textContent, 'How?', 'Down from the modal heading focuses the first question button');
+    assert.equal(key(focused, 'ArrowDown').defaultPrevented, true);
+    assert.equal(focused.textContent, 'Why?', 'Down in the list focuses the next button, not its row wrapper');
+    assert.equal(key(focused, 'Home').defaultPrevented, true);
+    assert.equal(focused.textContent, 'How?');
+    assert.equal(key(focused, 'End').defaultPrevented, true);
+    assert.equal(focused.textContent, 'Why?');
+    for (const nativeKey of ['Enter', ' ', 'Escape']) assert.equal(key(focused, nativeKey).defaultPrevented, false);
+    // Linkedom doesn't synthesize a click for native keyboard activation.
     // The host can dispose the content before the page regains eligibility.
     h.app.setAttribute('aria-hidden', 'true');
-    click(h, 'Why?', dialog); await flush();
+    focused.click(); await flush();
     assert.equal(document.querySelector('[role=dialog]'), null);
     assert.equal(operationCalls(h, 'open-side-question-history').length, 0);
     h.app.removeAttribute('aria-hidden'); await flush();

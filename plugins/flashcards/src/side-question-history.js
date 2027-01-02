@@ -51,6 +51,20 @@ export function mountSideQuestionHistory({ ctx, container, signal, button, dialo
       status.setAttribute('role', 'status');
       const list = el('div');
       root.append(status, list);
+      // Host dialogs don't traverse controls with Tab. Move from the heading
+      // to the actual question buttons, which keep native Enter and Space.
+      root.addEventListener('keydown', event => {
+        if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+        const questions = [...list.querySelectorAll('button.fc-tree-label')];
+        if (!questions.length) return;
+        const current = questions.indexOf(event.target), last = questions.length - 1;
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? last
+          : event.key === 'ArrowDown' ? Math.min(last, current + 1) : current < 0 ? last : Math.max(0, current - 1);
+        event.preventDefault(); event.stopPropagation();
+        questions[next].focus({ preventScroll: true });
+        questions[next].scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+      }, { capture: true, signal: dialogSignal });
       void ctx.call('list-side-question-history', {}).then(entries => {
         if (dialogSignal.aborted) return;
         if (!entries.length) { status.textContent = 'No past side questions yet.'; return; }
@@ -74,7 +88,7 @@ export function mountSideQuestionHistory({ ctx, container, signal, button, dialo
             cells: { date: createdAt ? new Date(createdAt).toLocaleDateString() : '' },
           })),
         }, { signal: dialogSignal });
-        status.remove();
+        status.textContent = 'Use ↑ and ↓ to move between questions, and Enter to open.';
       }).catch(error => {
         if (!dialogSignal.aborted) status.textContent = errorText(error);
       });
