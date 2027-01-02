@@ -830,6 +830,21 @@ test('review tickets invalidate when card content or scheduling settings change'
   assert.equal(h.disk().reviews.length, 0);
 });
 
+test('editing a revealed card keeps its review ratable and its schedule', async t => {
+  const h = harness(t);
+  await h.generate(cards('p1', 'Original question'));
+  const { ticket } = await h.call('next-review');
+  await h.call('reveal-review', { ticketId: ticket.id });
+  const before = h.disk().propositions.p1, edit = { propositionId: 'p1', cueId: before.cues[0].id, question: 'Clearer question', answer: 'Clearer answer' };
+  await h.call('save-cue', { ...edit, version: before.version });
+  await assert.rejects(h.call('save-cue', { ...edit, version: before.version }), /changed elsewhere/);
+  await h.call('save-cue', { ...edit, version: before.version + 1 });
+  assert.deepEqual(h.disk().propositions.p1, { ...before, version: before.version + 2, cues: [{ ...before.cues[0], question: edit.question, answer: edit.answer }] });
+  assert.equal(h.disk().reviews.length, 0);
+  await h.call('rate-review', { ticketId: ticket.id, rating: 3, requestId: 'after-edit' });
+  assert.equal(h.disk().reviews.length, 1);
+});
+
 test('shared schedules charge every containing deck but admission uses only the studied deck; due is uncapped', async t => {
   let now = +new Date(2026, 0, 2, 12);
   t.mock.method(Date, 'now', () => now);

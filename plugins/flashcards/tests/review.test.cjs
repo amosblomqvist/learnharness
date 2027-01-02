@@ -19,7 +19,7 @@ async function setup({ delayedMount = false, sideQuestions = false } = {}) {
   window.HTMLElement.prototype.focus = function () { focused = this; };
   const { createReviewController } = await import('../src/review.js');
   const view = new AbortController(), plugin = new AbortController();
-  const calls = [], surfaces = [], handles = [], markdowns = [];
+  const calls = [], surfaces = [], handles = [], markdowns = [], edits = [];
   const overrides = {};
   let refreshed = 0;
   const ctx = {
@@ -76,7 +76,7 @@ async function setup({ delayedMount = false, sideQuestions = false } = {}) {
     // Like the host, an icon-only button shows no text.
     if (options?.iconOnly) node.setAttribute('aria-label', text); else node.textContent = text; parent.append(node);
     let disposed = false;
-    const item = { kind, node, signal, options, update(props) { if ('disabled' in props) node.disabled = props.disabled; }, dispose() { if (disposed) return; disposed = true; node.remove(); }, get disposed() { return disposed; } };
+    const item = { kind, node, signal, options, update(props) { if ('disabled' in props) node.disabled = props.disabled; if ('text' in props) node.textContent = props.text; }, dispose() { if (disposed) return; disposed = true; node.remove(); }, get disposed() { return disposed; } };
     handles.push(item); signal.addEventListener('abort', () => item.dispose(), { once: true });
     return item;
   }
@@ -89,9 +89,10 @@ async function setup({ delayedMount = false, sideQuestions = false } = {}) {
     },
     markdown(parent, text, signal) { markdowns.push(text); return handle('markdown', parent, text, signal); },
     onRated() { refreshed++; },
+    async editCard(card, signal, onSaved) { edits.push({ card: { ...card }, signal, onSaved }); await overrides.edit?.(); },
   });
   return {
-    document, window, controller, calls, surfaces, handles, markdowns, overrides, view, plugin,
+    document, window, controller, calls, surfaces, handles, markdowns, edits, overrides, view, plugin,
     get refreshed() { return refreshed; },
     get surface() { return surfaces.at(-1); },
     get root() { return document.querySelector('.fc-review-surface'); },
@@ -112,6 +113,42 @@ async function setup({ delayedMount = false, sideQuestions = false } = {}) {
     dispose() { controller.dispose(); view.abort(); plugin.abort(); },
   };
 }
+
+test('Edit appears only after reveal, updates the displayed card in place, and leaves rating keys usable', async () => {
+  const h = await setup();
+  const editButton = () => [...h.bottom.querySelectorAll('button')].find(node => node.textContent === 'Edit');
+  try {
+    h.controller.open({}); await flush();
+    assert.equal(editButton(), undefined);
+    h.click('Reveal answer'); await flush();
+    editButton().focus(); h.click('Edit');
+    assert.equal(h.document.activeElement, h.root, 'the dialog returns focus to the review, not the Edit button');
+    await flush(); assert.equal(h.edits[0].card.id, 't1');
+    h.edits[0].onSaved({ question: 'NEW QUESTION', answer: 'NEW ANSWER' });
+    assert.ok(h.card.textContent.includes('NEW QUESTION') && h.card.textContent.includes('NEW ANSWER'));
+    assert.equal(h.card.textContent.includes('SECRET ANSWER'), false);
+    h.overrides.edit = () => { throw new Error('This flashcard no longer exists.'); };
+    h.click('Edit'); await flush();
+    assert.ok(h.footer.textContent.includes('no longer exists'));
+    const rating = deferred(); h.overrides['rate-review'] = () => rating.promise;
+    h.key(h.root, '3');
+    assert.equal(editButton().disabled, true, 'no edit while a rating is being saved');
+    rating.resolve({ ok: true }); await flush();
+    assert.equal(h.edits[0].signal.aborted, true);
+    h.edits[1].onSaved({ question: 'LATE', answer: 'LATE' });
+    assert.equal(h.card.textContent.includes('LATE'), false);
+    assert.equal(editButton(), undefined, 'the next question starts without Edit');
+  } finally { h.dispose(); }
+});
+
+test('extra practice has no Edit button', async () => {
+  const h = await setup();
+  try {
+    h.controller.openPractice([{ propositionName: 'Fact', question: 'Q', answer: 'A' }]);
+    h.click('Reveal answer');
+    assert.equal([...h.document.querySelectorAll('button')].some(node => node.textContent === 'Edit'), false);
+  } finally { h.dispose(); }
+});
 
 test('same-handle content replay stays open; late old question and cleanup cannot erase the fresh mount', async () => {
   const h = await setup();

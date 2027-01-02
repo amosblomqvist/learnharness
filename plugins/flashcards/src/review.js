@@ -40,7 +40,7 @@ function lifetime(...parents) {
   return controller;
 }
 
-export function createReviewController({ ctx, signal, button, markdown, onRated }) {
+export function createReviewController({ ctx, signal, button, markdown, editCard, rephraseCard, onRated }) {
   const owner = lifetime(signal, ctx.signal);
   let active = null;
   const dispose = () => { owner.abort(); active?.close(); };
@@ -51,9 +51,17 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
     active?.close();
     if (owner.signal.aborted) return;
     const session = lifetime(owner.signal);
-    const sideQuestions = createSideQuestions({ ctx, signal: session.signal, button });
+    let updateCurrent = () => {};
+    const sameCue = (a, b) => a.propositionId === b.propositionId && a.cueId === b.cueId;
+    const onRephrased = (ids, saved) => {
+      for (const cue of cards ?? []) if (sameCue(cue, ids)) Object.assign(cue, saved);
+      updateCurrent(ids, saved);
+    };
+    const sideQuestions = createSideQuestions({ ctx, signal: session.signal, button, editCard, rephraseCard, onRephrased });
     // Progress belongs to the logical session, not a replayable presentation.
     let practiceIndex = 0;
+    // A rephrased card changes this copy, never the caller's snapshot.
+    const cards = practiceCards?.map(cue => ({ ...cue }));
     let handle, closed = false;
     const close = () => {
       if (closed) return;
@@ -68,6 +76,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
       // Its lifetime is narrower than the logical review session.
       if (closed || session.signal.aborted || hostSignal.aborted) return;
       const content = lifetime(session.signal, hostSignal);
+      sideQuestions.mountPresentation(content.signal);
       const root = el("div", `fc-root fc-review-surface${practice ? " fc-practice-surface" : ""}`);
       root.tabIndex = -1;
       const stage = el("div", "fc-review-stage"), title = el("h2", "fc-review-title");
@@ -92,7 +101,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
       function reset() {
         // Move focus before removing a currently focused control, never reclaim
         // focus from outside this surface. The permanent heading survives reset.
-        if (card.contains(document.activeElement) || footer.contains(document.activeElement) || title.contains(document.activeElement)) focusOwned();
+        if (card.contains(document.activeElement) || footer.contains(document.activeElement) || bottom.contains(document.activeElement) || title.contains(document.activeElement)) focusOwned();
         clearWait(); cardScope?.abort(); cardScope = lifetime(content.signal);
         revealAction = null; rateAction = null; advanceAction = null; revealed = false;
         title.textContent = ""; title.hidden = true;
@@ -102,12 +111,33 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
       }
       function question(ticket, cs, count) {
         card.hidden = false;
-        markdown(card, ticket.question, cs);
+        const shownQuestion = markdown(card, ticket.question, cs);
         const answer = el("div", "fc-answer"), actions = el("div", "fc-actions"), error = el("p", "fc-error");
         error.setAttribute("role", "alert");
         card.append(answer); footer.append(actions, error);
         if (count !== undefined) bottom.append(el("p", "fc-review-remaining", count));
-        return { answer, actions, error };
+        // A result may finish after this exact cue comes back, before reveal.
+        let shownAnswer, retargetSideQuestion;
+        const show = saved => {
+          if (cs.aborted) return;
+          Object.assign(ticket, saved);
+          shownQuestion.update({ text: saved.question }); shownAnswer?.update({ text: saved.answer });
+          retargetSideQuestion?.(ticket);
+        };
+        updateCurrent = (ids, saved) => {
+          if (cs.aborted || !sameCue(ticket, ids)) return;
+          if (!practice && !revealed) {
+            // An edit invalidates an unrevealed scheduled ticket; start a fresh
+            // ticket without grading so the new wording is what recall tests.
+            void nextReview();
+          } else show(saved);
+        };
+        const reveal = text => {
+          shownAnswer = markdown(answer, text, cs);
+          ticket.answer = text; retargetSideQuestion = sideQuestions.mountAction(card, ticket, cs);
+          return show;
+        };
+        return { reveal, actions, error };
       }
       function control(parent, label, action, cs, hint, options = {}) {
         const wrapper = el("div", "fc-rating"); parent.append(wrapper);
@@ -119,23 +149,22 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
         if (content.signal.aborted) return;
         // Capture this presentation's cue so an overlapping stale control cannot
         // reveal consumed material or advance the shared queue a second time.
-        const cs = reset(), index = practiceIndex, cue = practiceCards[index];
+        const cs = reset(), index = practiceIndex, cue = cards[index];
         if (!cue) { footer.append(el("p", "fc-review-meta", "Practice complete.")); return; }
-        const remaining = practiceCards.length - index - 1;
-        const { answer, actions } = question(cue, cs, `${remaining} ${remaining === 1 ? 'card' : 'cards'} remaining`);
+        const remaining = cards.length - index - 1;
+        const { reveal, actions } = question(cue, cs, `${remaining} ${remaining === 1 ? 'card' : 'cards'} remaining`);
         let revealButton;
         revealAction = () => {
           if (revealed || cs.aborted || index !== practiceIndex) return;
           focusOwned(); revealed = true;
           title.textContent = cue.propositionName; title.hidden = false;
-          markdown(answer, cue.answer, cs);
+          reveal(cue.answer);
           revealButton.dispose(); actions.replaceChildren();
           advanceAction = () => {
             if (cs.aborted || !revealed || index !== practiceIndex) return;
             focusOwned(); practiceIndex++; nextPractice();
           };
           control(actions, "Next", () => advanceAction?.(), cs, "Space", { variant: "outline" });
-          sideQuestions.mountAction(card, cue, cs);
         };
         revealButton = control(actions, "Reveal answer", () => revealAction?.(), cs, "Space", { variant: "outline" });
       }
@@ -161,7 +190,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
             return;
           }
           const ticket = result.ticket;
-          const { answer, actions, error } = question(ticket, cs, result.remaining === undefined ? undefined : `${result.remaining} ready`);
+          const { reveal, actions, error } = question(ticket, cs, result.remaining === undefined ? undefined : `${result.remaining} ready`);
           let revealButton, retryButton, revealBusy = false, ratingBusy = false;
           const requests = new Map();
           const failed = cause => {
@@ -181,15 +210,23 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
               if (cs.aborted) return;
               revealed = true; error.textContent = "";
               title.textContent = ticket.propositionName; title.hidden = false;
-              markdown(answer, result.answer, cs);
+              reveal(result.answer);
               focusOwned();
               revealButton.dispose(); actions.replaceChildren();
               const ratingButtons = [];
+              const editSlot = el("div", "fc-review-edit"); bottom.prepend(editSlot);
+              const editButton = button(editSlot, "Edit", async () => {
+                if (ratingBusy || cs.aborted) return;
+                // The dialog returns focus here, keeping the rating keys usable.
+                focusOwned(); error.textContent = "";
+                try { await sideQuestions.openEditor((until, closed) => editCard(ticket, until, saved => { if (!cs.aborted) onRephrased(ticket, saved); }, closed), () => !cs.aborted, cs); }
+                catch (cause) { if (!cs.aborted) error.textContent = message(cause); }
+              }, cs, { variant: "ghost" });
               rateAction = async rating => {
                 if (ratingBusy || cs.aborted) return;
                 focusOwned();
                 ratingBusy = true;
-                ratingButtons.forEach(handle => handle.update({ disabled: true }));
+                [...ratingButtons, editButton].forEach(handle => handle.update({ disabled: true }));
                 retryButton?.update({ disabled: true });
                 if (!requests.has(rating)) requests.set(rating, uuid());
                 let accepted = false;
@@ -204,7 +241,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
                 } finally {
                   ratingBusy = false;
                   if (!cs.aborted && !accepted) {
-                    ratingButtons.forEach(handle => handle.update({ disabled: false }));
+                    [...ratingButtons, editButton].forEach(handle => handle.update({ disabled: false }));
                     retryButton?.update({ disabled: false });
                   }
                 }
@@ -213,7 +250,6 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
                 if (!cs.aborted) await nextReview();
               };
               ratings.forEach((label, index) => ratingButtons.push(control(actions, `${label} · ${interval(result.intervals[index + 1])}`, () => rateAction?.(index + 1), cs, String(index + 1), ratingOptions(label))));
-              sideQuestions.mountAction(card, { ...ticket, answer: result.answer }, cs);
             } catch (cause) { failed(cause); }
             finally {
               revealBusy = false;

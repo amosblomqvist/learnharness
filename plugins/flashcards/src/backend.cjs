@@ -7,7 +7,7 @@ const { statistics } = require('./statistics.cjs');
 const { createSideQuestions } = require('./side-question.cjs');
 const fileGeneration = require('./file-generation.cjs');
 
-const { graphInstructions: instructions, graphPromptFor: promptFor } = require('./generation-prompts.cjs');
+const { graphInstructions: instructions, graphPromptFor: promptFor, sideQuestionInstructions, sideQuestionPromptFor, rephraseInstructions, rephrasePromptFor } = require('./generation-prompts.cjs');
 const resultSchema = {
   type: 'object', additionalProperties: false, required: ['propositions'], properties: {
     propositions: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['propositionId', 'cards'], properties: {
@@ -15,6 +15,8 @@ const resultSchema = {
     } } },
   },
 };
+const cardSchema = resultSchema.properties.propositions.items.properties.cards.items;
+const workerTiming = model => model.provider === 'antigravity' ? { timeoutMs: 120000 } : { options: { timeoutMs: 120000, maxRetries: 0 } };
 const estimate = (input) => Math.ceil(Buffer.byteLength(instructions + JSON.stringify(resultSchema) + promptFor(input), 'utf8') / 3) + 256;
 const fingerprint = (input) => createHash('sha256').update(JSON.stringify(input)).digest('hex');
 const isActiveBatch = b => ['running', 'cancelling'].includes(b.status);
@@ -59,6 +61,13 @@ function validateResult(result, context) {
     }
   }
   if (remaining.size) fail(`Missing targets: ${[...remaining].join(', ')}`);
+}
+function validateSideQuestionCard(card, { input }) {
+  requiredText(card?.question, 'Question'); requiredText(card.answer, 'Answer');
+  if (input.cards.some(c => c.question.trim() === card.question.trim())) fail('Duplicate question for this target; ask something its active cards do not.');
+}
+function validateRephrasedCard(card, { input }) {
+  validateSideQuestionCard(card, { input: { cards: input.cards.slice(1) } });
 }
 function pack(graph, ids, state) {
   const nodes = new Map(graph.propositions.map(n => [n.id, n]));
@@ -228,6 +237,8 @@ function activate(ctx) {
   }
   ctx.cleanup(ctx.workers.register({ id: 'generate-cues-v1', instructions, resultSchema, validateResult }));
   ctx.cleanup(ctx.workers.register({ id: 'generate-file-facts-v1', instructions: fileGeneration.instructions, resultSchema: fileGeneration.resultSchema, validateResult: fileGeneration.validateResult }));
+  ctx.cleanup(ctx.workers.register({ id: 'generate-side-question-card-v1', instructions: sideQuestionInstructions, resultSchema: cardSchema, validateResult: validateSideQuestionCard }));
+  ctx.cleanup(ctx.workers.register({ id: 'rephrase-side-question-card-v1', instructions: rephraseInstructions, resultSchema: cardSchema, validateResult: validateRephrasedCard }));
   reconcile();
 
   async function resolveModel(settings) {
@@ -251,6 +262,17 @@ function activate(ctx) {
   register('get-catalog', () => ctx.inference.catalog());
   register('save-settings', patch => { change(s => { s.settings = validateSettings(patch, s.settings); }); return view(); });
   register('create-deck', ({ name }) => { change(s => s.decks.push({ id: randomUUID(), name: requiredText(name, 'Deck name').trim(), newLimit: 20, propositionIds: [] })); return view(); });
+  // Adding or editing another cue leaves an open review's question, answer and
+  // schedule unchanged, so it must not expire that review. Neither must editing
+  // the reviewed cue once its answer is revealed: the recall being rated is done.
+  function keepReviews({ propositionId, cueId, version }) {
+    for (const t of tickets.values()) if (t.propositionId === propositionId && (t.cueId !== cueId || t.revealed) && t.version === version - 1) t.version = version;
+  }
+  function cueTarget(s, propositionId) {
+    const p = prop(s, propositionId);
+    if (!isLocal(p) && !graphNow().propositions.some(node => node.id === p.id)) fail('The target is no longer in the graph.');
+    return p;
+  }
   function createManualCard(input, newTarget) {
     const requestId = requiredText(input.requestId, 'Request ID');
     const question = requiredText(input.question, 'Question'), answer = requiredText(input.answer, 'Answer');
@@ -270,16 +292,16 @@ function activate(ctx) {
         p = { id: `manual:${randomUUID()}`, origin: 'manual', name: destination.name, statement: '', cues: [], schedule: scheduler.createSchedule(), firstReviewedAt: null, learningCueId: null, version: 0 };
         s.propositions[p.id] = p; d.propositionIds.push(p.id);
       } else {
-        p = prop(s, destination.propositionId);
-        if (!isLocal(p) && !graphNow().propositions.some(node => node.id === p.id)) fail('The target is no longer in the graph.');
+        p = cueTarget(s, destination.propositionId);
       }
       const cue = { id: randomUUID(), question, answer, latestRating: null };
       p.cues.push(cue); p.version++;
       s.creationReceipts ??= [];
       s.creationReceipts.push({ requestId, hash, propositionId: p.id, cueId: cue.id });
-      return { propositionId: p.id, cueId: cue.id };
+      return { propositionId: p.id, cueId: cue.id, version: p.version };
     });
-    return { state: view(), ...created };
+    keepReviews(created);
+    return { state: view(), propositionId: created.propositionId, cueId: created.cueId };
   }
   register('create-card', input => createManualCard(input, true));
   register('create-cue', input => createManualCard(input, false));
@@ -355,7 +377,7 @@ function activate(ctx) {
   });
   register('save-cue', ({ propositionId, cueId, question, answer, version }) => {
     requiredText(question, 'Question'); requiredText(answer, 'Answer');
-    change(s => { const p = prop(s, propositionId); if (p.version !== version) fail('This card changed elsewhere. Reload before saving.'); const c = p.cues.find(c => c.id === cueId && !c.deleted) ?? fail('Card not found.'); c.question = question; c.answer = answer; p.version++; }); return view();
+    change(s => { const p = prop(s, propositionId); if (p.version !== version) fail('This card changed elsewhere. Reload before saving.'); const c = p.cues.find(c => c.id === cueId && !c.deleted) ?? fail('Card not found.'); c.question = question; c.answer = answer; p.version++; }); keepReviews({ propositionId, cueId, version: version + 1 }); return view();
   });
   register('delete-cue', ({ propositionId, cueId, version }) => {
     const p = prop(store.get(), propositionId);
@@ -637,6 +659,44 @@ function activate(ctx) {
       });
     });
     register('read-side-question-history', ({ conversationId }) => sideQuestions.readHistory(linkedConversation(conversationId)));
+    async function cardFromSideQuestion(definitionId, promptFor, { sessionId, conversationId, propositionId, cueId, requestId }) {
+      const link = sideLinks(store.get()).find(entry => entry.conversationId === conversationId);
+      if (!link || link.propositionId !== propositionId || link.cueId !== cueId) fail('This conversation belongs to a different card.');
+      let task = ctx.workers.list().find(t => t.requestId === requestId);
+      if (!task) {
+        const { messages, answering } = sideQuestions.get(requiredText(sessionId, 'Review session ID'), requiredText(conversationId, 'Conversation ID'));
+        if (answering || messages.at(-1)?.role !== 'assistant') fail('Wait for a reply before generating a flashcard from it.');
+        const model = (await resolveModel(store.get().settings)).spec;
+        const p = cueTarget(store.get(), propositionId), active = p.cues.filter(c => !c.deleted);
+        const reviewed = active.find(c => c.id === cueId) ?? fail('Card not found.');
+        const input = {
+          target: { name: p.name, statement: p.statement },
+          cards: [reviewed, ...active.filter(c => c !== reviewed)].map(({ question, answer }) => ({ question, answer })),
+          conversation: messages.map(({ role, text, stopped }) => ({ role: role === 'user' ? 'learner' : 'assistant', text, ...(stopped ? { stopped } : {}) })),
+        };
+        task = ctx.workers.start(definitionId, { requestId, input, prompt: promptFor(input), model, purpose: 'user', ...workerTiming(model) });
+      }
+      await ctx.workers.wait(task.id, ctx.signal); alive();
+      const { status, result, error } = ctx.workers.get(task.id);
+      // A finished failure stays with this request; the next attempt needs a new one.
+      if (status !== 'succeeded') return { error: `No flashcard was generated (${error?.code || status}). Check Background agents for details.` };
+      return { card: result };
+    }
+    // Accepted work finishes and saves even if the review closes meanwhile.
+    register('create-side-question-card', async input => {
+      const { propositionId } = input, requestId = requiredText(input.requestId, 'Request ID');
+      const prior = store.get().creationReceipts?.find(r => r.requestId === requestId);
+      if (prior) return { propositionId: prior.propositionId, cueId: prior.cueId };
+      const { card, error } = await cardFromSideQuestion('generate-side-question-card-v1', sideQuestionPromptFor, input);
+      if (error) return { error };
+      const created = createManualCard({ propositionId, ...card, requestId }, false);
+      return { propositionId: created.propositionId, cueId: created.cueId };
+    });
+    // Only a suggestion: the learner compares and edits it before save-cue.
+    register('rephrase-side-question-card', async input => {
+      requiredText(input.requestId, 'Request ID');
+      return cardFromSideQuestion('rephrase-side-question-card-v1', rephrasePromptFor, input);
+    });
   }
   const cleanup = () => { disposed = true; for (const stop of observers.values()) stop(); observers.clear(); preflights.clear(); tickets.clear(); };
   ctx.cleanup(cleanup);

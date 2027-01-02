@@ -169,6 +169,11 @@ function fixture(document) {
           else { button.removeAttribute('aria-label'); button.append(document.createTextNode(p.label)); }
         }); return mount;
       },
+      mountMarkdownEditor(container, props, { signal }) {
+        const input = document.createElement('textarea'); input.value = props.value; input.setAttribute('aria-label', props.label);
+        input.addEventListener('input', () => { if (!signal.aborted) props.onChange(input.value); }); container.append(input);
+        return { focus() { input.dataset.focused = 'true'; }, update(next) { input.value = next.value; }, dispose() { input.dataset.disposed = String(Number(input.dataset.disposed || 0) + 1); } };
+      },
       mountMarkdown(container, props, { signal }) { markdowns.push({ text: props.text, signal }); return handle('markdown', container, props, signal, p => { container.textContent = p.text; }); },
       mountKnowledgePicker(container, props, { signal }) {
         const button = document.createElement('button'); button.textContent = 'Pick nodes'; container.append(button);
