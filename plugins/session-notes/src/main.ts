@@ -80,6 +80,7 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
     focusRequest.lifetime.abort();
     focusRequest = undefined;
   };
+  const editEvents = ["beforeinput", "input", "compositionstart"];
   const openingInput = new AbortController();
   const userTookOver = () => {
     // Input can arrive before the visibility observer or deferred focus.
@@ -88,7 +89,7 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
     pendingEnd = false;
     cancelFocus();
   };
-  for (const type of ["pointerdown", "wheel", "keydown", "click", "beforeinput", "input", "compositionstart"]) {
+  for (const type of ["pointerdown", "wheel", "keydown", "click", ...editEvents]) {
     root.addEventListener(type, userTookOver, { capture: true, passive: true, signal: openingInput.signal });
   }
   const focusWhenReady = () => {
@@ -172,9 +173,10 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
       const lifetime = new AbortController();
       focusRequest = { lifetime };
       const options = { capture: true, signal: lifetime.signal };
-      // New learner input supersedes this request; a programmatic focus
-      // change (such as the host returning focus after Settings) does not.
-      for (const event of ["pointerdown", "keydown"]) doc.addEventListener(event, cancelFocus, options);
+      // New learner input supersedes focus, even if typing or composing in
+      // another field produces no keydown. That does not cancel Notes' own
+      // opening scroll, and a programmatic focus return does neither.
+      for (const event of ["pointerdown", "keydown", ...editEvents]) doc.addEventListener(event, cancelFocus, options);
       win.addEventListener("blur", cancelFocus, { signal: lifetime.signal });
       focusWhenReady();
     },

@@ -388,11 +388,13 @@ try {
   const readBeforeTyping = pauseNextRead();
   await click(action);
   const typingRead = await readBeforeTyping;
-  await page.focus(composer); // No pointer input; typing must cancel on its own.
-  await page.keyboard.type("x"); await page.keyboard.press("Backspace");
+  await page.focus(composer);
+  await page.keyboard.sendCharacter("x"); // Insert text without a pointer event or keydown.
+  await page.waitForFunction(selector => document.querySelector(selector)?.textContent === "x", {}, composer);
   await typingRead.continue();
   await visible(edit); await settlePaint();
-  assert.equal(await page.$eval(composer, node => document.activeElement === node), true, "a late read does not steal focus after the user types elsewhere");
+  assert.equal(await page.$eval(composer, node => document.activeElement === node), true, "a late read does not steal focus after input without a keydown");
+  await page.keyboard.press("Backspace");
 
   await click(close);
   const readBeforeSwitch = pauseNextRead();
