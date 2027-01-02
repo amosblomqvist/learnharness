@@ -17,7 +17,7 @@ import { findSurfaceBoundary } from "./plugin-surface-targets";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
 import { NATIVE_SIDE_PANEL, NATIVE_SIDE_PANEL_IDENTITY, rightPanelOrigin } from "./right-panel-state";
 import { scheduleOpeningSubmission } from "./plugin-submission-opening";
-import { activeProblemOccurrenceOf, selectedPracticeHistoryOf, samePluginQuestionOccurrence, transcriptViewSource, type PluginQuestionOccurrence, nativeSubmissionDraftKey, buildAnswer, toClientQuestion, type PluginSubmission, type PluginSubmissionTarget, type QuestionData } from "@/src/core";
+import { isNativeSessionKind, activeProblemOccurrenceOf, selectedPracticeHistoryOf, samePluginQuestionOccurrence, transcriptViewSource, type PluginQuestionOccurrence, nativeSubmissionDraftKey, buildAnswer, toClientQuestion, type PluginSubmission, type PluginSubmissionTarget, type QuestionData } from "@/src/core";
 import { validatePluginBuiltinSubmissionAnswer } from "@/src/core";
 import { ComposerModelDisplay } from "./model-picker";
 import { parseSessionSeed } from "./session-seed";
@@ -110,6 +110,7 @@ import { CitationCommentPopover } from "@/components/citation-comment-popover";
 import { useCitationSourceReveal } from "@/components/citation-source";
 import { createSideQuestionActions, SideThreadBody, SideThreadPanel, SideThreadPopover } from "@/components/side-thread";
 import { useSideThread, type SideThreadOpenArgs } from "@/components/use-side-thread";
+import type { SlashCommand } from "./slash-commands";
 import type { SessionKindAdmission } from "@/components/session-kind-admission";
 import { useNativeFloatingSideThread } from "./native-floating-side-thread";
 import { useRouter } from "next/navigation";
@@ -2118,6 +2119,33 @@ export function Chat({
 		}
 	};
 
+	const slashSideSource = pending?.messageId ?? pendingPlugin?.occurrence.messageId ?? unreadablePlugin?.occurrence.messageId ?? activeProblemOccurrence?.messageId;
+	const slashSideSegment = slashSideSource ? sideSegmentId(nativeMessages, slashSideSource) : sideThread.currentSegmentId;
+	const openSlashSide = () => {
+		const origin = document.activeElement;
+		openSideThread({ anchor: { kind: "composer" }, sourceMessageId: slashSideSource });
+		// A newly mounted thread takes focus itself. The same thread stays mounted.
+		if (sideThread.state?.segmentId !== slashSideSegment) return;
+		const navigation = sideNavigation.current;
+		requestAnimationFrame(() => {
+			const scope = sideThread.state?.mode === "panel" ? rightPanelRef.current : sessionFindScopeRef.current;
+			const input = scope?.querySelector<HTMLTextAreaElement>('[data-testid="side-thread-input"]');
+			if (input && sideNavigation.current === navigation && document.activeElement === origin && isInteractionScopeEligible(input, controller)) input.focus({ preventScroll: true });
+		});
+	};
+	const sessionActionUnavailable = recording.active ? "Finish dictation first."
+		: submissionRunner.occupied ? "Wait for the current submission to finish."
+		: reconciliation !== "ready" || compacting ? "The session is temporarily unavailable." : undefined;
+	const nextUnavailable = sessionActionUnavailable ?? (!nextReady || !sendAllowed ? "Available between practice problems."
+		: pendingTextInput || composerClipboard.images.length ? "Send or remove the staged input first." : undefined);
+	const slashCommands: SlashCommand[] = [
+		{ id: "plan", description: "Open the session plan", disabled: !planTree, disabledReason: !planTree ? "No session plan yet." : undefined, run: openPlan },
+		{ id: "side", description: "Open a side conversation", disabled: !slashSideSegment, disabledReason: !slashSideSegment ? "No current step for a side conversation." : undefined,
+			run: () => openSlashSide() },
+		{ id: "next", description: "Start the next practice problem", disabled: !!nextUnavailable, disabledReason: nextUnavailable,
+			run: () => { if (!textRef.current.trim()) sendNext(); } },
+	];
+
 	const renderAssistantEntries = (m: LhViewMessage, teach: number | null, liveTail: boolean, groupKey: string, start: number, end: number): TranscriptEntry[] => {
 		const side = sideEntries.get(m.id);
 		const entries: TranscriptEntry[] = [];
@@ -2603,6 +2631,7 @@ export function Chat({
 					}
 					composer={readOnlyNotice ?? (
 						<ChatSessionComposer
+							slashCommands={surfaceTarget && isNativeSessionKind(kind) ? slashCommands : undefined}
 							// Stop aborts ANY in-flight turn (stream-reattach wave): the
 							// square renders while a reattached/wake turn runs too — the
 							// abort channel kills it server-side; stop() alone would
