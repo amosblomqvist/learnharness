@@ -3,26 +3,21 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { trustedSender } = require("./chatgpt-ipc.cjs");
 const { replaceWithOwnedTemp } = require("./owned-temp-file.cjs");
-const { RIGHT_PANEL_LAYOUT_KEY, readViews, writeViews } = require("./right-panel-layout-codec.cjs");
+const { readPreference, updatePreference } = require("./ui-preference-values.cjs");
 
-const MAX_FILE_BYTES = 1024 * 1024;
-const codecs = new Map([
-	[RIGHT_PANEL_LAYOUT_KEY, raw => {
-		const views = typeof raw === "string" && readViews(raw);
-		if (!views) throw new Error("Invalid UI preference value.");
-		return writeViews(views);
-	}],
-]);
-function codecFor(key) {
-	const codec = codecs.get(key);
-	if (!codec) throw new Error("Unknown UI preference key.");
-	return codec;
-}
+const MAX_FILE_BYTES = 4 * 1024 * 1024;
+// Every preference is a key in this one file. Keys and fields a newer build
+// added are saved back unchanged, and a value this build can't read doesn't
+// affect the other keys. (0.9.0-0.9.3 are stricter: they ignore the whole file
+// once it holds a key or field they don't know.)
+const FILE = "ui-preferences.json";
+const isObject = value => !!value && typeof value === "object" && !Array.isArray(value);
 
+/** The parsed file, or undefined if there is none yet. */
 function readProfile(file, io) {
 	let stat;
 	try { stat = io.lstatSync(file); }
-	catch (error) { if (error?.code === "ENOENT") return new Map(); throw error; }
+	catch (error) { if (error?.code === "ENOENT") return; throw error; }
 	if (!stat.isFile() || stat.size > MAX_FILE_BYTES) throw new Error("Invalid UI preference profile.");
 	const fd = io.openSync(file, io.constants.O_RDONLY | (io.constants.O_NOFOLLOW ?? 0) | (io.constants.O_NONBLOCK ?? 0));
 	try {
@@ -36,47 +31,50 @@ function readProfile(file, io) {
 			size += n;
 		}
 		if (size !== stat.size) throw new Error("UI preference profile changed during read.");
-		const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, size)));
-		if (value?.version !== 1 || Object.keys(value).some(key => key !== "version" && key !== "values") ||
-			!value.values || typeof value.values !== "object" || Array.isArray(value.values)) throw new Error("Invalid UI preference profile.");
-		return new Map(Object.entries(value.values).map(([key, data]) => [key, codecFor(key)(JSON.stringify(data))]));
+		const data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, size)));
+		if (data?.version !== 1 || !isObject(data.values)) throw new Error("Invalid UI preference profile.");
+		return data;
 	} finally { io.closeSync(fd); }
 }
 
 function desktopUIPreferences(profile, { io = fs, uuid } = {}) {
-	const file = path.join(profile, "ui-preferences.json");
+	const file = path.join(profile, FILE);
 	// Missing is an empty store. A corrupt, future or unreadable file blocks
-	// all writes for this process, even if the learner changes their layout.
-	let values;
+	// all writes to it for this process, even if the learner changes a choice.
+	let data;
 	function load() {
-		if (values === undefined) {
-			try { values = readProfile(file, io); }
-			catch { values = null; }
+		if (data === undefined) {
+			try { data = readProfile(file, io) ?? { version: 1, values: {} }; }
+			catch { data = null; }
 		}
-		if (!values) throw new Error("UI preference profile unavailable.");
-		return values;
+		if (!data) throw new Error("UI preference profile unavailable.");
+	}
+	/** The saved JSON of one preference, or null if there is none. */
+	function saved(key) {
+		load();
+		return Object.hasOwn(data.values, key) ? JSON.stringify(data.values[key]) : null;
 	}
 	return {
 		prime() { try { load(); } catch { /* Memory-only renderer. */ } },
 		read(key) {
-			codecFor(key);
-			return load().get(key) ?? null;
+			const raw = saved(key), value = readPreference(key, raw);
+			if (raw !== null && value === undefined) throw new Error("Saved UI preference value unavailable.");
+			return value ?? null;
 		},
 		write(key, raw) {
-			const next = codecFor(key)(raw);
-			const current = load();
-			if (current.get(key) === next) return;
-			// With two trusted windows, the last accepted complete value wins
-			// for this key. Other keys survive; there is no cross-window merge.
-			const updated = new Map(current).set(key, next);
-			const body = JSON.stringify({ version: 1, values: Object.fromEntries([...updated].map(([key, value]) => [key, JSON.parse(value)])) }) + "\n";
+			const previous = saved(key), next = updatePreference(key, previous, raw);
+			if (next === previous) return;
+			// With two trusted windows, the last one to save a panel page, or a
+			// whole other preference, wins.
+			const changed = { ...data, values: { ...data.values, [key]: JSON.parse(next) } };
+			const body = JSON.stringify(changed) + "\n";
 			if (Buffer.byteLength(body) > MAX_FILE_BYTES) throw new Error("UI preference profile too large.");
 			io.mkdirSync(profile, { recursive: true, mode: 0o700 });
 			replaceWithOwnedTemp(file, fd => {
 				io.writeFileSync(fd, body, "utf8");
 				io.fsyncSync(fd);
 			}, undefined, { io, uuid });
-			values = updated;
+			data = changed;
 		},
 	};
 }
@@ -84,8 +82,8 @@ function desktopUIPreferences(profile, { io = fs, uuid } = {}) {
 function registerUIPreferences({ ipcMain, BrowserWindow, trustedAppWindows, origin, profile }) {
 	const store = desktopUIPreferences(profile);
 	// Prime the profile before the first window can run any renderer JS. The
-	// one synchronous read per document below serves memory only; even its
-	// first explicit open must be able to commit without awaiting hydration.
+	// synchronous reads below then serve memory only; even a document's first
+	// explicit open must be able to commit without awaiting hydration.
 	store.prime();
 	const requireTrusted = event => {
 		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, origin, BrowserWindow)) {

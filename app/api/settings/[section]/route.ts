@@ -15,7 +15,9 @@
  *   levels never reject a write (owner, interlude 2026-09-22): a pinned
  *   level CLAMPS to the named model's nearest supported level and the
  *   clamped value is stored — model swaps just work, same as the
- *   defaults route. The agent section additionally validates prompt
+ *   defaults route. An unchanged Custom model+level pair survives other
+ *   tier edits so its original preference can return after reconnect.
+ *   The agent section additionally validates prompt
  *   switches — under the orphan-heal contract (interlude 2026-09-26): an
  *   ON switch with its override file present is valid as-is; an ON whose
  *   file is gone (deleted outside the app, a disk wipe, or a record from
@@ -137,7 +139,7 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 		section === "chat"
 			? clampChatLevel(parsed.settings as ChatSettings, effectiveSettings().models.strong)
 			: section === "models"
-				? clampModelsLevels(parsed.settings as ModelsSettings)
+				? clampModelsLevels(parsed.settings as ModelsSettings, record.models)
 				: section === "agent" && agentHealed
 					? agentHealed
 					: parsed.settings;

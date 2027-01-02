@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { memo, useEffect, useRef, useState, type CSSProperties } from "react";
 import { ConfidenceReadout } from "@/components/confidence-rail";
 import { AnsweredOptionRow, ANSWERED_OPTION_LIST } from "@/components/question-option-presentation";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { SubmittedImages } from "./submitted-images";
 import { LearnerAnswer, ThinkingBlock } from "@/components/thinking-block";
 import { DismissedNativeQuestionCard } from "@/components/dismissed-question-card";
-import { QUESTION_NEUTRAL_STATUS_COLOR, QUESTION_TRANSCRIPT_CARD, QuestionTranscriptPrompt, QuestionWhy } from "@/components/question-transcript-presentation";
+import { QUESTION_NEUTRAL_STATUS_COLOR, QUESTION_TRANSCRIPT_CARD, QuestionDisclosure, QuestionTranscriptPrompt } from "@/components/question-transcript-presentation";
 import { PathText } from "@/components/file-path-chip";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import type { QuestionAnswerData } from "@/src/core";
@@ -33,9 +33,10 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 
 type AnsweredCardProps = { answer: QuestionAnswerData; input?: unknown; toolCallId?: string; toolName?: string };
 
-export function AnsweredCard(props: AnsweredCardProps) {
+/** Memoized: the chat renders on every stream update, and each card re-parses its question. */
+export const AnsweredCard = memo(function AnsweredCard(props: AnsweredCardProps) {
 	return props.answer.dismissed ? <DismissedNativeQuestionCard {...props} /> : <AnsweredQuestion {...props} />;
-}
+});
 
 /**
  * Static rendering of an answered question (tool part in `output-available`).
@@ -44,8 +45,8 @@ export function AnsweredCard(props: AnsweredCardProps) {
  * explanation. Ask answers are NOT graded — a plain record of what was said.
  * (The v1 bug this pins: ask answers must never get quiz grading UI.)
  * Explain answers are graded by the MODEL in its next reply, not by the
- * client — the card reveals his answer, the committed correct answer, and
- * the explanation, with NO verdict chips (owner ruling 2026-09-27).
+ * client — the card keeps the learner's answer visible and tucks the
+ * committed answer (including its reasoning) behind Answer, with no verdict.
  */
 function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCardProps) {
 	const answer = answerForPresentation(savedAnswer, input);
@@ -205,7 +206,7 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 							data-testid="answered-other"
 							className="flex items-center gap-2 rounded-lg border border-primary bg-accent px-3 py-1.5"
 						>
-							<span>“<PathText text={answer.other} />”</span>
+							<span className="whitespace-pre-wrap">“<PathText text={answer.other} />”</span>
 						</div>
 					)}
 				</div>
@@ -246,17 +247,9 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 				/>
 			)}
 
-			{isQuiz && answer.explanation && <QuestionWhy explanation={answer.explanation} />}
-
-			{/* The explain reveal (owner ruling 2026-09-27): the committed answer
-			    — one field, reasoning included — shown on submit; no verdict,
-			    the model's next reply IS the grading. */}
-			{isExplain && answer.committed && (
-				<div className="mt-3 rounded-lg bg-muted py-2 text-sm text-muted-foreground">
-					<span className="font-medium text-foreground">The answer: </span>
-					<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.committed}</ToolContentResponse>
-				</div>
-			)}
+			{isQuiz && answer.explanation && <QuestionDisclosure label="Why" text={answer.explanation} />}
+			{isExplain && typeof answer.committed === "string" && answer.committed.trim()
+				&& <QuestionDisclosure label="Answer" text={answer.committed} />}
 		</div>
 	);
 }

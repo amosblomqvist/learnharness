@@ -3,8 +3,12 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { Agent } from "@earendil-works/pi-agent-core";
 import { createFauxCore, createProvider, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
+import { buildSubagentSteer } from "../src/core/contracts.ts";
+import { subscribe } from "../src/core/events.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import type { AntigravityResumeReference } from "../src/core/antigravity-resume.ts";
 import type { PluginQuestionSnapshot } from "../src/core/plugin-questions.ts";
@@ -17,25 +21,45 @@ mkdirSync(path);
 const log = join(scratch, "calls");
 const promptLog = join(scratch, "prompts");
 const retryFlag = join(scratch, "native-attempt-failed");
+const latePoseText = "Pose with a late same-name tool announcement";
+const oversizedPoseText = "Oversized required question details";
 const script = join(scratch, "fixture.cjs");
 writeFileSync(log, "");
 writeFileSync(promptLog, "");
 writeFileSync(script, `
 const fs = require('node:fs');
+const {randomUUID} = require('node:crypto');
 const record = s => fs.appendFileSync(${JSON.stringify(log)}, s+'\\n');
 if (process.argv.includes('--version')) { record('--version'); console.log('1.5.28'); process.exit(); }
 const rl = require('node:readline').createInterface({input:process.stdin});
-let server;
+let server, sessionId, stoppingQuestion, permissionReply;
 const send = obj => process.stdout.write(JSON.stringify(obj)+'\\n');
+const update = update => send({jsonrpc:'2.0',method:'session/update',params:{sessionId,update}});
+const announceQuestion = (toolCallId, rawInput) => update({sessionUpdate:'tool_call',toolCallId,name:'mcp_learnharness_ask_user_question',status:'pending',rawInput});
+const finishStoppingQuestion = () => {
+ // Cancel is sent only after the MCP response finishes. Wait for the HTTP
+ // result too, so no ordering between stdout/stdin and fetch is assumed.
+ if (!stoppingQuestion?.cancelled || !stoppingQuestion.finish) return;
+ const { args, finish } = stoppingQuestion;
+ stoppingQuestion = undefined;
+ record('fixture late second tool_call');
+ announceQuestion('distinct-second-acp-call', args);
+ finish();
+};
 rl.on('line', async line => {
- const {id,method,params} = JSON.parse(line);
+ const {id,method,params,result} = JSON.parse(line);
+ if (!method && id === 'original-question-permission') {
+   permissionReply?.(result?.outcome?.optionId === 'allow');
+   return;
+ }
  record(method === 'session/new' && !params.mcpServers?.length ? 'catalog session/new' : method);
  const reply = result => send({jsonrpc:'2.0',id,result});
  if (method === 'initialize') reply({protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.28'},agentCapabilities:{promptCapabilities:{image:true},mcpCapabilities:{http:true},sessionCapabilities:{resume:{},close:{}}}});
  else if (method === 'session/new' || method === 'session/resume') {
    server = params.mcpServers?.[0];
    if (server) await fetch(server.url,{method:'POST',headers:{'Content-Type':'application/json',Authorization:server.headers[0].value},body:JSON.stringify({jsonrpc:'2.0',id:0,method:'tools/list',params:{}})});
-   reply({sessionId:'fixture-session',configOptions:[{id:'model',type:'select',currentValue:'fixture-model',options:[{value:'fixture-model',name:'Fixture model'}]}]});
+   sessionId = method === 'session/resume' ? params.sessionId : 'fixture-session-' + randomUUID();
+   reply({sessionId,configOptions:[{id:'model',type:'select',currentValue:'fixture-model',options:[{value:'fixture-model',name:'Fixture model'}]}]});
  } else if (method === 'session/prompt') {
    const prompt = JSON.stringify(params.prompt);
    fs.appendFileSync(${JSON.stringify(promptLog)}, prompt+'\\n');
@@ -44,23 +68,47 @@ rl.on('line', async line => {
      process.exit(0);
    }
    if (prompt.includes('Retriable fixture input') || prompt.includes('Continuation fixture input')) {
-     send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Continued native output'}}}});
+     update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Continued native output'}});
      return reply({stopReason:'end_turn',usage:{inputTokens:4,outputTokens:2,totalTokens:6}});
    }
    if (prompt.includes('Silent empty') || prompt.includes('Silent thinking') || prompt.includes('Silent whitespace')) {
      // Vendor-native tool activity is not an actual authenticated LH call.
-     send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'tool_call',toolCallId:'native-read',title:'Native read attempt',kind:'read',status:'failed'}}});
-     if (prompt.includes('Silent thinking')) send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'Thinking without a learner reply'}}}});
-     if (prompt.includes('Silent whitespace')) send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'   \\n  '}}}});
+     update({sessionUpdate:'tool_call',toolCallId:'native-read',title:'Native read attempt',kind:'read',status:'failed'});
+     if (prompt.includes('Silent thinking')) update({sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'Thinking without a learner reply'}});
+     if (prompt.includes('Silent whitespace')) update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'   \\n  '}});
      return reply({stopReason:'end_turn',usage:{inputTokens:4,outputTokens:2,totalTokens:6}});
    }
    if (prompt.includes('Plain answer')) {
-     send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Plain teacher output'}}}});
+     update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Plain teacher output'}});
      return reply({stopReason:'end_turn',usage:{inputTokens:4,outputTokens:2,totalTokens:6}});
    }
-   const response = await fetch(server.url,{method:'POST',headers:{'Content-Type':'application/json',Authorization:server.headers[0].value},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'ask_user_question',arguments:{question:'What next?'}}})});
+   const args = {question:'What next?'};
+   if (prompt.includes(${JSON.stringify(oversizedPoseText)})) args.details = 'x'.repeat(200_000);
+   if (prompt.includes(${JSON.stringify(latePoseText)})) {
+     stoppingQuestion = {args};
+     announceQuestion('original-acp-call', args);
+     // Await the permission reply on stdio before the HTTP execution. A
+     // stdout write alone doesn't prove the host read the original announcement.
+     const permitted = await new Promise(resolve => {
+       permissionReply = resolve;
+       send({jsonrpc:'2.0',id:'original-question-permission',method:'session/request_permission',params:{
+         sessionId,toolCall:{toolCallId:'original-acp-call',name:'mcp_learnharness_ask_user_question'},
+         options:[{kind:'allow_once',optionId:'allow'}]
+       }});
+     });
+     permissionReply = undefined;
+     if (!permitted) return reply({stopReason:'refusal'});
+   }
+   const response = await fetch(server.url,{method:'POST',headers:{'Content-Type':'application/json',Authorization:server.headers[0].value},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'ask_user_question',arguments:args}})});
    const tool = (await response.json()).result;
-   reply({stopReason:tool?.isError?'refusal':'cancelled',usage:{inputTokens:4,outputTokens:2,totalTokens:6}});
+   const finish = () => reply({stopReason:tool?.isError?'refusal':'cancelled',usage:{inputTokens:4,outputTokens:2,totalTokens:6}});
+   if (stoppingQuestion && tool && !tool.isError) {
+     stoppingQuestion.finish = finish;
+     finishStoppingQuestion();
+   } else finish();
+ } else if (method === 'session/cancel' && stoppingQuestion) {
+   stoppingQuestion.cancelled = true;
+   finishStoppingQuestion();
  } else if (method === 'session/close') reply({});
 });
 `);
@@ -73,17 +121,20 @@ after(() => { process.env.PATH = oldPath; rmSync(scratch, { recursive: true, for
 
 const { settingsStore } = await import("../src/store/settings.ts");
 const { chatStore } = await import("../src/store/chats.ts");
+const { jobStore } = await import("../src/store/jobs.ts");
 const { handleChatInput } = await import("../src/server/chat-handler.ts");
+const { deliverJobResult, discardChatDeliveries, registerLiveAgent, unregisterLiveAgent } = await import("../src/server/jobs.ts");
 const { clearTurnFailure, runningTurn, turnFailure } = await import("../src/server/turn-runs.ts");
-const { danglingQuestionOf, activeProblemOf, newUserMessage, newAnswerResult, newProblemDismissedMarker, pendingPluginQuestionOf, pluginQuestionCallsOf, PRACTICE_PROBLEM_TOOL } = await import("../src/core/native-messages.ts");
+const { danglingQuestionOf, pendingQuestionOf, activeProblemOf, newUserMessage, newAnswerResult, newProblemDismissedMarker, pendingPluginQuestionOf, pluginQuestionCallsOf, PRACTICE_PROBLEM_TOOL } = await import("../src/core/native-messages.ts");
 const { newSideThread, newSideQuestion, sideChatLessonDocument, sideConversationEntries } = await import("../src/core/side-chat.ts");
 const { projectView } = await import("../src/core/view.ts");
 const { createPluginLearningData } = await import("../src/server/plugin-learning.ts");
-const { graphStore } = await import("../src/store/graph.ts");
+const { stores: { coverage, graphStore } } = await import("../src/server/stores.ts");
 const { closeLiveAcpSession } = await import("../src/agent/antigravity/acp-agent.ts");
 const { antigravityModels, setAntigravityModels } = await import("../src/agent/antigravity/catalog.ts");
 const { refreshAntigravityCatalog } = await import("../src/server/antigravity-config.ts");
 const { POST: postChat } = await import("../app/api/chat/route.ts");
+const { POST: postSteer } = await import("../app/api/chats/[id]/steer/route.ts");
 const { GET: getChat } = await import("../app/api/chats/[id]/route.ts");
 const { GET: listChats } = await import("../app/api/chats/route.ts");
 const { projectNativePoseMessages } = await import("../src/server/antigravity-pose.ts");
@@ -174,8 +225,8 @@ async function coldNativeRead(id: string) {
  settingsStore.writeSettings({ version: 1, antigravity: { enabled: true } });
 }
 
-function questionAnswer(toolCallId: string): Parameters<typeof handleChatInput>[1] {
- return { type: "answer", toolCallId, answer: { kind: "ask", questionText: "What next?", dontKnow: false, answers: [], text: continueText, answeredAt: new Date().toISOString() } };
+function questionAnswer(toolCallId: string, text = continueText): Parameters<typeof handleChatInput>[1] {
+ return { type: "answer", toolCallId, answer: { kind: "ask", questionText: "What next?", dontKnow: false, answers: [], text, answeredAt: new Date().toISOString() } };
 }
 
 async function runOtherModel(id: string, previousRef?: AntigravityResumeReference) {
@@ -290,6 +341,105 @@ test("no automatic fresh fallback after a native prompt is dispatched; an explic
  } finally { await closeLiveAcpSession(chat.id); }
 });
 
+for (const oversized of [false, true]) test(oversized
+ ? "fresh lesson replay refuses an oversized parked steer without consuming it or the saved answer"
+ : "fresh lesson replay delivers the answer and an already accepted parked steer exactly once", { timeout: 20_000 }, async (t) => {
+ const chat = newSession();
+ const call = fauxToolCall("ask_user_question", { question: "Bound question for parked steer fixture" }, { id: "parked-fixture-call" });
+ const posed = { ...fauxAssistantMessage([call], { stopReason: "toolUse" }), id: "parked-fixture-pose" };
+ // Each input would fit by itself. A background wake must not send the
+ // steer with the (now historical) answer dropped to make room.
+ const input = { type: "steer", id: "parked-fixture-input", text: "Parked learner steer" + (oversized ? "答".repeat(40_000) : "") };
+ const answerText = continueText + (oversized ? "x".repeat(90_000) : "");
+ const faux = createFauxCore({});
+ const priorAgent = new Agent({ initialState: { model: faux.getModel() }, streamFn: faux.streamSimple });
+ const queueCompletion = (label: string) => {
+   const job = jobStore.createJob({ kind: "research", chatId: chat.id, toolCallId: label });
+   const result = { brief: label, sources: [] };
+   jobStore.updateJob(job.id, { status: "done", result, activity: "finished", delivery: { kind: "result", status: "pending" } });
+   const steer = buildSubagentSteer(job, result);
+   return { job, steer, delivery: deliverJobResult(steer) };
+ };
+ let starts = 0;
+ const unsubscribe = subscribe(event => { if (event.type === "turn-started" && event.chatId === chat.id) starts++; });
+ try {
+   // Model a steer accepted by the previous ordinary run but not delivered
+   // before its stopping question. Only the canonical pose survives that run.
+   registerLiveAgent(chat.id, priorAgent);
+   const ack = await postSteer(new Request("http://localhost/api/chats/fixture/steer", { method: "POST", body: JSON.stringify({ input }) }), { params: Promise.resolve({ id: chat.id }) });
+   assert.equal(ack.status, 200, await ack.text());
+   const parked = priorAgent.peekQueuedMessages();
+   assert.equal(parked.length, 1);
+   unregisterLiveAgent(chat.id);
+   priorAgent.clearSteeringQueue();
+   chatStore.saveMessages(chat.id, [newUserMessage("Earlier learner input"), posed]);
+
+   const completions = oversized ? [queueCompletion("Completed before the answer")] : [];
+   const before = readFileSync(promptLog, "utf8").length;
+   const wire = await runInput(chat.id, questionAnswer(call.id, answerText));
+   const saved = chatStore.getChat(chat.id)!;
+   const answers = saved.messages.filter(message => message.role === "toolResult" && message.toolCallId === call.id);
+   assert.equal(answers.length, 1, "the learner's answer remains saved");
+   assert(JSON.stringify(answers[0]).includes(answerText));
+   const sent = readFileSync(promptLog, "utf8").slice(before);
+   if (oversized) {
+     assert.equal(sent, "", "no native prompt was sent");
+     const notice = "This lesson's pending input is too large for Antigravity to resume. Switch this lesson to another provider to continue.";
+     assert(wire.includes(notice));
+
+     const save = chatStore.saveMessages;
+     const file = join(scratch, "chats", `${chat.id}.json`);
+     const held = t.mock.method(chatStore, "saveMessages", (...args: Parameters<typeof save>) =>
+       args[0] === chat.id ? withHeldChatRename(file, () => save(...args)) : save(...args));
+     try {
+       const failed = await handleChatInput(chat.id, { type: "text", text: "Refused explicit write-ahead" });
+       assert.equal(failed.status, 500);
+       assert.match(await failed.text(), /Your input could not be saved/);
+     } finally { held.mock.restore(); }
+     assert.deepEqual(chatStore.getChat(chat.id)!.messages, saved.messages, "a reservation is not an admitted explicit turn");
+
+     completions.push(queueCompletion("Completed after the refused explicit write"));
+     // Wait beyond the idle pump's poll + grace window for real job delivery.
+     await delay(1_500);
+     assert.equal(starts, 2, "only the two explicit reservations, no automatic wake");
+     assert.equal(readFileSync(promptLog, "utf8").slice(before), "", "no delayed native prompt was sent");
+     const raced = await handleChatInput(chat.id, { type: "steers", steers: completions.map(entry => entry.steer) });
+     assert.equal(raced.status, 403, "a wake already entering the handler also stays pending");
+     const continued = await handleChatInput(chat.id, { type: "continue" });
+     assert.equal(continued.status, 403, "an automatic Continue from an older client snapshot is not explicit input");
+     assert.equal(await continued.text(), notice);
+     assert.deepEqual(chatStore.getChat(chat.id)!.messages, saved.messages);
+     assert(!saved.messages.some(message => message.id === input.id));
+     for (const { job } of completions) assert.equal(jobStore.getJob(job.id)?.delivery?.status, "pending");
+     await runOtherModel(chat.id);
+     await Promise.all(completions.map(entry => entry.delivery));
+     const recovered = chatStore.getChat(chat.id)!.messages;
+     assert.deepEqual(recovered.slice(0, saved.messages.length), saved.messages);
+     assert.deepEqual(recovered.filter(message => message.id === input.id), parked, "an explicit switch delivers the identical parked input once");
+     for (const { job, steer } of completions) {
+       assert.equal(recovered.filter(message => message.id === steer.id).length, 1);
+       assert.equal(jobStore.getJob(job.id)?.delivery?.status, "delivered");
+     }
+     assert.equal(starts, 3, "recovery added only the explicit learner turn");
+   } else {
+     registerLiveAgent(chat.id, priorAgent);
+     assert.match(wire, /Continued native output/);
+     assert.equal(sent.trim().split("\n").length, 1);
+     assert.match(sent, /Bound question for parked steer fixture/);
+     assert.equal(sent.split(continueText).length - 1, 1);
+     assert.equal(sent.split(input.text).length - 1, 1);
+     assert.equal(saved.messages.filter(message => message.id === input.id).length, 1);
+     assert.deepEqual(priorAgent.peekQueuedMessages(), [], "delivered input is not parked again");
+   }
+ } finally {
+   unsubscribe();
+   unregisterLiveAgent(chat.id);
+   discardChatDeliveries(chat.id);
+   clearTurnFailure(chat.id);
+   await closeLiveAcpSession(chat.id);
+ }
+});
+
 test("fresh handoff keeps the entire answered sibling batch even if its assistant prose does not fit", { timeout: 20_000 }, async () => {
  const chat = newSession();
  const firstCall = fauxToolCall("ask_user_question", { question: "First sibling question" }, { id: "sibling-first" });
@@ -331,6 +481,101 @@ test("a cold saved Antigravity question can be answered after losing its native 
    assert.equal(danglingQuestionOf(publicChat.messages)?.toolCallId, question.toolCallId);
    const continued = await continueWithNative(chat.id, questionAnswer(question.toolCallId));
    assert.equal(continued.messages.filter(message => message.role === "toolResult" && message.toolCallId === question.toolCallId).length, 1);
+ } finally { await closeLiveAcpSession(chat.id); }
+});
+
+for (const oversized of [false, true]) test(oversized
+ ? "answer to a question recovered from an ambiguous late ACP call refuses an oversized required handoff"
+ : "a question survives a different late ACP call with identical input, and is answered in a fresh session after reload", { timeout: 20_000 }, async () => {
+ const chat = newSession();
+ const read = async () => (await getChat(new Request(`http://localhost/api/chats/${chat.id}`), { params: Promise.resolve({ id: chat.id }) })).json();
+ try {
+   assert.match(await pose(chat.id, "Plain answer"), /Plain teacher output/);
+   const old = chatStore.getChat(chat.id)!;
+   assert(old.antigravityResume, "begin from a verified older native session");
+   const beforePose = readFileSync(log, "utf8").length;
+   const wire = await pose(chat.id, oversized ? `${latePoseText}: ${oversizedPoseText}` : latePoseText);
+   assert.equal(wire.match(/unsynchronized|not synchronized|could not be saved/)?.[0], undefined, "the local question settles before answer admission");
+   const poseMethods = readFileSync(log, "utf8").slice(beforePose).split("\n")
+     .filter(method => ["session/new", "session/resume", "session/prompt", "session/cancel", "fixture late second tool_call", "session/close"].includes(method));
+   assert.deepEqual(poseMethods, ["session/resume", "session/prompt", "session/cancel", "fixture late second tool_call", "session/close"]);
+   const saved = chatStore.getChat(chat.id)!;
+   assert.equal(saved.antigravityResume, undefined, "neither the old ref nor a new ref to that native session survives");
+   const question = pendingQuestionOf(saved.messages);
+   assert(question);
+   assert.equal(question.tool, "ask_user_question");
+   assert.deepEqual(question.input, oversized ? { question: "What next?", details: "x".repeat(200_000) } : { question: "What next?" });
+   const appended = saved.messages.slice(old.messages.length);
+   assert.equal(appended.filter(message => message.role === "assistant").length, 1, "only the executed call is saved");
+   assert(!appended.some(message => message.role === "toolResult"), "an unanswered pose never stores a result");
+
+   const beforeRead = readFileSync(promptLog, "utf8");
+   const warm = await read();
+   assert.deepEqual(pendingQuestionOf(warm.messages), question);
+   assert.equal(warm.turnError ?? null, null);
+   await coldNativeRead(chat.id);
+   const cold = await read();
+   assert.deepEqual(pendingQuestionOf(cold.messages), question, "canonical GET leaves this exact occurrence answerable after reload");
+   assert.equal(cold.turnError ?? null, null);
+   assert.deepEqual(chatStore.getChat(chat.id), saved);
+   assert.equal(readFileSync(promptLog, "utf8"), beforeRead, "nothing was sent before an explicit answer");
+
+   const answer = questionAnswer(question.toolCallId);
+   assert(answer.type === "answer");
+   answer.occurrence = { messageId: question.messageId, contentIndex: question.contentIndex, toolCallId: question.toolCallId, toolName: question.tool };
+   const beforeAnswer = readFileSync(log, "utf8").length;
+   let answered: NonNullable<ReturnType<typeof chatStore.getChat>>;
+   if (oversized) {
+     const refusal = await runInput(chat.id, answer);
+     assert.match(refusal, /The required Antigravity handoff context does not fit or its pending input is no longer available\. Switch this lesson to another provider to continue\./);
+     assert.equal(readFileSync(promptLog, "utf8"), beforeRead, "a required call cannot be trimmed to fit");
+     answered = chatStore.getChat(chat.id)!;
+     assert.equal(answered.antigravityResume, undefined);
+   } else {
+     answered = await continueWithNative(chat.id, answer);
+     assert.notEqual(answered.antigravityResume!.sessionId, old.antigravityResume.sessionId, "the ref belongs to the fresh native session");
+     const blocks = JSON.parse(readFileSync(promptLog, "utf8").slice(beforeRead.length).trim()) as { text?: string }[];
+     const text = blocks.map(block => block.text ?? "").join("\n");
+     const requiredCall = JSON.stringify({ type: "tool call", id: question.toolCallId, name: question.tool, arguments: question.input });
+     assert.equal(text.split(requiredCall).length - 1, 1, "fresh handoff includes the exact saved call once");
+     assert.match(text, /\[Tool result for ask_user_question\]/);
+     assert.equal(text.split(continueText).length - 1, 1, "the learner's answer is current input, not a replayed attempt");
+   }
+   const answerMethods = readFileSync(log, "utf8").slice(beforeAnswer).split("\n")
+     .filter(method => method === "session/new" || method === "session/resume" || method === "session/prompt");
+   assert.deepEqual(answerMethods, oversized ? [] : ["session/new", "session/prompt"]);
+   assert.deepEqual(answered.messages.slice(0, saved.messages.length), saved.messages, "the pose and prior history stay untouched");
+   const results = answered.messages.filter(message => message.role === "toolResult" && message.toolCallId === question.toolCallId && message.toolName === question.tool);
+   assert.equal(results.length, 1, "the exact learner result is durably saved once even when dispatch is refused");
+   assert(JSON.stringify(results[0]).includes(continueText));
+ } finally { await closeLiveAcpSession(chat.id); }
+});
+
+test("a held native settlement write still fails for a question with a late same-name tool announcement", { timeout: 20_000 }, async (t) => {
+ const chat = newSession();
+ const file = join(scratch, "chats", `${chat.id}.json`);
+ const save = chatStore.saveMessages;
+ let held = false;
+ t.mock.method(chatStore, "saveMessages", (...args: Parameters<typeof save>) => {
+   if (args[0] !== chat.id || held || !args[1].some(message => message.role === "assistant" &&
+     message.content.some(block => block.type === "toolCall" && block.name === "ask_user_question"))) return save(...args);
+   held = true;
+   return withHeldChatRename(file, () => save(...args));
+ });
+ try {
+   const before = readFileSync(log, "utf8").length;
+   const wire = await pose(chat.id, latePoseText);
+   assert.match(wire, /The reply could not be saved\./);
+   assert(held, "the fixture refused the actual canonical pose write, not write-ahead input");
+   assert.match(readFileSync(log, "utf8").slice(before), /^fixture late second tool_call$/m);
+   assert.match(turnFailure(chat.id) ?? "", /The reply could not be saved\./);
+   await coldNativeRead(chat.id);
+   const publicChat = await (await getChat(new Request(`http://localhost/api/chats/${chat.id}`), { params: Promise.resolve({ id: chat.id }) })).json();
+   assert.equal(pendingQuestionOf(publicChat.messages), null, "GET cannot authorize an answer to a pose that did not persist");
+   const saved = chatStore.getChat(chat.id)!;
+   assert.equal(saved.antigravityResume, undefined);
+   assert(!saved.messages.some(message => message.role === "assistant"));
+   assert(saved.messages.some(message => message.role === "user"), "write-ahead input remains saved");
  } finally { await closeLiveAcpSession(chat.id); }
 });
 
@@ -655,7 +900,7 @@ test("warm, cold, and missing reference reads preserve the same canonical pendin
 
 test("a lost native reference does not change plugin availability or a canonical practice pose", async () => {
  const chat = newSession();
- const learning = createPluginLearningData({ directory: scratch, chatStore, graphStore, isBusy: () => false, isCompacting: () => false, readMetadata: () => null });
+ const learning = createPluginLearningData({ directory: scratch, chatStore, graphStore, coverage, isBusy: () => false, isCompacting: () => false, readMetadata: () => null });
  const get = () => getChat(new Request(`http://localhost/api/chats/${chat.id}`), {params:Promise.resolve({id:chat.id})}).then(r=>r.json());
  const list = async () => (await (await listChats()).json()).chats.find((c: {id:string}) => c.id === chat.id);
  const occurrence = { messageId: "plugin-pose", contentIndex: 0, toolCallId: "call", toolName: "custom_code" };

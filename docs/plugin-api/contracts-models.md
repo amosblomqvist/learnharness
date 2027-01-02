@@ -122,6 +122,7 @@ export interface ModelCatalogEntry {
     reasoning: boolean;
     input: ("text" | "image")[];
     supportedLevels: ThinkingLevel[];
+    offUsesServerDefault?: boolean;
     cost: {
         input: number;
         output: number;
@@ -141,6 +142,7 @@ export interface ModelCatalogEntry {
 - [reasoning](#modelcatalogentry-reasoning)
 - [input](#modelcatalogentry-input)
 - [supportedLevels](#modelcatalogentry-supportedlevels)
+- [offUsesServerDefault](#modelcatalogentry-offusesserverdefault)
 - [cost](#modelcatalogentry-cost)
 - [cost.input](#modelcatalogentry-costinput)
 - [cost.output](#modelcatalogentry-costoutput)
@@ -185,6 +187,15 @@ Thinking levels accepted by this model, as reported by the host catalog.
 
 ```ts
 supportedLevels: ThinkingLevel[];
+```
+
+### ModelCatalogEntry offUsesServerDefault
+
+Custom endpoints only: true when choosing "off" sends no thinking
+control, so the server decides whether the model thinks.
+
+```ts
+offUsesServerDefault?: boolean;
 ```
 
 ### ModelCatalogEntry cost

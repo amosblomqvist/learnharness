@@ -5,20 +5,22 @@ import { test } from "node:test";
 import { fauxAssistantMessage, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai";
 import { Chat } from "../components/chat.tsx";
 import { readSourceText, sourceElements } from "../components/selection-text.ts";
-import type { LhMessage } from "../src/core/index.ts";
+import type { LhMessage, PluginFrontendModule, PluginTranscriptEntryActionRegistration } from "../src/core/index.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 
-async function withStreamingTranscript(messages: LhMessage[], check: (document: Document, emit: (event: object) => Promise<void>) => Promise<void>) {
+async function withStreamingTranscript(messages: LhMessage[], check: (document: Document, emit: (event: object | "[DONE]") => Promise<void>) => Promise<void>,
+	frontend: PluginFrontendModule = { activate() {} }, state: { compacting?: boolean; inFlight?: boolean; readRecord?: () => LhMessage[] } = {}) {
 	let writer!: ReadableStreamDefaultController<Uint8Array>;
 	const stream = new ReadableStream<Uint8Array>({ start(controller) { writer = controller; } });
-	const emit = async (event: object) => {
-		await act(async () => { writer.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)); });
+	const emit = async (event: object | "[DONE]") => {
+		await act(async () => { writer.enqueue(new TextEncoder().encode(`data: ${event === "[DONE]" ? event : JSON.stringify(event)}\n\n`)); });
 	};
 	const savedObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
 	Object.assign(globalThis, { ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
 	let fixture: Awaited<ReturnType<typeof mountPluginChrome>> | undefined;
 	try {
-		fixture = await mountPluginChrome({ activate() {} }, <Chat chatId="one" title="Markdown fixture" initialMessages={messages} initiallyInFlight />, {
+		fixture = await mountPluginChrome(frontend, <Chat chatId="one" title="Markdown fixture" initialMessages={messages}
+			initiallyInFlight={state.inFlight ?? true} initiallyCompacting={state.compacting} />, {
 			pathname: "/chat/one",
 			prepareDom(dom) {
 				const prototype = dom.window.HTMLElement.prototype;
@@ -35,9 +37,9 @@ async function withStreamingTranscript(messages: LhMessage[], check: (document: 
 				const url = String(input);
 				if (url === "/api/models") return Response.json({ providers: [], models: [], slots: {} });
 				if (url === "/api/settings") return Response.json({});
-				if (url === "/api/chats/one") return Response.json({ id: "one", messages });
+				if (url === "/api/chats/one") return Response.json({ id: "one", messages: state.readRecord?.() ?? messages });
 				if (url === "/api/chats/one/side-chats") return Response.json({ threads: [] });
-				if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [], turnInFlight: true });
+				if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [], turnInFlight: state.inFlight ?? true });
 				if (url === "/api/chats/one/stream") return new Response(stream);
 				assert.fail(`Unexpected fixture request: ${url}`);
 			},
@@ -138,14 +140,18 @@ test("a lasting parallel tool commits the prose seam above a live-only sibling",
 		await emit({ type: "message_update", message: parallel });
 		const seam = document.querySelector(rule)!;
 		assert.ok(seam);
-		assert.ok(seam.nextElementSibling?.matches(livePlan), "the rule precedes the transient");
+		const planRow = document.querySelector(livePlan)?.closest(".lh-transcript-action-entry");
+		assert.ok(planRow);
+		assert.equal(seam.nextElementSibling, planRow, "the rule immediately precedes the transient row");
 		assert.ok(document.querySelector(liveRead), "READ remains visible beside the plan trace");
 		await emit({ type: "message_end", message: parallel });
 		await emit(reportExecution("plan_init", false));
 		assert.equal(document.querySelector(livePlan), null);
 		assert.equal(countDividers(document), 1);
 		assert.ok(document.querySelector(rule) === seam, "the same rule stays at the seam");
-		assert.ok(seam.nextElementSibling?.matches('[data-tool="read"]'), "READ is now the first row after it");
+		const readRow = document.querySelector('[data-tool="read"]')?.closest(".lh-transcript-action-entry");
+		assert.ok(readRow);
+		assert.equal(seam.nextElementSibling, readRow, "READ is now the first row after it");
 	});
 });
 
@@ -191,7 +197,7 @@ for (const previous of ["plain tool", "prose"] as const) {
 			const read = toolStep("read");
 			const placeholder = '[data-slot="collapsible-trigger"]';
 			await emit({ type: "message_start", message: { ...read, content: [] } });
-			assert.match(document.querySelector(placeholder)?.textContent ?? "", /Thinking/);
+			assert.equal(document.querySelector(placeholder)?.textContent, "Thinking...");
 			assert.equal(countDividers(document), 0, "while the Thinking row is empty");
 			await emit({ type: "message_update", message: read });
 			assert.equal(document.querySelector(placeholder), null);
@@ -205,11 +211,50 @@ for (const previous of ["plain tool", "prose"] as const) {
 	});
 }
 
+test("Thinking keeps a full change-of-kind gap after the learner through the stream handoff", async () => {
+	const learner: LhMessage = { id: "learner", role: "user", content: "Why?", timestamp: 1 };
+	const cue = '[data-session-find-root] [data-testid="braille-spinner"][aria-label="Thinking"]';
+	const empty = { ...fauxAssistantMessage([]), id: "thinking" };
+	const thought = { ...empty, content: [fauxThinking("First thought")] };
+	const assertGap = (row: Element | null, phase: string) => {
+		assert.ok(row, `${phase}: Thinking row is visible`);
+		assert.ok(row.previousElementSibling?.classList.contains("lh-transcript-space-change"), `${phase}: Thinking has a full reading-line gap`);
+	};
+	await withStreamingTranscript([learner], async (document, emit) => {
+		const assertCue = (phase: string) => {
+			const spinners = [...document.querySelectorAll(cue)];
+			assert.equal(spinners.length, 1, `${phase}: exactly one Thinking indicator`);
+			const spinner = spinners[0]!;
+			assertGap(spinner.closest(".lh-transcript-action-entry") ?? spinner.parentElement, phase);
+			assert.equal(countDividers(document), 0);
+		};
+		assertCue("optimistic");
+		await emit({ type: "message_start", message: empty });
+		assertCue("empty live reasoning");
+		await emit({ type: "message_update", message: thought });
+		assertCue("first reasoning tokens");
+	});
+	await withStreamingTranscript([learner, thought], async document => {
+		const settled = document.querySelector('[data-session-find-root] [data-slot="collapsible-trigger"]');
+		assert.equal(settled?.textContent, "AGENT’S THINKING");
+		assertGap(settled?.closest(".lh-transcript-action-entry") ?? null, "settled reasoning");
+	});
+});
+
+test("Compacting context uses the spacing of Thinking without committing a rule", async () => {
+	await withStreamingTranscript(earlierProse, async document => {
+		const line = document.querySelector('[data-session-find-root] [data-testid="braille-spinner"][aria-label="Compacting context"]')?.parentElement;
+		assert.equal(line?.textContent, "COMPACTING CONTEXT…");
+		assert.ok(line?.previousElementSibling?.classList.contains("lh-transcript-space-change"));
+		assert.equal(countDividers(document), 0);
+	}, undefined, { compacting: true, inFlight: false });
+});
+
 test("nonempty thinking after a tool is not a prose boundary", async () => {
 	await withStreamingTranscript(settledTool, async (document, emit) => {
 		const empty = { ...fauxAssistantMessage([]), id: "thinking" };
 		await emit({ type: "message_start", message: empty });
-		assert.match(document.querySelector('[data-slot="collapsible-trigger"]')?.textContent ?? "", /Thinking/);
+		assert.equal(document.querySelector('[data-slot="collapsible-trigger"]')?.textContent, "Thinking...");
 		assert.equal(countDividers(document), 0, "while the Thinking row is empty");
 		const thought = { ...empty, content: [fauxThinking("First thought")] };
 		await emit({ type: "message_update", message: thought });
@@ -224,7 +269,7 @@ test("Thinking and a blank text frame do not flash a rule between adjacent prose
 		const empty = { ...fauxAssistantMessage([]), id: "next-prose" };
 		const placeholder = '[data-slot="collapsible-trigger"]';
 		await emit({ type: "message_start", message: empty });
-		assert.match(document.querySelector(placeholder)?.textContent ?? "", /Thinking/);
+		assert.equal(document.querySelector(placeholder)?.textContent, "Thinking...");
 		assert.equal(countDividers(document), 0, "while the Thinking row is empty");
 		await emit({ type: "message_update", message: { ...empty, content: [fauxText("")] } });
 		assert.equal(document.querySelector(placeholder), null);
@@ -268,7 +313,7 @@ test("adjacent reasoning continues in the same open row before the stream settle
 		assert.match(content().textContent ?? "", /First \*\*literal/);
 		await emit({ type: "message_end", message: secondPart });
 		assert.equal(content().querySelector("strong"), null);
-		assert.match(trigger.textContent ?? "", /Thinking\.\.\./, "the group holds its working cue between live steps");
+		assert.equal(trigger.textContent, "Thinking...", "the group holds its working cue between live steps");
 
 		const next = { ...fauxAssistantMessage([]), id: "continued-thought" };
 		await emit({ type: "message_start", message: next });
@@ -283,10 +328,14 @@ test("an open Thinking row stays mounted when the first token commits a prose ru
 	await withStreamingTranscript(earlierProse, async (document, emit) => {
 		const triggerSelector = '[data-session-find-root] [data-slot="collapsible-trigger"]';
 		const empty = { ...fauxAssistantMessage([]), id: "thinking" };
+		const pending = document.querySelector('[data-session-find-root] [aria-label="Thinking"]')?.parentElement;
+		assert.ok(pending?.previousElementSibling?.classList.contains("lh-transcript-space-change"), "optimistic Thinking gets the change-of-kind gap after prose");
+		assert.equal(countDividers(document), 0, "optimistic Thinking cannot commit a prose rule");
 		await emit({ type: "message_start", message: empty });
-		assert.equal(countDividers(document), 0);
+		assert.equal(countDividers(document), 0, "empty live Thinking cannot commit a prose rule");
 		const trigger = document.querySelector<HTMLElement>(triggerSelector)!;
 		assert.ok(trigger);
+		assert.ok(trigger.closest(".lh-transcript-action-entry")?.previousElementSibling?.classList.contains("lh-transcript-space-change"), "empty Thinking still gets the change-of-kind gap after prose");
 		await act(async () => trigger.click());
 		assert.equal(trigger.getAttribute("aria-expanded"), "true");
 
@@ -301,4 +350,82 @@ test("an open Thinking row stays mounted when the first token commits a prose ru
 		await emit({ type: "message_end", message: next });
 		assert.deepEqual([...document.querySelectorAll('[data-testid="transcript-prose-rule"]')], [rule]);
 	});
+});
+
+for (const [label, before] of [["a learner message", { id: "learner", role: "user", content: "Why?", timestamp: 1 }],
+	["tutor prose", earlierProse[0]!]] as const) test(`an open, focused Thinking row survives canonical adoption after ${label}`, async () => {
+	let record: LhMessage[] = [before];
+	await withStreamingTranscript(record, async (document, emit) => {
+		const triggerSelector = '[data-session-find-root] [data-slot="collapsible-trigger"]';
+		const thought = fauxAssistantMessage([fauxThinking("One live thought")]);
+		await emit({ type: "message_start", message: { ...thought, content: [] } });
+		await emit({ type: "message_update", message: thought });
+		const trigger = document.querySelector<HTMLElement>(triggerSelector)!;
+		assert.ok(trigger);
+		await act(async () => { trigger.focus(); trigger.click(); });
+		assert.equal(trigger.getAttribute("aria-expanded"), "true");
+		assert.equal(document.activeElement, trigger);
+		await emit({ type: "message_end", message: thought });
+		record = [before, { ...thought, id: "saved-thought" }];
+		await emit("[DONE]");
+		assert.ok(document.getElementById("message-saved-thought"), "the server-stamped step is now in the transcript");
+		const settled = document.querySelector(triggerSelector);
+		assert.equal(settled?.textContent, "AGENT’S THINKING");
+		assert.ok(settled === trigger, "adopting the saved reply keeps the same Thinking trigger");
+		assert.equal(settled.getAttribute("aria-expanded"), "true");
+		assert.equal(document.activeElement, settled);
+	}, undefined, { readRecord: () => record });
+});
+
+test("admitting and refreshing a Thinking action leaves the open disclosure and entry in place", async () => {
+	let register!: () => PluginTranscriptEntryActionRegistration;
+	let entryId: string | undefined;
+	let label = "Inspect thinking";
+	const origins: string[] = [];
+	await withStreamingTranscript(earlierProse, async (document, emit) => {
+		const triggerSelector = '[data-session-find-root] [data-slot="collapsible-trigger"]';
+		const empty = { ...fauxAssistantMessage([]), id: "thinking-with-action" };
+		await emit({ type: "message_start", message: empty });
+		const trigger = document.querySelector<HTMLElement>(triggerSelector)!;
+		const row = trigger.closest(".lh-transcript-action-entry")!;
+		assert.ok(row);
+		await act(async () => { trigger.focus(); trigger.click(); });
+		const assertDisclosure = () => {
+			assert.equal(document.querySelector(triggerSelector), trigger);
+			assert.equal(trigger.closest(".lh-transcript-action-entry"), row);
+			assert.equal(trigger.getAttribute("aria-expanded"), "true");
+			assert.equal(document.activeElement, trigger);
+		};
+		let handle!: PluginTranscriptEntryActionRegistration;
+		await act(async () => { handle = register(); });
+		assertDisclosure();
+		assert.equal(entryId, undefined, "the empty working cue is not a plugin entry");
+
+		const thought = { ...empty, content: [fauxThinking("First token")] };
+		await emit({ type: "message_update", message: thought });
+		assertDisclosure();
+		const admittedId = entryId;
+		assert.ok(admittedId);
+		const button = row.querySelector<HTMLButtonElement>('[aria-label="Inspect thinking"]')!;
+		assert.ok(button);
+
+		await emit({ type: "message_update", message: { ...thought, content: [fauxThinking("First token and more")] } });
+		label = "Inspect updated thinking";
+		await act(async () => handle.refresh(admittedId));
+		assertDisclosure();
+		assert.equal(entryId, admittedId);
+		assert.equal(row.querySelector('[aria-label="Inspect updated thinking"]'), button);
+		await act(async () => button.click());
+		assert.deepEqual(origins, [admittedId]);
+	}, { activate(ctx) {
+		register = () => ctx.registerTranscriptEntryAction({
+			id: "inspect-thinking",
+			button(entry) {
+				if (entry.kind !== "thinking") return null;
+				entryId = entry.id;
+				return { label };
+			},
+			run({ entry }) { origins.push(entry.id); },
+		});
+	} });
 });

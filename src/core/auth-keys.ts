@@ -228,13 +228,11 @@ export function genericProviderKeyGuard(id: string, rawValue: string): KeyShapeR
 	return { ok: false, error: `${id} must be at least 12 characters with no whitespace` };
 }
 
-/** A masked key never leaves the server as plaintext (owner decision:
- *  last 4 chars + length — enough to identify which key is stored after
- *  rotating between several, and to spot a mis-pasted family). */
+/** A fixed mask and, where safe, the last four characters. Never send
+ * the whole value, even for short values placed directly in the environment. */
 export function maskKey(value: string): string {
 	const v = value.trim();
-	if (v.length <= 4) return `…${v}`; // degenerate paste — still never the whole value
-	return `…${v.slice(-4)}`;
+	return `••••••••${v.length > 4 ? v.slice(-4) : ""}`;
 }
 
 /** One key's status row for the GET view (never carries plaintext). */
@@ -245,7 +243,7 @@ export interface AuthKeyStatus {
 	info: AuthKeyInfo | null;
 	/** A key is present when EITHER the environment or the file has it. */
 	present: boolean;
-	/** Ordinary masked tail + count, e.g. "…ab12 (64 chars)"; custom keys
+	/** Fixed mask and optional tail, e.g. "••••••••ab12"; custom keys
 	 * use full redaction, with no credential characters at any length. */
 	masked: string | null;
 	/** Where the live value comes from, given env-wins precedence. */

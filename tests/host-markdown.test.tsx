@@ -251,13 +251,17 @@ it("HostMarkdown uses only the private adapter and never paints callbacks from r
 	} finally { await f.close(); }
 });
 
-it("ctx.ui colors the same source as native code fences in both themes without taking over its DOM", async () => {
+it("ctx.ui colors the same source as native code fences in both themes without taking over its DOM", async t => {
+	// This test compares colors, not deadlines. Freeze both clocks so a slow
+	// machine cannot cut either highlighter short.
+	t.mock.method(performance, "now", () => 0);
+	t.mock.method(Date, "now", () => 0);
 	const text = "const answer = 42; // 🎨";
 	let ui!: PluginUi, activation!: AbortSignal;
 	const f = await fixture({ activate(ctx) { ui = ctx.ui; activation = ctx.signal; } });
 	try {
-		// Warm each independent adapter so the assertion isn't timed against
-		// cold grammar compilation or a browser's paint scheduling.
+		// Warm each independent adapter: the native fence then paints on render,
+		// and highlightCode does not wait for its grammar to load.
 		await new Promise(resolve => {
 			const ready = nativeCode.highlight({ code: text, language: "js", themes: nativeCode.getThemes() }, resolve);
 			if (ready) resolve(ready);
@@ -267,7 +271,7 @@ it("ctx.ui colors the same source as native code fences in both themes without t
 		const editor = document.querySelector("#editor")!;
 		const original = editor.firstChild;
 		const result = await ui.highlightCode({ text, language: " JS " }, { signal: activation });
-		assert.equal(result.status, "highlighted");
+		assert.equal(result.status, "highlighted", result.status === "plain" ? `highlightCode returned plain: ${result.reason}` : undefined);
 		const spans = [...document.querySelectorAll<HTMLElement>("#native pre code span span")];
 		assert.deepEqual(spans.map(span => ({ content: span.textContent, light: span.style.getPropertyValue("--sdm-c"), dark: span.style.getPropertyValue("--shiki-dark") })),
 			result.ranges.map(({ from, to, light, dark }) => ({ content: text.slice(from, to), light, dark })));

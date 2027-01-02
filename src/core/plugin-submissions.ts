@@ -6,6 +6,7 @@ import type { PluginProblemSnapshot } from "./plugin-problems.ts";
 import type { AnswerRequest, ClientQuestion, QuestionData, QuizQuestionType } from "./question-core.ts";
 import { clonePluginQuestionJson } from "./plugin-questions.ts";
 import type { PluginSurfaceTarget } from "./plugin-ui.ts";
+import type { ChatKind } from "./contracts/chat.ts";
 
 type Immutable<T> = T extends (...args: never[]) => unknown ? T : T extends object ? { readonly [K in keyof T]: Immutable<T[K]> } : T;
 type ImmutableJson = null | boolean | number | string | ImmutableJsonArray | ImmutableJsonObject;
@@ -46,7 +47,9 @@ export type PluginSubmission =
 
 type SubmissionTargetBase = {
 	readonly sessionId: string;
-	readonly sessionKind: "teaching" | "practice";
+	readonly sessionKind: import("./plugins.ts").PluginSessionShape;
+	/** Exact session kind: "teach", "practice" or a plugin kind id. */
+	readonly sessionKindId: ChatKind;
 	readonly surfaceTarget: PluginSurfaceTarget;
 };
 export type PluginSubmissionTarget = SubmissionTargetBase & (
@@ -66,6 +69,8 @@ export type PluginSubmissionContext = PluginSubmissionTarget & {
 export interface PluginSubmissionInterceptor {
 	id: string;
 	priority?: number;
+	/** Also run in free sessions. Default: false. Teaching and practice sessions always run it. */
+	freeSessions?: boolean;
 	hasPendingInput?(target: PluginSubmissionTarget): boolean;
 	intercept(input: PluginSubmission, context: PluginSubmissionContext): PluginSubmission | null | void | Promise<PluginSubmission | null | void>;
 }
@@ -73,8 +78,22 @@ export interface PluginSubmissionInterceptor {
 const identifier = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const imageMimeTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 export const isSubmissionImageMimeType = (value: string) => imageMimeTypes.has(value);
-const base64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+function isCanonicalNativeBase64(value: string): boolean {
+	if (!value.length || value.length % 4 !== 0) return false;
+	let padding = 0;
+	for (let index = 0; index < value.length; index++) {
+		const code = value.charCodeAt(index);
+		if (code === 61) {
+			padding++;
+			if (padding > 2) return false;
+			continue;
+		}
+		if (padding > 0) return false;
+		if (!((code >= 65 && code <= 90) || (code >= 97 && code <= 122) || (code >= 48 && code <= 57) || code === 43 || code === 47)) return false;
+	}
+	return true;
+}
 function object(value: unknown): Record<string, unknown> {
 	if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("Submission must contain objects");
 	return value as Record<string, unknown>;
@@ -99,7 +118,7 @@ function content(value: unknown): PluginSubmissionContent {
 export function preparePluginSubmissionImage(value: unknown): Readonly<ImageContent> {
 	const item = object(clonePluginQuestionJson(value));
 	keys(item, ["type", "data", "mimeType"]);
-	if (item.type !== "image" || typeof item.mimeType !== "string" || !isSubmissionImageMimeType(item.mimeType) || typeof item.data !== "string" || !item.data.length || !base64.test(item.data)) throw new Error("Submission images require PNG, JPEG, WebP or GIF native base64 image blocks");
+	if (item.type !== "image" || typeof item.mimeType !== "string" || !isSubmissionImageMimeType(item.mimeType) || typeof item.data !== "string" || !isCanonicalNativeBase64(item.data)) throw new Error("Submission images require PNG, JPEG, WebP or GIF native base64 image blocks");
 	// Padding bits must be zero; accepting a permissive decoder's truncated input
 	// would hide malformed plugin output rather than validate native base64.
 	if ((item.data.endsWith("==") && (alphabet.indexOf(item.data.at(-3)!) & 15) !== 0) || (item.data.endsWith("=") && !item.data.endsWith("==") && (alphabet.indexOf(item.data.at(-2)!) & 3) !== 0)) throw new Error("Submission image data must be canonical base64");
@@ -200,7 +219,9 @@ export function preparePluginSubmissionInterceptor(definition: PluginSubmissionI
 	if (typeof item.id !== "string" || !identifier.test(item.id)) throw new Error("Invalid submission interceptor id");
 	if (item.priority !== undefined && (typeof item.priority !== "number" || !Number.isFinite(item.priority) || !Number.isInteger(item.priority))) throw new Error("Submission interceptor priority must be a finite integer");
 	if (typeof item.intercept !== "function" || (item.hasPendingInput !== undefined && typeof item.hasPendingInput !== "function")) throw new Error("Invalid submission interceptor callbacks");
-	return Object.freeze({ id: definition.id, priority: definition.priority ?? 0, intercept: definition.intercept, ...(definition.hasPendingInput ? { hasPendingInput: definition.hasPendingInput } : {}) });
+	const { freeSessions } = definition;
+	if (freeSessions !== undefined && typeof freeSessions !== "boolean") throw new Error("Submission interceptor freeSessions must be true or false");
+	return Object.freeze({ id: definition.id, priority: definition.priority ?? 0, freeSessions: freeSessions ?? false, intercept: definition.intercept, ...(definition.hasPendingInput ? { hasPendingInput: definition.hasPendingInput } : {}) });
 }
 export function comparePluginSubmissionInterceptors(left: { pluginId: string; definition: PluginSubmissionInterceptor }, right: { pluginId: string; definition: PluginSubmissionInterceptor }): number {
 	const priority = (right.definition.priority ?? 0) - (left.definition.priority ?? 0);

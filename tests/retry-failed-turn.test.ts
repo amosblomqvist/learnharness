@@ -36,7 +36,7 @@ const { chatStore } = await import("../src/store/chats.ts");
 const { jobStore } = await import("../src/store/jobs.ts");
 const { subscribe } = await import("../src/core/events.ts");
 const { buildAnswer, normalizeOptions, resolveCorrect } = await import("../src/core/question-core.ts");
-const { ChatInputError, endsInFailedTurn, failedResponseAtEnd, inputAppends, parseChatInput, retryDrops } = await import("../src/core/input-events.ts");
+const { ChatInputError, endsInFailedTurn, failedResponseAtEnd, hasPendingAcpLearnerWriteFailure, inputAppends, parseChatInput, retryDrops } = await import("../src/core/input-events.ts");
 const { INTERRUPTED_TEXT, asAgentMessages, hasProbeDone, newHandoffMessage, newPlanBlockMessage, newUserMessage, reconstructRequestCause, toLlmMessages } = await import("../src/core/native-messages.ts");
 const { phaseAt3Lh } = await import("../src/core/phases.ts");
 const { newCompactionMarker } = await import("../src/core/compaction.ts");
@@ -55,6 +55,18 @@ const QUIZ_INPUT = {
 };
 
 const networkFailure: FauxResponseStep = () => { throw new Error("fetch failed"); };
+
+it("only the exact host-authored ACP error snapshot reserves the failed learner input", () => {
+	const phrase = "Antigravity could not send your input.";
+	const learner = newUserMessage("Never reached ACP");
+	const emptyFailure = { ...fauxAssistantMessage([], { stopReason: "error", errorMessage: phrase }), id: "local-write-failure", provider: "antigravity", api: "antigravity-acp" } as const;
+	assert(hasPendingAcpLearnerWriteFailure([learner, emptyFailure]));
+	assert(!hasPendingAcpLearnerWriteFailure([learner, { ...emptyFailure, stopReason: "aborted" }]));
+	assert(!hasPendingAcpLearnerWriteFailure([learner, { ...emptyFailure, provider: "openai" }]));
+	assert(!hasPendingAcpLearnerWriteFailure([learner, { ...emptyFailure, content: [fauxText(phrase)] }]));
+	assert(!hasPendingAcpLearnerWriteFailure([learner, { ...emptyFailure, content: [fauxText(phrase)], errorMessage: undefined, stopReason: "stop" }]));
+	assert(hasPendingAcpLearnerWriteFailure([learner, emptyFailure, { ...emptyFailure, id: "later-abort", stopReason: "aborted", errorMessage: "Stopped" }]));
+});
 
 /** Record the actual model context after the app's native conversion. */
 function scripted(steps: FauxResponseStep[]) {
@@ -236,30 +248,34 @@ describe("failed-response Retry (issue #110)", () => {
 		assert.deepEqual(contexts.at(-1), ["user"], "the plan block remains UI-only");
 	});
 
-	it("does not reexecute completed tools before a later model failure", async () => {
+	it("persists multi-step output only at settlement and does not reexecute completed tools on Retry", async () => {
 		let executions = 0;
+		const chat = createConfiguredChat("Test: no completed tool replay");
+		const observed: string[][] = [];
 		const { engine, contexts } = scripted([
 			() => fauxAssistantMessage([fauxToolCall("save_note", {}, { id: "note-1" })], { stopReason: "toolUse" }),
-			networkFailure,
-			() => fauxAssistantMessage("The saved note is ready."),
+			() => { observed.push(roles(chat.id)); throw new Error("fetch failed"); },
+			() => { observed.push(roles(chat.id)); return fauxAssistantMessage("The saved note is ready."); },
 		]);
 		const tools: AgentBuildOptions["tools"] = {
 			save_note: {
 				name: "save_note", label: "save_note", description: "Record one fixture side effect.", parameters: Type.Object({}),
 				execute: async () => {
 					executions++;
+					observed.push(roles(chat.id));
 					return { content: [{ type: "text", text: "Note saved" }], details: { saved: true } };
 				},
 			},
 		};
 		const factory: AgentFactory = (opts) => createTeacherAgent(undefined, { ...opts, engine, tools });
-		const chat = createConfiguredChat("Test: no completed tool replay");
 		await turn(engine, chat.id, { type: "text", text: "save a note" }, factory);
 		assert.equal(executions, 1);
 		const before = chatStore.getChat(chat.id)!.messages;
 		assert.deepEqual(roles(chat.id), ["user", "assistant", "toolResult", "assistant"]);
 		assert.equal((await turn(engine, chat.id, { type: "retry" }, factory)).status, 200);
 		assert.equal(executions, 1, "Retry requests another response, not execution of stored calls");
+		assert.deepEqual(observed, [["user"], ["user"], ["user", "assistant", "toolResult", "assistant"]],
+			"tool execution and the next model step see only write-ahead input on disk; Retry starts from the intact prior attempt");
 		assertPreserved(before, chatStore.getChat(chat.id)!.messages);
 		assert.deepEqual(contexts.at(-1), ["user", "assistant", "toolResult"]);
 	});

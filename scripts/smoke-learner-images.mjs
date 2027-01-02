@@ -272,7 +272,7 @@ try {
 	await page.mouse.move(edge.x + 40, edge.y + 40, { steps: 5 }); await page.mouse.up();
 	const panned = await transform();
 	assert.ok(panned[1] > beforeDrag[1] + 30 && panned[2] > beforeDrag[2] + 30, 'dragging from the edge pans without closing');
-	await page.focus(fit); await page.keyboard.press('Enter'); await assertFullMedia('diagram');
+	await page.focus(fit); await page.keyboard.press('Space'); await assertFullMedia('diagram');
 	assert.ok((await transform()).every((value, i) => Math.abs(value - floor[i]) < 0.5), 'keyboard Fit returns to the full-surface floor');
 	await page.keyboard.press('Escape'); await page.waitForSelector(overlay, { hidden: true });
 	await openSubmitted(); await assertFullMedia('image'); await closeMedia();
