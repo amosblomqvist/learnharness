@@ -44,7 +44,56 @@ export interface PlanParseResult {
 const HEADER_RE = /^(graph|flowchart)\s+(td|tb|lr|rl|bt)\s*$/i;
 const SLUG_RE = /^[a-z0-9]+([_-][a-z0-9]+)*$/;
 /** Any arrow spelling counts as a requires-edge; chains split on it. */
-const ARROW_RE = /-->|==>|-\.->/;
+const ARROWS = ["-->", "==>", "-.->"] as const;
+
+/**
+ * Scan a bracketed or parenthesized label starting at `start`, allowing the
+ * same delimiter pair to nest inside it. Returns the label content and the
+ * index just past the closing delimiter, or null if unclosed.
+ */
+function readLabel(text: string, start: number): { label: string; end: number } | null {
+	const open = text[start];
+	const close = open === "[" ? "]" : open === "(" ? ")" : undefined;
+	if (!close) return null;
+	// Quoted paren titles keep the pre-existing free-form behaviour: anything
+	// except the closing quote, including unbalanced parens/brackets.
+	if (open === "(") {
+		const quoted = /^\(\s*"([^"]*)"\s*\)/.exec(text.slice(start));
+		if (quoted) return { label: quoted[1]!, end: start + quoted[0].length };
+	}
+	let depth = 0;
+	for (let i = start; i < text.length; i++) {
+		if (text[i] === open) depth++;
+		else if (text[i] === close && --depth === 0) {
+			return { label: text.slice(start + 1, i), end: i + 1 };
+		}
+	}
+	return null;
+}
+
+/** Split edges only outside endpoint labels: arrows can be title text. */
+function splitEdges(line: string): string[] {
+	const segments: string[] = [];
+	let start = 0;
+	for (let i = 0; i < line.length; i++) {
+		if (line[i] === "[" || line[i] === "(") {
+			const label = readLabel(line, i);
+			if (label) {
+				i = label.end - 1;
+				continue;
+			}
+		}
+		const arrow = ARROWS.find((candidate) => line.startsWith(candidate, i));
+		if (arrow) {
+			segments.push(line.slice(start, i));
+			i += arrow.length - 1;
+			start = i + 1;
+		}
+	}
+	segments.push(line.slice(start));
+	return segments;
+}
+
 /** One edge endpoint: `id`, `id[title]`, or `id("title")`. */
 // The id CANDIDATE class is deliberately broad — anything but whitespace,
 // brackets, parens — so EVERY bad id (UPPER, dots, underscores…) reaches
@@ -52,7 +101,7 @@ const ARROW_RE = /-->|==>|-\.->/;
 // with a generic parse error. The muscle-protein post-mortem: underscores
 // failed HERE, the actionable message never fired, and the teacher spent
 // four attempts hunting punctuation the parser didn't care about.
-const ENDPOINT_RE = /^([^\s()\[\]]+)\s*(?:\[([^\[\]]*)\]|\(\s*"([^"]*)"\s*\)|\(([^()]*)\))?$/;
+const ID_CANDIDATE_RE = /^[^\s()\[\]]+/;
 
 interface Endpoint {
 	id: string;
@@ -60,9 +109,16 @@ interface Endpoint {
 }
 
 function parseEndpoint(text: string): Endpoint | null {
-	const m = text.trim().match(ENDPOINT_RE);
-	if (!m || !m[1]) return null;
-	let label = (m[2] ?? m[3] ?? m[4] ?? "").trim();
+	const trimmed = text.trim();
+	const id = ID_CANDIDATE_RE.exec(trimmed)?.[0];
+	if (!id) return null;
+	const rest = trimmed.slice(id.length).trimStart();
+	let label = "";
+	if (rest.length > 0) {
+		const parsed = readLabel(rest, 0);
+		if (!parsed || parsed.end !== rest.length) return null;
+		label = parsed.label.trim();
+	}
 	// `id["title"]` is idiomatic mermaid — don't keep the quote pair in the title.
 	if (
 		label.length >= 2 &&
@@ -70,7 +126,7 @@ function parseEndpoint(text: string): Endpoint | null {
 	) {
 		label = label.slice(1, -1).trim();
 	}
-	return { id: m[1], label };
+	return { id, label };
 }
 
 /** Parse the mermaid subset. Collects ALL problems (never just the first). */
@@ -110,7 +166,7 @@ export function parseMermaidPlan(mermaid: string): PlanParseResult {
 
 		// Edges (incl. chains): split on any arrow spelling; every segment is
 		// an endpoint, consecutive pairs become requires-edges.
-		const segments = line.split(ARROW_RE);
+		const segments = splitEdges(line);
 		if (segments.length >= 2) {
 			const endpoints: Endpoint[] = [];
 			let unreadable = false;

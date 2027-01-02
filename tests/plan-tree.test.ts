@@ -302,6 +302,59 @@ describe("parseMermaidPlan (the constrained mermaid subset)", () => {
 		const res = parse("graph TD\n  a[First label]\n  a[Second label]\n");
 		assert.deepEqual(res.plan!.nodes, [{ id: "a", title: "First label" }]);
 	});
+
+	it("allows nested brackets/parens in standalone labels (including quoted titles)", () => {
+		const res = parse(
+			'graph TD\n' +
+				'  interval[Interval [0,1]]\n' +
+				'  matrix[Matrix [1 2]]\n' +
+				'  quoted["Interval [0,1]"]\n' +
+				'  open("Open (0,1)")\n' +
+				'  closed(Closed (0,1))\n',
+		);
+		assert.ok(res.ok, res.problems.join("\n"));
+		assert.deepEqual(res.plan!.nodes, [
+			{ id: "interval", title: "Interval [0,1]" },
+			{ id: "matrix", title: "Matrix [1 2]" },
+			{ id: "quoted", title: "Interval [0,1]" },
+			{ id: "open", title: "Open (0,1)" },
+			{ id: "closed", title: "Closed (0,1)" },
+		]);
+	});
+
+	it("allows nested brackets/parens on both edge endpoints", () => {
+		const bracket = parse("graph TD\n  a[Interval [0,1]] --> b[Matrix [1 2]]\n");
+		assert.ok(bracket.ok, bracket.problems.join("\n"));
+		assert.deepEqual(bracket.plan!.nodes, [
+			{ id: "a", title: "Interval [0,1]" },
+			{ id: "b", title: "Matrix [1 2]" },
+		]);
+		assert.deepEqual(bracket.plan!.edges, [{ from: "a", to: "b" }]);
+
+		const paren = parse('graph TD\n  a("Interval (0,1)") --> b(Matrix (1 2))\n');
+		assert.ok(paren.ok, paren.problems.join("\n"));
+		assert.deepEqual(paren.plan!.nodes, [
+			{ id: "a", title: "Interval (0,1)" },
+			{ id: "b", title: "Matrix (1 2)" },
+		]);
+		assert.deepEqual(paren.plan!.edges, [{ from: "a", to: "b" }]);
+	});
+
+	it("keeps arrows inside nested labels as title text", () => {
+		const res = parse(
+			'graph TD\n  a[Input --> [0,1]] ==> b("Next (optional) -.-> step") --> c[Final ==> result]\n',
+		);
+		assert.ok(res.ok, res.problems.join("\n"));
+		assert.deepEqual(res.plan!.nodes, [
+			{ id: "a", title: "Input --> [0,1]" },
+			{ id: "b", title: "Next (optional) -.-> step" },
+			{ id: "c", title: "Final ==> result" },
+		]);
+		assert.deepEqual(res.plan!.edges, [
+			{ from: "a", to: "b" },
+			{ from: "b", to: "c" },
+		]);
+	});
 });
 
 // ─── derived statuses: position from CALLS, never results (§3) ─────────────────
