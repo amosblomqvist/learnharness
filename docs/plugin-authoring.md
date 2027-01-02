@@ -759,6 +759,7 @@ The plugin owns values and persistence; feed accepted values back through `updat
 | `mountCheckbox` | `label`, `checked`, `onChange`; optional `indeterminate`, `disabled` |
 | `mountInput` | `label`, string `value`, `onChange`; optional `type: "text" \| "number"`, `placeholder`, `min`, `max`, `step`, `disabled`, `readOnly` |
 | `mountTextarea` | `label`, string `value`, `onChange`; optional `placeholder`, `rows`, `disabled`, `readOnly` |
+| `mountMarkdownEditor` | `label`, string `value`, `onChange`; optional `placeholder`, `find`, `disabled`, `readOnly`; extra handle method `scrollToEnd` |
 | `mountDisclosure` | `label`, `expanded`, `content`, `onChange`; optional `disabled` |
 | `mountOptionList` | `label`, `mode: "single" \| "multiple"`, `options`, `selected` keys, `onChange`; optional `disabled` |
 | `mountAnsweredOptions` | `label`, `options` with explicit selected/correct flags |
@@ -773,9 +774,10 @@ The plugin owns values and persistence; feed accepted values back through `updat
 | `openDialog` | Accessible `title`, `content`, optional `onClose` |
 | `openSurface` | Accessible `title`, `content`; optional `background`, `onClose`; optional explicit live-view target and `dockable` opening option |
 | `openFloatingWindow` | Accessible `title` and visible caption, `content`, optional `onClose`; optional explicit live-view target and `dockable` opening option |
+| `openSideQuestion` | Controlled `messages`, `draft`, `onDraftChange`, `onAsk`, `onStop`; optional `title`, `answering`, `partial`, `error`, `onRetry`, `actions`, `readOnlyReason`, `onClose` and `dockable` opening option |
 | `openSidePanel` | Ad hoc entry: accessible `title` (tab label), `content`, optional `onClose`; optional explicit live-view target |
 
-Mount methods take a container before props; `openMenu` and `openPopover` take an anchor. See the types
+Mount methods take a container before props; `openMenu`, `openPopover` and `openSideQuestion` take an anchor. See the types
 for complete signatures. Callbacks may be async; errors surface rather than count as success.
 
 Calling `openMenu` again from the same UI owner with the exact same anchor element
@@ -983,6 +985,38 @@ disclosure controls. Links retain native new-tab behavior with `noopener norefer
 invalid Mermaid shows its error/source directly. Do not fabricate a worker result just
 to obtain Markdown styling or import a private renderer.
 
+**Editing Markdown.** `mountMarkdownEditor` is the live editor Session Notes uses. Text is
+formatted while the learner types, and the Markdown itself shows at the caret. Use it
+instead of bundling an editor:
+
+```ts
+let text = card.answer;
+const editor = ctx.ui.mountMarkdownEditor(container, {
+  label: "Answer", value: text, onChange: next => { text = next; },
+}, { signal });
+editor.focus();
+```
+
+- `onChange` runs only when the learner edits, so text they never touch can be saved
+  back exactly as it was loaded. Line endings are LF in the text it passes.
+- The text stays as typed until you pass `value` in an update. That replaces it without
+  calling `onChange`. Other updates, such as `{ disabled: true }`, leave it alone.
+- It has no border and .75rem of padding. In a container with a set height it fills the
+  container and scrolls. Otherwise it grows with its text from the container's
+  `min-height`. Alignment and `--lh-prose-size` come from the container. Don't style
+  the elements inside it: they can change.
+- Tab and Shift+Tab indent. Escape leaves the editor, and the next Escape closes the
+  tab, dialog or window around it, so don't add your own Escape handling.
+- `find` turns on Find with a magnifier at the top right and Ctrl/⌘+F in the editor. Its
+  text names the control, for example `"Find in notes"`.
+- `scrollToEnd()` scrolls an editor with its own scrollbar to the end, without moving the
+  caret or focus. It does nothing while the editor is hidden.
+
+The editor loads the first time one is mounted. `update`, `focus` and `scrollToEnd` work
+straight away: the calls apply once it has loaded, except that a click or key press
+before then cancels `focus`. Older apps do not have this method; feature-detect it if
+your plugin supports them.
+
 **Code in an editor.** Use `ctx.ui.highlightCode({ text, language }, { signal })` for
 an editor that owns the actual text and selection. Unlike `mountMarkdown`, this does
 not render or mount anything. It returns sorted, nonoverlapping `[from, to)` UTF-16
@@ -1076,6 +1110,41 @@ selection. The host restores focus or selection where safe and possible. The X
 on the tab is a real close. Don't add a second copy of the widget or its chrome.
 An ad hoc opening remains temporary even when pinned.
 
+**Side questions.** `ctx.ui.openSideQuestion(anchor, props, {signal})` opens the app's
+own Side question window over a conversation your plugin owns, for example a
+[managed agent](#managed-conversational-agents). The host renders and places the window,
+including dictation. It makes no model call and saves nothing, so update `messages`,
+`partial` and `answering` as the reply arrives, and keep `draft` yourself.
+
+- `anchor` is a visible focusable control on the current page, usually a button, or an
+  element holding only that control. A visible control outside the page throws. A hidden or
+  disabled one, or an element without one, opens nothing. If the control is in a shadow
+  root, pass the control itself. Don't use one in a menu or popover: the window closes
+  with it. A [top-bar item](#custom-top-bar-controls) in **More plugin actions** is fine: More
+  closes and the window opens. It also stays open when the item moves between the bar and
+  More, which pinning can cause. Pass `ctx.signal` there, because the item's own `signal`
+  ends at each move.
+- The window opens at the top right, below the page's controls. Opened from inside a
+  surface or floating window, it stays in front of it, including when the learner pins or
+  unpins a surface. A surface opened later covers it. A floating window opened later is in
+  front of it, unless a surface covers the page: that also covers floating windows, so use a
+  dialog there instead. Unpinning brings the unpinned window to the front, as it does for
+  surfaces.
+- It closes when `anchor` is removed, moved off the page or left without a control, or the
+  content that owns it ends. To show progress on the control once the window is open,
+  disable it rather than replacing it. Closing this way and `dispose()` don't call
+  `onClose`. When the learner closes it while dictating, the words reach `onDraftChange`
+  first.
+- `onAsk` returns or resolves `false` to keep the draft. Resolve it once you accept the
+  question, not when the reply is done: until then, or until `answering`, another Send or
+  Retry does nothing. **Retry answer** appears only with `onRetry`, while the last question
+  has no reply.
+- `actions` are buttons above the input. Plain **Tab** moves from the input through
+  **Stop**, **Retry answer** and the enabled actions, where shown, then back.
+- `readOnlyReason` shows your text instead of the input, dictation, Send and Retry, for a
+  conversation that can't continue. Your `actions` stay, and so does **Stop** while
+  `answering`.
+
 #### Registered page windows
 
 Register a factory during activation if the host should remember layout per page:
@@ -1104,21 +1173,27 @@ Registration itself opens nothing. `open()` captures the current page synchronou
 `open(surfaceTarget)` requires the exact live target. Reopening on the same live page
 reuses the instance. Explicitly opening a pinned instance, including a restored pin,
 selects its tab and requests that the right panel show. The usual narrow-width
-suppression still applies. `presentation` defaults to `"floating"`; `"surface"` starts
-as a full-page cover with a Pin control only if `dockable: true` and a matching right panel
-is available. Its `background` is `"dimmed"` by default, or `"opaque"` as with
-`openSurface`; the option does not change floating or pinned presentation. A cover that
-was left pinned returns pinned and Unpin brings back the cover. An unpinned cover does
-not reopen. A floating window returns at the saved position and size, fitted to the
-current viewport. Restored layout does not take focus.
+suppression still applies. With no saved layout for this window on the page, an explicit
+open uses the learner's last Pin/Unpin choice for that registration, even in a different
+session. If it can't open docked, it opens in its declared `presentation` without
+changing the choice. `presentation` defaults to `"floating"`; `"surface"` is a full-page
+cover. The Pin control is offered only for `dockable: true` with a matching right panel.
+The cover's `background` is `"dimmed"` by default, or `"opaque"` as with `openSurface`;
+it does not change floating or pinned presentation. A cover that was left pinned returns
+pinned, and Unpin brings back the cover. An unpinned cover does not reopen on its own.
+A floating window returns at the saved position and size, fitted to the current viewport.
+Restored layout does not take focus.
 
 Use `close(target?)` to close and forget the exact opening without selecting or revealing
 its tab, including one that restored without an `open()` call. Like `open()`, it captures
 the current page when no target is supplied and throws for an expired explicit target.
 If there is no opening for that registration on the live page, it does nothing.
+A closed window stays closed on return to the page. Closing doesn't change the
+Pin/Unpin choice, which is kept in browser storage like Side Questions (on desktop,
+it lasts until the app quits).
 
-Only placement and layout survive navigation or app restart. Each return mounts
-fresh content and a fresh `context.signal`. To keep plugin data or drafts, use your own
+Only the page's window layout survives app restart. Each return mounts fresh
+content and a fresh `context.signal`. To keep plugin data or drafts, use your own
 plugin storage. Existing `ctx.ui.openSurface` and `ctx.ui.openFloatingWindow` calls do
 not gain persistence, even with `dockable: true`. `registerSidePanel` is still the
 simpler choice for content that should always be a side tab. Plugins supporting older
@@ -1129,9 +1204,11 @@ See the [page-window contract](plugin-session-extension-contract.md#registered-p
 #### Right panel
 
 The nonmodal right-hand split is shared with docked native Side Questions.
-The page reflows beside it; the learner controls the width. Multiple entries have tabs;
-only the active one is interactive, and switching tabs or hiding the whole panel keeps
-its live content mounted for that visit.
+The page reflows beside it; the learner controls the width. Multiple entries have tabs,
+and the learner can drag a tab to split the panel into several side by side. Each shows
+its active tab, and only shown tabs are interactive. Switching or moving tabs, or hiding
+the whole panel, keeps live content mounted for that visit, so size content to its
+container rather than to the window.
 
 - **Registered (recommended for ordinary panels):** `ctx.registerSidePanel({id, title, mount})`
   during activation gives the host a factory with a stable identity. Registration alone
@@ -1515,11 +1592,18 @@ identify that batch's members. Both views are unfiltered: learner turns, assista
 text, thinking and tool calls, tool results, and host markers.
 
 For selected practice, the problem owner's record can also read
-`batch.context.practiceConclusions`. It lists only accepted conclusions whose result is
-in this batch. Each entry links the validated conclusion input to its saved problem and
-ordered attempt markers, using indexes into `batch.context.messages`. A referenced
-problem or attempt can already be covered; it is not delivered or credited again. A
-record from another plugin still receives the full raw context but not this typed relation.
+`batch.context.practiceProblems`. It lists every selected problem of the owner that the
+host accepted in the captured session, in saved order. Each entry has the saved problem,
+the accepted attempts and, once the problem is over, an `end` that is either `"concluded"`
+with the validated conclusion or `"dismissed"` with the dismissal's message. All indexes
+refer to `batch.context.messages`. Every batch in a run gets the same list, including
+problems from earlier batches and one that is still open; use `batchMessageIndexes` to see
+what is new. A listed message can already be covered; it is not delivered or credited
+again. The list is absent when there is none, and a record from another plugin receives
+the full raw context but not this list. Read selected
+poses, attempts, conclusions and dismissals from this list, not from raw markers. Any of
+the owner's that are not listed do not count in this capture. That includes one the host
+accepted when it was saved, if a later message has since made it ambiguous.
 
 After an authorized `extract` returns, the host atomically checkpoints only that
 batch's members. Context is not covered by being read. The record write and the host
@@ -1527,7 +1611,8 @@ checkpoint are separate; delivery is at-least-once, with the same `batchId` for 
 same members, so make writes idempotent by `batchId`. Editing a saved message reopens
 its coverage. A change to the captured transcript prefix revokes the run, even if
 restored. An ordinary suffix append or a metadata-only update does not revoke the run;
-a malformed append that makes the owner's captured practice evidence ambiguous does.
+a malformed append that changes which of the owner's problems, attempts, conclusions or
+dismissals the host accepts from the captured prefix does.
 The host runs extraction
 batches and purge hooks for one record kind one at a time across sessions; different
 record kinds can run independently. `batch.signal` aborts on revocation, including

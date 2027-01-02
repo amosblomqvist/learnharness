@@ -470,6 +470,9 @@ describe("P3 — host-chunked raw batches; coverage = what the extractor saw", (
 			const view = await response.json() as { messages: unknown; coverage: unknown };
 			assert.deepEqual(view.messages, chat.messages);
 			assert.equal(view.coverage, null);
+			const coverageOnly = await getChatRoute(new Request(`http://fixture/api/chats/${chat.id}?view=coverage`), { params: Promise.resolve({ id: chat.id }) });
+			assert.equal(coverageOnly.status, 200, "an unreadable ledger does not make the chat missing");
+			assert.deepEqual(await coverageOnly.json(), { coverage: null });
 		} finally { control.gate = null; fs.writeFileSync(file, before); }
 	});
 
@@ -593,6 +596,8 @@ describe("P5 — unavailable kinds open read-only and refuse model work honestly
 			assert.equal(packed.status, 200);
 			assert.deepEqual({ ...dto, messages: unpackSessionMessages(dto.messages) }, view, "packing preserves unavailable-session projection and metadata");
 			assert.ok(!("sessionKindBinding" in dto), "saved authority never crosses the internal transport");
+			const coverageOnly = await getChatRoute(new Request(`http://fixture/api/chats/${chat.id}?view=coverage`), { params: Promise.resolve({ id: chat.id }) });
+			assert.deepEqual(await coverageOnly.json(), { coverage: view.coverage });
 		});
 	});
 

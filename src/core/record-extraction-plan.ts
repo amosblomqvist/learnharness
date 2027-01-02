@@ -3,8 +3,7 @@ import { createHash } from "node:crypto";
 import type { CoverageEntry } from "./contracts/graph.ts";
 import { copyImmutableData } from "./immutable-data.ts";
 import { selectedPracticeHistoryOf, type LhMessage } from "./native-messages.ts";
-import { practiceResultOccurrence } from "./plugin-problems.ts";
-import type { PluginRecordBatch, PluginRecordPracticeConclusion } from "./plugins.ts";
+import type { PluginRecordBatch, PluginRecordPracticeProblem } from "./plugins.ts";
 
 interface TranscriptSlot {
 	readonly message: LhMessage;
@@ -15,7 +14,7 @@ interface TranscriptSlot {
 export interface RecordTranscript {
 	readonly messages: readonly LhMessage[];
 	readonly slots: readonly TranscriptSlot[];
-	readonly practiceConclusions: readonly PluginRecordPracticeConclusion[];
+	readonly practiceProblems: readonly PluginRecordPracticeProblem[];
 }
 
 type PlannedBatch = Pick<PluginRecordBatch, "batchId" | "messages" | "context">;
@@ -69,21 +68,20 @@ export function captureRecordTranscript(savedMessages: readonly LhMessage[]): Re
 		fingerprint: fingerprintRecordMessage(message),
 		tokens: Math.max(1, Math.ceil(JSON.stringify(message.content ?? null).length / 4)),
 	})));
-	const practiceConclusions: PluginRecordPracticeConclusion[] = [];
-	for (const { pose, poseMessageIndex, close, resultMessageIndex, attempts } of selectedPracticeHistoryOf(messages)?.accepted ?? []) {
-		const problemResult = practiceResultOccurrence(messages, poseMessageIndex, pose.occurrence);
-		if (!problemResult) continue;
+	const practiceProblems = Object.freeze((selectedPracticeHistoryOf(messages)?.problems ?? []).map(({ pose, poseResultIndex, attempts, end }) => {
 		const { problemId, pluginId, typeId, contractVersion, input } = pose.snapshot;
-		const relation = copyImmutableData({
-			problem: { problemId, pluginId, typeId, contractVersion, occurrence: pose.occurrence, resultMessageIndex: problemResult.index, input },
-			close: { typeId: close.typeId, contractVersion: close.contractVersion, occurrence: close.occurrence, resultMessageId: messages[resultMessageIndex]!.id,
-				resultMessageIndex, input: close.input },
+		const relation: PluginRecordPracticeProblem = copyImmutableData({
+			problem: { problemId, pluginId, typeId, contractVersion, occurrence: pose.occurrence, resultMessageIndex: poseResultIndex, input },
 			attempts: attempts.map(({ messageId, messageIndex }) => ({ messageId, messageIndex })),
+			...(end ? { end: end.kind === "dismissed"
+				? { kind: end.kind, messageId: messages[end.messageIndex]!.id, messageIndex: end.messageIndex }
+				: { kind: end.kind, close: { typeId: end.close.typeId, contractVersion: end.close.contractVersion, occurrence: end.close.occurrence,
+					resultMessageId: messages[end.messageIndex]!.id, resultMessageIndex: end.messageIndex, input: end.close.input } } } : {}),
 		});
 		if (!Object.isFrozen(relation)) throw new Error("Could not capture selected practice evidence");
-		practiceConclusions.push(relation);
-	}
-	return Object.freeze({ messages, slots, practiceConclusions: Object.freeze(practiceConclusions) });
+		return relation;
+	}));
+	return Object.freeze({ messages, slots, practiceProblems });
 }
 
 /** An append can invalidate a previously exact acknowledgment (for example by
@@ -94,10 +92,17 @@ export function recordTranscriptStillCurrent(captured: RecordTranscript, current
 		return next?.id !== message.id || fingerprintRecordMessage(next) !== fingerprint;
 	})) return false;
 	if (current.length === captured.slots.length) return true;
-	const owned = captured.practiceConclusions.filter(({ problem }) => problem.pluginId === recordOwner);
-	if (!owned.length) return true;
-	const accepted = new Set(selectedPracticeHistoryOf(current)?.accepted.map(close => close.resultMessageIndex));
-	return owned.every(({ close }) => accepted.has(close.resultMessageIndex));
+	// Compare what the fold admits from the captured prefix. Evidence in the suffix is
+	// ordinary progress; the prefix gaining or losing evidence isn't, because this run
+	// would cover those messages without the relation a fresh capture has.
+	const admitted = (messages: readonly LhMessage[]) => {
+		const inPrefix = (index: number) => index < captured.slots.length;
+		return JSON.stringify((selectedPracticeHistoryOf(messages)?.problems ?? [])
+			.filter(({ pose, poseResultIndex }) => pose.snapshot.pluginId === recordOwner && inPrefix(poseResultIndex))
+			.map(({ poseResultIndex, attempts, end }) => [poseResultIndex, attempts.map(({ messageIndex }) => messageIndex).filter(inPrefix),
+				end && inPrefix(end.messageIndex) ? end.messageIndex : null]));
+	};
+	return admitted(captured.messages) === admitted(current);
 }
 
 const callKey = (id: string, name: string) => JSON.stringify([id, name]);
@@ -176,24 +181,17 @@ export function planRecordExtraction(transcript: RecordTranscript, coverage: rea
 	if (!Number.isFinite(chunkTokens) || chunkTokens <= 0) throw new Error("Expected a positive record extraction budget");
 	const { uncovered, pending, ...metrics } = recordExtractionCoverage(transcript, coverage, chatId);
 	const ends = callSpans(transcript.messages, uncovered);
-	const ownedCloses = new Map<number, PluginRecordPracticeConclusion>();
-	for (const relation of transcript.practiceConclusions) {
-		if (relation.problem.pluginId === recordOwner) ownedCloses.set(relation.close.resultMessageIndex, relation);
-	}
+	const practiceProblems = Object.freeze(transcript.practiceProblems.filter(({ problem }) => problem.pluginId === recordOwner));
 	const batches: PlannedBatch[] = [];
 	let batch: number[] = [], batchTokens = 0;
 	const flush = () => {
 		if (!batch.length) return;
 		const fingerprints = Object.freeze(batch.map(index => transcript.slots[index]!.fingerprint));
-		const practiceConclusions = batch.flatMap(index => {
-			const relation = ownedCloses.get(index);
-			return relation ? [relation] : [];
-		});
 		batches.push(Object.freeze({
 			batchId: digest(JSON.stringify(fingerprints)),
 			messages: Object.freeze(batch.map(index => transcript.messages[index]!)),
 			context: Object.freeze({ messages: transcript.messages, batchMessageIndexes: Object.freeze(batch), batchMessageFingerprints: fingerprints,
-				...(practiceConclusions.length ? { practiceConclusions: Object.freeze(practiceConclusions) } : {}),
+				...(practiceProblems.length ? { practiceProblems } : {}),
 			}),
 		}));
 		batch = [];

@@ -1,22 +1,28 @@
 import assert from "node:assert/strict";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { normalizeContext, type AssistantMessage, type AssistantMessageEvent, type SimpleStreamOptions, type TranscriptContext } from "@earendil-works/pi-ai";
+import { fileURLToPath } from "node:url";
+import { createModels, normalizeContext, type AssistantMessage, type AssistantMessageEvent, type SimpleStreamOptions, type TranscriptContext } from "@earendil-works/pi-ai";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { Agent } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
 import { createPluginInference, type PluginInferenceDeps } from "../src/server/plugin-inference.ts";
 import { createPluginAgentService } from "../src/agent/plugin-agents.ts";
 import { createPluginAgentRecordStore } from "../src/store/plugin-agent-records.ts";
+import { createPluginWorkerService } from "../src/agent/plugin-workers.ts";
+import { createPluginTaskRecordStore } from "../src/store/plugin-task-records.ts";
 import { runSubagent } from "../src/agent/subagents/pi-run.ts";
 import type { ModelCatalogResponse } from "../src/core/contracts/models.ts";
-import type { PluginModelSpec } from "../src/core/plugin-agents.ts";
+import type { PluginAgentService, PluginAgentSnapshot, PluginModelSpec } from "../src/core/plugin-agents.ts";
 import type { PluginInferenceOptions, PluginInferenceRequest } from "../src/core/plugins.ts";
 import { usageWasAdmitted, type SubscriptionDispatchLifecycle } from "../src/agent/subscription-request-cycle.ts";
 import { CLAUDE_CODE_PROVIDER } from "../src/agent/claude-code/constants.ts";
 import { ANTIGRAVITY_PROVIDER } from "../src/agent/antigravity/constants.ts";
+import { CLAUDE_CODE_MODELS, createClaudeCodeProvider } from "../src/agent/claude-code/provider.ts";
+import { createClaudeCodeStreamFunction } from "../src/agent/claude-code/stream.ts";
 
 const spec = { provider: "fixture", id: "explicit-model", thinkingLevel: "medium" } as const;
 const usage = () => ({ input: 3, output: 4, cacheRead: 1, cacheWrite: 0, totalTokens: 8, cost: { input: 0.1, output: 0.2, cacheRead: 0.01, cacheWrite: 0, total: 0.31 } });
@@ -564,4 +570,167 @@ test("Claude Code explicit pins retain host availability gating without forwardi
 	f.removeKey();
 	await assert.rejects(f.adapter.inference.complete(request(pin)), /Claude Code is unavailable.*Settings/);
 	assert.equal(f.calls.length, 1, "unavailable CLI never dispatches or falls back to an API provider");
+});
+
+const cliEvent = (event: object) => JSON.stringify({ type: "stream_event", event });
+const cliStart = cliEvent({ type: "message_start", message: { usage: {} } });
+const cliReply = JSON.stringify({ fake: "reply" });
+function cliCall(id: string, name = "lookup", args: object = {}, wait = true) {
+	return [cliStart,
+		cliEvent({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id, name: `mcp__learnharness__${name}`, input: {} } }),
+		cliEvent({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: JSON.stringify(args) } }),
+		cliEvent({ type: "content_block_stop", index: 0 }),
+		cliEvent({ type: "message_delta", delta: { stop_reason: "tool_use" }, usage: {} }),
+		cliEvent({ type: "message_stop" }),
+		JSON.stringify({ fake: wait ? "call" : "start-call", id, name, arguments: args }),
+	];
+}
+
+/** A stand-in CLI: the first child follows the scenario, later children just reply. */
+function claudeFixture(t: TestContext, first: string[]) {
+	const directory = mkdtempSync(join(tmpdir(), "lh-plugin-claude-test-"));
+	const pin = { provider: CLAUDE_CODE_PROVIDER, id: "sonnet", thinkingLevel: "medium" } as const;
+	const model = CLAUDE_CODE_MODELS.find((candidate) => candidate.id === pin.id)!;
+	const calls: { child: ChildProcessWithoutNullStreams; closed: Promise<void>; input: string }[] = [];
+	const activation = new AbortController();
+	t.after(async () => {
+		activation.abort();
+		for (const { child, closed } of calls) {
+			if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+			await closed;
+		}
+		rmSync(directory, { recursive: true, force: true });
+	});
+	const stream = createClaudeCodeStreamFunction((args, options) => {
+		const scenario = join(directory, `scenario-${calls.length}.jsonl`);
+		const input = join(directory, `input-${calls.length}.jsonl`);
+		writeFileSync(scenario, (calls.length ? [cliReply] : first).join("\n") + "\n");
+		const child = spawn(process.execPath, [fileURLToPath(new URL("./fixtures/claude-code/fake-claude.mjs", import.meta.url)), ...args], {
+			cwd: options.cwd, env: { ...options.env, NODE_ENV: "test", FAKE_CLAUDE_SCENARIO: scenario, FAKE_CLAUDE_STDIN: input },
+			stdio: ["pipe", "pipe", "pipe", "ipc"],
+		}) as ChildProcessWithoutNullStreams;
+		const closed = new Promise<void>(resolve => { child.once("close", () => resolve()); });
+		calls.push({ child, closed, input });
+		return child;
+	});
+	const models = createModels();
+	models.setProvider(createClaudeCodeProvider(stream));
+	const engineForSpec = () => ({ model, level: "medium" as const, streamFn: models.streamSimple.bind(models) });
+	const { engineFor } = createPluginInference({ signal: activation.signal, dataDirectory: directory }, {
+		catalog: () => listing(pin), providerKeyPresent: () => true, engineForSpec,
+	});
+	const agents = () => createPluginAgentService({ store: createPluginAgentRecordStore(join(directory, "agents")), engineFor, signal: activation.signal });
+	const workers = () => createPluginWorkerService({ store: createPluginTaskRecordStore(join(directory, "tasks")), engineFor, signal: activation.signal });
+	return { pin, calls, agents, workers };
+}
+
+async function agentSettled(service: PluginAgentService, id: string, signal: AbortSignal): Promise<PluginAgentSnapshot> {
+	signal.throwIfAborted();
+	let unsubscribe: (() => void) | undefined;
+	let cancel!: () => void;
+	try {
+		return await new Promise<PluginAgentSnapshot>((resolve, reject) => {
+			cancel = () => reject(signal.reason);
+			signal.addEventListener("abort", cancel, { once: true });
+			unsubscribe = service.subscribe(id, snapshot => { if (snapshot.status !== "running") resolve(snapshot); });
+		});
+	} finally {
+		unsubscribe?.();
+		signal.removeEventListener("abort", cancel);
+	}
+}
+
+const lookup = { name: "lookup", label: "Lookup", description: "Fixture", parameters: Type.Object({}) };
+const found = { content: [{ type: "text" as const, text: "Found" }], details: null };
+
+test("a plugin agent keeps one Claude process across tool steps", { timeout: 15_000 }, async (t) => {
+	const f = claudeFixture(t, [...cliCall("first"), ...cliCall("second"), cliReply]);
+	const service = f.agents();
+	let executions = 0;
+	service.register({ id: "helper", instructions: "Fixture", model: f.pin, tools: [{ ...lookup, execute: async () => { executions++; return found; } }] });
+	const { id } = service.create("helper");
+	await service.send(id, "Go", { requestId: "one" });
+	const result = await agentSettled(service, id, t.signal);
+	assert.equal(result.status, "idle");
+	assert.equal(executions, 2);
+	assert.equal(f.calls.length, 1);
+	await f.calls[0]!.closed;
+	assert.match(JSON.stringify(result.messages.at(-1)), /Found \| Found/);
+});
+
+test("a plugin agent closes Claude at a learner pause and replays the answer in a fresh child", { timeout: 15_000 }, async (t) => {
+	const f = claudeFixture(t, cliCall("ask"));
+	const service = f.agents();
+	service.register({ id: "helper", instructions: "Fixture", model: f.pin, tools: [{ ...lookup, kind: "input" }] });
+	const { id } = service.create("helper");
+	await service.send(id, "Go", { requestId: "one" });
+	assert.equal((await agentSettled(service, id, t.signal)).status, "waiting");
+	assert.equal(f.calls.length, 1);
+	await f.calls[0]!.closed;
+	await service.answer(id, "ask", "Learner answer", { requestId: "two" });
+	assert.equal((await agentSettled(service, id, t.signal)).status, "idle");
+	assert.equal(f.calls.length, 2);
+	await f.calls[1]!.closed;
+	assert.match(readFileSync(f.calls[1]!.input, "utf8"), /\[tool result mcp__learnharness__lookup\].*Learner answer/);
+});
+
+test("Claude's failure after an admitted plugin tool is visible only to that run", { timeout: 15_000 }, async (t) => {
+	for (const endRun of [false, true]) await t.test(endRun ? "pause then run again" : "continue the same run", async (t) => {
+		const f = claudeFixture(t, [...cliCall("one", "lookup", {}, false), JSON.stringify({ fake: "wait-for-message" }), cliStart]);
+		const service = f.agents();
+		let executions = 0;
+		service.register({ id: "helper", instructions: "Fixture", model: f.pin, tools: [{ ...lookup, endRun, execute: async () => {
+			executions++;
+			const { child, closed } = f.calls[0]!;
+			child.send("emit an unexpected next response while waiting for the result");
+			await closed; // Force the CLI's failure and close to precede the tool's return.
+			return found;
+		} }] });
+		const { id } = service.create("helper");
+		await service.send(id, "Go", { requestId: "one" });
+		const result = await agentSettled(service, id, t.signal);
+		assert.equal(f.calls.length, 1);
+		if (endRun) {
+			assert.equal(result.status, "idle");
+			await service.run(id, { requestId: "two" });
+			assert.equal((await agentSettled(service, id, t.signal)).status, "idle");
+			assert.equal(f.calls.length, 2);
+			await f.calls[1]!.closed;
+			assert.match(readFileSync(f.calls[1]!.input, "utf8"), /\[tool result mcp__learnharness__lookup\].*Found/);
+		} else {
+			assert.equal(result.status, "error");
+			assert.match(result.error ?? "", /moved on while harness tool calls were waiting/);
+		}
+		assert.equal(executions, 1, "fresh replay must not execute a settled tool again");
+	});
+});
+
+test("a managed worker reuses Claude through submit_result and retires it without another model request", { timeout: 15_000 }, async (t) => {
+	const f = claudeFixture(t, [...cliCall("first"), ...cliCall("second"), ...cliCall("submit", "submit_result", { result: "Done" })]);
+	const service = f.workers();
+	let executions = 0;
+	service.register({ id: "helper", instructions: "Fixture", resultSchema: Type.String(), tools: () => [{ ...lookup, execute: async () => { executions++; return found; } }] });
+	const { id } = service.start("helper", { requestId: "one", input: null, prompt: "Go", purpose: "background", model: f.pin });
+	assert.deepEqual(await service.wait(id, t.signal), { id, status: "succeeded", result: "Done" });
+	assert.equal(executions, 2);
+	assert.equal(f.calls.length, 1);
+	await f.calls[0]!.closed;
+});
+
+test("cancelling a managed worker retires Claude while a tool is blocked", { timeout: 15_000 }, async (t) => {
+	const f = claudeFixture(t, [...cliCall("first"), cliReply]);
+	const service = f.workers();
+	const entered = deferred(), release = deferred();
+	t.after(() => release.resolve());
+	service.register({ id: "helper", instructions: "Fixture", resultSchema: Type.String(), tools: () => [{ ...lookup, execute: async () => {
+		entered.resolve(); await release.promise; return found;
+	} }] });
+	const { id } = service.start("helper", { requestId: "one", input: null, prompt: "Go", purpose: "background", model: f.pin });
+	await entered.promise;
+	const { child, closed } = f.calls[0]!;
+	assert.equal(child.killed, false, "the process should still be parked inside the tool");
+	service.cancel(id);
+	assert.equal((await service.wait(id, t.signal)).status, "cancelled");
+	await closed;
+	assert.equal(f.calls.length, 1);
 });

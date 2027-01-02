@@ -61,7 +61,7 @@ describe("floating/docked raw side conversation", () => {
 		assert.ok(doc.querySelector('[title="Unpin to float"] svg.lucide-pin-off'));
 	});
 	it("places the side microphone inside the input and uses the error token while recording", () => {
-		const dictation = { phase: "idle" as const, active: false, blocked: false, error: null, toggle() {}, finish: async () => {} };
+		const dictation = { phase: "idle" as const, active: false, blocked: false, error: null, clearError() {}, toggle() {}, finish: async () => {} };
 		const idle = render(state, dictation);
 		assert.ok(idle.querySelector("textarea")!.parentElement!.querySelector('[aria-label="Start side dictation"]'));
 		const active = render(state, { ...dictation, phase: "recording", active: true });
