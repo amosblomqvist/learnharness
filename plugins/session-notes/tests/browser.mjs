@@ -58,7 +58,7 @@ try {
   const escapedProse = escapeCases.map(([, markdown]) => markdown).join("\n\n");
   const nativeProse = escapeCases.map(([, markdown, source = markdown]) => source).join("\n\n");
   const labeledLink = "Link start [visible **bold** label](https://example.test/private) link end.";
-  for (const [id, kind] of [["chat_notes_teach", "teach"], ["chat_notes_practice", "practice"]]) {
+  for (const [id, kind] of [["chat_notes_teach", "teach"], ["chat_notes_practice", "practice"], ["chat_notes_latest", "teach"]]) {
     fs.writeFileSync(path.join(data, "chats", `${id}.json`), JSON.stringify({ version: 1, id, kind, title: `Notes ${kind}`, createdAt: at, updatedAt: at, tree: { nodes: [], edges: [], version: 1 }, messages: [
       { id: "u", role: "user", content: "Synthetic lesson", timestamp: 1 },
       { id: "a", role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, stopReason: "stop", timestamp: 2, content: [{ type: "text", text: [richPassage, passage, details, nativeProse, labeledLink, footnote].join("\n\n") }] },
@@ -182,7 +182,7 @@ try {
     }
     return request.continue();
   });
-  const edit = '.lh-session-notes .cm-content', heading = `${edit} [data-lh-md-heading="1"]`, math = `${edit} .lh-notes-inline .katex[data-tex]`;
+  const edit = '.lh-session-notes .cm-content', heading = `${edit} [data-lh-md-heading="1"]`, math = `${edit} .lh-md-editor-inline .katex[data-tex]`;
   const code = `${edit} [data-lh-md-code="body"]`, codeEnd = `${edit} [data-lh-md-code="close"]`;
   const inlineCode = `${edit} [data-streamdown="inline-code"]`, displayMath = `${edit} [data-testid="md-math"]`;
   const table = `${edit} table`, mermaid = `${edit} [data-testid="md-mermaid"] svg`;
@@ -235,12 +235,17 @@ try {
   assert.equal(fs.existsSync(notesData), false, "a disabled Core plugin does not create learner data");
   fs.mkdirSync(notesData, { recursive: true });
   fs.writeFileSync(teach, source);
+  fs.writeFileSync(path.join(notesData, "chat_notes_latest.md"), [
+    ...Array.from({ length: 180 }, (_, i) => `Note ${i + 1}: ${"An earlier observation. ".repeat(4)}`), "Newest saved note.",
+  ].join("\n\n"));
   await page.evaluate(async () => {
     const response = await fetch("/api/plugins/session-notes", {
       method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: true }),
     });
     if (!response.ok) throw new Error(await response.text());
   });
+  await checkOpeningPosition();
+  const writesBeforeOpening = writes;
   await goto("teach");
   const iconButton = await visible(`button[data-plugin-action="session-notes/open-notes"]${action}`);
   const { __iconNode } = await import(pathToFileURL(path.join(root, "node_modules/lucide-react/dist/esm/icons/notebook-pen.mjs")).href);
@@ -258,14 +263,155 @@ try {
   assert.equal(await page.evaluate(() => getSelection().toString()), ".", "the button returns to the existing selection");
   await openWithShortcut();
   assert.equal(await page.evaluate(() => getSelection().toString()), ".", "the shortcut does not reset a mounted editor's selection");
-  assert.equal(writes, 0, "opening and focusing do not save");
-  await page.waitForFunction(selector => [...document.querySelectorAll(`${selector} .lh-notes-token`)].some(node => node.textContent === "const"), {}, code);
+  assert.equal(writes, writesBeforeOpening, "opening and focusing do not save");
+  // Find belongs to the mounted note, not the underlying lesson, and never saves.
+  const notesFind = '.lh-md-editor-find input';
+  const tally = '.lh-md-editor-find-count';
+  const currentHit = '.lh-md-editor-find-current';
+  const checkTally = async value => page.waitForFunction((selector, text) => document.querySelector(selector)?.textContent === text, {}, tally, value);
+
+  const findToggle = '.lh-md-editor-find-toggle';
+  // Fit the first heading snugly so its last glyph lies under the collapsed
+  // magnifier's horizontal footprint, independent of the platform font.
+  const closedGlyphHit = await page.$eval(heading, async (line, toggle) => {
+    const surface = line.closest('.lh-md-editor');
+    const glyph = () => {
+      const title = surface.querySelector('[data-lh-md-heading="1"]');
+      const walker = document.createTreeWalker(title, NodeFilter.SHOW_TEXT);
+      let tail;
+      for (let node; (node = walker.nextNode());) if (node.textContent.trim()) tail = node;
+      const range = document.createRange();
+      range.setStart(tail, tail.length - 1); range.setEnd(tail, tail.length);
+      return { title, rect: range.getBoundingClientRect() };
+    };
+    const editor = surface.getBoundingClientRect(), button = surface.querySelector(toggle);
+    const closed = button.getBoundingClientRect();
+    surface.style.inlineSize = `${Math.ceil(glyph().rect.right - editor.left + editor.right - closed.right + closed.width / 2)}px`;
+    surface.querySelector('.cm-scroller').scrollTop = 0;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const { title, rect } = glyph();
+    const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+    const bounds = button.getBoundingClientRect();
+    return x > bounds.left && x < bounds.right && title.contains(document.elementFromPoint(x, y));
+  }, findToggle);
+  assert.ok(closedGlyphHit, "the collapsed magnifier does not cover the first row at a narrow width");
+  const restoreFindWidth = () => page.$eval(findToggle, button => button.closest('.lh-md-editor').style.removeProperty('inline-size'));
+  await restoreFindWidth();
+  const geometry = () => page.evaluate(selector => {
+    const button = document.querySelector(selector);
+    const shell = button.closest('.lh-md-editor-find');
+    const frame = getComputedStyle(shell);
+    const bounds = shell.getBoundingClientRect(), editor = shell.parentElement.getBoundingClientRect();
+    const scroller = shell.parentElement.querySelector('.cm-scroller').getBoundingClientRect();
+    const box = button.getBoundingClientRect();
+    return { right: box.right, top: box.top, width: box.width, height: box.height,
+      scroller: [scroller.top, scroller.right, scroller.width, scroller.height],
+      shellWidth: bounds.width, label: button.getAttribute("aria-label"),
+      topGap: bounds.top - editor.top, rightGap: editor.right - bounds.right,
+      frame: [frame.border, frame.borderRadius],
+      expanded: button.getAttribute("aria-expanded"), glyph: button.querySelector('svg path')?.getAttribute("d"),
+      count: document.querySelectorAll(selector).length };
+  }, findToggle);
+  // At fractional scale the frame's 1px border can round to less than one CSS pixel.
+  const hoverInsets = await page.$eval(findToggle, button => {
+    const shell = button.closest('.lh-md-editor-find');
+    shell.style.zoom = "1.75";
+    const frame = shell.getBoundingClientRect(), box = button.getBoundingClientRect();
+    shell.style.removeProperty("zoom");
+    return [box.left - frame.left, frame.right - box.right, box.top - frame.top, frame.bottom - box.bottom];
+  });
+  assert.ok(Math.max(...hoverInsets) - Math.min(...hoverInsets) < .05,
+    "the collapsed Find hover fills the frame evenly: " + hoverInsets);
+  const closedFind = await geometry();
+  assert.equal(closedFind.expanded, "false");
+  assert.equal(closedFind.label, "Find in notes");
+  await click(findToggle);
+  await focused(notesFind);
+  const openFind = await geometry();
+  for (const { topGap, rightGap } of [closedFind, openFind]) {
+    assert.ok(rightGap > 0 && Math.abs(topGap - rightGap) < .05,
+      `Find keeps equal top and right gaps inside Notes: ${topGap}, ${rightGap}`);
+  }
+  assert.equal(closedFind.glyph, "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6", "the Cheat Sheets magnifier");
+  assert.equal(openFind.glyph, closedFind.glyph);
+  assert.equal(openFind.count, 1, "the same magnifier closes Find");
+  assert.deepEqual(openFind.frame, closedFind.frame, "focusing the input keeps the closed button's border");
+  assert.equal(openFind.expanded, "true");
+  assert.equal(openFind.label, "Close Find");
+  assert.ok(openFind.shellWidth > closedFind.shellWidth + 100);
+  for (const key of ["right", "top", "width", "height", "scroller"]) assert.deepEqual(openFind[key], closedFind[key],
+    "Find expands left without shifting the anchor or resizing the editor viewport: " + key);
+  await click(findToggle);
+  await focused(edit);
+  assert.equal((await geometry()).expanded, "false");
+  await chord("f");
+  await focused(notesFind);
+  assert.deepEqual((await geometry()).frame, closedFind.frame, "keyboard Find uses the same border");
+  await page.type(notesFind, "?");
+  await checkTally("0/0");
+  assert.equal(await page.$eval(notesFind, input => input.value), "?");
+  await chord("f");
+  assert.equal(await page.$('[data-testid="session-find"]'), null, "Notes owns Mod+F only at its focus");
+  // At this width the open pill spans the first line. A DOM mark behind
+  // the pill isn't a visible hit, and scrollTop cannot go below zero.
+  await page.$eval(findToggle, button => {
+    const surface = button.closest('.lh-md-editor');
+    surface.style.inlineSize = '244px';
+    surface.querySelector('.cm-scroller').scrollTop = 0;
+  });
+  await page.type(notesFind, "proof");
+  await checkTally("1/2");
+  await page.waitForFunction(selector => {
+    const mark = document.querySelector(selector);
+    if (mark?.textContent !== "Proof") return false;
+    const rect = mark.getBoundingClientRect();
+    return rect.width > 0 && mark.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+  }, {}, currentHit);
+  await restoreFindWidth();
+  await page.keyboard.press("Enter");
+  await checkTally("2/2");
+  await page.waitForFunction(selector => document.querySelector(selector)?.closest(".cm-line")?.textContent.includes("| Proof |"), {}, currentHit);
+  assert.equal(await page.$(table), null, "the exact active table hit exposes its otherwise-hidden source");
+  // Escape during IME must not close Find or the parent notes tab.
+  await page.$eval(notesFind, input => input.dispatchEvent(new KeyboardEvent("keydown", {
+    key: "Escape", isComposing: true, cancelable: true, bubbles: true,
+  })));
+  await visible(notesFind);
+  await page.keyboard.press("Enter");
+  await checkTally("1/2");
+  await visible(table);
+  await page.keyboard.down("Shift");
+  try { await page.keyboard.press("Enter"); } finally { await page.keyboard.up("Shift"); }
+  await checkTally("2/2");
+  await chord("f");
+  await page.type(notesFind, "x^2"); // Reopening Find selects the previous query.
+  await checkTally("1/1");
+  await page.waitForFunction(selector => document.querySelector(selector)?.textContent === "x^2", {}, currentHit);
+  await chord("f");
+  await page.type(notesFind, "A native passage");
+  await checkTally("0/0");
+  assert.equal(await page.$(currentHit), null, "search does not include chat prose");
+  await page.keyboard.press("Escape");
+  await focused(edit);
+  assert.equal(await page.$('.lh-md-editor-find-field:not([hidden])'), null);
+  await visible(table); await visible(math);
+  assert.equal(await page.evaluate(() => getSelection().toString()), ".", "Find navigation keeps the editing selection");
+  await page.focus(composer);
+  await chord("f");
+  await focused('[aria-label="Find in session"]');
+  assert.equal(await page.$('.lh-md-editor-find-field:not([hidden])'), null, "chat Find stays independent even with Notes mounted");
+  await page.keyboard.press("Escape");
+  await focused(composer);
+  assert.equal(writes, writesBeforeOpening, "searching and changing focus does not save notes");
+  await openWithShortcut();
+
+  await page.waitForFunction(selector => [...document.querySelectorAll(`${selector} .lh-md-editor-token`)].some(node => node.textContent === "const"), {}, code);
   const initial = await page.evaluate(({ edit, heading, math, code, codeEnd, displayMath, table }) => {
     const inline = document.querySelector(math), lead = inline.closest(".cm-line").firstChild;
     const rect = document.createRange(); rect.setStart(lead, 0); rect.setEnd(lead, 1);
     const panel = document.querySelector("[data-right-panel]").getBoundingClientRect();
     const content = document.querySelector(edit), title = document.querySelector(heading), formula = document.querySelector(displayMath);
-    const box = selector => document.querySelector(selector).closest('.lh-notes-block').getBoundingClientRect();
+    const box = selector => document.querySelector(selector).closest('.lh-md-editor-block').getBoundingClientRect();
     const formulaBox = box(displayMath);
     return { formula: inline.dataset.tex, count: document.querySelectorAll(math).length, lineY: rect.getBoundingClientRect().top,
       formulaY: inline.getBoundingClientRect().top, heading: title.textContent, code: document.querySelector(code).textContent,
@@ -282,7 +428,7 @@ try {
   await dragSubstring(heading, "Proof heading", 3, 10);
   await dragSubstring(code, "const answer = 42;", 6, 12);
   await clickGlyph(heading, "Proof heading", 10, "# Proof heading", 12); await visible(math);
-  assert.deepEqual(await page.$$eval(`${heading} .lh-notes-delimiter`, nodes => nodes.map(node => node.textContent.trim())), ["#"], "only the exposed Markdown marker is styled");
+  assert.deepEqual(await page.$$eval(`${heading} .lh-md-editor-delimiter`, nodes => nodes.map(node => node.textContent.trim())), ["#"], "only the exposed Markdown marker is styled");
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.down("Shift");
   try { await page.keyboard.press("ArrowRight"); await page.keyboard.press("ArrowRight"); } finally { await page.keyboard.up("Shift"); }
@@ -392,14 +538,7 @@ try {
     afterReviewedPassages += `\n\n${expected}`;
     await saved(teach, afterReviewedPassages);
   }
-  await page.evaluate(async passage => {
-    const para = [...document.querySelectorAll('p')].find(p => p.textContent === passage);
-    para.scrollIntoView({ block: "center", behavior: "instant" });
-    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    const range = document.createRange(); range.selectNodeContents(para);
-    const selected = getSelection(); selected.removeAllRanges(); selected.addRange(range);
-    para.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
-  }, passage);
+  await selectTutorPassage();
   const addToNotes = await visible(addAction);
   assert.deepEqual(await addToNotes.evaluate(svgPaths), notebookPen, "Add to Notes uses the same icon");
   await addToNotes.click();
@@ -462,11 +601,13 @@ try {
   const readBeforeTyping = pauseNextRead();
   await click(action);
   const typingRead = await readBeforeTyping;
-  await page.focus(composer); // No pointer input; typing must cancel on its own.
-  await page.keyboard.type("x"); await page.keyboard.press("Backspace");
+  await page.focus(composer);
+  await page.keyboard.sendCharacter("x"); // Insert text without a pointer event or keydown.
+  await page.waitForFunction(selector => document.querySelector(selector)?.textContent === "x", {}, composer);
   await typingRead.continue();
   await visible(edit); await settlePaint();
-  assert.equal(await page.$eval(composer, node => document.activeElement === node), true, "a late read does not steal focus after the user types elsewhere");
+  assert.equal(await page.$eval(composer, node => document.activeElement === node), true, "a late read does not steal focus after input without a keydown");
+  await page.keyboard.press("Backspace");
 
   await click(close);
   const readBeforeSwitch = pauseNextRead();
@@ -536,10 +677,76 @@ try {
   await chord("c", false, ["Copy"]);
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), parity, "rendered selection must copy exact source bytes");
 
-  const tall = `Before tall.\n\n\`\`\`text\n${Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the tall block`).join("\n")}\n\`\`\`\n\nAfter tall.`;
+  const wrappedHit = "This find result spans several visual rows when the Notes panel is narrow, although it is all one line in the Markdown source.";
+  const tall = `Before tall.\n\n\`\`\`text\n${Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the tall block${i === 29 ? `: ${wrappedHit}` : ""}`).join("\n")}\n\`\`\`\n\nAfter tall.`;
   await replaceNote(tall);
   await codeAndAnchor();
   await saved(practice, tall); await noError();
+  const beforeTallFind = writes;
+  await page.$eval(edit, el => { el.closest(".cm-scroller").scrollTop = 0; });
+  await settlePaint();
+  await click(findToggle);
+  await focused(notesFind);
+  await page.type(notesFind, "Line 60 of the tall block");
+  await checkTally("1/1");
+  await page.waitForFunction(selector => {
+    const mark = document.querySelector(selector);
+    if (!mark) return false;
+    const rect = mark.getBoundingClientRect();
+    const viewport = mark.closest(".cm-scroller").getBoundingClientRect();
+    return rect.top >= viewport.top && rect.bottom <= viewport.bottom;
+  }, {}, currentHit);
+  await chord("f");
+  await page.type(notesFind, "Line 10 of the tall block");
+  await checkTally("1/1");
+  await page.waitForFunction(selector => {
+    const mark = document.querySelector(selector);
+    const pill = document.querySelector('.lh-md-editor-find[data-open=true]');
+    return mark?.textContent === "Line 10 of the tall block" && mark.getBoundingClientRect().top >= pill.getBoundingClientRect().bottom;
+  }, {}, currentHit);
+  await page.$eval(findToggle, button => { button.closest('.lh-md-editor').style.inlineSize = '244px'; });
+  await page.$eval(notesFind, (input, value) => {
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }, wrappedHit);
+  await checkTally("1/1");
+  await page.waitForFunction((selector, value) => document.querySelector(selector)?.textContent === value, {}, currentHit, wrappedHit);
+  await settlePaint();
+  // Put the first fragment within the viewport and the final rows below it.
+  // Returning to this match must reveal the full range, not just its start.
+  await page.$eval(currentHit, mark => {
+    const scroller = mark.closest('.cm-scroller');
+    const first = mark.getClientRects()[0];
+    scroller.scrollTop += first.bottom - (scroller.getBoundingClientRect().bottom - 20);
+  });
+  await page.waitForFunction(selector => {
+    const mark = document.querySelector(selector);
+    if (!mark) return false;
+    const rows = [...mark.getClientRects()], viewport = mark.closest('.cm-scroller').getBoundingClientRect();
+    return rows.length >= 3 && rows[0].bottom <= viewport.bottom - 12 && rows.at(-1).bottom > viewport.bottom;
+  }, {}, currentHit);
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(selector => {
+    const mark = document.querySelector(selector);
+    if (!mark) return false;
+    const rows = [...mark.getClientRects()], viewport = mark.closest('.cm-scroller').getBoundingClientRect();
+    return rows.length >= 3 && rows[0].top >= viewport.top && rows.at(-1).bottom <= viewport.bottom;
+  }, {}, currentHit);
+  await restoreFindWidth();
+  await page.keyboard.press("Escape");
+  await focused(edit);
+  assert.equal(writes, beforeTallFind, "scrolling to a match never saves a note");
+  // Escape leaves the text first, and closes the tab only on the next press.
+  await page.keyboard.press("Escape");
+  assert.ok(await page.evaluate(() => {
+    const surface = document.querySelector(".lh-md-editor"), at = document.activeElement;
+    return at !== document.body && at !== surface && at.contains(surface);
+  }), "the first Escape puts focus on the panel around the editor");
+  assert.ok(await page.$(edit), "the first Escape keeps the tab open");
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(selector => !document.querySelector(selector)?.checkVisibility(), {}, edit);
+  await openWithShortcut();
+
 
   rejectSaves = true;
   await replaceNote("Unsaved text");
@@ -665,6 +872,79 @@ try {
     } else await button.click();
     await saved(file, expected);
     assert.equal(await page.$(edit), null);
+  }
+
+  function selectTutorPassage() {
+    return page.evaluate(async passage => {
+      const para = [...document.querySelectorAll('p')].find(p => p.textContent === passage);
+      para.scrollIntoView({ block: "center", behavior: "instant" });
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const range = document.createRange(); range.selectNodeContents(para);
+      const selected = getSelection(); selected.removeAllRanges(); selected.addRange(range);
+      para.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    }, passage);
+  }
+
+  async function checkOpeningPosition() {
+    await goto("latest");
+    const delayed = pauseNextRead();
+    await click(action);
+    const pending = await delayed;
+    // The editor is created by the read, not by opening the empty slot.
+    await click(composer); await pending.continue();
+    await visible(edit); await atLatest();
+    assert.equal(await page.$eval(composer, node => document.activeElement === node), true);
+
+    const scrollUp = () => page.$eval(edit, node => { node.closest(".cm-scroller").scrollTop = 100; });
+    const stillUp = () => page.$eval(edit, node => node.closest(".cm-scroller").scrollTop < 200);
+    await scrollUp(); await settlePaint();
+    assert.ok(await stillUp(), "reading older notes is not a request to follow the end");
+    await click('[aria-label="Hide right panel"]');
+    // Wait until the reveal button has finished moving into the click target.
+    await page.waitForSelector('[data-right-panel][hidden]:not([data-right-panel-motion])');
+    await click('[aria-label="Show right panel"]');
+    await page.waitForSelector('[data-right-panel]:not([hidden]):not([data-right-panel-motion])');
+    await atLatest();
+    assert.equal(await page.$eval(edit, node => document.activeElement === node), false, "showing a retained panel does not focus Notes");
+    await scrollUp(); await click(action); await focused(edit); await atLatest();
+    await scrollUp(); await click(close); await click(action); await focused(edit); await atLatest();
+    await scrollUp(); await goto("latest"); await visible(edit); await atLatest();
+    assert.equal(await page.$eval(edit, node => document.activeElement === node), false, "restoring a panel does not focus Notes");
+    assert.equal(writes, 0, "opening or revealing a note never writes it");
+
+    const file = path.join(notesData, "chat_notes_latest.md");
+    const before = fs.readFileSync(file, "utf8");
+    await scrollUp(); await selectTutorPassage();
+    await click('[data-testid="selection-toolbar"] button[aria-label="Add to Notes"]');
+    await saved(file, before + "\n\n" + passage); await settlePaint();
+    assert.ok(await stillUp(), "appending and saving must not pull the reader to the end");
+
+    // Explicit recovery replaces the editor without hiding or reopening the panel.
+    const last = "Newest line from the other window.";
+    const external = before + "\n\n" + last;
+    fs.writeFileSync(file, external);
+    await replaceNote("Conflicting local draft");
+    await notice("This note changed outside this editor.");
+    const writesBeforeReload = writes;
+    await pressButton("Load saved note");
+    await pressButton("Replace draft with saved note");
+    await noError(); await visible(edit);
+    assert.equal(await page.$eval(edit, node => document.activeElement === node), false);
+    assert.equal(writes, writesBeforeReload, "loading a saved revision does not write it");
+    assert.equal(fs.readFileSync(file, "utf8"), external);
+    await click(close);
+
+    async function atLatest() {
+      await page.waitForFunction((selector, last) => {
+        const node = document.querySelector(selector);
+        const box = node?.closest(".cm-scroller");
+        const line = node?.querySelector(".cm-line:last-child");
+        if (!box || line?.textContent !== last) return false;
+        const bounds = box.getBoundingClientRect(), tail = line.getBoundingClientRect();
+        return box.scrollHeight > box.clientHeight + 500 && box.scrollHeight - box.clientHeight - box.scrollTop <= 2 &&
+          tail.top >= bounds.top && tail.bottom <= bounds.bottom + 1;
+      }, {}, edit, "Newest saved note.");
+    }
   }
   async function replaceNote(text) {
     await page.focus(edit); await chord("a");

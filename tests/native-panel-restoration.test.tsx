@@ -250,7 +250,7 @@ test("actual Chat restores a hidden older native dock beside a registered tab ac
 		assert.deepEqual(f.layout().entries, [{ id: pluginIdentity }, nativeIntent]);
 		assert.equal(f.layout().floating?.length ?? 0, 0, "pinning removes the floating layout atomically");
 		assert.equal(panel.getSnapshot().active, NATIVE_SIDE_PANEL);
-		await act(async () => panel.setPreferredWidth(445));
+		await act(async () => panel.setWidths(new Map([[0, 445]])));
 		await f.clickSelector('[aria-label="Hide right panel"]');
 		const layout = { ...f.layout() }, serialized = storage.get(KEY);
 		assert.deepEqual(layout, { entries: [{ id: pluginIdentity }, nativeIntent], recent: [pluginIdentity, NATIVE_SIDE_PANEL_IDENTITY], active: NATIVE_SIDE_PANEL_IDENTITY, visible: false, width: 445 });

@@ -5,6 +5,8 @@ import { test } from "node:test";
 import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { AnsweredCard } from "../components/answered-card.tsx";
+import { SessionModel } from "../components/session-core.ts";
+import { newAnswerResult, type LhMessage } from "../src/core/native-messages.ts";
 import { questionCardStandIn } from "../components/question-dock.tsx";
 import { AppearanceProvider } from "../components/settings/appearance.tsx";
 import { DEFAULT_THEME } from "../src/core/themes.ts";
@@ -146,4 +148,71 @@ test("the question card stand-in mirrors the pending card: options, I don't know
 	assert.equal(ask.options.firstElementChild!.children.length, 2, "option + the empty Other field");
 	assert.ok(ask.options.firstElementChild!.firstElementChild!.lastElementChild!.classList.contains("min-w-0"), "ask option label shrinks like the pending row");
 	assert.equal(ask.confidence, null);
+});
+
+test("answered card: skips unrelated stream updates but renders changes to its own call and answer", async () => {
+	const answer = buildAnswer(quizQD(), { values: ["Zero"], confidence: 70 });
+	type Assistant = Extract<LhMessage, { role: "assistant" }>;
+	const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+	const assistant = (id: string, content: Assistant["content"], stopReason: Assistant["stopReason"] = "stop"): Assistant => ({
+		id, role: "assistant", api: "openai-completions", provider: "openai", model: "fixture", usage, stopReason, timestamp: 1, content,
+	});
+	const call = (input: typeof quizInput & { details?: string }) => assistant("m1", [{ type: "toolCall", id: "q1", name: "quiz", arguments: input }], "toolUse");
+	const result = (details: typeof answer) => ({ ...newAnswerResult("q1", "quiz", details), id: "m2" });
+	const model = new SessionModel({ chatId: "c", initialMessages: [call(quizInput), result(answer)] });
+	const parts = () => model.getState().messages.flatMap((m) => m.parts);
+	const quiz = (view = parts()) => view.find((part) => part.type === "tool-quiz")!;
+	model.applyWireEvent({ type: "message_start", message: assistant("m3", []) });
+	const before = quiz();
+	assert.equal(before.state, "output-available");
+	// One counting stand-in per saved answer object: a render reads it.
+	let reads = 0;
+	const seen = new Map<unknown, typeof answer>();
+	const counted = (output: unknown) => {
+		if (!seen.has(output)) seen.set(output, new Proxy(output as typeof answer, { get(target, key, receiver) { reads++; return Reflect.get(target, key, receiver); } }));
+		return seen.get(output)!;
+	};
+	const appearance = { adaptiveQuestions: false };
+	const host = document.createElement("div"); document.body.append(host);
+	const root = createRoot(host);
+	const render = (part: typeof before) => act(async () => root.render(
+		<AppearanceProvider initialAppearance={appearance} initialTheme={DEFAULT_THEME}>
+			<AnsweredCard key="native-question" answer={counted(part.output)} input={part.input} toolCallId={part.toolCallId} toolName="quiz" />
+		</AppearanceProvider>,
+	));
+	const verdict = () => host.querySelector('[data-slot="status-badge"]')?.textContent;
+	const confidence = () => host.querySelector('[data-testid="answered-confidence"]')?.textContent;
+	try {
+		await render(before);
+		const card = host.querySelector('[data-testid="answered-card"]')!;
+		assert.equal(verdict(), "correct");
+		assert.equal(confidence(), "70%");
+		const mounted = reads;
+		assert.ok(mounted > 0);
+		model.applyWireEvent({ type: "message_update", message: assistant("m3", [{ type: "text", text: "next" }]) });
+		const streamed = parts();
+		assert.ok(streamed.some((part) => part.type === "text" && part.text === "next"), "the stream advanced");
+		await render(quiz(streamed));
+		assert.equal(reads, mounted, "unrelated text did not render the card again");
+
+		const storedResult = model.getState().canonicalMessages[1]!;
+		const revisedDetails = "Take upward as positive.";
+		model.setMessages([call({ ...quizInput, details: revisedDetails }), storedResult]);
+		const revisedCall = quiz();
+		assert.ok(revisedCall.output === before.output, "only the call changed");
+		await render(revisedCall);
+		assert.match(card.textContent ?? "", /Take upward as positive\./);
+		assert.equal(verdict(), "correct");
+		assert.equal(confidence(), "70%");
+
+		const storedCall = model.getState().canonicalMessages[0]!;
+		model.setMessages([storedCall, result(buildAnswer(quizQD(), { values: ["$v_0$"], confidence: 35 }))]);
+		const revisedAnswer = quiz();
+		assert.ok(revisedAnswer.input === revisedCall.input, "only the answer changed");
+		await render(revisedAnswer);
+		assert.ok(host.querySelector('[data-testid="answered-card"]') === card, "changes update the mounted card");
+		assert.equal(verdict(), "incorrect");
+		assert.equal(confidence(), "35%");
+		assert.equal(host.querySelector('[data-mark="x"]')?.parentElement?.querySelector('[data-option-letter]')?.textContent, "B");
+	} finally { await act(async () => root.unmount()); host.remove(); }
 });

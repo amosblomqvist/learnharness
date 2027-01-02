@@ -27,8 +27,12 @@ export async function GET() {
 	// Runtime selection, not part of the saved record: only an explicit
 	// choice or an existing Deepgram key enables dictation. Reconfirmed
 	// by the recorder before it captures any audio.
+	const deepgramKeyPresent = dictationRoutingValid && Boolean(keyValue("DEEPGRAM_API_KEY")?.trim());
 	const dictationEngine = dictationRoutingValid
-		? selectedDictationEngine(settings?.dictation?.engine, Boolean(keyValue("DEEPGRAM_API_KEY")?.trim()))
+		? selectedDictationEngine(settings?.dictation?.engine, deepgramKeyPresent)
 		: undefined;
-	return Response.json({ settings, dictationEngine, ...(fileAccessError ? { fileAccessError } : {}) }, { headers: { "Cache-Control": "no-store" } });
+	// Use the same lookup to rule out missing setup without minting a token
+	// on the critical path or asking for microphone permission first.
+	return Response.json({ settings, dictationEngine, ...(dictationEngine === "deepgram" ? { deepgramKeyPresent } : {}),
+		...(fileAccessError ? { fileAccessError } : {}) }, { headers: { "Cache-Control": "no-store" } });
 }

@@ -138,7 +138,7 @@ describe("dockHeightBudget — whole dock, not just its question", () => {
 const sizes: Record<string, number> = {};
 let animating = false;
 dom.window.HTMLElement.prototype.getAnimations = () => animating ? [{} as Animation] : [];
-const resetSizes = () => Object.assign(sizes, { column: 700, block: 862, viewport: 802, body: 802, shell: 802, content: 800, question: 600 });
+const resetSizes = () => Object.assign(sizes, { column: 700, block: 862, viewport: 802, body: 802, shell: 802, status: 0, content: 800, question: 600 });
 const originalRect = dom.window.HTMLElement.prototype.getBoundingClientRect;
 dom.window.HTMLElement.prototype.getBoundingClientRect = function () {
 	const part = this.hasAttribute("data-dock-scroll-area") ? "question" : this.dataset.part;
@@ -161,16 +161,17 @@ function Fixture({ expanded = true, practice = false, enabled = true, inspected,
 	const viewportRef = useRef<HTMLDivElement>(null);
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const shellRef = useRef<HTMLDivElement>(null);
+	const statusRef = useRef<HTMLDivElement>(null);
 	const contentRef = useRef<HTMLDivElement>(null);
 	const [inset, setInset] = useState(0);
-	useDockHeight({ scrollRef, blockRef, viewportRef, bodyRef, shellRef, contentRef,
+	useDockHeight({ scrollRef, blockRef, viewportRef, bodyRef, shellRef, statusRef, contentRef,
 		expanded, enabled, mode: practice ? "practice:p1" : "question:q1", onScrollbarInset: setInset, onHeight, onLayout });
 	// Like DockOverlay's later morph/reserve layout effect: constraints must
 	// already be applied in this same commit, not an after-paint correction.
 	useLayoutEffect(() => { if (blockRef.current) inspected?.(blockRef.current); });
 	return <><div ref={scrollRef} data-part="column" /><div ref={blockRef} data-part="block" data-inset={inset}>
 		<div ref={viewportRef} data-part="viewport"><div ref={bodyRef} data-part="body">
-			<div ref={shellRef} data-part="shell"><div ref={contentRef} data-part="content" key={practice ? "practice" : "question"}>
+			<div ref={shellRef} data-part="shell">{practice && <div ref={statusRef} data-part="status" />}<div ref={contentRef} data-part="content" key={practice ? "practice" : "question"}>
 				{practice ? <PracticeDock problemCallId="p1" input={{ statement: "Long practice problem" }} expanded={expanded} onExpand={() => {}} onSubmit={() => {}} />
 					: <QuestionDock toolName="probe" toolCallId="q1" input={{ question: "Long teaching question", options: [{ label: "A" }, { label: "B" }], correctAnswer: "A", explanation: "A is correct." }} expanded={expanded} dictationClaim={false} onExpand={() => {}} onSubmit={() => {}} />}
 			</div></div>
@@ -227,6 +228,114 @@ describe("measured question/practice DOM and observer lifecycle", () => {
 			assert.equal(collapsedObserver.disconnected, true);
 			assert.ok(observers.at(-1)!.elements.has(host.querySelector('[data-dock-scroll-area]')!));
 			assert.equal(part(host, "block").style.getPropertyValue("--dock-max-h"), "406px");
+		});
+	});
+	it("re-budgets overflowing Practice thinking before choosing which region scrolls", async () => {
+		const oldStyle = globalThis.getComputedStyle;
+		globalThis.getComputedStyle = el => ({ ...oldStyle(el), lineHeight: "24px", marginBottom: el.hasAttribute("data-dock-problem-label") ? "4px" : "0px" });
+		try {
+			await withFixture(async (host, render) => {
+				await render({ practice: true });
+				const block = part(host, "block");
+				const viewport = part(host, "viewport");
+				const content = part(host, "content");
+				const thinking = host.querySelector<HTMLElement>('[data-testid="practice-thinking-field"] [role="textbox"]')!;
+				const label = host.querySelector<HTMLElement>("[data-dock-problem-label]")!;
+				Object.defineProperty(label, "getBoundingClientRect", { value: () => ({ height: 16 }) });
+				const readableProblemHeight = 12 + 16 + 4 + 3 * 24; // padding, label, its margin, reading lines
+				// Simulate the height of a long draft under the current CSS max
+				// and 64px min. Keep dimensions live when the observer writes a cap.
+				const thinkingHeight = () => Math.max(64, Number.parseFloat(block.style.getPropertyValue("--dock-thinking-max-h")) || 0);
+				let chrome = 120;
+				Object.defineProperty(thinking, "getBoundingClientRect", { value: () => ({ height: thinkingHeight() }) });
+				Object.defineProperty(content, "getBoundingClientRect", { value: () => ({ height: sizes.question! + chrome + thinkingHeight() }) });
+				const measureAt = async (column: number) => {
+					sizes.column = column;
+					await act(async () => observers.at(-1)!.callback());
+				};
+
+				await measureAt(960);
+				assert.ok(thinkingHeight() > 256, "a tall window lets the long answer grow past the old cap");
+				assert.equal(viewport.style.overflowY, "visible");
+
+				await measureAt(510);
+				assert.equal(viewport.style.overflowY, "visible", "shrinking the column must not leave the whole dock scrolling on a stale field height");
+				assert.ok(thinkingHeight() < 256);
+				assert.ok(Number.parseFloat(block.style.getPropertyValue("--dock-max-h")) >= readableProblemHeight, "the label and its margin do not consume a reading line");
+
+				const beforeChrome = thinkingHeight();
+				chrome += 40; // e.g. a pasted image preview above the editor
+				await measureAt(510);
+				assert.ok(thinkingHeight() < beforeChrome);
+				assert.equal(viewport.style.overflowY, "visible");
+
+				const beforeNotice = thinkingHeight();
+				assert.ok(observers.at(-1)!.elements.has(part(host, "status")), "notice height is observed independently of the clamped shell");
+				sizes.status = 40; // a preparation notice outside the keyed content
+				await measureAt(510);
+				assert.equal(thinkingHeight(), beforeNotice - 40, "the notice takes space from the draft, not the Submit row");
+				assert.equal(viewport.style.overflowY, "visible");
+				assert.ok(Number.parseFloat(block.style.getPropertyValue("--dock-max-h")) >= readableProblemHeight);
+
+				sizes.status = 0;
+				await measureAt(510);
+				assert.equal(thinkingHeight(), beforeNotice, "clearing the notice returns its space to the draft");
+				// 92 outside + 162 fixed + 64 minimum input + 104 readable problem.
+				await measureAt(422);
+				assert.equal(thinkingHeight(), 64);
+				assert.equal(viewport.style.overflowY, "visible");
+				assert.equal(block.style.getPropertyValue("--dock-max-h"), `${readableProblemHeight}px`);
+				await measureAt(421);
+				assert.equal(viewport.style.overflowY, "auto", "scroll the whole dock when the visible label would cut into the reserved prose");
+				assert.equal(block.style.getPropertyValue("--dock-max-h"), "none");
+			});
+		} finally { globalThis.getComputedStyle = oldStyle; }
+	});
+	it("keeps a visible Practice caret in its own scrollport when the cap shrinks", async () => {
+		await withFixture(async (host, render) => {
+			await render({ practice: true });
+			const block = part(host, "block");
+			const viewport = part(host, "viewport");
+			const field = host.querySelector<HTMLElement>("[data-dock-thinking-height]")!;
+			const clientHeight = () => Number.parseFloat(block.style.getPropertyValue("--dock-thinking-max-h"));
+			Object.defineProperties(field, {
+				clientTop: { value: 0 },
+				clientHeight: { get: clientHeight },
+				getBoundingClientRect: { value: () => ({ top: 100, height: clientHeight() }) },
+			});
+			Object.defineProperty(part(host, "content"), "getBoundingClientRect", { value: () => ({ height: sizes.question! + 120 + clientHeight() }) });
+			const caret = { startContainer: field, getBoundingClientRect: () => ({ top: 620 - field.scrollTop, bottom: 640 - field.scrollTop, height: 20 }) };
+			const selection = { rangeCount: 1, isCollapsed: true, getRangeAt: () => caret };
+			const descriptors = Object.getOwnPropertyDescriptors(document);
+			let active: Element = field;
+			Object.defineProperties(document, {
+				activeElement: { configurable: true, get: () => active },
+				getSelection: { configurable: true, value: () => selection },
+			});
+			const measureAt = async (column: number) => {
+				sizes.column = column;
+				await act(async () => observers.at(-1)!.callback());
+			};
+			try {
+				viewport.scrollTop = 37;
+				for (const [focused, initial, shouldReveal] of [[true, 200, true], [true, 0, false], [false, 200, false]] as const) {
+					active = focused ? field : document.body;
+					field.scrollTop = initial;
+					await measureAt(960);
+					assert.equal(field.scrollTop, initial, "growing does not scroll the draft");
+					await measureAt(510);
+					assert.equal(field.scrollTop, shouldReveal ? 540 - clientHeight() : initial);
+					assert.equal(viewport.scrollTop, 37, "leave the outer dock scroll alone");
+					assert.equal(document.activeElement, active);
+					assert.equal(document.getSelection(), selection);
+				}
+			} finally {
+				for (const key of ["activeElement", "getSelection"] as const) {
+					const original = descriptors[key];
+					if (original) Object.defineProperty(document, key, original);
+					else Reflect.deleteProperty(document, key);
+				}
+			}
 		});
 	});
 	it("intentionally uncaps the question for a short window, then restores the measured cap on growth", async () => {
@@ -349,7 +458,7 @@ describe("measured question/practice DOM and observer lifecycle", () => {
 		await withFixture(async (host, render) => {
 			await render();
 			const elements = { column: part(host, "column"), block: part(host, "block"), viewport: part(host, "viewport"),
-				body: part(host, "body"), shell: part(host, "shell"), content: part(host, "content") };
+				body: part(host, "body"), shell: part(host, "shell"), status: host.querySelector<HTMLElement>('[data-part="status"]'), content: part(host, "content") };
 			assert.deepEqual(syncDockHeight(elements, true), syncDockHeight(elements, true));
 		});
 	});

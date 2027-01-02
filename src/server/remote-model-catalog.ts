@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { requiresToolCallId, usesGoogleThinkingLevel } from "@earendil-works/pi-ai/api/google-shared";
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import { hasApi, type Api, type Model } from "@earendil-works/pi-ai";
 import { z } from "zod";
@@ -96,6 +97,7 @@ const anthropicCompat = z.strictObject({
 });
 const mistralCompat = z.strictObject({ supportsMidConvoSystemMessages: flag, supportsStrictMode: flag });
 const googleCompat = z.strictObject({ supportsStrictMode: flag });
+const googleFeedCompat = googleCompat.extend({ requiresToolCallId: flag, thinkingConfig: z.enum(["budget", "level"]).optional() });
 const bedrockCompat = z.strictObject({ supportsStrictMode: flag, supportsReasoningReplay: flag });
 const noCompat = z.strictObject({});
 
@@ -110,8 +112,12 @@ function catalogRows(body: unknown): unknown[] {
 	return rows;
 }
 
-function checkedCompat(api: Api, baselines: readonly Model<Api>[], raw: unknown): Model<Api>["compat"] {
+type CatalogSource = "feed" | "snapshot";
+
+// null means the row is well-formed but needs behavior the shipped Pi cannot provide.
+function checkedCompat(model: Model<Api>, baselines: readonly Model<Api>[], raw: unknown, source: CatalogSource): Model<Api>["compat"] | null {
 	if (raw === undefined) return undefined;
+	const { api } = model;
 	if (!record(raw)) throw new Error("Invalid pi.dev model compatibility");
 	// Ignore feed-controlled routing/fallback choices. If a thinking format
 	// needs a template, accept only an exact profile shipped for this route
@@ -135,44 +141,54 @@ function checkedCompat(api: Api, baselines: readonly Model<Api>[], raw: unknown)
 			if (api === "openai-responses" || api === "azure-openai-responses" || api === "openai-codex-responses") return responsesCompat.parse(claims);
 			if (api === "anthropic-messages") return anthropicCompat.parse(claims);
 			if (api === "mistral-conversations") return mistralCompat.parse(claims);
-			if (api === "google-generative-ai" || api === "google-vertex") return googleCompat.parse(claims);
+			if (hasApi(model, "google-generative-ai") || hasApi(model, "google-vertex")) {
+				if (source === "snapshot") return googleCompat.parse(claims);
+				const { thinkingConfig, requiresToolCallId: toolCallId, ...compat } = googleFeedCompat.parse(claims);
+				// Pi 1.10.0 infers these from the ID. Check the claims at ingress,
+				// but never write them: a v1 snapshot reader would reject them.
+				if (thinkingConfig !== undefined && (thinkingConfig === "level") !== usesGoogleThinkingLevel(model)) return null;
+				if (toolCallId !== undefined && toolCallId !== requiresToolCallId(model.id)) return null;
+				return compat;
+			}
 			if (api === "bedrock-converse-stream") return bedrockCompat.parse(claims);
 			noCompat.parse(claims);
 			return undefined;
 	}
 }
 
-function checkedModels(provider: string, rows: readonly unknown[]): Model<Api>[] {
+function checkedModels(provider: string, rows: readonly unknown[], source: CatalogSource): Model<Api>[] {
 	const baseline = builtins.get(provider);
 	if (!baseline) return [];
 	const known = new Set(baseline.map((model) => model.id));
-	const models = new Map<string, Model<Api>>();
+	const seen = new Set<string>();
+	const models: Model<Api>[] = [];
 	for (const row of rows) {
 		if (!record(row) || typeof row.id !== "string") throw new Error("Invalid pi.dev model");
-		// Deliberate skips: non-chat kinds, bundled IDs and routes the shipped
-		// provider cannot use. An eligible but invalid row fails the refresh.
+		// Deliberate skips: non-chat kinds, bundled IDs, and routes or Google
+		// behaviors the shipped provider cannot use. An eligible but invalid row fails the refresh.
 		if (row.type === "image" || row.type === "classifier" || known.has(row.id)) continue;
 		if (typeof row.api !== "string" || !row.api || typeof row.baseUrl !== "string" || !row.baseUrl) throw new Error("Invalid pi.dev model route");
 		const routes = baseline.filter((model) => model.api === row.api && model.baseUrl === row.baseUrl);
 		const route = routes[0];
 		if (!route) continue;
 		const { id, api: _api, baseUrl: _baseUrl, ...metadata } = rowSchema.parse(row);
-		if ((row.provider !== undefined && row.provider !== provider) || models.has(id) || (route.api === "google-generative-ai" && id.includes(":"))) {
+		if ((row.provider !== undefined && row.provider !== provider) || seen.has(id) || (route.api === "google-generative-ai" && id.includes(":"))) {
 			throw new Error("Invalid pi.dev model identity");
 		}
+		seen.add(id);
 		// Model.samplingParams and its per-level variant allow arbitrary
 		// request keys in Pi. Do not silently import models that require them.
 		for (const raw of [row.samplingParams, row.samplingParamsByThinkingLevel]) {
 			if (raw !== undefined && (!record(raw) || Object.keys(raw).length)) throw new Error("Unsupported pi.dev sampling parameters");
 		}
-		const compat = checkedCompat(route.api, routes, row.compat);
-		models.set(id, {
+		const model: Model<Api> = {
 			...metadata, id, provider, api: route.api, baseUrl: route.baseUrl,
 			...(route.headers ? { headers: route.headers } : {}),
-			...(compat ? { compat } : {}),
-		});
+		};
+		const compat = checkedCompat(model, routes, row.compat, source);
+		if (compat !== null) models.push(compat ? { ...model, compat } : model);
 	}
-	return [...models.values()];
+	return models;
 }
 
 type Catalog = Map<string, readonly Model<Api>[]>;
@@ -187,7 +203,7 @@ function restoreSnapshot(): Catalog {
 		if (record(saved) && saved.version === 1 && record(saved.providers)) {
 			return new Map([...builtins.keys()].flatMap((provider) => {
 				const rows = saved.providers as Record<string, unknown>;
-				const models = Array.isArray(rows[provider]) ? checkedModels(provider, catalogRows(rows[provider])) : [];
+				const models = Array.isArray(rows[provider]) ? checkedModels(provider, catalogRows(rows[provider]), "snapshot") : [];
 				return models.length ? [[provider, models] as const] : [];
 			}));
 		}
@@ -215,7 +231,7 @@ async function fetchShard(provider: string, signal: AbortSignal): Promise<Model<
 		if (response.status === 404 || response.status === 501) return [];
 		throw new Error("pi.dev catalog request failed");
 	}
-	return checkedModels(provider, catalogRows(await readBoundedJson(response, MAX_SHARD_BYTES)));
+	return checkedModels(provider, catalogRows(await readBoundedJson(response, MAX_SHARD_BYTES)), "feed");
 }
 
 async function refresh(state: State): Promise<ModelCatalogRefreshOutcome> {

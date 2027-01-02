@@ -29,6 +29,7 @@ export interface TranscriptEntry {
 
 export interface TranscriptGroup {
 	key: string;
+	historyUnit?: number;
 	entries: readonly TranscriptEntry[];
 	/** Keep action-capable rows mounted when the segment's actions arrive. */
 	actionRail?: boolean;
@@ -50,7 +51,7 @@ export function renderTranscriptFlow(groups: readonly TranscriptGroup[], pluginA
 	let previous: VisibleKind | undefined;
 	let precedingDockAction: DockOnlyTranscriptAction | undefined;
 	let proseSeamKey = "";
-	return groups.map(({ key: groupKey, entries, actionRail, wrap }) => {
+	return groups.map(({ key: groupKey, entries, actionRail, wrap, historyUnit }) => {
 		let visible = false;
 		const nodes: ReactNode[] = [];
 		for (const { key, kind, node, provisional, rail, descriptor, overviewId, actions, dockOnlyAction } of entries) {
@@ -75,7 +76,7 @@ export function renderTranscriptFlow(groups: readonly TranscriptGroup[], pluginA
 			}
 			// Keep the row mounted as its rule or actions change.
 			const body = rail || (actionRail && (kind === "prose" || kind === "block"))
-				? <div className="lh-transcript-action-entry" data-session-overview-entry={overviewId} tabIndex={-1}>{node}
+				? <div className="lh-transcript-action-entry" data-history-unit={historyUnit} data-session-overview-entry={overviewId} tabIndex={-1}>{node}
 					{(actions || (pluginActions && descriptor)) && <TranscriptRowActions scope={pluginActions} {...descriptor} native={actions} dockNeighbor={dockNeighbor} />}
 				</div>
 				: node;

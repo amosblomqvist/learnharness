@@ -28,10 +28,7 @@ export function useSessionStructurePanel(target: PluginSurfaceTarget | undefined
 	const panel = boundary?.rightPanel;
 	const mount = useRef<{ root: HTMLElement; detach(restoreFocus: boolean): void } | null>(null);
 	const [root, setRoot] = useState<HTMLElement | null>(null);
-	const shown = useSyncExternalStore(panel?.subscribe ?? noSubscribe, () => {
-		const state = panel?.getSnapshot();
-		return state?.active === id && state.visible;
-	}, notShown);
+	const shown = useSyncExternalStore(panel?.subscribe ?? noSubscribe, () => panel?.isShown(id) ?? false, notShown);
 	const attach = useCallback((opener: HTMLButtonElement | null, fromShortcut = false) => {
 		const current = findSurfaceBoundary(target);
 		const livePanel = current?.rightPanel;

@@ -128,6 +128,8 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginKnowledgePickerProps](plugin-ui.md#pluginknowledgepickerprops) | `plugin-ui` |
 | [PluginLearningData](plugins.md#pluginlearningdata) | `plugins` |
 | [PluginManifest](plugins.md#pluginmanifest) | `plugins` |
+| [PluginMarkdownEditorHandle](plugin-ui.md#pluginmarkdowneditorhandle) | `plugin-ui` |
+| [PluginMarkdownEditorProps](plugin-ui.md#pluginmarkdowneditorprops) | `plugin-ui` |
 | [PluginMarkdownProps](plugin-ui.md#pluginmarkdownprops) | `plugin-ui` |
 | [PluginMenuItem](plugin-ui.md#pluginmenuitem) | `plugin-ui` |
 | [PluginMenuProps](plugin-ui.md#pluginmenuprops) | `plugin-ui` |
@@ -228,6 +230,8 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginSidePanelContext](plugins.md#pluginsidepanelcontext) | `plugins` |
 | [PluginSidePanelProps](plugin-ui.md#pluginsidepanelprops) | `plugin-ui` |
 | [PluginSidePanelRegistration](plugins.md#pluginsidepanelregistration) | `plugins` |
+| [PluginSideQuestionMessage](plugin-ui.md#pluginsidequestionmessage) | `plugin-ui` |
+| [PluginSideQuestionProps](plugin-ui.md#pluginsidequestionprops) | `plugin-ui` |
 | [PluginSliderProps](plugin-ui.md#pluginsliderprops) | `plugin-ui` |
 | [PluginStandardComposerProps](plugin-ui.md#pluginstandardcomposerprops) | `plugin-ui` |
 | [PluginStorage](plugins.md#pluginstorage) | `plugins` |
@@ -359,4 +363,4 @@ These are reachable through public data, event, inheritance or helper-type relat
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **230 public types**, **69 supporting declarations**, **1331 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **234 public types**, **69 supporting declarations**, **1352 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.

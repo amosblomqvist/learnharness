@@ -236,8 +236,7 @@ feature safeguards, not a sandbox for arbitrary plugin JavaScript.
 Read the [README](../plugins/session-notes/README.md) for what stays editable and what
 is mounted as host Markdown. [`src/main.ts`](../plugins/session-notes/src/main.ts)
 connects the side panel, top-bar action and selection action.
-[`src/editor.ts`](../plugins/session-notes/src/editor.ts) keeps text and selection in
-CodeMirror, mounts rich Markdown widgets and applies host syntax ranges to source.
+The text itself is in the host's Markdown editor, `ctx.ui.mountMarkdownEditor`.
 [`src/documents.ts`](../plugins/session-notes/src/documents.ts) owns the draft and
 save lifecycle.
 
@@ -251,7 +250,7 @@ into 14 families. Start in [`src/gallery.ts`](../plugins/ui-showcase/src/gallery
 | Pickers | `mountModelPicker`, `mountThinkingPicker`, `mountKnowledgePicker` |
 | Writing | `mountComposer`, `mountDictation`, `mountStandardComposer` |
 | Controls/content | `mountButton`, `mountBadge`, `mountSettingsRows`, `mountMarkdown`, `mountTree`, `mountWorkerResult` |
-| Standalone controls | `mountToggle`, `mountSelect`, `mountSlider`, `mountSegmentedControl`, `mountCheckbox`, `mountInput`, `mountTextarea`, `mountDisclosure` |
+| Standalone controls | `mountToggle`, `mountSelect`, `mountSlider`, `mountSegmentedControl`, `mountCheckbox`, `mountInput`, `mountTextarea`, `mountMarkdownEditor`, `mountDisclosure` |
 | Options/confidence | `mountOptionList`, `mountAnsweredOptions`, `mountConfidencePicker`, `mountConfidenceReadout` |
 | Overlays | `openMenu`, `openDialog`, `openSurface` |
 
