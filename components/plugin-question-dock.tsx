@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { ChatInput } from "@/src/core";
 import { pluginQuestionNeedsReveal, pluginQuestionOccurrenceKey, type PluginSavedQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
@@ -18,6 +18,7 @@ import { PluginQuestionPresentation, questionMountContext, questionRendererMatch
 import type { PreparePluginQuestionSubmission } from "./plugin-submission-adapters";
 import { Button } from "./ui/button";
 import { flashFocus } from "./arrival-flash";
+import { cn } from "@/lib/utils";
 
 const keyOf = (snapshot: PluginSavedQuestionSnapshot) => pluginQuestionOccurrenceKey(snapshot.occurrence);
 
@@ -28,9 +29,10 @@ interface PluginQuestionDockProps {
 	prepareSubmission?: PreparePluginQuestionSubmission;
 	ready: boolean; reconciliation: "ready" | "syncing" | "failed"; available: boolean; dismissOnly?: boolean; readOnly?: boolean; readingRef: RefObject<HTMLDivElement | null>;
 	onMicAvailable(available: boolean): void; send(input: ChatInput): Promise<boolean>; dismiss(): Promise<void>;
+	pinControl?: ReactNode;
 }
 /** Host-owned dock chrome around the registered question and editor mounts. */
-export function PluginQuestionDockContent({ viewReader, widthPreference, snapshot, chatId, draft, expanded, reveal, onExpand, ready: actionReady, reconciliation, available, dismissOnly: onlyDismiss, readOnly, readingRef, onMicAvailable, send, dismiss, registration: candidate, prepareSubmission }: PluginQuestionDockProps & { registration?: QuestionRendererRegistration }) {
+export function PluginQuestionDockContent({ viewReader, widthPreference, snapshot, chatId, draft, expanded, reveal, onExpand, ready: actionReady, reconciliation, available, dismissOnly: onlyDismiss, readOnly, readingRef, onMicAvailable, send, dismiss, registration: candidate, prepareSubmission, pinControl }: PluginQuestionDockProps & { registration?: QuestionRendererRegistration }) {
 	const registration = questionRendererMatches(snapshot, candidate) ? candidate : undefined;
 	const ready = actionReady && !readOnly;
 	const dismissOnly = onlyDismiss || readOnly;
@@ -176,7 +178,8 @@ export function PluginQuestionDockContent({ viewReader, widthPreference, snapsho
 					<div className="flex items-center justify-between gap-2 p-1">
 						{!dismissOnly && <span aria-hidden className="pl-1.5 text-xs text-muted-foreground">↵ submits · ⇧↵ newline</span>}
 						{(unavailable || readOnly) && <Button type="button" variant="ghost" disabled={!ready || submitting} onClick={() => { if (latch.current || !current.current.ready) return; latch.current = true; void finishDictation().then(dismiss).catch(() => {}).finally(() => { latch.current = false; }); }}>Dismiss question</Button>}
-						{!dismissOnly && <Button type="submit" disabled={!canSubmit} className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium">Submit answer</Button>}
+						{pinControl}
+						{!dismissOnly && <Button type="submit" disabled={!canSubmit} className={cn(!pinControl && "ml-auto", "h-9 rounded-[6px] px-3.5 text-sm font-medium")}>Submit answer</Button>}
 					</div>
 				</div>
 			</form>

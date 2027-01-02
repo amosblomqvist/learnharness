@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { clonePluginQuestionJson, freezePluginQuestionValue, pluginQuestionOccurrenceKey, matchesPluginProblemAvailability,
   type ChatInput, type PluginSavedProblemSnapshot, type PluginProblemMountContext, type PluginSubmissionOccurrence } from "@/src/core";
 import { PracticeDock } from "./practice-dock";
@@ -31,6 +31,7 @@ export interface PluginProblemDockProps {
   preparing?: boolean; compactionRunning?: boolean; onEscape?: () => void;
   prepareSubmission?: PreparePluginProblemSubmission;
   send(input: ChatInput): Promise<boolean>;
+  pinControl?: ReactNode;
 }
 /** Native practice chrome with one alternative editor; no second problem lifecycle. */
 export function PluginProblemDockContent(props: PluginProblemDockProps & { registration?: ProblemRendererRegistration; widthPreference?: EditorWidthPreference }) {
@@ -125,7 +126,7 @@ export function PluginProblemDockContent(props: PluginProblemDockProps & { regis
   const unavailable = reconciliation === "ready" && (!available || !registration || failed);
   return <div ref={root} data-testid="plugin-problem-dock">
     <PracticeDock problemCallId={occurrence.toolCallId} input={snapshot.input} expanded={expanded} onExpand={props.onExpand}
-      onSubmit={() => {}} preparing={props.preparing || submitting || !ready} compactionRunning={props.compactionRunning} onEscape={props.onEscape}
+      onSubmit={() => {}} preparing={props.preparing || submitting || !ready} compactionRunning={props.compactionRunning} onEscape={props.onEscape} pinControl={props.pinControl}
       customInput={{ thinking: draft.thinking, onThinkingChange(value) { draft.thinking = value; thinkingRevision.current++; render(); }, ready: canSubmit,
         editor: <div className="px-4 py-2">
           {reconciliation === "syncing" && <p role="status" className="text-sm text-muted-foreground">Preparing problem…</p>}
