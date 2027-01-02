@@ -8,7 +8,7 @@ const message = error => error instanceof Error ? error.message : String(error);
  * window can close and open again at any moment, even while one is being sent. */
 function createConversation({ ctx, signal, card }) {
   const listeners = new Set();
-  let id = null, draft = '', view = { messages: [], answering: false };
+  let id = null, draft = '', draftRevision = 0, view = { messages: [], answering: false };
   let request = null, sending = false, stopRequested = false, askError = '', loadError = '', refreshing = null, refreshAgain = false;
   const changed = () => { for (const listener of listeners) listener(); };
   const halt = () => ctx.call('stop-side-question', { conversationId: id });
@@ -33,26 +33,31 @@ function createConversation({ ctx, signal, card }) {
     try { await halt(); askError = ''; } catch (cause) { askError = message(cause); changed(); }
     await refresh();
   }
-  async function ask(text) {
+  async function ask(text, fromDraft = true) {
     const question = text.trim();
-    if (!question || sending || view.answering) return false;
+    if (signal.aborted || !question || sending || view.answering) return false;
     // The same text after a failed request is a retry, not a second question.
     if (request?.question !== question) request = { question, requestId: uuid() };
+    const sentRevision = draftRevision;
     sending = true; stopRequested = false; askError = ''; changed();
     try {
       ({ conversationId: id } = await ctx.call('ask-side-question', {
-        ...(id ? { conversationId: id } : { propositionId: card.propositionId, cueId: card.cueId }), ...request,
+        ...(id ? { conversationId: id } : { propositionId: card.propositionId, cueId: card.cueId, shown: { question: card.question, answer: card.answer } }), ...request,
       }));
       request = null;
-      // The window that would clear its input may be gone by now.
-      if (draft.trim() === question) draft = '';
+      // The host window may be gone by now. Don't erase a newer draft, or one
+      // that was never submitted when the learner used Retry answer instead.
+      if (fromDraft && sentRevision === draftRevision && draft.trim() === question) draft = '';
       if (signal.aborted || stopRequested) await halt().catch(cause => { askError = message(cause); });
       await refresh();
       return true;
     } catch (cause) { askError = message(cause); return false; }
     finally { sending = false; changed(); }
   }
-  // Nobody can read a reply that finishes after its review has closed.
+  async function retry() {
+    const last = view.messages.at(-1);
+    if (last?.role === 'user') await ask(last.text, false);
+  }
   signal.addEventListener('abort', () => { if (id) void halt().catch(() => {}); }, { once: true });
   return {
     get started() { return !!id; },
@@ -60,7 +65,7 @@ function createConversation({ ctx, signal, card }) {
     refresh,
     props: () => ({
       messages: view.messages, partial: view.partial, answering: sending || view.answering, error: askError || loadError || view.error, draft,
-      onDraftChange: text => { draft = text; changed(); }, onAsk: ask, onStop: stop,
+      onDraftChange: text => { draft = text; draftRevision++; changed(); }, onAsk: ask, onRetry: retry, onStop: stop,
     }),
   };
 }
@@ -88,8 +93,10 @@ export function createSideQuestions({ ctx, signal, button }) {
     /** The app's side-question icon in the card's corner. Mount it only once the
      * answer is visible, so asking never replaces recall. */
     mountAction(parent, card, cardSignal) {
-      let conversation = conversations.get(card.cueId);
-      if (!conversation) conversations.set(card.cueId, conversation = createConversation({ ctx, signal, card }));
+      if (typeof ctx.ui?.openSideQuestion !== 'function') return;
+      const key = JSON.stringify([card.propositionId, card.cueId, card.question, card.answer]);
+      let conversation = conversations.get(key);
+      if (!conversation) conversations.set(key, conversation = createConversation({ ctx, signal, card }));
       const slot = document.createElement('div');
       slot.className = 'fc-side-action'; parent.append(slot);
       let started = conversation.started, opened = null;

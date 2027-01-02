@@ -264,8 +264,8 @@ test('file chooser is independent of graph selection, single-file unrestricted a
   } finally { h.dispose(); }
 });
 
-test('older hosts disable file conversion with an update hint but keep graph generation and review available', async () => {
-  const h = await setup(h => { delete h.ctx.documents; });
+test('older hosts without file conversion or side questions still support graph generation and ratings', async () => {
+  const h = await setup(h => { delete h.ctx.documents; delete h.ctx.ui.openSideQuestion; });
   try {
     const fileButton = buttonNamed(h.app, fileButtonLabel); assert.ok(fileButton); assert.ok(fileButton.disabled);
     assert.match(`${fileButton.title} ${h.app.textContent}`, /update LearnHarness/i);
@@ -274,6 +274,11 @@ test('older hosts disable file conversion with an update hint but keep graph gen
     click(h, 'Cancel', document.querySelector('[role=dialog]'));
     click(h, 'Review', rowNode(h, 'deck:d1')); await flush();
     assert.equal(operationCalls(h, 'next-review').length, 1);
+    const surface = surfaceRoot(h);
+    click(h, 'Reveal answer', surface); await flush();
+    assert.equal(buttonNamed(surface, 'Ask a side question'), undefined);
+    key(surface.querySelector('.fc-review-surface'), '3'); await flush();
+    assert.equal(operationCalls(h, 'rate-review').length, 1);
   } finally { h.dispose(); }
 });
 

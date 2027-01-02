@@ -206,7 +206,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
                 if (!cs.aborted) await nextReview();
               };
               ratings.forEach((label, index) => ratingButtons.push(control(actions, `${label} · ${interval(result.intervals[index + 1])}`, () => rateAction?.(index + 1), cs, String(index + 1), ratingOptions(label))));
-              sideQuestions.mountAction(card, ticket, cs);
+              sideQuestions.mountAction(card, { ...ticket, answer: result.answer }, cs);
             } catch (cause) { failed(cause); }
             finally {
               revealBusy = false;

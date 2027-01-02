@@ -97,7 +97,7 @@ function pack(graph, ids, state) {
 }
 
 function activate(ctx) {
-  if (!ctx.workers?.register || !ctx.agents?.register || !ctx.learning?.graph) fail('This app build does not provide the plugin capabilities required by Flashcards.');
+  if (!ctx.workers?.register || !ctx.learning?.graph) fail('This app build does not provide the plugin capabilities required by Flashcards.');
   const store = openStore(ctx.dataDirectory);
   const preflights = new Map(), tickets = new Map(), observers = new Map(), applicationErrors = new Map();
   let disposed = false, sourceCleanupError = null;
@@ -572,19 +572,24 @@ function activate(ctx) {
     tickets.delete(ticketId); return { ok: true };
   });
   // New sessions' default model, not the cheap slot that generates cards.
-  const sideQuestions = createSideQuestions({ agents: ctx.agents, cleanup: ctx.cleanup, resolveModel: async () => {
+  const sideQuestions = ctx.agents?.register && createSideQuestions({ agents: ctx.agents, cleanup: ctx.cleanup, resolveModel: async () => {
     const catalog = await ctx.inference.catalog(); alive();
     if (!catalog.defaults?.model) fail('Choose a default model for new sessions first.');
     return modelFrom(catalog, catalog.defaults).spec;
   } });
-  register('ask-side-question', ({ conversationId, propositionId, cueId, question, requestId }) => {
-    requiredText(question, 'Question'); requiredText(requestId, 'Request ID');
-    if (conversationId !== undefined) return sideQuestions.ask({ conversationId: requiredText(conversationId, 'Conversation ID'), question, requestId });
-    const p = prop(store.get(), propositionId), c = p.cues.find(c => c.id === cueId && !c.deleted) ?? fail('Card not found.');
-    return sideQuestions.ask({ card: { target: p.name, statement: p.statement, question: c.question, answer: c.answer }, question, requestId });
-  });
-  register('get-side-question', ({ conversationId }) => sideQuestions.get(requiredText(conversationId, 'Conversation ID')));
-  register('stop-side-question', ({ conversationId }) => { sideQuestions.stop(requiredText(conversationId, 'Conversation ID')); return { ok: true }; });
+  if (sideQuestions) {
+    register('ask-side-question', ({ conversationId, propositionId, cueId, shown, question, requestId }) => {
+      requiredText(question, 'Question'); requiredText(requestId, 'Request ID');
+      if (conversationId !== undefined) return sideQuestions.ask({ conversationId: requiredText(conversationId, 'Conversation ID'), question, requestId });
+      const p = prop(store.get(), propositionId);
+      if (!p.cues.some(c => c.id === cueId && !c.deleted)) fail('Card not found.');
+      // Review and practice may be showing a snapshot from before a library edit.
+      const card = { target: p.name, statement: p.statement, question: requiredText(shown?.question, 'Card question'), answer: requiredText(shown?.answer, 'Card answer') };
+      return sideQuestions.ask({ propositionId, cueId, card, question, requestId });
+    });
+    register('get-side-question', ({ conversationId }) => sideQuestions.get(requiredText(conversationId, 'Conversation ID')));
+    register('stop-side-question', ({ conversationId }) => { sideQuestions.stop(requiredText(conversationId, 'Conversation ID')); return { ok: true }; });
+  }
   const cleanup = () => { disposed = true; for (const stop of observers.values()) stop(); observers.clear(); preflights.clear(); tickets.clear(); };
   ctx.cleanup(cleanup);
 }

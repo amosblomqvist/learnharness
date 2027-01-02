@@ -39,13 +39,17 @@ function createSideQuestions({ agents, cleanup, resolveModel }) {
   return {
     // Retrying a lost response must not start a second conversation.
     ask(input) {
-      const { requestId } = input;
-      if (!requests.has(requestId)) {
-        const request = accept(input);
-        requests.set(requestId, request);
-        request.catch(() => requests.delete(requestId));
+      const { requestId, conversationId, propositionId, cueId, card, question } = input;
+      const key = JSON.stringify([conversationId, propositionId, cueId, card?.question, card?.answer, question]);
+      const prior = requests.get(requestId);
+      if (prior) {
+        if (prior.key !== key) throw new Error('This request ID was already used for a different question.');
+        return prior.request;
       }
-      return requests.get(requestId);
+      const request = accept(input);
+      requests.set(requestId, { key, request });
+      request.catch(() => requests.delete(requestId));
+      return request;
     },
     get(id) {
       const snapshot = agents.get(id), messages = [];
@@ -53,9 +57,9 @@ function createSideQuestions({ agents, cleanup, resolveModel }) {
       const addStopped = index => { for (const p of partials) if (p.after === index) messages.push({ role: 'assistant', text: p.text, stopped: true }); };
       snapshot.messages.forEach((message, index) => {
         addStopped(index);
-        if (message.role !== 'user' && message.role !== 'assistant') return;
+        if (message.role !== 'user' && (message.role !== 'assistant' || message.stopReason === 'error')) return;
         const text = textOf(message);
-        if (text) messages.push({ role: message.role, text: message.role === 'user' ? learnerText(text) : text });
+        if (text) messages.push({ role: message.role, text: index === 0 && message.role === 'user' ? learnerText(text) : text });
       });
       addStopped(snapshot.messages.length);
       const answering = snapshot.status === 'running';

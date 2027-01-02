@@ -20,7 +20,7 @@ function agentService() {
     definitions, records, observe(fn) { onChange = fn; }, notify() { onChange(); },
     partial(id, text) { record(id).partial = { role: 'assistant', content: [{ type: 'text', text }] }; onChange(); },
     reply(id, text) { const r = record(id); delete r.partial; r.status = 'idle'; r.messages.push({ role: 'assistant', content: [{ type: 'text', text }] }); onChange(); },
-    fail(id, error) { const r = record(id); delete r.partial; r.status = 'error'; r.error = error; r.messages.push({ role: 'assistant', content: [], stopReason: 'error' }); onChange(); },
+    fail(id, error, text) { const r = record(id); delete r.partial; r.status = 'error'; r.error = error; r.messages.push({ role: 'assistant', content: text ? [{ type: 'text', text }] : [], stopReason: 'error' }); onChange(); },
     service: {
       register(d) { assert.equal(definitions.has(d.id), false); definitions.set(d.id, d); return () => definitions.delete(d.id); },
       create(definitionId) { assert.ok(definitions.has(definitionId)); const r = { id: randomUUID(), definitionId, status: 'idle', messages: [], requests: [] }; records.set(r.id, r); return structuredClone(r); },
@@ -138,11 +138,14 @@ test('Stop keeps the partial reply, and a failed question can be retried without
   await h.ask('Why?'); h.agents.partial(h.conversation.id, 'Half an'); await flush();
   await h.panel.props.onStop(); await flush();
   assert.deepEqual(h.rows, ['Why?', 'Half an [stopped]']); assert.equal(h.error, ''); assert.equal(h.panel.props.answering, false);
-  await h.ask('Again?'); h.agents.fail(h.conversation.id, 'Provider down'); await flush();
+  await h.ask('Again?'); h.agents.fail(h.conversation.id, 'Provider down', 'Incomplete output'); await flush();
   assert.equal(h.error, 'Provider down'); assert.equal(h.panel.props.answering, false);
-  await h.ask('Again?'); assert.equal(h.error, '');
+  assert.equal(h.panel.props.messages.at(-1).role, 'user', 'failed text is not a completed reply that hides Retry');
+  h.panel.props.onDraftChange('A different question');
+  await h.panel.props.onRetry(); assert.equal(h.error, '');
   h.agents.reply(h.conversation.id, 'Done.'); await flush();
   assert.deepEqual(h.rows, ['Why?', 'Half an [stopped]', 'Again?', 'Done.']);
+  assert.equal(h.panel.props.draft, 'A different question', 'Retry only resends the failed question');
 });
 
 test('Stop pressed before the question is accepted still stops the reply', async t => {
@@ -225,6 +228,9 @@ test('retrying a lost response reuses the accepted question', async t => {
   assert.equal(h.error, 'Connection lost'); assert.equal(h.panel.props.draft, 'Why?');
   await h.ask('Why?');
   assert.equal(h.agents.records.size, 1); assert.equal(h.conversation.messages.length, 1);
+  const [, accepted] = h.calls.find(([operation]) => operation === 'ask-side-question');
+  await assert.rejects(h.call('ask-side-question', { ...accepted, propositionId: 'manual:2', cueId: 'c2' }), /different question/);
+  assert.equal(h.agents.records.size, 1, 'a reused request cannot refer to a different card');
 });
 
 test('an unavailable model is reported without starting a conversation', async t => {
@@ -258,7 +264,10 @@ test('practice offers the same side questions after reveal', async t => {
   const h = await setup(t);
   h.controller.openPractice([1, 2].map(n => ({ propositionId: `manual:${n}`, cueId: `c${n}`, propositionName: `Target ${n}`, question: `Question ${n}?`, answer: `Answer ${n}.` })));
   assert.equal(h.find('Ask'), undefined);
+  await h.call('save-cue', { propositionId: 'manual:1', cueId: 'c1', version: 0, question: 'New library question', answer: 'New library answer' });
   await h.click('Reveal answer'); await h.click('Ask'); await h.ask('Why?');
-  assert.ok(h.conversation.messages[0].content.includes('Question 1?'));
+  const prompt = h.conversation.messages[0].content;
+  assert.ok(prompt.includes('Question 1?') && prompt.includes('Answer 1.'), 'ask about the wording practice actually revealed');
+  assert.equal(prompt.includes('New library'), false);
   await h.click('Next'); assert.equal(h.panel.disposed, true); assert.equal(h.find('Ask'), undefined);
 });

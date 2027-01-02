@@ -15,9 +15,10 @@ and fence names that could conflict. Do not copy this build into a Community
 Requires a matching host exposing `mountKnowledgePicker`, `mountMarkdown`, `mountTree`,
 page-body `openSurface`, public `mountButton` icons (`icon` / `iconOnly`) and custom
 colors (`variant: 'custom'` / `colors`), the surface `data-plugin-initial-focus`
-contract, `openSideQuestion`, `ctx.agents` and `ctx.workers`. A version string alone does not establish capabilities.
-File generation additionally requires `ctx.documents.toMarkdown`; without it, only
-Generate from file is disabled, while graph generation and existing reviews remain available.
+contract, and `ctx.workers`. A version string alone does not establish capabilities.
+File generation additionally requires `ctx.documents.toMarkdown`, and side questions
+require `ctx.ui.openSideQuestion` and `ctx.agents`. Without those newer capabilities,
+graph generation and ordinary review remain available.
 
 ## Build
 
@@ -62,7 +63,7 @@ After reveal, the side-question icon in the card's bottom-right corner opens the
 
 The window closes when you move to another card. The conversation comes back with its card, for example after a one-minute learning step, until that review or practice closes. The next review starts fresh.
 
-Each question is one model call and can incur cost. It uses the default model for new sessions, not the generation model, and a conversation keeps the model it started with. The model sees the card's target name, statement, question and answer plus that conversation, never other cards, sessions or files. The host stores conversations under `data/agents/` and offers plugins no way to delete them, so their text, including the quoted card, stays there after the review ends or the card is deleted.
+Sending a question starts model work and can incur cost. It uses the default model for new sessions, not the generation model, and a conversation keeps the model it started with. The model sees the card's target name, statement, question and answer plus that conversation, never other cards, sessions or files. The host stores conversations under `data/agents/` and offers plugins no way to delete them, so their text, including the quoted card, stays there after the review ends or the card is deleted.
 
 ### Delete Flashcards content
 
