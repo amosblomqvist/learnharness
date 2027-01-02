@@ -63,10 +63,12 @@ test("builtin pending input enables an initially empty selection and crosses pre
 		preparing={preparing} initialDraft={{ selection: { selected: new Set(), otherSelected: false, dontKnow: false }, thinking: "retained native thinking", other: "", text: "", confidenceIndex: 0 }} hasPendingInput={question => { rendered = question; return pending; }} onPrepareSubmission={capture => { preparations++; rendered = capture.question; assert.equal(capture.isCurrent(), true); raw = capture.capture(); }} />)); };
 	await render(); const button = () => document.querySelector('button[type="submit"]')!;
 	assert.equal(button().hasAttribute("disabled"), true);
+	assert.match(document.body.textContent ?? "", /Pick an option to submit/);
 	pending = true; preparing = true; await render(); assert.equal(button().hasAttribute("disabled"), true);
 	await act(async () => { document.querySelector("form")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })); });
 	assert.equal(preparations, 0); assert.doesNotMatch(document.body.textContent ?? "", /Preparing submission|Cancel/);
 	preparing = false; await render(); assert.equal(button().hasAttribute("disabled"), false);
+	assert.doesNotMatch(document.body.textContent ?? "", /Pick an option to submit/);
 	await act(async () => { document.querySelector("form")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })); });
 	assert.equal(preparations, 1);
 	assert.ok(rendered); assert.ok(raw); assert.deepEqual(raw.values, []); assert.equal("correct" in raw, false);
