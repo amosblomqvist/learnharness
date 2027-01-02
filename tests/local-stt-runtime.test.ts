@@ -122,6 +122,20 @@ test("timeout bounds a hung worker and removal waits for confirmed death", async
 	} finally { clearTimeout(hold); }
 });
 
+test("removing a model never loses a clip that another model is transcribing", async () => {
+	const { child, transcriber, clip } = fixture();
+	const spoken = transcriber.transcribe("persian", clip, signal());
+	await assert.rejects(transcriber.stop("english"), /another model/);
+	await assert.rejects(transcriber.stop(null), /another model/, "a download being cancelled has no directory");
+	assert.equal(child(0).killed, false);
+	child(0).answer("kept");
+	assert.equal(await spoken, "kept");
+	const removed = transcriber.stop("english");
+	child(0).close();
+	await removed;
+	assert.ok(child(0).killed, "an idle child closes its files before any removal");
+});
+
 test("spawn failure without exit still releases worker on close", async () => {
 	const { transcriber, child, clip } = fixture();
 	const first = transcriber.transcribe("model", clip, signal());

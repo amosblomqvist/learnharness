@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { BATCH_DICTATION_LANGUAGES, DICTATION_LANGUAGES, batchDictationLanguageHint, type DictationLanguage } from "@/src/core";
+import { BATCH_DICTATION_LANGUAGES, DICTATION_LANGUAGES, TINYASR_LANGUAGES, batchDictationLanguageHint, type DictationLanguage } from "@/src/core";
 import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { Hint } from "@/components/ui/hint";
@@ -17,22 +17,23 @@ export function DictationLanguageSetting() {
 	const preference = useDictationLanguage();
 	const active = useDictationActive();
 	const engine = preference.section?.engine;
-	const batch = engine === "openai" || engine === "groq" || engine === "custom";
+	const batch = engine === "openai" || engine === "groq" || engine === "custom" || engine === "tinyasr";
 	return <SettingsRow label={LANGUAGE_LABEL} testid="row-dictation-language" dimmed={active}>
-		<DictationLanguagePicker preference={preference} disabled={active} batch={batch} />
+		<DictationLanguagePicker preference={preference} disabled={active} batch={batch}
+			options={engine === "tinyasr" ? TINYASR_LANGUAGES : batch ? BATCH_DICTATION_LANGUAGES : DICTATION_LANGUAGES} />
 	</SettingsRow>;
 }
 
-function DictationLanguagePicker({ preference, disabled, batch }: {
+function DictationLanguagePicker({ preference, disabled, batch, options }: {
 	preference: LanguagePreference;
 	disabled: boolean;
 	batch: boolean;
+	options: typeof DICTATION_LANGUAGES;
 }) {
 	const { language, saving, error, load, save } = preference;
 	const [open, setOpen] = useState(false);
 	const triggerRef = useRef<HTMLButtonElement>(null);
 	const interactions = useInteractionLayers();
-	const options = batch ? BATCH_DICTATION_LANGUAGES : DICTATION_LANGUAGES;
 	// Display what this engine receives, not an unsupported locale alias.
 	// The original saved preference survives unless the learner picks a value.
 	const selected = batch && language !== undefined ? batchDictationLanguageHint(language) ?? "multi" : language;
