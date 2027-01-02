@@ -132,8 +132,8 @@ export function findReadingPosition(column: Element | null, scroller: HTMLElemen
 
 const LOAD_OLDER_DISTANCE = 160;
 // StickToBottom targets one pixel before the physical end.
-const TAIL_TOLERANCE = 1;
-const scrollEnd = (scroller: HTMLElement) => Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+export const TRANSCRIPT_TAIL_TOLERANCE = 1;
+export const transcriptScrollEnd = (scroller: HTMLElement) => Math.max(0, scroller.scrollHeight - scroller.clientHeight);
 
 const HISTORY_DECORATION = '[data-transcript-anchor], [data-history-load], .lh-transcript-space, [data-testid="transcript-prose-rule"]';
 
@@ -279,10 +279,10 @@ export function useHistoryViewport({
 			if (!saved.readerInitiated) {
 				// Prepare each Find batch before paint, even at the tail. A smooth
 				// resize must not move this viewport before the actual Find jump.
-				const end = scrollEnd(scroller);
+				const end = transcriptScrollEnd(scroller);
 				const tail = saved.findTail;
 				const keptTail = tail && Math.abs(currentTop - tail.top) <= 0.5
-					&& (!sticky?.escapedFromLock || tail.escaped) && Math.abs(end - anchored) <= TAIL_TOLERANCE;
+					&& (!sticky?.escapedFromLock || tail.escaped) && Math.abs(end - anchored) <= TRANSCRIPT_TAIL_TOLERANCE;
 				if (keptTail) top = end;
 				else if (sticky?.isAtBottom) context?.stopScroll();
 			}
@@ -342,7 +342,7 @@ export function useHistoryViewport({
 			anchor,
 			contentTop: scroller && anchor ? anchorContentTop(scroller, anchor) : 0,
 			readerInitiated,
-			findTail: !readerInitiated && scroller && Math.abs(scrollEnd(scroller) - scroller.scrollTop) <= TAIL_TOLERANCE
+			findTail: !readerInitiated && scroller && Math.abs(transcriptScrollEnd(scroller) - scroller.scrollTop) <= TRANSCRIPT_TAIL_TOLERANCE
 				? { top: scroller.scrollTop, escaped: context?.state?.escapedFromLock ?? false } : null,
 			button: button ?? null,
 			focusedButton: button && button.ownerDocument.activeElement === button ? button : null,

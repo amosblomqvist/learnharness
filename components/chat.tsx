@@ -98,7 +98,7 @@ import { questionRendererMatches } from "./plugin-question-slots";
 import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
 import { historyUnits, unitForPart } from "@/components/history-units";
-import { findReadingPosition, historyWindow, retainDemoRow, useHistoryViewport, useProgressiveHistory } from "@/components/progressive-history";
+import { findReadingPosition, historyWindow, retainDemoRow, TRANSCRIPT_TAIL_TOLERANCE, transcriptScrollEnd, useHistoryViewport, useProgressiveHistory } from "@/components/progressive-history";
 import { historyTarget, jumpToSessionTarget, resolveOverviewTarget, scrollSessionTarget, SessionMessageNavigation } from "@/components/session-navigation";
 import type { OverviewDestination } from "./session-overview-model";
 import { SessionStructureTab, useSessionStructureFilters, useSessionStructurePanel } from "./session-structure-panel";
@@ -3005,7 +3005,7 @@ export function DockOverlay({
 	setupCta?: React.ReactNode;
 }) {
 	const controller = useOptionalInteractionLayers();
-	const { isAtBottom, scrollToBottom, scrollRef } = useStickToBottomContext();
+	const { isAtBottom, scrollToBottom, scrollRef, state: stickyScroll } = useStickToBottomContext();
 	// Render-fresh bottom state (flicker round): the arrival block below reads
 	// it DURING RENDER — the same value the after-paint effect used to read a
 	// frame too late. Assigned per render like the other refs below.
@@ -3271,7 +3271,32 @@ export function DockOverlay({
 	const stateKey = dockStateKey(mode, ownsDock, expanded);
 	const heightMorphRef = useRef<ReturnType<typeof createDockMorph> | null>(null);
 	if (!heightMorphRef.current) heightMorphRef.current = createDockMorph();
-	const retargetOpening = useCallback(() => heightMorphRef.current?.retarget(stateKey), [stateKey]);
+	const transcriptLayout = useRef<{ element: HTMLElement; width: number; top: number; end: number; escaped: boolean } | null>(null);
+	const readTranscriptLayout = useCallback((measureWidth: boolean) => {
+		const element = scrollRef.current;
+		if (!element) { transcriptLayout.current = null; return; }
+		const width = element.clientWidth;
+		const before = transcriptLayout.current;
+		const widthChanged = before?.element === element && before.width !== width;
+		// Scroll and content resize may arrive first. Only the dock layout
+		// callback consumes width-change evidence; other callers refresh the
+		// snapshot at the same width (including content growth without scroll).
+		if (!measureWidth && widthChanged) return;
+		const end = transcriptScrollEnd(element);
+		const top = element.scrollTop;
+		if (before && widthChanged && Math.abs(before.end - before.top) <= TRANSCRIPT_TAIL_TOLERANCE
+			&& Math.abs(top - before.top) <= 0.5 && (!stickyScroll.escapedFromLock || before.escaped)
+			&& end - top > TRANSCRIPT_TAIL_TOLERANCE) {
+			// Rewrapping is not reply growth. Stay at the physical tail before
+			// paint without restarting or cancelling the library's stream spring.
+			stickyScroll.scrollTop = end;
+		}
+		transcriptLayout.current = { element, width, end, top: element.scrollTop, escaped: stickyScroll.escapedFromLock };
+	}, [scrollRef, stickyScroll]);
+	const onDockLayout = useCallback(() => {
+		readTranscriptLayout(true);
+		heightMorphRef.current?.retarget(stateKey);
+	}, [readTranscriptLayout, stateKey]);
 	useIsoLayoutEffect(() => () => heightMorphRef.current?.dispose(), []);
 	// Mid-width-morph block heights are not settled; the morph's finish
 	// offers the natural height instead (measureBlock below).
@@ -3283,7 +3308,7 @@ export function DockOverlay({
 		// The two-column row replaces the question scroll area as the
 		// height-variable region: reconnect the observers when it swaps.
 		expanded, enabled: ownsDock, mode: `${mode}:${questionLayout?.kind ?? "default"}`, onScrollbarInset: reportScrollbarInset, onHeight: offerSettled,
-		onLayout: retargetOpening,
+		onLayout: onDockLayout,
 	});
 
 	// GROWTH MUTE (owner round, 2026-10-05 — the generation churn): during a
@@ -3301,13 +3326,14 @@ export function DockOverlay({
 		if (!el || !content) return;
 		let prevH = content.getBoundingClientRect().height;
 		const ro = new ResizeObserver(() => {
+			readTranscriptLayout(false);
 			const h = content.getBoundingClientRect().height;
 			if (h > prevH + 0.5) growthAtRef.current = Date.now();
 			prevH = Math.max(prevH, h);
 		});
 		ro.observe(content);
 		return () => ro.disconnect();
-	}, [scrollRef]);
+	}, [readTranscriptLayout, scrollRef]);
 
 	// Wheel over the dock must still scroll the transcript (owner, scroll
 	// round 2): the overlay is a SIBLING of the scroller, so the browser's
@@ -3370,6 +3396,7 @@ export function DockOverlay({
 		const el = scrollRef.current;
 		if (!el) return;
 		const onScroll = () => {
+			readTranscriptLayout(false);
 			if (!pendingRef.current) return;
 			// Resize mute (owner, resize round): a geometry change re-clamps
 			// scrollTop and the browser emits the clamp as a scroll event —
@@ -3396,7 +3423,7 @@ export function DockOverlay({
 		};
 		el.addEventListener("scroll", onScroll, { passive: true });
 		return () => el.removeEventListener("scroll", onScroll);
-	}, [scrollRef, scrollToBottom]);
+	}, [readTranscriptLayout, scrollRef, scrollToBottom]);
 
 	// The settled block height (gradient excluded), offered to the spacer.
 	// Only ever called with NATURAL heights — never the animated mid-morph
