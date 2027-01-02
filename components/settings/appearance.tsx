@@ -32,13 +32,13 @@ import {
 	useState,
 } from "react";
 import {
+	appearanceBootVars,
 	BUILTIN_THEMES,
 	DISCLOSURE_KINDS,
 	effectiveColors,
 	FACTORY_SETTINGS,
 	resolveExpandByDefault,
 	resolveTheme,
-	themeVars,
 	type AppearanceSettings,
 	type RenderedMode,
 	type Theme,
@@ -85,14 +85,11 @@ export function appearanceVars(
 	a: ReturnType<typeof resolveAppearance>,
 	theme: Theme,
 ): Record<string, string> {
-	const vars: Record<string, string> = themeVars(effectiveColors(theme, a), theme.mode);
+	const vars = appearanceBootVars(theme, a);
 	if (a.fontFamily !== null) {
 		const bundled = BUNDLED_READING_FONTS[a.fontFamily];
 		vars["--font-prose"] = `"${a.fontFamily}", ${bundled ? `${bundled}, ` : ""}var(--font-sans3), ui-sans-serif, system-ui, sans-serif`;
 	}
-	// The ONE documented reading-size variable (typography round 4): prose,
-	// inputs, and session titles all read it, so one setProperty moves them.
-	vars["--lh-prose-size"] = `${a.proseFontSize}px`;
 	// Code surfaces opt in to this token; never change prose or UI shaping.
 	// "normal" permits the font's behavior rather than forcing glyph joining.
 	vars["--lh-code-ligatures"] = a.codeLigatures ? "normal" : "none";
@@ -194,8 +191,8 @@ export function AppearanceProvider({
 	const vars = useMemo(() => appearanceVars(appearance, activeTheme), [appearance, activeTheme]);
 	// A refreshed server layout can rewrite <html>'s class/style while the
 	// mounted provider retains a newer local save. Reapply that live state
-	// when the server-rendered palette changes, even within the same mode.
-	const serverKey = JSON.stringify(themeVars(effectiveColors(initialTheme, initialAppearance), initialTheme.mode));
+	// when the server-rendered styles change, even within the same theme.
+	const serverKey = JSON.stringify(appearanceBootVars(initialTheme, initialAppearance));
 	const key = useMemo(() => JSON.stringify([vars, serverKey]), [vars, serverKey]);
 	// REMOVAL is half the job (owner repro, fix wave): a later write that
 	// OMITS a var (empty font = factory, serif toggle back on) must clear
