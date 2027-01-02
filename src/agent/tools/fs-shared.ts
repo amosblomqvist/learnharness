@@ -317,9 +317,10 @@ export async function walkFiles(
 	root: string,
 	visit: (filePath: string) => boolean | Promise<boolean>,
 	signal?: AbortSignal,
-	options: { policy?: ResolvedFileAccessPolicy; deadline?: number } = {},
+	options: { policy?: ResolvedFileAccessPolicy; deadline?: number; now?: () => number } = {},
 ): Promise<{ timedOut: boolean; aborted: boolean }> {
-	const deadline = options.deadline ?? Date.now() + WALK_TIMEOUT_MS;
+	const now = options.now ?? Date.now;
+	const deadline = options.deadline ?? now() + WALK_TIMEOUT_MS;
 	let timedOut = false;
 	let aborted = false;
 	if (signal?.aborted) return { timedOut: false, aborted: true };
@@ -329,7 +330,7 @@ export async function walkFiles(
 	const realRoot = guardSourcePath(checkedSourcePath(path.resolve(root), denied), options.policy);
 
 	const walkDir = async (dir: string): Promise<boolean> => {
-		if (Date.now() > deadline) {
+		if (now() > deadline) {
 			timedOut = true;
 			return true; // stop
 		}
@@ -344,7 +345,7 @@ export async function walkFiles(
 			return false; // unreadable dir (permissions): skip, keep walking
 		}
 		for (const entry of entries) {
-			if (Date.now() > deadline) {
+			if (now() > deadline) {
 				timedOut = true;
 				return true;
 			}
