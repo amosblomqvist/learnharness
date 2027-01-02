@@ -36,9 +36,10 @@ export function useLearnerImageClipboard(enabled: boolean, owner?: ClipboardImag
 		captureFrom,
 		remove: (id: number) => { draft.remove(new Set([id])); onRemove?.(); refresh(); },
 		onPasteImages(event: ClipboardEvent) {
-			if (enabled && isInteractionScopeEligible(event.currentTarget as HTMLElement, controller)) {
-				claimClipboardImages(event, files => { draft.add(files); refresh(); });
-			}
+			if (!enabled || !isInteractionScopeEligible(event.currentTarget as HTMLElement, controller)) return false;
+			const claimed = claimClipboardImages(event, files => { draft.add(files); refresh(); });
+			// A refused or partial paste still owns the event, but its file listing is not redundant.
+			return claimed && !draft.notice;
 		},
 	};
 }

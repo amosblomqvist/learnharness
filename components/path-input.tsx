@@ -6,6 +6,7 @@ import { FilePathChip } from "./file-path-chip";
 import { CitationChip } from "./citation-chip";
 import { actionForBinding, eventBinding, kbdEventForAction } from "@/src/core";
 import { cn } from "../lib/utils";
+import { clipboardFilePaste } from "./pasted-files";
 import {
 	adjacentPathRange, atomicPathRange, clampPathSelection, insertCitation, insertFilePaths, locateToken,
 	normalizePathEdit, normalizePathInputValue, pathInputStaticRange, PathInputHistory, readNativePathInputChips, readPathInput, readPathSelection, renderPathInput,
@@ -33,8 +34,8 @@ export type PathInputProps = Omit<React.HTMLAttributes<HTMLDivElement>, "childre
 	fileInsertion?: boolean;
 	/** Native text-input semantics: strip CR/LF and leave Enter to the caller. */
 	singleLine?: boolean;
-	/** Opt-in for native image-capable editors; ordinary text still pastes. */
-	onPasteImages?: (event: ClipboardEvent) => void;
+	/** Opt-in for native image-capable editors. Return false to preserve text when attachment fails. */
+	onPasteImages?: (event: ClipboardEvent) => boolean | void;
 };
 
 type Controller = {
@@ -97,8 +98,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 		let beforeEdit: PathEditSnapshot | null = null;
 		let compositionStart: PathEditSnapshot | null = null;
 		let pendingExternal: string | null = null;
-		let pendingPaths: string[] = [];
-		let pendingPaste: string[] = [];
+		let pendingInsertions: ({ kind: "drop"; paths: string[] } | { kind: "paste"; paths: string[]; text: string })[] = [];
 		let pendingCitations: InsertCitationDetail[] = [];
 		const afterComposition: (() => void)[] = [];
 		let mounted = true;
@@ -159,7 +159,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			if (next) change(next, { record: false });
 		}
 		function stage(paths: string[]) {
-			if (composing.current) { pendingPaths.push(...paths); return; }
+			if (composing.current) { pendingInsertions.push({ kind: "drop", paths }); return; }
 			remember();
 			// Global drop may have moved focus: saved selection is still authoritative.
 			let next: PathEditSnapshot;
@@ -168,6 +168,13 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			change(next);
 			root.focus();
 			restorePathSelection(root, saved);
+		}
+		function applyPaste(paths: string[], text: string) {
+			if (!paths.length && !text) return;
+			if (composing.current) { pendingInsertions.push({ kind: "paste", paths, text }); return; }
+			if (!paths.length) { replace(text); return; }
+			remember();
+			change(insertFilePaths(current, saved, paths, normalizePathInputValue(text, callbacks.current.singleLine)));
 		}
 		function cite(detail: InsertCitationDetail) {
 			if (composing.current) { pendingCitations.push(detail); return; }
@@ -278,13 +285,10 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 		}
 		function paste(event: ClipboardEvent) {
 			if (event.defaultPrevented) return;
-			callbacks.current.onPasteImages?.(event);
+			const accepted = callbacks.current.onPasteImages?.(event);
+			const { paths, text } = clipboardFilePaste(event.clipboardData, callbacks.current.fileInsertion ? window.lh : undefined, event.defaultPrevented && accepted !== false);
 			event.preventDefault();
-			const text = event.clipboardData?.getData("text/plain") ?? "";
-			// Image/file/HTML-only clipboard contents are not text replacement.
-			if (text === "") return;
-			if (composing.current) pendingPaste.push(text);
-			else replace(text);
+			applyPaste(paths, text);
 		}
 		function copy(event: ClipboardEvent) {
 			if (event.defaultPrevented) return;
@@ -324,8 +328,12 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 				composing.current = false;
 				if (reset) history.reset();
 				change({ value: nextValue, selection }, { record: !reset, before: previous, notify });
-				if (pendingPaste.length) { const text = pendingPaste.join(""); pendingPaste = []; replace(text); }
-				if (pendingPaths.length) { const paths = pendingPaths; pendingPaths = []; stage(paths); }
+				const insertions = pendingInsertions;
+				pendingInsertions = [];
+				for (const insert of insertions) {
+					if (insert.kind === "paste") applyPaste(insert.paths, insert.text);
+					else stage(insert.paths);
+				}
 				if (pendingCitations.length) { const citations = pendingCitations; pendingCitations = []; citations.forEach(cite); }
 				for (const action of afterComposition.splice(0)) action();
 			});

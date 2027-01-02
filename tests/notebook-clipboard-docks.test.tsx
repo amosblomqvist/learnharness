@@ -230,6 +230,33 @@ test("learner composers treat images as sendable content rather than Next or Sto
 	} finally { await f.close(); }
 });
 
+test("desktop image-only paste omits only a listing for an attached image, never its caption or fallback path", async () => {
+	const f = fixture();
+	const path = "C:\\Course\\figure one.gif";
+	const uri = "file:///C:/Course/figure%20one.gif";
+	const oldBridge = Object.getOwnPropertyDescriptor(window, "lh");
+	Object.defineProperty(window, "lh", { configurable: true, value: { platform: "win32", getPathForFile: () => path } });
+	try {
+		const valid = photo("figure one.gif");
+		const empty = new File([], valid.name, { type: valid.type });
+		for (const [file, text, expected] of [
+			[valid, path, ""], [valid, uri, ""], [valid, "Explain this figure", "Explain this figure"],
+			[valid, "C:\\Other\\figure one.gif", "C:\\Other\\figure one.gif"], [empty, path, path],
+		] as const) {
+			const writes: string[] = [];
+			await act(async () => f.root.render(<ChatSessionComposer key={text + file.size} value="" revision={0}
+				onChange={next => writes.push(next)} sendAllowed dictationActive={false} busy={false} onSend={() => {}} onStop={() => {}} />));
+			await f.paste(editor(f.host), file, text);
+			assert.deepEqual(thumbLabels(f.host), file === valid ? [valid.name] : []);
+			assert.deepEqual(writes, expected ? [expected] : [], text);
+		}
+	} finally {
+		if (oldBridge) Object.defineProperty(window, "lh", oldBridge);
+		else delete window.lh;
+		await f.close();
+	}
+});
+
 for (const busy of [false, true]) test(`production Chat ${busy ? "steers" : "sends"} clipboard images, retaining refusal and newer edits`, async () => {
 	const messages: LhMessage[] = [{ ...fauxAssistantMessage("A synthetic lesson"), id: "lesson" }];
 	const posts: (ChatInput | UserSteerInput)[] = [];

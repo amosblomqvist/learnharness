@@ -309,13 +309,14 @@ export function replacePathSelection(value: string, selection: TextSelection, te
 	return { value: value.slice(0, start) + text + value.slice(end), selection: { anchor: start + text.length, focus: start + text.length } };
 }
 
-export function insertFilePaths(value: string, selection: TextSelection, paths: string[]) {
+export function insertFilePaths(value: string, selection: TextSelection, paths: string[], pastedText = "") {
 	const { start, end } = atomicPathRange(value, selection);
 	const text = paths.map(quoteFilePath).join(" ");
 	if (!text) return { value, selection };
 	const before = start > 0 && !/\s/.test(value[start - 1]!) ? " " : "";
-	const after = end < value.length && !/\s/.test(value[end]!) ? " " : "";
-	return replacePathSelection(value, selection, before + text + after);
+	const after = !pastedText && end < value.length && !/\s/.test(value[end]!) ? " " : "";
+	const separator = pastedText && !/^\s/.test(pastedText) ? " " : "";
+	return replacePathSelection(value, selection, before + text + separator + pastedText + after);
 }
 
 /** Insert a citation link at the saved range: a separating space before it
