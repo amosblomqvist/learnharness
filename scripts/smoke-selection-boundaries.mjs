@@ -38,8 +38,9 @@ test("Chromium Range boundaries use the same tutor chunks for text and Markdown"
 		const details = renderMarkdown("Detail start.\n\n<details><summary>Visible summary</summary><p>Closed detail text</p></details>\n\nDetail end.");
 		const orderedProse = renderMarkdown(String.raw`7\) literal prose`);
 		const link = renderMarkdown("Link start [visible **bold** label](https://example.test/private) link end.");
-		const results = await page.evaluate(async ({ selection, markdown, table, fence, details, orderedProse, link }) => {
-			const { captureSelection } = await import(selection);
+		const results = await page.evaluate(async ({ citations, selection, markdown, table, fence, details, orderedProse, link }) => {
+			const { captureSelection, readSourceText, resolveCitationRange, sourceElements } = await import(selection);
+			const { createTextSelector } = await import(citations);
 			const { selectionToMarkdown } = await import(markdown);
 			document.head.innerHTML = "<style>.clipped { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }</style>";
 			document.body.innerHTML = `<div id="viewport">
@@ -111,10 +112,71 @@ test("Chromium Range boundaries use the same tutor chunks for text and Markdown"
 				intoLabel: result(select(before, 0, linkButton.firstChild, 1)),
 				upToLabel: result(select(before, 0, linkButton.firstChild, 0)),
 			};
-			return { pairs, regressions, closedDetails, summaryOnly, openDetails, ordered, linkResults };
-		}, { selection, markdown, table, fence, details, orderedProse, link });
+			const linkLabel = linkButton.querySelector("[data-streamdown=strong], strong").firstChild;
+			linkResults.labelOnly = result(select(linkLabel, 0, linkLabel, linkLabel.length));
+			const lessons = sourceElements(viewport, "lesson");
+			const resolves = (id, selector, range) => {
+				const hit = resolveCitationRange(viewport, id, selector);
+				return !!hit && hit.startContainer === range.startContainer && hit.startOffset === range.startOffset &&
+					hit.endContainer === range.endContainer && hit.endOffset === range.endOffset;
+			};
+			const around = node => {
+				const range = document.createRange();
+				range.selectNode(node);
+				return range;
+			};
+			// Until links were part of the quote, the text on either side closed up.
+			const beforeLinks = select(before, 5, afterLink, 5);
+			linkResults.resolves = [beforeLinks.selector, createTextSelector("Link start  link end.", 5, 16)]
+				.map(selector => resolves("link", selector, beforeLinks.range));
+			const whole = select(first, 0, last, last.length);
+			const oldAtomic = readSourceText(lessons).text;
+			const atomicOffset = oldAtomic.indexOf(table);
+			const legacy = "Opening paragraph\nKey\nhighlight\nJust after the table\nSecond part\nNot selected\nFifth\nNested\nNot selected either";
+			const legacyOffset = legacy.indexOf("highlight");
+			const word = select(last, 2, last, 4);
+			const history = {
+				whole: result(whole),
+				legacy: resolves("lesson", createTextSelector(legacy, legacyOffset + 2, legacyOffset + 4), word.range),
+				atomic: resolves("lesson", createTextSelector(oldAtomic, atomicOffset, atomicOffset + table.length), around(viewport.querySelector("table"))),
+				current: resolves("lesson", word.selector, word.range),
+			};
+
+			const source = document.createElement("div");
+			source.setAttribute("data-source-message-id", "cells");
+			source.innerHTML = `<table id="cells"><tbody>
+				<tr><td id="a"> a<br>two</td><td> </td><td><strong id="bold">bold</strong></td></tr>
+				<tr><td id="dash">---</td><td>:--</td><td>---</td></tr>
+				<tr><td><button data-streamdown="link"><em id="label">label</em></button></td><td><span class="katex" data-tex="x^2" id="tex">x2</span></td><td>end </td></tr>
+				<tr><td id="blocks"><p>first</p><p>second</p></td><td id="other">other</td></tr>
+			</tbody></table><table id="middle"><tr><td> Middle </td><td> </td></tr></table><table id="tail"><tr><td id="tail-text">Tail end</td></tr></table>`;
+			viewport.append(source);
+			const middle = "| Middle |\n| --- |";
+			for (const [node, value] of [...source.querySelectorAll("table")].map((node, index) => [node, ["table source", middle, "tail source"][index]])) {
+				node.setAttribute("data-selection-markdown", value);
+			}
+			const node = id => source.querySelector("#" + id).firstChild;
+			const a = node("a"), two = a.parentNode.lastChild, dash = node("dash"), bold = node("bold"), label = node("label"), tex = node("tex");
+			const cellCases = {
+				break: result(select(a, 1, two, 3)),
+				multi: result(select(a, 1, dash.parentNode.parentNode.lastElementChild.firstChild, 3)),
+				bold: result(select(two, 0, bold, 3)),
+				link: result(select(label, 1, label, 4)),
+				formula: result(select(tex, 0, tex, 1)),
+				blocks: result(select(node("blocks").firstChild, 0, node("other"), 4)),
+			};
+			const middleText = node("middle").querySelector("td").firstChild;
+			cellCases.blankEdges = result(select(middleText, 1, middleText, 7));
+			const acrossTables = select(node("other"), 2, node("tail-text"), 4);
+			cellCases.tables = { ...result(acrossTables), resolves: resolves("cells", acrossTables.selector, acrossTables.range) };
+			return { pairs, regressions, closedDetails, summaryOnly, openDetails, ordered, linkResults, history, cellCases };
+		}, { citations, selection, markdown, table, fence, details, orderedProse, link });
 		assert.deepEqual(results.pairs, [
-			...(["Opening paragraph", "Just", `Opening paragraph\n\n${table}`, `${table}\n\nJust`, table].map(value => [value, value])),
+			["Opening paragraph", "Opening paragraph"],
+			["Just", "Just"],
+			["Opening paragraph\n\nK", "Opening paragraph\n\nK"],
+			["t\n\nJust", "**t**\n\nJust"],
+			["gh", "**gh**"],
 			["part", "## part"],
 			["ifth\nNest", "5.  *ifth*\n    -   **Nest**"],
 			["Just after the table\nSecond", "Just after the table\n\n## Second"],
@@ -123,6 +185,30 @@ test("Chromium Range boundaries use the same tutor chunks for text and Markdown"
 			["7) literal code", "```\n7) literal code\n```"],
 			["one two $x$ $y$", "*one* *two* $x$ $y$"],
 		]);
+		await t.test("whole tables and both older citation projections still resolve", () => {
+			const { whole, ...matches } = results.history;
+			assert.equal(whole.selector.text, table);
+			assert.equal(whole.markdown, table);
+			assert.deepEqual(matches, { legacy: true, atomic: true, current: true });
+		});
+		await t.test("partial cells retain formatting and use row breaks without creating a GFM table", () => {
+			const cells = results.cellCases;
+			for (const [key, text, markdown] of [
+				["break", "a\ntwo", "a  \ntwo"],
+				["multi", "a two |  | bold\n--- | :-- | ---", "a two |  | **bold**  \n&#45;-- | :&#45;&#45; | &#45;--"],
+				["bold", "two |  | bol", "two |  | **bol**"],
+				["link", "abe", "*abe*"],
+				["formula", "$x^2$", "$x^2$"],
+				["blocks", "first second | othe", undefined],
+				["blankEdges", "| Middle |\n| --- |", "| Middle |\n| --- |"],
+				["tables", "her\n\n| Middle |\n| --- |\n\nTail", "her\n\n| Middle |\n| --- |\n\nTail"],
+			]) {
+				assert.equal(cells[key].selector.text, text, key);
+				assert.equal(cells[key].markdown, markdown, key);
+			}
+			assert.doesNotMatch(renderMarkdown(cells.multi.markdown), /<table\b/);
+			assert.ok(cells.tables.resolves);
+		});
 		const { footnote, pipes, emphasis, math } = results.regressions;
 		await t.test("a clipped footnote heading remains in the legacy quote only", () => {
 			const text = "This has a footnote1.\nFootnotes\nVisible footnote paragraph.";
@@ -158,14 +244,16 @@ test("Chromium Range boundaries use the same tutor chunks for text and Markdown"
 			assert.doesNotMatch(html, /<ol\b/);
 			assert.match(html, /<p\b[^>]*>7\) literal prose<\/p>/);
 		});
-		await t.test("selected link labels excluded by the legacy projection cannot claim a rich match", () => {
-			const { across, intoLabel, upToLabel } = results.linkResults;
-			assert.deepEqual(across.selector, { text: "Link start  link end.", start: 0, end: 20, prefix: "", suffix: "" });
-			assert.equal(across.markdown, undefined);
-			assert.equal(intoLabel.selector.text, "Link start ");
-			assert.deepEqual(intoLabel.selector, upToLabel.selector);
-			assert.equal(intoLabel.markdown, undefined);
-			assert.equal(upToLabel.markdown, "Link start");
+		await t.test("link labels are part of the quote and older citations without them still resolve", () => {
+			const { across, intoLabel, upToLabel, labelOnly, resolves } = results.linkResults;
+			assert.equal(across.selector.text, "Link start visible bold label link end.");
+			assert.equal(across.markdown, across.selector.text);
+			assert.equal(intoLabel.selector.text, "Link start v");
+			assert.equal(intoLabel.markdown, "Link start v");
+			assert.equal(upToLabel.selector.text, "Link start ");
+			assert.equal(labelOnly.selector.text, "bold");
+			assert.equal(labelOnly.markdown, "bold");
+			assert.deepEqual(resolves, [true, true]);
 		});
 	} finally {
 		await browser?.close();
