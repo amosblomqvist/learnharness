@@ -42,6 +42,8 @@
 - [PluginSettingsRowBase](#pluginsettingsrowbase) — supporting declaration
 - [PluginSettingsSchema](#pluginsettingsschema)
 - [PluginSidePanelProps](#pluginsidepanelprops)
+- [PluginSideQuestionMessage](#pluginsidequestionmessage)
+- [PluginSideQuestionProps](#pluginsidequestionprops)
 - [PluginSliderProps](#pluginsliderprops)
 - [PluginStandardComposerProps](#pluginstandardcomposerprops)
 - [PluginSurfaceProps](#pluginsurfaceprops)
@@ -1782,6 +1784,214 @@ onClose?: () => void | Promise<void>;
 
 **Returns:** `void \| Promise<void>`.
 
+## PluginSideQuestionMessage
+
+Public SDK type, exported as `PluginSideQuestionMessage`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginSideQuestionMessage {
+    role: "user" | "assistant";
+    text: string;
+    stopped?: boolean;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [role](#pluginsidequestionmessage-role)
+- [text](#pluginsidequestionmessage-text)
+- [stopped](#pluginsidequestionmessage-stopped)
+
+### PluginSideQuestionMessage role
+
+```ts
+role: "user" | "assistant";
+```
+
+### PluginSideQuestionMessage text
+
+The learner's plain text, or the reply as Markdown.
+
+```ts
+text: string;
+```
+
+### PluginSideQuestionMessage stopped
+
+assistant only: the learner stopped this reply, so `text` is partial.
+
+```ts
+stopped?: boolean;
+```
+
+## PluginSideQuestionProps
+
+Public SDK type, exported as `PluginSideQuestionProps`. Import with `import type`; the SDK has no runtime exports.
+
+The app's own Side question window over a conversation the plugin owns. The
+host renders and places it; it starts no model call and saves nothing.
+
+```ts
+export interface PluginSideQuestionProps {
+    title?: string;
+    messages: readonly PluginSideQuestionMessage[];
+    answering?: boolean;
+    partial?: string;
+    error?: string;
+    draft: string;
+    onDraftChange: PluginUiCallback<string>;
+    onAsk: (question: string) => boolean | Promise<boolean>;
+    onRetry?: () => void | Promise<void>;
+    onStop: () => void | Promise<void>;
+    actions?: readonly {
+        key: string;
+        label: string;
+        title?: string;
+        disabled?: boolean;
+        onSelect: () => void | Promise<void>;
+    }[];
+    readOnlyReason?: string;
+    onClose?: () => void | Promise<void>;
+}
+```
+
+**Related types:** [PluginSideQuestionMessage](plugin-ui.md#pluginsidequestionmessage), [PluginUiCallback](plugin-ui.md#pluginuicallback).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [title](#pluginsidequestionprops-title)
+- [messages](#pluginsidequestionprops-messages)
+- [answering](#pluginsidequestionprops-answering)
+- [partial](#pluginsidequestionprops-partial)
+- [error](#pluginsidequestionprops-error)
+- [draft](#pluginsidequestionprops-draft)
+- [onDraftChange](#pluginsidequestionprops-ondraftchange)
+- [onAsk](#pluginsidequestionprops-onask)
+- [onRetry](#pluginsidequestionprops-onretry)
+- [onStop](#pluginsidequestionprops-onstop)
+- [actions](#pluginsidequestionprops-actions)
+- [readOnlyReason](#pluginsidequestionprops-readonlyreason)
+- [onClose](#pluginsidequestionprops-onclose)
+
+### PluginSideQuestionProps title
+
+Names the window and its right-panel tab. Default "Side question".
+
+```ts
+title?: string;
+```
+
+### PluginSideQuestionProps messages
+
+Finished messages, oldest first.
+
+```ts
+messages: readonly PluginSideQuestionMessage[];
+```
+
+### PluginSideQuestionProps answering
+
+Shows Stop instead of Send and blocks another question.
+
+```ts
+answering?: boolean;
+```
+
+### PluginSideQuestionProps partial
+
+The reply so far, while answering.
+
+```ts
+partial?: string;
+```
+
+### PluginSideQuestionProps error
+
+Inline failure.
+
+```ts
+error?: string;
+```
+
+### PluginSideQuestionProps draft
+
+```ts
+draft: string;
+```
+
+### PluginSideQuestionProps onDraftChange
+
+```ts
+onDraftChange: PluginUiCallback<string>;
+```
+
+### PluginSideQuestionProps onAsk
+
+Send. Resolve once the question is accepted, or false to keep the draft.
+Until then, or until `answering`, another Send or Retry does nothing.
+
+```ts
+onAsk: (question: string) => boolean | Promise<boolean>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `question` | `string` |
+
+**Returns:** `boolean \| Promise<boolean>`.
+
+### PluginSideQuestionProps onRetry
+
+Adds Retry answer while the last question has no reply.
+
+```ts
+onRetry?: () => void | Promise<void>;
+```
+
+**Returns:** `void \| Promise<void>`.
+
+### PluginSideQuestionProps onStop
+
+```ts
+onStop: () => void | Promise<void>;
+```
+
+**Returns:** `void \| Promise<void>`.
+
+### PluginSideQuestionProps actions
+
+Quiet buttons above the input, in order. Reusing a key keeps the button's
+focus when its action changes; a disabled button keeps it too.
+
+```ts
+actions?: readonly {
+    key: string;
+    label: string;
+    title?: string;
+    disabled?: boolean;
+    onSelect: () => void | Promise<void>;
+}[];
+```
+
+### PluginSideQuestionProps readOnlyReason
+
+Shows this text instead of the input, dictation, Send and Retry answer.
+`actions` stay.
+
+```ts
+readOnlyReason?: string;
+```
+
+### PluginSideQuestionProps onClose
+
+User close only, not an asynchronous veto.
+
+```ts
+onClose?: () => void | Promise<void>;
+```
+
+**Returns:** `void \| Promise<void>`.
+
 ## PluginSliderProps
 
 Public SDK type, exported as `PluginSliderProps`. Import with `import type`; the SDK has no runtime exports.
@@ -2238,12 +2448,13 @@ export interface PluginUi {
     openSurface(target: PluginSurfaceTarget, props: PluginSurfaceProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
     openFloatingWindow(props: PluginFloatingWindowProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginFloatingWindowProps>;
     openFloatingWindow(target: PluginSurfaceTarget, props: PluginFloatingWindowProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginFloatingWindowProps>;
+    openSideQuestion(anchor: HTMLElement, props: PluginSideQuestionProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginSideQuestionProps>;
     openSidePanel(props: PluginSidePanelProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSidePanelProps>;
     openSidePanel(target: PluginSurfaceTarget, props: PluginSidePanelProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSidePanelProps>;
 }
 ```
 
-**Related types:** [PluginAnsweredOptionsProps](plugin-ui.md#pluginansweredoptionsprops), [PluginBadgeProps](plugin-ui.md#pluginbadgeprops), [PluginButtonProps](plugin-ui.md#pluginbuttonprops), [PluginCheckboxProps](plugin-ui.md#plugincheckboxprops), [PluginComposerProps](plugin-ui.md#plugincomposerprops), [PluginConfidencePickerProps](plugin-ui.md#pluginconfidencepickerprops), [PluginConfidenceReadoutProps](plugin-ui.md#pluginconfidencereadoutprops), [PluginDialogProps](plugin-ui.md#plugindialogprops), [PluginDictationHandle](plugin-ui.md#plugindictationhandle), [PluginDictationProps](plugin-ui.md#plugindictationprops), [PluginDisclosureProps](plugin-ui.md#plugindisclosureprops), [PluginDockableWidgetOptions](plugin-ui.md#plugindockablewidgetoptions), [PluginFloatingWindowProps](plugin-ui.md#pluginfloatingwindowprops), [PluginFocusableWidgetHandle](plugin-ui.md#pluginfocusablewidgethandle), [PluginHighlightCodeProps](plugin-ui.md#pluginhighlightcodeprops), [PluginHighlightCodeResult](plugin-ui.md#pluginhighlightcoderesult), [PluginInputProps](plugin-ui.md#plugininputprops), [PluginKnowledgePickerProps](plugin-ui.md#pluginknowledgepickerprops), [PluginMarkdownProps](plugin-ui.md#pluginmarkdownprops), [PluginMenuProps](plugin-ui.md#pluginmenuprops), [PluginModelPickerProps](plugin-ui.md#pluginmodelpickerprops), [PluginOptionListProps](plugin-ui.md#pluginoptionlistprops), [PluginPopoverProps](plugin-ui.md#pluginpopoverprops), [PluginSelectProps](plugin-ui.md#pluginselectprops), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidePanelProps](plugin-ui.md#pluginsidepanelprops), [PluginSliderProps](plugin-ui.md#pluginsliderprops), [PluginStandardComposerProps](plugin-ui.md#pluginstandardcomposerprops), [PluginSurfaceProps](plugin-ui.md#pluginsurfaceprops), [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget), [PluginTextareaProps](plugin-ui.md#plugintextareaprops), [PluginThinkingPickerProps](plugin-ui.md#pluginthinkingpickerprops), [PluginToggleProps](plugin-ui.md#plugintoggleprops), [PluginTreeProps](plugin-tree.md#plugintreeprops), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [PluginWidgetOptions](plugin-ui.md#pluginwidgetoptions), [PluginWorkerResultProps](plugin-ui.md#pluginworkerresultprops).
+**Related types:** [PluginAnsweredOptionsProps](plugin-ui.md#pluginansweredoptionsprops), [PluginBadgeProps](plugin-ui.md#pluginbadgeprops), [PluginButtonProps](plugin-ui.md#pluginbuttonprops), [PluginCheckboxProps](plugin-ui.md#plugincheckboxprops), [PluginComposerProps](plugin-ui.md#plugincomposerprops), [PluginConfidencePickerProps](plugin-ui.md#pluginconfidencepickerprops), [PluginConfidenceReadoutProps](plugin-ui.md#pluginconfidencereadoutprops), [PluginDialogProps](plugin-ui.md#plugindialogprops), [PluginDictationHandle](plugin-ui.md#plugindictationhandle), [PluginDictationProps](plugin-ui.md#plugindictationprops), [PluginDisclosureProps](plugin-ui.md#plugindisclosureprops), [PluginDockableWidgetOptions](plugin-ui.md#plugindockablewidgetoptions), [PluginFloatingWindowProps](plugin-ui.md#pluginfloatingwindowprops), [PluginFocusableWidgetHandle](plugin-ui.md#pluginfocusablewidgethandle), [PluginHighlightCodeProps](plugin-ui.md#pluginhighlightcodeprops), [PluginHighlightCodeResult](plugin-ui.md#pluginhighlightcoderesult), [PluginInputProps](plugin-ui.md#plugininputprops), [PluginKnowledgePickerProps](plugin-ui.md#pluginknowledgepickerprops), [PluginMarkdownProps](plugin-ui.md#pluginmarkdownprops), [PluginMenuProps](plugin-ui.md#pluginmenuprops), [PluginModelPickerProps](plugin-ui.md#pluginmodelpickerprops), [PluginOptionListProps](plugin-ui.md#pluginoptionlistprops), [PluginPopoverProps](plugin-ui.md#pluginpopoverprops), [PluginSelectProps](plugin-ui.md#pluginselectprops), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidePanelProps](plugin-ui.md#pluginsidepanelprops), [PluginSideQuestionProps](plugin-ui.md#pluginsidequestionprops), [PluginSliderProps](plugin-ui.md#pluginsliderprops), [PluginStandardComposerProps](plugin-ui.md#pluginstandardcomposerprops), [PluginSurfaceProps](plugin-ui.md#pluginsurfaceprops), [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget), [PluginTextareaProps](plugin-ui.md#plugintextareaprops), [PluginThinkingPickerProps](plugin-ui.md#pluginthinkingpickerprops), [PluginToggleProps](plugin-ui.md#plugintoggleprops), [PluginTreeProps](plugin-tree.md#plugintreeprops), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [PluginWidgetOptions](plugin-ui.md#pluginwidgetoptions), [PluginWorkerResultProps](plugin-ui.md#pluginworkerresultprops).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -2279,6 +2490,7 @@ export interface PluginUi {
 - [openDialog](#pluginui-opendialog)
 - [openSurface](#pluginui-opensurface) — 2 signatures/variants
 - [openFloatingWindow](#pluginui-openfloatingwindow) — 2 signatures/variants
+- [openSideQuestion](#pluginui-opensidequestion)
 - [openSidePanel](#pluginui-opensidepanel) — 2 signatures/variants
 
 ### PluginUi registerEditorTabHandler
@@ -2848,6 +3060,27 @@ openFloatingWindow(target: PluginSurfaceTarget, props: PluginFloatingWindowProps
 | `options` | `PluginDockableWidgetOptions` |
 
 **Returns:** `PluginWidgetHandle<PluginFloatingWindowProps>`.
+
+### PluginUi openSideQuestion
+
+Open the native Side question window from a visible control on the current
+page, at the top right below the page's controls. Opened from inside a
+surface or floating window, it stays in front of it. `anchor` is the
+control, or an element holding only that control: the window closes when
+it is removed, moved off the page or left without a control. Opening from
+a hidden or disabled control does nothing.
+
+```ts
+openSideQuestion(anchor: HTMLElement, props: PluginSideQuestionProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginSideQuestionProps>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `anchor` | `HTMLElement` |
+| `props` | `PluginSideQuestionProps` |
+| `options` | `PluginDockableWidgetOptions` |
+
+**Returns:** `PluginWidgetHandle<PluginSideQuestionProps>`.
 
 ### PluginUi openSidePanel
 
