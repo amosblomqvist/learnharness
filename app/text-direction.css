@@ -1,0 +1,102 @@
+/* ============================================================
+ * Bidirectional text. components/text-direction.ts (markdown) and
+ * text-direction-observer.tsx (everything else) put dir="rtl" on Persian,
+ * Arabic and Hebrew text; the interface stays LTR. Nothing here changes how
+ * left-to-right text looks.
+ * ============================================================ */
+
+/* Vazirmatn follows each loading face, so every stack built on these two
+   variables takes the Persian/Arabic letters they lack from it. */
+:root {
+	--font-jetbrains: var(--font-jetbrains-latin), var(--font-vazirmatn);
+	--font-sans3: var(--font-sans3-latin), var(--font-vazirmatn);
+	--font-title: "lh-cmu", var(--font-vazirmatn), serif;
+}
+
+/* RTL text aligns to its own start and sets in the reading font: no
+   monospace font has Persian letters, and inside the mono UI chrome the mono
+   font's wide spaces pull Persian words apart. In the base layer, so an
+   element's own utility (text-center, font-title, …) still wins. */
+@layer base {
+	[dir="rtl"] {
+		text-align: start;
+		font-family: var(--font-prose);
+	}
+}
+/* text-left on labels and option rows means "the start side". */
+[dir="rtl"].text-left,
+[dir="rtl"] .text-left {
+	text-align: start;
+}
+/* The list's direction must not restyle its interface copy ("I don't know"). */
+[data-question-options] > [dir="rtl"] {
+	font-family: inherit;
+}
+
+/* An input's placeholder takes its own direction: inside a Persian
+   question's options, "Type your own answer…" keeps its ellipsis at the end. */
+[data-file-path-input]::before {
+	unicode-bidi: plaintext;
+}
+
+/* Sides that follow the text: list indents, quote bars, table rules. */
+.lh-prose :is(ul, ol):is([dir="rtl"], [dir="rtl"] *):not([dir="ltr"]) {
+	padding-left: 0;
+	padding-right: var(--lh-md-list-inset);
+}
+blockquote[data-streamdown="blockquote"]:is([dir="rtl"], [dir="rtl"] *):not([dir="ltr"]) {
+	border-left-width: 0;
+	border-right: 4px solid var(--border);
+	padding-left: 0;
+	padding-right: var(--lh-md-quote-inset);
+}
+blockquote[dir="rtl"].border-l-2 {
+	border-left-width: 0;
+	border-right-width: 2px;
+	padding-left: 0;
+	padding-right: calc(var(--spacing) * 2);
+}
+[data-streamdown="table"][dir="rtl"] :is(th, td):not(:first-child) {
+	border-left: 0;
+	border-right: 1px solid var(--border);
+}
+/* Cells align with their table, whatever their own dir: a column stays even
+   when one cell is English in a Persian table, or the reverse. */
+[data-streamdown="table"] :is(th, td) {
+	text-align: left;
+}
+[data-streamdown="table"][dir="rtl"] :is(th, td) {
+	text-align: right;
+}
+/* RTL tables and callouts sit on the right edge, and a wide table's
+   horizontal scroll starts there. */
+[data-testid="md-table"]:has(table[dir="rtl"]),
+[data-testid="md-callout"]:has(> [dir="rtl"]) {
+	direction: rtl;
+}
+[data-testid="md-callout"]:has(> [dir="rtl"]) {
+	margin-left: auto;
+}
+
+/* Code and math are LTR islands inside RTL text. Isolating them keeps the
+   punctuation at their edges in place: without it `useState()` reads
+   `()useState`, and KaTeX's inline boxes lay out right-to-left. A <code>
+   with its own dir (a Persian name in the delete dialogs) keeps it. */
+code:not([dir]),
+.katex {
+	direction: ltr;
+	unicode-bidi: isolate;
+}
+pre,
+[data-streamdown="code-block"] {
+	direction: ltr;
+	text-align: left;
+}
+
+/* Free text that cannot carry one dir: each line follows its own first
+   letters. Diagram labels, the prompt editors, and tool output. */
+svg.pele :is(foreignObject *, text),
+textarea,
+[data-tool-payload]:not([aria-label="Tool input"]) pre {
+	unicode-bidi: plaintext;
+}

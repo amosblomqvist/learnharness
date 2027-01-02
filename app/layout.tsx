@@ -1,20 +1,25 @@
 import type { Metadata } from "next";
-import { JetBrains_Mono, Source_Sans_3 } from "next/font/google";
+import { JetBrains_Mono, Source_Sans_3, Vazirmatn } from "next/font/google";
 import { connection } from "next/server";
 import "katex/dist/katex.min.css";
 import "./globals.css";
+import "./text-direction.css";
 import { AppShell, SidebarProvider } from "@/components/sidebar";
 import { ActivityProvider } from "@/components/activity-dock";
 import { ServerEventsProvider } from "@/components/server-events";
 import { AppearanceProvider } from "@/components/settings/appearance";
 import UpdateBanner from "@/components/update-banner";
+import { TextDirectionObserver } from "@/components/text-direction-observer";
 import { PluginsProvider } from "@/components/plugins";
 import { readThemeBoot } from "@/src/server";
 
 // Chrome = JetBrains Mono, teaching prose = Source Sans 3, titles = CMU
 // Serif (the bundled lh-cmu @font-face in globals.css — no CDN).
-const ui = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jetbrains" });
-const prose = Source_Sans_3({ subsets: ["latin"], variable: "--font-sans3" });
+const ui = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jetbrains-latin" });
+const prose = Source_Sans_3({ subsets: ["latin"], variable: "--font-sans3-latin" });
+// Persian/Arabic letters, which neither has: text-direction.css puts it right
+// after them in every stack. Not preloaded: it downloads when such text shows.
+const persian = Vazirmatn({ preload: false, variable: "--font-vazirmatn" });
 
 export const metadata: Metadata = {
 	title: "Learning Harness",
@@ -31,7 +36,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 	return (
 		<html
 			lang="en"
-			className={`${theme.mode} ${ui.variable} ${prose.variable}`}
+			className={`${theme.mode} ${ui.variable} ${prose.variable} ${persian.variable}`}
 			style={vars as React.CSSProperties}
 			suppressHydrationWarning
 		>
@@ -51,6 +56,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 			</ServerEventsProvider>
 			{/* Auto-update banner (Wave C): fixed card, Electron-only pushes. */}
 			<UpdateBanner />
+			<TextDirectionObserver />
 		</body>
 		</html>
 	);
