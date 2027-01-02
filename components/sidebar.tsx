@@ -30,6 +30,8 @@ import { useAppearance } from "@/components/settings/appearance";
 import { SourceDragRow } from "@/components/source-folder-tree";
 import { OverlayScrollArea } from "@/components/overlay-scroll";
 import { useServerEvent, useServerResync } from "@/components/server-events";
+import { CollapsedWorkspaceButton, WorkspaceSwitcher } from "@/components/workspace-switcher";
+import { wsStorageGet, wsStorageSet } from "@/components/workspace-storage";
 import type { ChatListItem } from "@/src/core";
 import { kbdEventForAction } from "@/src/core";
 import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
@@ -114,6 +116,8 @@ declare global {
 			onOpenSettings?: (cb: (section: string) => void) => () => void;
 			takeStartupMessage?: () => Promise<StartupMessageOffer | null>;
 			dismissStartupMessage?: (id: string) => Promise<boolean>;
+			/** Electron workspace sync (lh:workspace:sync IPC): tell main which workspace the server just switched to. */
+			workspace?: { sync: (payload: { workspaceId: string }) => Promise<{ ok: boolean; workspaceId: string }> };
 		};
 	}
 }
@@ -248,6 +252,7 @@ export function SidebarToggleSpacer() {
 export function SidebarToggle() {
 	const { open, toggle } = useSidebar();
 	return (
+		<>
 		<span className={cn(sidebarToggleFootprint(open), "lh-no-drag relative flex overflow-hidden")}>
 			<Hint label="Open sidebar" action="toggle-sidebar">
 			<Button
@@ -266,6 +271,11 @@ export function SidebarToggle() {
 			</Button>
 			</Hint>
 		</span>
+		{/* Collapsed rail/header (Phase 3A): with the sidebar closed, workspace
+		    switching stays one click away beside the reopen toggle — the
+		    button names the active workspace and opens the manager modal. */}
+		{!open && <CollapsedWorkspaceButton />}
+		</>
 	);
 }
 
@@ -496,12 +506,14 @@ function SessionsSidebar() {
 	// (its segment is gone) without forgetting the choice for re-enable.
 	const kindFilter: SessionKindFilter = filters.includes(storedFilter) ? storedFilter : "all";
 	useEffect(() => {
-		const stored = window.localStorage.getItem(KIND_FILTER_KEY);
+		// Workspace-scoped (Phase 3A): namespaced per workspace, with the
+		// legacy bare key as the "default" read fallback (zero regression).
+		const stored = wsStorageGet(KIND_FILTER_KEY);
 		if (stored === "teach" || stored === "all" || stored === "practice" || isPluginSessionKindId(stored ?? undefined)) setKindFilter(stored as SessionKindFilter);
 	}, []);
 	const setFilter = useCallback((f: SessionKindFilter) => {
 		setKindFilter(f);
-		window.localStorage.setItem(KIND_FILTER_KEY, f);
+		wsStorageSet(KIND_FILTER_KEY, f);
 	}, []);
 	const pathname = usePathname();
 	const router = useRouter();
@@ -1224,6 +1236,7 @@ function SessionsSidebar() {
 					    New session — quiet, bottom-pinned, opens the centered
 					    dialog (also mod+, in the keyboard registry). */}
 					<div className="px-3 pb-3 pt-1">
+						<WorkspaceSwitcher />
 						<Hint label="Settings" action="open-settings" side="right">
 							<button
 								type="button"

@@ -96,6 +96,22 @@ export function handoffTurn(chatId: string, owner: object): boolean {
 	return true;
 }
 
+/** Turns currently in flight across every chat (the workspace busy-guard's
+ *  read). Goes through isTurnRunning so stale TTL entries evict first. */
+export function activeTurnCount(): number {
+	let count = 0;
+	for (const chatId of [...inFlight.keys()]) if (isTurnRunning(chatId)) count++;
+	return count;
+}
+
+/** Forget every in-flight/owner entry without lifecycle events (workspace
+ *  switch teardown — the busy-guard has already established quiescence,
+ *  so this only drops bookkeeping for chats in the old workspace). */
+export function resetTurnLiveness(): void {
+	inFlight.clear();
+	owners().clear();
+}
+
 /** True while the chat's turn is in flight; lazily evicts stale entries.
  * The eviction path is DELIBERATELY event-free: it is a leak guard for a
  * turn whose onFinish never fired (itself pathological), it runs lazily

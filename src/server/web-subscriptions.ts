@@ -4,7 +4,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { AUTH_FILE } from "../../config.ts";
+import { getActiveAuthFile } from "../../config.ts";
 import { createChatGPT, fileStore } from "../../electron/chatgpt.cjs";
 import { createSubscriptions } from "../../electron/subscriptions.cjs";
 import { chatGPTControl } from "../../electron/chatgpt-ipc.cjs";
@@ -93,11 +93,20 @@ export function createWebSubscriptionOwner(options: {
 		close() { actions.clear(); chatgpt.close(); native.close(); },
 	};
 }
+/** Close the current owner (if any) and clear the registry, so the next
+ *  owner is created against the ACTIVE workspace's auth directory
+ *  (workspace switch / auth-mode change). */
+export function resetWebSubscriptions(): void {
+	const state = registry();
+	try { state.owner?.close(); }
+	finally { state.owner = undefined; }
+}
+
 export function webSubscriptionOwner() {
 	if (!webSubscriptionsEnabled()) throw new Error("Web subscription controls are unavailable in desktop-owned mode.");
 	const state = registry();
 	if (!state.owner) {
-		state.owner = createWebSubscriptionOwner({ directory: path.dirname(AUTH_FILE), onPacket: publish });
+		state.owner = createWebSubscriptionOwner({ directory: path.dirname(getActiveAuthFile()), onPacket: publish });
 		process.once("exit", () => state.owner?.close());
 	}
 	return state.owner;

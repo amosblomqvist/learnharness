@@ -48,7 +48,9 @@ function copyCatalogTree(source: string, copy: string, tree: string) {
 
 /** Expose the complete old build in one rename without losing its witness. */
 function restoreCatalogBackup(directory: string, backup: string, live: string, tree: string) {
-	const scratch = fs.mkdtempSync(path.join(directory, COMMUNITY_STAGE_PREFIX)), copy = path.join(scratch, "restore");
+	// Keep the runtime restore path out of Turbopack's tracer (otherwise the
+	// literal "restore" suffix sweeps in app/api/workspaces/[id]/restore/route.ts).
+	const scratch = fs.mkdtempSync(path.join(directory, COMMUNITY_STAGE_PREFIX)), copy = path.join(/* turbopackIgnore: true */ scratch, "restore");
 	try {
 		copyCatalogTree(backup, copy, tree);
 		if (stat(live) || !stat(path.dirname(live))?.isDirectory()) throw new Error("Plugin build changed during recovery");

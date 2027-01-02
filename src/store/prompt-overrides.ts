@@ -30,14 +30,14 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { PROMPTS_OVERRIDE_DIR } from "../../config.ts";
+import { getPromptsOverrideDir } from "../../config.ts";
 import { isValidSegmentPath } from "../core/prompt-segments.ts";
 import type { PromptOverrideStore } from "../core/ports.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
 
 /** Absolute path for an override file (unchecked — validate first). */
 function overrideFileFor(segmentPath: string): string {
-	return path.join(PROMPTS_OVERRIDE_DIR, ...segmentPath.split("/"));
+	return path.join(/* turbopackIgnore: true */ getPromptsOverrideDir(), ...segmentPath.split("/"));
 }
 
 /** The store adapter (core/ports.ts). */
@@ -57,7 +57,7 @@ export const promptOverrides: PromptOverrideStore = {
 				else if (entry.isFile() && entry.name.endsWith(".md") && isValidSegmentPath(rel)) out.push(rel);
 			}
 		};
-		walk(PROMPTS_OVERRIDE_DIR, "");
+		walk(getPromptsOverrideDir(), "");
 		return out.sort();
 	},
 

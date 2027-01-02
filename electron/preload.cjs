@@ -31,6 +31,12 @@
  *   (theme wave, 2026-11-04): main sets nativeTheme.themeSource and
  *   repaints the native window background / control overlay to match.
  *
+ *   window.lh.workspace.sync({ workspaceId }) — tell main which workspace
+ *   the server just switched to ("lh:workspace:sync"): main resolves the
+ *   id under its base data dir (never a renderer-supplied path), re-reads
+ *   that workspace's appearance, and repaints the chrome. Only the id is
+ *   forwarded — any other renderer-supplied field is dropped here.
+ *
  * Channel names are mirrored in Electron main handlers — keep them in sync.
  */
 const { contextBridge, ipcRenderer, webUtils } = require("electron");
@@ -51,6 +57,10 @@ contextBridge.exposeInMainWorld("lh", {
 	getPathForFile: (file) => webUtils.getPathForFile(file),
 	chooseAttachmentFolder: () => ipcRenderer.invoke("lh:attachment:pick", "folder"),
 	openPluginsFolder: () => ipcRenderer.invoke("lh:plugins:open-folder"),
+	workspace: {
+		// Only the workspace id crosses IPC — never a path or extra fields.
+		sync: (args) => ipcRenderer.invoke("lh:workspace:sync", { workspaceId: args?.workspaceId }),
+	},
 	// Host-owned preferences only. Main checks the exact sender and key/codec.
 	uiPreferences: {
 		// Synchronous, so a saved value is there before the first action that needs it.

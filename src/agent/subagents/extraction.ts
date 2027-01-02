@@ -714,6 +714,19 @@ export function clearExtractionError(chatId: string): void {
 	extractionErrors().delete(chatId);
 }
 
+/** True while any extraction is starting (inFlight) or registered in the
+ *  run table, chat or notes (the workspace busy-guard's read). */
+export function hasActiveExtractions(): boolean {
+	const r = runs();
+	return r.running.size > 0 || r.inFlight.size > 0;
+}
+
+/** Drop every recorded extraction failure (workspace switch: the notices
+ *  name chats in the old workspace). */
+export function clearAllExtractionErrors(): void {
+	extractionErrors().clear();
+}
+
 /** True while a chat extraction is starting (inFlight) or registered in the run table. */
 export function isChatExtractionRunning(chatId: string): boolean {
 	const r = runs();

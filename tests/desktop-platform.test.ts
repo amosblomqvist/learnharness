@@ -1,8 +1,9 @@
 /** Platform window chrome + packaging policy, without launching Electron. */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { describe, it } from "node:test";
@@ -190,6 +191,88 @@ describe("desktop appearance boot and IPC", () => {
 		await assert.rejects(openFolder(trusted), /Could not open/);
 		assert.deepEqual(opened, ["/fixture/server-data/plugins"]);
 	});
+
+	it("boots in the registry's active workspace and re-syncs chrome by id only, keeping shared plugins at the base", async () => {
+		const origin = "http://127.0.0.1:9000";
+		const base = mkdtempSync(join(tmpdir(), "lh-workspace-sync-"));
+		try {
+			mkdirSync(join(base, "workspaces", "work-a"), { recursive: true });
+			mkdirSync(join(base, "plugins"), { recursive: true });
+			writeFileSync(join(base, "settings.json"), JSON.stringify({ version: 1, appearance: { theme: "ivory" } }));
+			writeFileSync(join(base, "workspaces", "work-a", "settings.json"), JSON.stringify({ version: 1, appearance: { theme: "rose-pine" } }));
+			writeFileSync(join(base, "workspaces.json"), JSON.stringify({
+				version: 1, activeId: "work-a",
+				workspaces: [
+					{ id: "default", name: "Default", createdAt: "2027-01-01T00:00:00.000Z", authMode: "shared" },
+					{ id: "work-a", name: "Work A", createdAt: "2027-01-01T00:00:00.000Z", authMode: "shared" },
+				],
+			}));
+			const invokes = new Map<string, (event: unknown, value?: unknown) => Promise<unknown>>();
+			const opened: string[] = [];
+			const windows: FakeWindow[] = [];
+			class FakeWindow {
+				static getAllWindows() { return windows; }
+				static fromWebContents(sender: unknown) { return windows.find(win => win.webContents === sender); }
+				webContents = { on() {}, setWindowOpenHandler() {}, mainFrame: { url: origin } };
+				background: string | undefined;
+				overlay: unknown;
+				constructor(readonly options: { backgroundColor: string; titleBarOverlay: unknown }) { windows.push(this); }
+				loadURL() {} once() {} isDestroyed() { return false; }
+				setBackgroundColor(color: string) { this.background = color; }
+				setTitleBarOverlay(colors: unknown) { this.overlay = colors; }
+			}
+			const nativeTheme = { themeSource: "system" };
+			const context = {
+				require: (id: string) => {
+					if (id === "electron") return {
+						app: { setName() {}, getPath: () => "/fixture/shell", setPath() {}, requestSingleInstanceLock: () => false,
+							quit() {}, on() {}, once() {}, removeListener() {}, whenReady: async () => {} },
+						BrowserWindow: FakeWindow, nativeTheme,
+						Menu: { buildFromTemplate: () => ({}), setApplicationMenu() {} },
+						shell: { openPath: async (target: string) => { opened.push(target); return ""; } },
+						ipcMain: { handle: (name: string, fn: (event: unknown, value?: unknown) => Promise<unknown>) => invokes.set(name, fn), on() {} },
+						session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
+					};
+					if (id === "node:fs") return { mkdirSync() {}, appendFileSync() {}, promises: { lstat: async () => ({ isDirectory: () => true }) } };
+					if (id === "./dev-server-readiness.cjs") return { waitForDevServer: async () => {} };
+					return mainRequire(id);
+				},
+				process: { platform: "win32", argv: [], env: { LH_DEV_URL: origin, LH_DATA_DIR: base }, on() {} },
+				AbortController, URL, __dirname: dirname(mainFile),
+			};
+			runInNewContext(mainSource, context, { filename: mainFile });
+			await runInNewContext("main()", context);
+			const win = windows[0]!;
+			// Boot chrome comes from the ACTIVE workspace (rose-pine), not the base (ivory).
+			assert.equal(win.options.backgroundColor, "#191724");
+			assert.deepEqual(JSON.parse(JSON.stringify(win.options.titleBarOverlay)), { color: "#191724", symbolColor: "#e5e5e5" });
+			assert.equal(nativeTheme.themeSource, "system");
+
+			const sync = invokes.get("lh:workspace:sync")!;
+			const trusted = { sender: win.webContents, senderFrame: win.webContents.mainFrame };
+			// A smuggled path field is ignored: only the id resolves, to the base here.
+			assert.deepEqual(JSON.parse(JSON.stringify(await sync(trusted, { workspaceId: "default", path: "/fixture/evil" }))), { ok: true, workspaceId: "default" });
+			assert.equal(win.background, "#faf9f5");
+			assert.deepEqual(win.overlay, { color: "#faf9f5", symbolColor: "#1a1a1a" });
+			assert.equal(nativeTheme.themeSource, "light");
+			assert.deepEqual(JSON.parse(JSON.stringify(await sync(trusted, { workspaceId: "work-a" }))), { ok: true, workspaceId: "work-a" });
+			assert.equal(win.background, "#191724");
+			assert.equal(nativeTheme.themeSource, "system");
+
+			for (const payload of [{ workspaceId: "../evil" }, { workspaceId: "_archived" }, { workspaceId: "a/b" }, { workspaceId: "a\\b" }, { workspaceId: "" }, { workspaceId: 7 }, {}, null, "work-a"]) {
+				await assert.rejects(async () => { await sync(trusted, payload); }, /Invalid workspace id/, JSON.stringify(payload));
+			}
+			assert.equal(win.background, "#191724", "a rejected sync never repoints the active workspace");
+			await assert.rejects(async () => { await sync({ ...trusted, senderFrame: { url: origin } }, { workspaceId: "default" }); }, /Untrusted/);
+			assert.equal(win.background, "#191724", "a subframe cannot sync the workspace");
+
+			// Shared plugin packages stay at the BASE plugins dir while work-a is active.
+			await invokes.get("lh:plugins:open-folder")!(trusted);
+			assert.deepEqual(opened, [join(base, "plugins")]);
+		} finally {
+			rmSync(base, { recursive: true, force: true });
+		}
+	});
 });
 
 describe("desktop window chrome", () => {
@@ -263,7 +346,7 @@ describe("desktop window chrome", () => {
 		runInNewContext(readFileSync(new URL("../electron/preload.cjs", import.meta.url), "utf8"), context);
 		assert.equal(bridge.platform, "win32");
 		assert.deepEqual(Object.keys(bridge).sort(), [
-			"chatgpt", "checkForUpdates", "chooseAttachmentFolder", "dismissStartupMessage", "expandWindow", "getPathForFile", "getUpdateState", "getZoom", "installUpdate", "onOpenSettings", "onUpdateStatus", "onZoom", "openPluginsFolder", "platform", "setAppearance", "subscriptions", "takeStartupMessage", "uiPreferences",
+			"chatgpt", "checkForUpdates", "chooseAttachmentFolder", "dismissStartupMessage", "expandWindow", "getPathForFile", "getUpdateState", "getZoom", "installUpdate", "onOpenSettings", "onUpdateStatus", "onZoom", "openPluginsFolder", "platform", "setAppearance", "subscriptions", "takeStartupMessage", "uiPreferences", "workspace",
 		]);
 		const appearance = { mode: "light", background: "#eeeeee" };
 		(bridge.setAppearance as (a: unknown) => void)(appearance);

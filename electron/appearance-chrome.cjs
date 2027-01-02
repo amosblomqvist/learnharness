@@ -41,6 +41,55 @@ function serverDataDir({ devUrl, env, packagedDataDir, repoRoot }) {
 	return env.LH_DATA_DIR ? path.resolve(env.LH_DATA_DIR) : path.join(repoRoot, "data");
 }
 
+const WORKSPACE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
+/** A workspace id is a single directory segment — never a path: "default"
+ *  (the base root itself) or a slug. "_archived", "..", separators,
+ *  uppercase and overlong ids never pass. */
+function isValidWorkspaceId(workspaceId) {
+	return typeof workspaceId === "string" && (workspaceId === "default" || WORKSPACE_ID_PATTERN.test(workspaceId));
+}
+
+/** Resolve a validated workspace id under the base data dir, or null for
+ *  anything that is not a valid id. The renderer can never supply a path:
+ *  the only input is the id, and the directory is built here in main. */
+function workspaceDataDir(baseDataDir, workspaceId) {
+	if (typeof baseDataDir !== "string" || !baseDataDir || !isValidWorkspaceId(workspaceId)) return null;
+	if (workspaceId === "default") return baseDataDir;
+	const root = path.resolve(baseDataDir, "workspaces");
+	const candidate = path.resolve(root, workspaceId);
+	return path.dirname(candidate) === root ? candidate : null;
+}
+
+/** The active workspace's directory per <base>/workspaces.json, for the
+ *  boot chrome before any renderer exists. Best effort only — the server
+ *  owns the registry and heals it: a missing/corrupt file, or an activeId
+ *  naming no listed workspace, falls back to the base root. */
+function readActiveWorkspaceDataDir(baseDataDir) {
+	try {
+		const parsed = JSON.parse(fs.readFileSync(path.join(baseDataDir, "workspaces.json"), "utf8"));
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return baseDataDir;
+		if (parsed.activeId === "default") return baseDataDir;
+		const listed = Array.isArray(parsed.workspaces) && parsed.workspaces.some((entry) => entry?.id === parsed.activeId);
+		if (!listed) return baseDataDir;
+		const target = workspaceDataDir(baseDataDir, parsed.activeId);
+		if (!target) return baseDataDir;
+		const workspacesRoot = path.resolve(baseDataDir, "workspaces");
+		try {
+			if (fs.lstatSync(workspacesRoot).isSymbolicLink()) return baseDataDir;
+		} catch (err) {
+			if (err && err.code !== "ENOENT") return baseDataDir;
+		}
+		try {
+			const stat = fs.lstatSync(target);
+			if (!stat.isDirectory() || stat.isSymbolicLink()) return baseDataDir;
+		} catch (err) {
+			if (err && err.code !== "ENOENT") return baseDataDir;
+		}
+		return target;
+	} catch { return baseDataDir; }
+}
+
 function readAppearance(dataDir) {
 	let a;
 	try { a = JSON.parse(fs.readFileSync(path.join(dataDir, "settings.json"), "utf8"))?.appearance; }
@@ -79,4 +128,4 @@ function chromeColors(appearance) {
 	return { color, symbolColor: contrast("#e5e5e5") > contrast("#1a1a1a") ? "#e5e5e5" : "#1a1a1a" };
 }
 
-module.exports = { PRESET_APPEARANCE, COLOR_KEYS, normalizeAppearance, themeSourceFor, serverDataDir, readAppearance, chromeColors };
+module.exports = { PRESET_APPEARANCE, COLOR_KEYS, normalizeAppearance, themeSourceFor, serverDataDir, isValidWorkspaceId, workspaceDataDir, readActiveWorkspaceDataDir, readAppearance, chromeColors };

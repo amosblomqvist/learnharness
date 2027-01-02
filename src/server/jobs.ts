@@ -157,6 +157,39 @@ function state(): WakeState {
 	return s;
 }
 
+/** True while any wake work is in flight — a pump loop running, a steer
+ *  queued for delivery, a user steer parked, or a live agent registered
+ *  (the workspace busy-guard's read; running sub-agent loops themselves
+ *  are counted by the abort registry in agent/subagents/aborts.ts). */
+export function hasActiveWakeWork(): boolean {
+	const s = state();
+	if (s.pumping.size > 0 || s.liveAgents.size > 0) return true;
+	for (const queue of s.queues.values()) if (queue.length > 0) return true;
+	for (const queue of s.userSteers.values()) if (queue.length > 0) return true;
+	return false;
+}
+
+/** Drop every queued steer / live-agent registration (workspace switch
+ *  teardown). Queued entries resolve — the same discard semantics as
+ *  discardChatDeliveries — so no waiter is left hanging. The turn-runner,
+ *  respawn, plugin-recovery wiring and the subscription watch survive:
+ *  they are process wiring, not workspace data. */
+export function resetWakePipeline(): void {
+	const s = state();
+	for (const queue of s.queues.values()) {
+		for (const entry of queue) {
+			entry.detachAuthority?.();
+			entry.resolve();
+		}
+	}
+	s.queues.clear();
+	s.userSteers.clear();
+	s.liveAgents.clear();
+	s.pumping.clear();
+	s.failedHandoffs.clear();
+	s.preparingRespawns?.clear();
+}
+
 /** chat-handler wires this at module init: its adapter around handleChatRequest. */
 export function setTurnRunner(run: TurnRunner): void {
 	state().turnRunner = run;

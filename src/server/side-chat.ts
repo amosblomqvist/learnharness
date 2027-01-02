@@ -73,6 +73,9 @@ export interface SideChatService {
 	stop(chatId: string, threadId: string): boolean;
 	stopAll(chatId: string): void;
 	settled(chatId: string, threadId: string): Promise<void>;
+	/** True while any side conversation is being answered (the workspace
+	 *  busy-guard's read). */
+	hasActiveRuns(): boolean;
 }
 const runKey = (chatId: string, threadId: string) => `${chatId}\u0000${threadId}`;
 const encoder = new TextEncoder();
@@ -420,7 +423,8 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		for (const [key, run] of runs) if (key.startsWith(`${chatId}\u0000`)) run.controller.abort();
 	}
 	return { list, projectThreads, ask, watch, snapshot, setOpen, stop, stopAll,
-		settled: (chatId, threadId) => runs.get(runKey(chatId, threadId))?.settled ?? Promise.resolve() };
+		settled: (chatId, threadId) => runs.get(runKey(chatId, threadId))?.settled ?? Promise.resolve(),
+		hasActiveRuns: () => runs.size > 0 };
 }
 
 async function productionEngineFor(record: ChatRecord): Promise<SideEngine | Response> {

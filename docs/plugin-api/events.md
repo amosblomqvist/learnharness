@@ -70,6 +70,11 @@ export interface ServerEvents {
         topic: string;
         data?: unknown;
     };
+    "workspace-changed": {
+        workspaceId: string;
+        workspaceName: string;
+        epoch: number;
+    };
 }
 ```
 
@@ -98,6 +103,10 @@ export interface ServerEvents {
 - ["plugin-message".pluginId](#serverevents-plugin-messagepluginid)
 - ["plugin-message".topic](#serverevents-plugin-messagetopic)
 - ["plugin-message".data](#serverevents-plugin-messagedata)
+- ["workspace-changed"](#serverevents-workspace-changed)
+- ["workspace-changed".workspaceId](#serverevents-workspace-changedworkspaceid)
+- ["workspace-changed".workspaceName](#serverevents-workspace-changedworkspacename)
+- ["workspace-changed".epoch](#serverevents-workspace-changedepoch)
 
 ### ServerEvents "turn-started"
 
@@ -287,6 +296,39 @@ topic: string;
 
 ```ts
 data?: unknown;
+```
+
+### ServerEvents "workspace-changed"
+
+The active workspace switched server-side. Notify-then-fetch: every
+view refetches against the new workspace (chats, graph, settings,
+plugins) and drops workspace-scoped state; `epoch` is the config.ts
+workspace epoch the switch landed on.
+
+```ts
+"workspace-changed": {
+    workspaceId: string;
+    workspaceName: string;
+    epoch: number;
+};
+```
+
+### ServerEvents "workspace-changed".workspaceId
+
+```ts
+workspaceId: string;
+```
+
+### ServerEvents "workspace-changed".workspaceName
+
+```ts
+workspaceName: string;
+```
+
+### ServerEvents "workspace-changed".epoch
+
+```ts
+epoch: number;
 ```
 
 ## ServerEventType

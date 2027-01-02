@@ -45,8 +45,9 @@ interface LedgerState {
 export function createPluginStorage(deps: {
 	resolveRoot(): string | null;
 	readonly signal: AbortSignal;
-	/** Host credential file; subscription credentials are siblings. */
-	readonly authFile?: string;
+	/** Host credential file; subscription credentials are siblings. A
+	 *  resolver is re-evaluated per storage operation (active workspace). */
+	readonly authFile?: string | (() => string | undefined);
 	requireActive(): void;
 	captureAuthority?(): PluginStorageAuthority | undefined;
 }): PluginStorage {

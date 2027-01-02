@@ -59,6 +59,13 @@ function takeIntent(chatId: string): ParkedIntent | undefined {
 	return parked;
 }
 
+/** Forget every parked dismissal (workspace switch: the intents name
+ *  chats in the old workspace and must not apply to a same-id chat in
+ *  the new one). */
+export function clearAllParkedDismissals(): void {
+	registry().clear();
+}
+
 /** Take the chat's parked dismissal (removes it). Returns null when nothing is parked. */
 export function takeParkedDismissal(chatId: string): ParkedDismissal | null {
 	return takeIntent(chatId)?.input ?? null;

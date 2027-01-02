@@ -2,7 +2,7 @@ import * as fsSync from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { AUTH_FILE, PATHS } from "../../../config.ts";
+import { getActiveAuthFile, getActiveDataDir, getBaseAuthFile, getBaseDataDir } from "../../../config.ts";
 import { comparisonPath, guardSourcePath, isWithin, realSourcePath as realOrMissing, resolvePolicy, type ResolvedFileAccessPolicy } from "./file-access.ts";
 
 /**
@@ -93,17 +93,29 @@ const ATOMIC_TEMP_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3
 // credentials.json and its ".credentials.json-<uuid>.tmp" in a plugin data folder.
 const PLUGIN_CREDENTIAL = /^(?:credentials\.json|\.credentials\.json-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp)$/i;
 
-/** Plugin data folders, as src/server/plugins.ts lays them out: core-plugin-data/<id> and plugins/<id>/data. */
+/** Plugin data folders, as src/server/plugins.ts lays them out: core-plugin-data/<id>,
+ *  plugins/<id>/data (the default workspace's shared layout), and
+ *  plugin-data/<id>/data (a non-default workspace's isolated layout —
+ *  config.ts getActiveCommunityPluginDataRoot). */
 function isPluginCredential(absolute: string, dataDir: string): boolean {
 	const file = comparisonPath(absolute);
 	if (!PLUGIN_CREDENTIAL.test(path.basename(file))) return false;
 	const parts = path.relative(comparisonPath(dataDir), path.dirname(file)).toLowerCase().split(path.sep);
 	return (parts.length === 2 && parts[0] === "core-plugin-data") ||
-		(parts.length === 3 && parts[0] === "plugins" && parts[2] === "data");
+		(parts.length === 3 && (parts[0] === "plugins" || parts[0] === "plugin-data") && parts[2] === "data");
 }
 
 function credentialFiles(authFile: string): string[] {
 	return [authFile, ...SUBSCRIPTION_FILES.map((name) => path.join(/* turbopackIgnore: true */ path.dirname(authFile), name))];
+}
+
+/** Data roots whose plugin credential files stay denied in EVERY workspace:
+ *  the active workspace's dir and the base dir (the default workspace's
+ *  plugin data lives there even while another workspace is active). */
+function pluginCredentialDataDirs(): string[] {
+	const active = getActiveDataDir();
+	const base = getBaseDataDir();
+	return active === base ? [active] : [active, base];
 }
 
 function isCredentialTemp(absolute: string, directory: string, authBasename: string): boolean {
@@ -115,16 +127,43 @@ function isCredentialTemp(absolute: string, directory: string, authBasename: str
 		(name.toLowerCase().startsWith(prefix.toLowerCase()) && ATOMIC_TEMP_UUID.test(name.slice(prefix.length)));
 }
 
+/** True when `absolute` targets an isolated workspace's auth file,
+ *  subscription credential file, atomic temp file, or plugin credential
+ *  anywhere under `<base>/workspaces/<slug>/` or `<base>/workspaces/_archived/<id>/`. */
+function isOtherWorkspaceCredential(absolute: string, baseDataDir: string): boolean {
+	const file = comparisonPath(absolute);
+	const rel = path.relative(comparisonPath(baseDataDir), file);
+	if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return false;
+	const parts = rel.split(path.sep);
+	if (parts[0]?.toLowerCase() !== "workspaces") return false;
+	let wsDepth = 2;
+	if (parts[1]?.toLowerCase() === "_archived") wsDepth = 3;
+	if (parts.length <= wsDepth) return false;
+	const rest = parts.slice(wsDepth);
+	const fileName = rest[rest.length - 1]!.toLowerCase();
+	if (rest.length === 1) {
+		if (fileName === "auth.json") return true;
+		if (SUBSCRIPTION_FILES.some((name) => name.toLowerCase() === fileName)) return true;
+		return CREDENTIAL_TEMP.test(fileName) ||
+			(fileName.startsWith("auth.json.tmp-") && ATOMIC_TEMP_UUID.test(fileName.slice("auth.json.tmp-".length)));
+	}
+	if (!PLUGIN_CREDENTIAL.test(rest[rest.length - 1]!)) return false;
+	const dirParts = rest.slice(0, -1).map((p) => p.toLowerCase());
+	return (dirParts.length === 2 && dirParts[0] === "core-plugin-data") ||
+		(dirParts.length === 3 && (dirParts[0] === "plugins" || dirParts[0] === "plugin-data") && dirParts[2] === "data");
+}
+
 /** String-only check, also usable with synthetic home/credential locations.
  *  The runtime guard below additionally resolves both sources and protected roots.
  *  Only credentials are app-private denials: learning data remains readable. */
-export function isSensitivePath(absolute: string, home: string = os.homedir(), authFile: string = AUTH_FILE): boolean {
+export function isSensitivePath(absolute: string, home: string = os.homedir(), authFile: string = getActiveAuthFile()): boolean {
 	const file = comparisonPath(absolute);
 	return ENV_FILE.test(path.basename(file)) ||
 		SENSITIVE_HOME_PATHS.some((p) => isWithin(file, path.join(home, p), true)) ||
 		credentialFiles(authFile).some((p) => isWithin(file, p)) ||
 		isCredentialTemp(file, path.dirname(authFile), path.basename(comparisonPath(authFile))) ||
-		isPluginCredential(file, PATHS.data);
+		pluginCredentialDataDirs().some((dataDir) => isPluginCredential(file, dataDir)) ||
+		isOtherWorkspaceCredential(file, getBaseDataDir());
 }
 
 /** An unrelated inaccessible/broken protected root must not break ordinary
@@ -165,16 +204,25 @@ export function sensitiveHomeLocations(
 }
 
 /** One snapshot per resolution/walk, not per visited entry. Resolve protected
- *  roots too: a sensitive directory or AUTH_FILE can itself be a symlink to
- *  a location outside home. Never read credential contents or app records. */
+ *  roots too: a sensitive directory or an auth file can itself be a symlink to
+ *  a location outside home. Both the ACTIVE workspace's auth file and the
+ *  BASE auth file are protected (the base store keeps the default/shared
+ *  workspace's keys even while an isolated workspace is active). Never read
+ *  credential contents or app records. */
 function sourcePathCheck(home = os.homedir()): (absolute: string) => boolean {
 	const homeRoots = sensitiveHomeLocations(home).map(protectedRealPath);
-	const files = credentialFiles(AUTH_FILE).map(protectedRealPath);
-	const credentialDir = protectedRealPath(path.dirname(AUTH_FILE));
-	const dataDir = protectedRealPath(PATHS.data);
-	return (absolute) => isSensitivePath(absolute, home) || isPluginCredential(absolute, dataDir) ||
+	const authFiles = [...new Set([getActiveAuthFile(), getBaseAuthFile()])];
+	const files = [...new Set(authFiles.flatMap(credentialFiles).map(protectedRealPath))];
+	const credentialDirs = authFiles.map((authFile) => ({
+		dir: protectedRealPath(path.dirname(authFile)),
+		base: path.basename(comparisonPath(authFile)),
+	}));
+	const baseRealDir = protectedRealPath(getBaseDataDir());
+	const dataDirs = pluginCredentialDataDirs().map(protectedRealPath);
+	return (absolute) => isSensitivePath(absolute, home) || dataDirs.some((dataDir) => isPluginCredential(absolute, dataDir)) ||
+		isOtherWorkspaceCredential(absolute, baseRealDir) ||
 		homeRoots.some((p) => isWithin(absolute, p, true)) ||
-		files.some((p) => isWithin(absolute, p)) || isCredentialTemp(absolute, credentialDir, path.basename(comparisonPath(AUTH_FILE)));
+		files.some((p) => isWithin(absolute, p)) || credentialDirs.some(({ dir, base }) => isCredentialTemp(absolute, dir, base));
 }
 
 function checkedSourcePath(absolute: string, denied: (absolute: string) => boolean): string {

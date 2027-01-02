@@ -5,7 +5,7 @@ import { requiresToolCallId, usesGoogleThinkingLevel } from "@earendil-works/pi-
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import { hasApi, type Api, type Model } from "@earendil-works/pi-ai";
 import { z } from "zod";
-import { PATHS } from "../../config.ts";
+import { getActiveDataDir } from "../../config.ts";
 import { setModelCatalogOverlay } from "../agent/models.ts";
 import { AUTH_PROVIDER_KEYS } from "../core/auth-keys.ts";
 import type { ModelCatalogRefreshOutcome } from "../core/contracts/models.ts";
@@ -13,7 +13,10 @@ import { writeFileAtomicSync } from "../store/atomic-write.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { readBoundedJson } from "./custom-provider-body.ts";
 
-const FILE = path.join(/* turbopackIgnore: true */ PATHS.data, "model-catalog.json");
+/** The catalog snapshot for the ACTIVE workspace, resolved per operation. */
+function catalogFile(): string {
+	return path.join(/* turbopackIgnore: true */ getActiveDataDir(), "model-catalog.json");
+}
 const MAX_SHARD_BYTES = 2 * 1024 * 1024;
 const MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024;
 const MAX_SHARD_ROWS = 2000;
@@ -198,8 +201,9 @@ const catalogGlobal = globalThis as typeof globalThis & { [STATE_KEY]?: State };
 
 function restoreSnapshot(): Catalog {
 	try {
-		if (fs.statSync(FILE).size > MAX_SNAPSHOT_BYTES) return new Map();
-		const saved: unknown = JSON.parse(fs.readFileSync(FILE, "utf-8"));
+		const file = catalogFile();
+		if (fs.statSync(file).size > MAX_SNAPSHOT_BYTES) return new Map();
+		const saved: unknown = JSON.parse(fs.readFileSync(file, "utf-8"));
 		if (record(saved) && saved.version === 1 && record(saved.providers)) {
 			return new Map([...builtins.keys()].flatMap((provider) => {
 				const rows = saved.providers as Record<string, unknown>;
@@ -209,6 +213,15 @@ function restoreSnapshot(): Catalog {
 		}
 	} catch { /* Missing/unreadable snapshot: the bundled catalog is still usable. */ }
 	return new Map();
+}
+
+/** Drop the cached snapshot and its model overlay (workspace switch:
+ *  the snapshot file is per-workspace). The next initializeModelCatalog()
+ *  — which the switch runs right after resetting — restores the ACTIVE
+ *  workspace's snapshot from disk. */
+export function resetRemoteModelCatalog(): void {
+	delete catalogGlobal[STATE_KEY];
+	setModelCatalogOverlay(new Map());
 }
 
 /** Local file only. Next's server startup restores without checking pi.dev. */
@@ -259,8 +272,9 @@ async function refresh(state: State): Promise<ModelCatalogRefreshOutcome> {
 		const text = encode(snapshot);
 		if (text === encode(state.snapshot)) return "unchanged";
 		if (Buffer.byteLength(text) > MAX_SNAPSHOT_BYTES) throw new Error("Model catalog exceeds the snapshot limit");
-		fs.mkdirSync(PATHS.data, { recursive: true });
-		writeFileAtomicSync(FILE, text);
+		const file = catalogFile();
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		writeFileAtomicSync(file, text);
 		state.snapshot = snapshot;
 		setModelCatalogOverlay(snapshot);
 		return "updated";

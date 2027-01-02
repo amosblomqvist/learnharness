@@ -61,7 +61,7 @@ const DATA_DIR = () => path.join(app.getPath("userData"), "data");
 
 // Resolve the saved palette before window creation; renderer reports keep
 // it current after live saves. This helper needs no compiled server bundle.
-const { normalizeAppearance, themeSourceFor, serverDataDir, readAppearance, chromeColors } = require("./appearance-chrome.cjs");
+const { normalizeAppearance, themeSourceFor, serverDataDir, workspaceDataDir, readActiveWorkspaceDataDir, readAppearance, chromeColors } = require("./appearance-chrome.cjs");
 let appearance = normalizeAppearance(null);
 
 function applyChrome(win) {
@@ -724,11 +724,16 @@ async function main() {
 
 	// Read the same record/custom theme the server uses before constructing
 	// any native window, including the external development shell.
-	const dataDir = serverDataDir({
+	const baseDataDir = serverDataDir({
 		devUrl: process.env.LH_DEV_URL, env: process.env,
 		packagedDataDir: DATA_DIR(), repoRoot: path.join(__dirname, ".."),
 	});
-	appearance = readAppearance(dataDir);
+	// The ACTIVE workspace (per the server's <base>/workspaces.json, safely
+	// fallen back to the base for "default"/missing/corrupt) owns the boot
+	// appearance; a later renderer sync (lh:workspace:sync) repoints it.
+	// Shared plugin packages stay under baseDataDir/plugins regardless.
+	let activeDataDir = readActiveWorkspaceDataDir(baseDataDir);
+	appearance = readAppearance(activeDataDir);
 	nativeTheme.themeSource = themeSourceFor(appearance.mode);
 
 	// Dev mode: point at a running `next dev` server (LH_DEV_URL) — no
@@ -819,10 +824,42 @@ async function main() {
 
 	// Only the trusted app window can open this fixed directory. The
 	// renderer supplies no path (and this channel cannot open a file).
+	// Always the BASE dir: community plugin packages are shared by every
+	// workspace, even while a non-default workspace is active.
 	ipcMain.handle("lh:plugins:open-folder", async (event) => {
 		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) throw new Error("Untrusted desktop request.");
-		const folder = path.join(dataDir, "plugins");
+		const folder = path.join(baseDataDir, "plugins");
 		if (!(await fs.promises.lstat(folder)).isDirectory() || await shell.openPath(folder)) throw new Error("Could not open the plugins folder.");
+	});
+
+	// Workspace switch: the server has already switched and persisted the
+	// registry; the renderer tells main WHICH workspace it became — by id
+	// only, never a path. Main resolves the id under the base, repoints the
+	// active dir, re-reads that workspace's appearance, and repaints every
+	// window's chrome (the same treatment as lh:appearance below).
+	ipcMain.handle("lh:workspace:sync", (event, payload) => {
+		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) throw new Error("Untrusted desktop request.");
+		const workspaceId = payload?.workspaceId;
+		const nextDataDir = workspaceDataDir(baseDataDir, workspaceId);
+		if (!nextDataDir) throw new Error("Invalid workspace id.");
+		if (workspaceId !== "default" && typeof fs.lstatSync === "function") {
+			try {
+				if (fs.lstatSync(path.join(baseDataDir, "workspaces")).isSymbolicLink()) throw new Error("Invalid workspace directory.");
+			} catch (err) {
+				if (err?.code !== "ENOENT") throw err;
+			}
+			try {
+				const stat = fs.lstatSync(nextDataDir);
+				if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("Invalid workspace directory.");
+			} catch (err) {
+				if (err?.code !== "ENOENT") throw err;
+			}
+		}
+		activeDataDir = nextDataDir;
+		appearance = readAppearance(activeDataDir);
+		nativeTheme.themeSource = themeSourceFor(appearance.mode);
+		for (const win of BrowserWindow.getAllWindows()) applyChrome(win);
+		return { ok: true, workspaceId };
 	});
 
 	installMenu();

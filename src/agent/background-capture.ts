@@ -38,8 +38,18 @@ interface CaptureRecord {
 	error: unknown;
 }
 
-/** Test seam; production always follows the configured app data root. */
-export const backgroundCaptureDir = { current: path.join(/* turbopackIgnore: true */ PATHS.debug, "background-captures") };
+/** Test seam; production always follows the ACTIVE workspace's debug dir
+ *  (PATHS.debug is a dynamic getter, so an unset override tracks workspace
+ *  switches; a test-assigned `current` pins the directory until reassigned). */
+let backgroundCaptureDirOverride: string | undefined;
+export const backgroundCaptureDir = {
+	get current(): string {
+		return backgroundCaptureDirOverride ?? path.join(/* turbopackIgnore: true */ PATHS.debug, "background-captures");
+	},
+	set current(value: string) {
+		backgroundCaptureDirOverride = value;
+	},
+};
 
 export function backgroundCaptureEnabled(role: ModelRole): boolean {
 	const selected = process.env.LH_BACKGROUND_CAPTURE?.split(",").map((value) => value.trim());
