@@ -10,8 +10,10 @@
  */
 import assert from "node:assert";
 import test from "node:test";
-import type { PlanTree } from "../src/core/contracts.ts";
+import { compactionCutIndex, newCompactionMarker } from "../src/core/compaction.ts";
+import { buildSubagentSteer, type PlanTree } from "../src/core/contracts.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
+import { newUserMessage, newUserSteer } from "../src/core/native-messages.ts";
 import { planBlocksFor } from "../src/core/plan-blocks.ts";
 import { projectView as projectNative } from "../src/core/view.ts";
 import type { PlanBlockData } from "../src/core/contracts.ts";
@@ -193,6 +195,43 @@ test("with multiple plan_inits in one turn (a same-turn rewrite), ONE block foll
 		types.indexOf("data-plan-block") > types.indexOf("tool-plan_init"),
 		"the block follows the last successful init",
 	);
+});
+
+for (const [what, steer] of [
+	["a learner's message", newUserSteer("Keep it short, please.", "steer_1")],
+	["a background result", buildSubagentSteer({ id: "job_1", kind: "research", toolCallId: "call_r" }, { brief: "Found it.", sources: [] })],
+] as const) {
+	test(`${what} arriving mid-turn leaves the block after its own plan_init`, () => {
+		const earlier = [
+			assistantWithCall("m1", "plan_init", { tree: TREE }),
+			resultOf("m1", "plan_init", { ok: true, tree: TREE }),
+		];
+		const record = [...earlier, ...planBlocksFor([], earlier, TREE, earlier), newUserMessage("Change the plan.")];
+		const turn = [
+			assistantWithCall("m2", "plan_init", { tree: TREE2 }),
+			resultOf("m2", "plan_init", { ok: true, tree: TREE2 }),
+			steer,
+			assistantWithCall("m3", "quiz", { question: "q?" }, "Let's start."),
+		];
+		const [first, second, third] = projectAfter(record, turn, TREE2).filter((m) => m.role === "assistant");
+		assert.deepEqual(blocksOf([first!]).map((b) => b.nodes.length), [5], "the earlier plan keeps only its own block");
+		assert.deepEqual(blocksOf([second!]).map((b) => b.nodes.length), [3]);
+		assert.equal(second!.parts.at(-1)!.type, "data-plan-block");
+		assert.deepEqual(blocksOf([third!]), []);
+	});
+}
+
+test("a compaction cut that lands on the block leaves it after its plan_init", () => {
+	const turn = [
+		assistantWithCall("m1", "plan_init", { tree: TREE }),
+		resultOf("m1", "plan_init", { ok: true, tree: TREE }),
+	];
+	const record = [...turn, ...planBlocksFor([], turn, TREE, turn), newUserMessage("A long question. ".repeat(40))];
+	const kept = record[compactionCutIndex(record, 100)]!;
+	assert.equal((kept as { customType?: string }).customType, "plan-block", "the cut keeps the marker with the next message");
+	const compaction = newCompactionMarker("Summary.", { firstKeptMessageId: kept.id, tokensBefore: 1000, at: "2026-01-01T00:00:00Z" });
+	const group = projectNative([...record, compaction]).find((m) => m.role === "assistant")!;
+	assert.equal(group.parts.at(-1)!.type, "data-plan-block");
 });
 
 test("quizzes alone emit nothing (no neighborhood blocks anymore)", () => {
