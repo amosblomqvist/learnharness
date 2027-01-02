@@ -103,7 +103,7 @@ function ModelCatalogRefreshRow() {
 	}
 	return <SettingsRow label="Model catalog" testid="model-catalog-refresh-row" hint={
 		<span role="status" className={state === "failed" ? "text-destructive" : undefined}>
-			{state ? CATALOG_REFRESH_MESSAGES[state] : "Check Pi for new models"}
+			{state ? CATALOG_REFRESH_MESSAGES[state] : "Check for new and changed models"}
 		</span>
 	}>
 		<Button type="button" variant="outline" size="icon-sm" aria-label="Refresh model catalog" title="Refresh model catalog" aria-busy={pending}
