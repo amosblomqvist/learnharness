@@ -282,6 +282,38 @@ test('older hosts without file conversion or side questions still support graph 
   } finally { h.dispose(); }
 });
 
+test('side question history loads on expansion and opens a stable read-only window for a deleted card', async () => {
+  const h = await setup(h => {
+    h.overrides['list-side-question-history'] = () => [{ conversationId: 'old', target: 'Former card', question: 'Why?', cardDeleted: true }];
+    h.overrides['read-side-question-history'] = () => ({ messages: [{ role: 'user', text: 'Why?' }, { role: 'assistant', text: 'Because.' }] });
+    const open = h.ctx.ui.openSideQuestion;
+    h.ctx.ui.openSideQuestion = (anchor, ...args) => Object.assign(open(anchor, ...args), { anchor });
+  });
+  try {
+    const details = h.app.querySelector('.fc-side-history');
+    assert.equal(details.hasAttribute('open'), false);
+    assert.equal(operationCalls(h, 'list-side-question-history').length, 0);
+    const toggle = open => {
+      details.toggleAttribute('open', open);
+      details.dispatchEvent(new document.defaultView.Event('toggle'));
+    };
+    toggle(true); await flush();
+    assert.match(details.textContent, /Former card · Card deleted/);
+    click(h, 'Why?', details); await flush();
+    const window = picker(h, 'side-question');
+    assert.ok(window.anchor.isConnected);
+    assert.match(window.props.readOnlyReason, /read-only/);
+    assert.deepEqual(window.props.messages.map(message => message.text), ['Why?', 'Because.']);
+    assert.deepEqual(operationCalls(h, 'read-side-question-history'), [['read-side-question-history', { conversationId: 'old' }]]);
+    assert.equal(window.props.onAsk('New question'), false);
+    h.notify(); await flush();
+    assert.equal(window.disposed, false); assert.ok(window.anchor.isConnected, 'refresh keeps the side question’s anchor');
+    toggle(false); await flush();
+    assert.equal(window.disposed, true);
+    assert.equal(operationCalls(h, 'ask-side-question').length, 0);
+  } finally { h.dispose(); }
+});
+
 test('file loading disables both generation routes through refreshes, then recovers from conversion errors without agent work', async () => {
   const wait = deferred(), h = await setup(h => { h.overrides.toMarkdown = () => wait.promise; });
   try {

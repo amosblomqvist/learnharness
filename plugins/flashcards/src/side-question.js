@@ -8,10 +8,11 @@ const message = error => error instanceof Error ? error.message : String(error);
  * window can close and open again at any moment, even while one is being sent. */
 function createConversation({ ctx, signal, card }) {
   const listeners = new Set();
-  let id = null, draft = '', draftRevision = 0, view = { messages: [], answering: false };
+  let sessionId, id = null, draft = '', draftRevision = 0, view = { messages: [], answering: false };
   let request = null, sending = false, stopRequested = false, askError = '', loadError = '', refreshing = null, refreshAgain = false;
   const changed = () => { for (const listener of listeners) listener(); };
-  const halt = () => ctx.call('stop-side-question', { conversationId: id });
+  const halt = () => ctx.call('stop-side-question', { sessionId, conversationId: id });
+  const close = () => ctx.call('close-side-question', { sessionId });
   // Resolves only once the view is as new as this call.
   function refresh() {
     if (!id || signal.aborted) return Promise.resolve();
@@ -19,7 +20,7 @@ function createConversation({ ctx, signal, card }) {
     const load = async () => {
       do {
         refreshAgain = false;
-        try { view = await ctx.call('get-side-question', { conversationId: id }); loadError = ''; }
+        try { view = await ctx.call('get-side-question', { sessionId, conversationId: id }); loadError = ''; }
         catch (cause) { loadError = message(cause); }
         changed();
       } while (refreshAgain && !signal.aborted);
@@ -39,26 +40,32 @@ function createConversation({ ctx, signal, card }) {
     // The same text after a failed request is a retry, not a second question.
     if (request?.question !== question) request = { question, requestId: uuid() };
     const sentRevision = draftRevision;
+    sessionId ??= uuid();
     sending = true; stopRequested = false; askError = ''; changed();
     try {
       ({ conversationId: id } = await ctx.call('ask-side-question', {
-        ...(id ? { conversationId: id } : { propositionId: card.propositionId, cueId: card.cueId, shown: { question: card.question, answer: card.answer } }), ...request,
+        sessionId, ...(id ? { conversationId: id } : { propositionId: card.propositionId, cueId: card.cueId, shown: { question: card.question, answer: card.answer } }), ...request,
       }));
       request = null;
       // The host window may be gone by now. Don't erase a newer draft, or one
       // that was never submitted when the learner used Retry answer instead.
       if (fromDraft && sentRevision === draftRevision && draft.trim() === question) draft = '';
-      if (signal.aborted || stopRequested) await halt().catch(cause => { askError = message(cause); });
+      if (!signal.aborted && stopRequested) await halt().catch(cause => { askError = message(cause); });
       await refresh();
       return true;
     } catch (cause) { askError = message(cause); return false; }
-    finally { sending = false; changed(); }
+    finally {
+      // The request may have reached the backend after the close RPC, or the
+      // acceptance response may have been lost. The session ID is still known.
+      if (signal.aborted) await close().catch(() => {});
+      sending = false; changed();
+    }
   }
   async function retry() {
     const last = view.messages.at(-1);
     if (last?.role === 'user') await ask(last.text, false);
   }
-  signal.addEventListener('abort', () => { if (id) void halt().catch(() => {}); }, { once: true });
+  signal.addEventListener('abort', () => { if (sessionId) void close().catch(() => {}); }, { once: true });
   return {
     get started() { return !!id; },
     subscribe(listener, until) { listeners.add(listener); until.addEventListener('abort', () => listeners.delete(listener), { once: true }); },

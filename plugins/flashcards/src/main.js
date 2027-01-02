@@ -1,6 +1,7 @@
 import { mountLibraryTree } from './library-tree.js';
 import { createReviewController } from './review.js';
 import { mountDashboard } from './dashboard.js';
+import { mountSideQuestionHistory } from './side-question-history.js';
 import { buildPracticeCards } from './practice-queue.js';
 import { uuid } from './uuid.js';
 import { flashcardsIcon } from './icon.js';
@@ -282,6 +283,7 @@ export function activate(ctx) {
     const dashboardSlot = el('div', 'fc-dashboard-slot');
     root.append(toolbar, fileStatus, error, batchArea, deckPanel, dashboardSlot); container.append(root);
     const dashboard = mountDashboard({ container: dashboardSlot, signal });
+    mountSideQuestionHistory({ ctx, container: root, signal, button });
     tree = mountLibraryTree({ ctx, container: treeSlot, signal, button,
       onReview: scope => review.open(scope), onPreview: (p, cue, archive) => previewCue(p, cue, archive, signal),
       onEdit: (p, cue) => editCue(p, cue, signal), onDelete: (p, cue) => deleteCue(p, cue, signal),

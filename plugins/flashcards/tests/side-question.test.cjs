@@ -23,7 +23,7 @@ function agentService() {
     fail(id, error, text) { const r = record(id); delete r.partial; r.status = 'error'; r.error = error; r.messages.push({ role: 'assistant', content: text ? [{ type: 'text', text }] : [], stopReason: 'error' }); onChange(); },
     service: {
       register(d) { assert.equal(definitions.has(d.id), false); definitions.set(d.id, d); return () => definitions.delete(d.id); },
-      create(definitionId) { assert.ok(definitions.has(definitionId)); const r = { id: randomUUID(), definitionId, status: 'idle', messages: [], requests: [] }; records.set(r.id, r); return structuredClone(r); },
+      create(definitionId) { assert.ok(definitions.has(definitionId)); const r = { id: randomUUID(), definitionId, createdAt: new Date().toISOString(), status: 'idle', messages: [], requests: [] }; records.set(r.id, r); return structuredClone(r); },
       get: id => structuredClone(record(id)),
       async send(id, text, { requestId, purpose }) {
         const r = record(id); assert.equal(purpose, 'user');
@@ -49,10 +49,11 @@ async function setup(t) {
     defaults: { model: { provider: 'mock', id: 'strong' }, thinkingLevel: 'high' }, slots: { cheap: { model: { provider: 'mock', id: 'cheap' } } },
     models: ['strong', 'cheap'].map(id => ({ provider: 'mock', id, name: id, supportedLevels: ['off', 'high'] })),
   };
-  activate({ dataDirectory: directory, signal: plugin.signal, agents: agents.service,
+  const activateBackend = () => activate({ dataDirectory: directory, signal: plugin.signal, agents: agents.service,
     workers: { register: () => () => {}, list: () => [] }, learning: { graph: () => ({ propositions: [], chains: [] }) },
     inference: { catalog: async () => structuredClone(catalog) }, events: { emit() {} },
     handle: (name, handler) => handlers.set(name, handler), cleanup: fn => cleanups.push(fn) });
+  activateBackend();
 
   const { document, window } = parseHTML('<html><body></body></html>');
   global.document = document; if (!global.crypto) global.crypto = webcrypto;
@@ -94,6 +95,7 @@ async function setup(t) {
   t.after(() => { for (const fn of cleanups) fn(); controller.dispose(); plugin.abort(); fs.rmSync(directory, { recursive: true, force: true }); });
   const find = label => [...document.querySelectorAll('button')].find(n => n.textContent.startsWith(label));
   const h = { agents, calls, panels, controller, overrides, document, catalog,
+    restartBackend() { for (const fn of cleanups.splice(0)) fn(); handlers.clear(); activateBackend(); },
     call: (name, input) => ctx.call(name, input), find,
     async click(label) { const n = find(label); assert.ok(n, `Missing button: ${label}`); n.click(); await flush(); },
     async ask(text) { h.panel.props.onDraftChange(text); if (await h.panel.props.onAsk(text) !== false) h.panel.props.onDraftChange(''); await flush(); },
@@ -129,7 +131,9 @@ test('the card offers a side question only after reveal and answers from the rev
   assert.deepEqual(h.rows, ['Why?', 'Because it is.']); assert.equal(h.panel.props.answering, false);
   await h.ask('And then?');
   assert.equal(h.agents.records.size, 1); assert.equal(h.conversation.messages.at(-1).content, 'And then?');
-  assert.deepEqual(h.disk(), before, 'asking never changes cards, schedules or history');
+  assert.deepEqual(h.disk(), { ...before, revision: before.revision + 1, sideConversations: [
+    { conversationId: h.conversation.id, propositionId: 'manual:1', cueId: 'c1' },
+  ] }, 'only the history link is saved by Flashcards, not the transcript or changes to cards or schedules');
 });
 
 test('Stop keeps the partial reply, and a failed question can be retried without repeating it', async t => {
@@ -192,7 +196,8 @@ test('Send stays blocked until an update already in flight shows the accepted fo
   const h = await setup(t);
   h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask'); await h.ask('Why?');
   h.agents.reply(h.conversation.id, 'Because it is.'); await flush();
-  let release; const old = await h.call('get-side-question', { conversationId: h.conversation.id });
+  const [, { sessionId }] = h.calls.find(([operation]) => operation === 'ask-side-question');
+  let release; const old = await h.call('get-side-question', { sessionId, conversationId: h.conversation.id });
   h.overrides['get-side-question'] = () => { delete h.overrides['get-side-question']; return new Promise(resolve => { release = () => resolve(old); }); };
   h.agents.notify(); void h.ask('And then?'); await flush();
   assert.equal(h.panel.props.answering, true); release(); await flush();
@@ -229,7 +234,8 @@ test('retrying a lost response reuses the accepted question', async t => {
   await h.ask('Why?');
   assert.equal(h.agents.records.size, 1); assert.equal(h.conversation.messages.length, 1);
   const [, accepted] = h.calls.find(([operation]) => operation === 'ask-side-question');
-  await assert.rejects(h.call('ask-side-question', { ...accepted, propositionId: 'manual:2', cueId: 'c2' }), /different question/);
+  await assert.rejects(h.call('ask-side-question', { ...accepted, propositionId: 'manual:2', cueId: 'c2' }), /different card/);
+  await assert.rejects(h.call('ask-side-question', { ...accepted, question: 'Something else?' }), /different question/);
   assert.equal(h.agents.records.size, 1, 'a reused request cannot refer to a different card');
 });
 
@@ -258,6 +264,42 @@ test('the panel closes with its card; the conversation returns with the card unt
   h.controller.open({ propositionIds: ['manual:1'] }); await flush();
   assert.equal(h.conversation.status, 'interrupted', 'closing the review stops an unread reply');
   await h.click('Reveal answer'); await h.click('Ask'); assert.deepEqual(h.rows, []);
+});
+
+test('closing a review stops and archives its first question even if the acceptance response was lost', async t => {
+  const h = await setup(t);
+  h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask');
+  h.overrides['ask-side-question'] = async input => {
+    delete h.overrides['ask-side-question'];
+    await h.call('ask-side-question', input);
+    throw new Error('Connection lost');
+  };
+  await h.ask('Why?'); assert.equal(h.conversation.status, 'running');
+  h.controller.dispose(); await flush();
+  assert.equal(h.conversation.status, 'interrupted');
+  const history = await h.call('list-side-question-history');
+  assert.deepEqual(history.map(entry => entry.question), ['Why?']);
+});
+
+test('archived history survives card deletion and backend restart, without a model or writable session', async t => {
+  const h = await setup(t);
+  h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask');
+  await h.ask('Why?'); h.agents.reply(h.conversation.id, 'Because.'); await flush();
+  const conversationId = h.conversation.id, { createdAt } = h.conversation;
+  const [, { sessionId }] = h.calls.find(([operation]) => operation === 'ask-side-question');
+  assert.deepEqual(await h.call('list-side-question-history'), [], 'active conversations belong to their review');
+  h.controller.dispose(); await flush();
+  assert.deepEqual(await h.call('list-side-question-history'), [{ conversationId, createdAt, target: 'Target 1', question: 'Why?', cardDeleted: false }]);
+  await h.call('delete-cue', { propositionId: 'manual:1', cueId: 'c1', version: 0 });
+  h.catalog.defaults = {}; h.catalog.models = [];
+  h.restartBackend();
+  assert.equal(h.agents.definitions.size, 0);
+  assert.deepEqual(await h.call('list-side-question-history'), [{ conversationId, createdAt, target: 'Target 1', question: 'Why?', cardDeleted: true }]);
+  const archived = await h.call('read-side-question-history', { conversationId });
+  assert.deepEqual(archived.messages, [{ role: 'user', text: 'Why?' }, { role: 'assistant', text: 'Because.' }]);
+  assert.equal(archived.answering, false);
+  await assert.rejects(h.call('ask-side-question', { sessionId, conversationId, requestId: randomUUID(), question: 'More?' }), /not active/);
+  assert.equal(h.agents.definitions.size, 0); assert.equal(h.conversation.messages.length, 2);
 });
 
 test('practice offers the same side questions after reveal', async t => {

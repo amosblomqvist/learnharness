@@ -571,24 +571,56 @@ function activate(ctx) {
     });
     tickets.delete(ticketId); return { ok: true };
   });
+  function sideLinks(s) {
+    if (s.sideConversations === undefined) return [];
+    if (!Array.isArray(s.sideConversations) || s.sideConversations.some(entry =>
+      !entry || ![entry.conversationId, entry.propositionId, entry.cueId].every(id => typeof id === 'string' && id))) {
+      fail('Invalid saved side question history. No side question data was changed.');
+    }
+    return s.sideConversations;
+  }
   // New sessions' default model, not the cheap slot that generates cards.
-  const sideQuestions = ctx.agents?.register && createSideQuestions({ agents: ctx.agents, cleanup: ctx.cleanup, resolveModel: async () => {
-    const catalog = await ctx.inference.catalog(); alive();
-    if (!catalog.defaults?.model) fail('Choose a default model for new sessions first.');
-    return modelFrom(catalog, catalog.defaults).spec;
-  } });
+  const sideQuestions = ctx.agents?.register && createSideQuestions({
+    agents: ctx.agents, cleanup: ctx.cleanup,
+    resolveModel: async () => {
+      const catalog = await ctx.inference.catalog(); alive();
+      if (!catalog.defaults?.model) fail('Choose a default model for new sessions first.');
+      return modelFrom(catalog, catalog.defaults).spec;
+    },
+    link: entry => change(s => { s.sideConversations = sideLinks(s); s.sideConversations.push(entry); }, 'side-question-linked'),
+    archived: () => notify('side-question-archived'),
+  });
   if (sideQuestions) {
-    register('ask-side-question', ({ conversationId, propositionId, cueId, shown, question, requestId }) => {
-      requiredText(question, 'Question'); requiredText(requestId, 'Request ID');
-      if (conversationId !== undefined) return sideQuestions.ask({ conversationId: requiredText(conversationId, 'Conversation ID'), question, requestId });
-      const p = prop(store.get(), propositionId);
-      if (!p.cues.some(c => c.id === cueId && !c.deleted)) fail('Card not found.');
-      // Review and practice may be showing a snapshot from before a library edit.
-      const card = { target: p.name, statement: p.statement, question: requiredText(shown?.question, 'Card question'), answer: requiredText(shown?.answer, 'Card answer') };
-      return sideQuestions.ask({ propositionId, cueId, card, question, requestId });
+    register('ask-side-question', ({ sessionId, conversationId, propositionId, cueId, shown, question, requestId }) => {
+      requiredText(sessionId, 'Review session ID'); requiredText(question, 'Question'); requiredText(requestId, 'Request ID');
+      if (conversationId !== undefined) requiredText(conversationId, 'Conversation ID');
+      const readCard = () => {
+        const p = prop(store.get(), propositionId);
+        if (!p.cues.some(c => c.id === cueId && !c.deleted)) fail('Card not found.');
+        // Review and practice may be showing a snapshot from before a library edit.
+        return { target: p.name, statement: p.statement, question: requiredText(shown?.question, 'Card question'), answer: requiredText(shown?.answer, 'Card answer') };
+      };
+      return sideQuestions.ask({ sessionId, conversationId, propositionId, cueId, shown, question, requestId, readCard });
     });
-    register('get-side-question', ({ conversationId }) => sideQuestions.get(requiredText(conversationId, 'Conversation ID')));
-    register('stop-side-question', ({ conversationId }) => { sideQuestions.stop(requiredText(conversationId, 'Conversation ID')); return { ok: true }; });
+    register('get-side-question', ({ sessionId, conversationId }) => sideQuestions.get(requiredText(sessionId, 'Review session ID'), requiredText(conversationId, 'Conversation ID')));
+    register('stop-side-question', ({ sessionId, conversationId }) => {
+      sideQuestions.stop(requiredText(sessionId, 'Review session ID'), requiredText(conversationId, 'Conversation ID'));
+      return { ok: true };
+    });
+    register('close-side-question', ({ sessionId }) => { sideQuestions.close(requiredText(sessionId, 'Review session ID')); return { ok: true }; });
+    register('list-side-question-history', () => {
+      const s = store.get();
+      return sideLinks(s).toReversed().flatMap(({ conversationId, propositionId, cueId }) => {
+        const entry = sideQuestions.historyEntry(conversationId);
+        const cardDeleted = !Object.hasOwn(s.propositions, propositionId) || !s.propositions[propositionId].cues.some(c => c.id === cueId);
+        return entry ? [{ ...entry, cardDeleted }] : [];
+      });
+    });
+    register('read-side-question-history', ({ conversationId }) => {
+      requiredText(conversationId, 'Conversation ID');
+      if (!sideLinks(store.get()).some(entry => entry.conversationId === conversationId)) fail('Conversation not found.');
+      return sideQuestions.readHistory(conversationId);
+    });
   }
   const cleanup = () => { disposed = true; for (const stop of observers.values()) stop(); observers.clear(); preflights.clear(); tickets.clear(); };
   ctx.cleanup(cleanup);
