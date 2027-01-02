@@ -56,13 +56,14 @@ function rejectedOutputBlockReason(message: AssistantMessage, toolName: string, 
 	}
 }
 
-export function makeNarrationGuard(): ToolCallHooks {
+export function makeNarrationGuard(): ToolCallHooks & { deliveredProse(message: AssistantMessage): boolean } {
 	let blocked = 0;
 	// The sequential output/question tools run in call order. Credit only a
 	// successful output already executed for THIS response, never a later
 	// call, an older lesson, or a failed/aborted output. State is run-local.
 	const delivered = new WeakSet<AssistantMessage>();
 	return {
+		deliveredProse: message => delivered.has(message),
 		beforeToolCall: async ({ assistantMessage, toolCall }) => {
 			if (blocked >= NARRATION_GUARD_MAX_BLOCKS) return undefined;
 			const wasDelivered = delivered.has(assistantMessage);

@@ -1,4 +1,5 @@
 import type { Agent, AgentEvent, AgentMessage } from "@earendil-works/pi-agent-core";
+import { silentFollowUp } from "../../agent/lesson-follow-up.ts";
 import { ToolCallIdUniquifier } from "./call-ids.ts";
 import type { ChatGPTRequestCycle } from "../../agent/chatgpt-request-cycle.ts";
 import { pluginQuestionLedgerFor } from "../../agent/plugin-question-tools.ts";
@@ -299,7 +300,7 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 	// the role wholesale is exact; revisit if prompt-updates ever land.
 	const settleWith = (reachedEnd: boolean) => {
 		try {
-			const settled_ = [...agent.state.messages].filter((m) => (m as { role?: string }).role !== "system" && spec.retainMessage?.(m) !== false);
+			const settled_ = [...agent.state.messages].filter((m) => (m as { role?: string }).role !== "system" && !silentFollowUp(m) && spec.retainMessage?.(m) !== false);
 			const mapped = (uniquifier?.remapSettled(settled_) as AgentMessage[]) ?? settled_;
 			const selected = selectedPractice?.proofs(settled_, mapped, reachedEnd && spec.allowPublish?.() !== false, sawAbort);
 			const decorated = selected?.decorated ?? mapped;
@@ -322,10 +323,8 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 			if (event.type !== "agent_end") return;
 			event = { type: "agent_end", messages: [] };
 		}
-		if (spec.retainMessage) {
-			if ("message" in event && !spec.retainMessage(event.message)) return;
-			if (event.type === "agent_end") event = { ...event, messages: event.messages.filter(spec.retainMessage) };
-		}
+		if ("message" in event && (silentFollowUp(event.message) || spec.retainMessage?.(event.message) === false)) return;
+		if (event.type === "agent_end") event = { ...event, messages: event.messages.filter(m => !silentFollowUp(m) && spec.retainMessage?.(m) !== false) };
 		// THE LACAN FIX: ids uniquify HERE, before any view — the one seam
 		// every consumer downstream shares. No uniquifier → verbatim.
 		const mapped = uniquifier ? uniquifier.event(event) : event;
