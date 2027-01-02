@@ -166,6 +166,9 @@ handling; this is not a guarantee for every OS/IME or layout-specific key.
   field. The expanded select-question dock has its own rows↔thinking cycle below.
 - **Shift+Tab** cycles the model's thinking level, including while typing; it is
   not backward focus traversal. Dialogs contain focus without adding a Tab loop.
+- In a plugin's side question window, **Tab** moves from the input through **Stop**,
+  **Retry answer** and the plugin's buttons, where shown, then back to the input. This
+  also works while the window is pinned to the right panel.
 - A focused plugin editor can claim **Tab** and **Shift+Tab** for its own binding,
   such as indentation, instead of a host field, row, or thinking action.
 - **Esc** acts on the active field or topmost surfaced layer first: for example,
@@ -181,9 +184,9 @@ fallback Esc cancellation. If the recorder cannot confirm it received the end
 of the audio, it keeps any transcript it recovered in the draft and pauses the
 pending action so you can review the text before continuing.
 
-Tab and Shift+Tab do not move focus in the right panel; Shift+Tab still cycles
-the thinking level unless the focused content uses it. Inactive tabs cannot
-receive focus.
+Except in a pinned plugin side question, Tab does not move focus in the right panel.
+Shift+Tab never does; it still cycles the thinking level unless the focused content
+uses it. Inactive tabs cannot receive focus.
 An embedded document (such as an iframe) owns its own key events.
 Ctrl+Tab/Ctrl+Shift+Tab switch companion entries while focus is inside the panel
 and the chords reach the app renderer; ordinary Chrome/Chromium browser chrome
@@ -193,7 +196,8 @@ An eligible unhandled Esc closes the active entry rather than aborting a turn.
 Global, chat and eligible plugin action shortcuts work from the panel, and Enter
 runs the page's main action (see below). Dictation from the panel goes to the
 open question's thinking field, else the message box, and focus stays where it
-is. Native Side Questions retain their own close, Enter and dictation behavior.
+is. Side questions, the lesson's and a plugin's, retain their own close, Enter and
+dictation behavior.
 The separator uses Left/Right to resize.
 
 If the engine isn't ready, Dictate or **Mod+D** opens **Set up dictation**.
