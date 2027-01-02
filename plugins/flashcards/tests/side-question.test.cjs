@@ -298,13 +298,15 @@ test('the panel closes with its card; the conversation returns with the card unt
   const h = await setup(t);
   h.controller.open({ propositionIds: ['manual:1'] }); await flush(); await h.click('Reveal answer'); await h.click('Ask');
   await h.ask('Why?'); h.agents.reply(h.conversation.id, 'Because.'); await flush();
-  const first = h.panel, realNow = Date.now;
-  t.after(() => { Date.now = realNow; });
-  // Learning step: the same card is due again a minute later in this review.
-  h.overrides['next-review'] = input => { delete h.overrides['next-review']; Date.now = () => realNow() + 61000; return h.call('next-review', input); };
+  const first = h.panel;
+  // The saved grade can already contain the next due time. Advance the clock
+  // and its wake-up timer, not a particular next-review transport call.
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
   await h.click('Again');
   assert.equal(first.disposed, true); assert.equal(h.find('Ask'), undefined);
   assert.equal(h.find('Open side conversation'), undefined);
+  assert.equal(h.find('Reveal answer'), undefined, 'the learning step is not due yet');
+  t.mock.timers.tick(61_000); await flush();
   await h.click('Reveal answer'); await h.click('Open side conversation');
   assert.notEqual(h.panel, first); assert.deepEqual(h.rows, ['Why?', 'Because.']);
   h.panel.close(); await h.click('Open side conversation'); assert.deepEqual(h.rows, ['Why?', 'Because.'], 'closing the panel keeps it too');

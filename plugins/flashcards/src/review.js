@@ -139,15 +139,18 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
         };
         revealButton = control(actions, "Reveal answer", () => revealAction?.(), cs, "Space", { variant: "outline" });
       }
-      const retry = (parent, cs, action = nextReview) => button(parent, "Retry next card", action, cs);
-      async function nextReview() {
+      const retry = (parent, cs, action = () => nextReview()) => button(parent, "Retry next card", action, cs);
+      async function nextReview(result) {
         if (content.signal.aborted) return;
-        const pending = reset();
-        footer.append(el("p", "fc-review-meta", "Loading next card…"));
+        const cs = reset();
         try {
-          const result = await ctx.call("next-review", scope);
-          if (pending.aborted) return;
-          const cs = reset();
+          if (!result) {
+            const loading = el("p", "fc-review-meta", "Loading next card…");
+            footer.append(loading);
+            result = await ctx.call("next-review", scope);
+            if (cs.aborted) return;
+            loading.remove();
+          }
           if (!result.ticket) {
             footer.append(el("p", "fc-review-meta", result.nextDue ? `No cards ready. Next due ${new Date(result.nextDue).toLocaleString()}.` : "No cards due in this selection."));
             if (result.nextDue) {
@@ -192,25 +195,24 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
                 ratingButtons.forEach(handle => handle.update({ disabled: true }));
                 retryButton?.update({ disabled: true });
                 if (!requests.has(rating)) requests.set(rating, uuid());
-                let accepted = false;
+                let saved;
                 try {
                   // Do not cancel accepted work when the view closes. A transport
                   // retry of the same rating uses the exact same request identity.
-                  await ctx.call("rate-review", { ticketId: ticket.id, rating, requestId: requests.get(rating) });
-                  accepted = true;
+                  saved = await ctx.call("rate-review", { ticketId: ticket.id, rating, requestId: requests.get(rating), includeNext: true });
                 } catch (cause) {
-                  failed(cause);
-                  return;
-                } finally {
                   ratingBusy = false;
-                  if (!cs.aborted && !accepted) {
+                  if (!cs.aborted) {
                     ratingButtons.forEach(handle => handle.update({ disabled: false }));
                     retryButton?.update({ disabled: false });
                   }
+                  failed(cause);
+                  return;
                 }
-                // Refresh is independent of whether this surface still exists.
+                // Render the confirmed continuation before refreshing the library.
+                // Older backends and idempotent retries may return only the receipt.
+                if (!cs.aborted) void nextReview(saved?.next);
                 try { void Promise.resolve(onRated?.()).catch(() => {}); } catch { /* A refresh cannot undo an accepted grade. */ }
-                if (!cs.aborted) await nextReview();
               };
               ratings.forEach((label, index) => ratingButtons.push(control(actions, `${label} · ${interval(result.intervals[index + 1])}`, () => rateAction?.(index + 1), cs, String(index + 1), ratingOptions(label))));
               sideQuestions.mountAction(card, { ...ticket, answer: result.answer }, cs);
@@ -224,10 +226,10 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
           };
           revealButton = control(actions, "Reveal answer", () => revealAction?.(), cs, "Space", { variant: "outline" });
         } catch (cause) {
-          if (pending.aborted) return;
-          const cs = reset();
+          if (cs.aborted) return;
+          const retryScope = reset();
           const error = el("p", "fc-error", message(cause)); error.setAttribute("role", "alert"); footer.append(error);
-          retry(footer, cs);
+          retry(footer, retryScope);
         }
       }
       const keydown = event => {

@@ -65,6 +65,11 @@ function openStore(directory) {
     atomicWrite(file, JSON.stringify(migrated));
     state = migrated;
   }
+  function commit(next) {
+    next.revision++;
+    atomicWrite(file, JSON.stringify(next));
+    state = next;
+  }
   const sourceFile = id => {
     if (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error('Invalid file source ID.');
     return path.join(directory, 'sources', `${id}.md`);
@@ -77,10 +82,15 @@ function openStore(directory) {
     change(update) {
       const next = structuredClone(state);
       const result = update(next);
-      next.revision++;
-      atomicWrite(file, JSON.stringify(next));
-      state = next;
+      commit(next);
       return result;
+    },
+    recordReview(propositionId, grade) {
+      // Only this proposition is changed. Existing reviews, decks and other
+      // propositions stay read-only, including if fsync or rename fails.
+      const proposition = structuredClone(state.propositions[propositionId]);
+      const receipt = grade(proposition);
+      commit({ ...state, propositions: { ...state.propositions, [propositionId]: proposition }, reviews: [...state.reviews, receipt] });
     },
   };
 }

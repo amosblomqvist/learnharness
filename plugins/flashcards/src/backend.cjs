@@ -128,7 +128,20 @@ function activate(ctx) {
   const prop = (s, id) => Object.hasOwn(s.propositions, id) ? s.propositions[id] : fail('Proposition not found.');
   const deck = (s, id) => s.decks.find(d => d.id === id) ?? fail('Deck not found.');
   const fileSource = (s, id) => Object.hasOwn(s.fileSources ?? {}, id) ? s.fileSources[id] : fail('File source not found.');
-  function liveIds(s) { return new Set([...graphNow().propositions.map(p => p.id), ...Object.values(s.propositions).filter(isLocal).map(p => p.id)]); }
+  function liveIds(s) {
+    // Membership needs only the validated node ledger, not the canvas projection
+    // (which also loads chains, layout and source sessions). Never cache across operations.
+    let graphIds;
+    return { has(id) {
+      const p = s.propositions[id];
+      if (p && isLocal(p)) return true;
+      if (!graphIds) {
+        const nodes = ctx.learning.readGraphFile ? ctx.learning.readGraphFile('nodes.jsonl') : graphNow().propositions;
+        graphIds = new Set(nodes.map(n => n.id));
+      }
+      return graphIds.has(id);
+    } };
+  }
   function counts(s, now) {
     const { start, end } = scheduler.dayBounds(now, s.settings.dayStart);
     const result = Object.fromEntries(s.decks.map(d => [d.id, 0]));
@@ -515,7 +528,7 @@ function activate(ctx) {
     const t = tickets.get(id) ?? fail('This review expired. Load the next card.');
     const s = store.get(), p = prop(s, t.propositionId);
     if (p.version !== t.version || reviewConfiguration(s.settings) !== t.settingsHash || scheduler.studyDay(now, s.settings.dayStart) !== t.day) fail('This review changed elsewhere. Load the next card.');
-    if (!isLocal(p) && !graphNow().propositions.some(n => n.id === p.id)) fail('The proposition is no longer in the graph.');
+    if (!liveIds(s).has(p.id)) fail('The proposition is no longer in the graph.');
     const { ids } = scopeIds(s, t.scope);
     if (!ids.includes(p.id)) fail('The review selection changed. Load the next card.');
     const c = reviewCues(p, t.scope).find(c => c.id === t.cueId) ?? fail('This card is no longer available in the review selection.');
@@ -524,7 +537,7 @@ function activate(ctx) {
     else if (!scheduler.isDue(p.schedule, now, s.settings.dayStart)) fail('This proposition is not due.');
     return { t, p, c, s };
   }
-  register('next-review', scope => {
+  function nextReview(scope) {
     const s = store.get(), live = liveIds(s), now = Date.now();
     const selection = scopeIds(s, scope), used = counts(s, now);
     const candidates = selection.ids.map(id => s.propositions[id]).filter(p => p && live.has(p.id) && reviewCues(p, scope).length);
@@ -557,28 +570,41 @@ function activate(ctx) {
     const id = randomUUID();
     tickets.set(id, { id, propositionId: p.id, cueId: chosen.id, version: p.version, settingsHash: reviewConfiguration(s.settings), day: scheduler.studyDay(now, s.settings.dayStart), scope: structuredClone(scope), admittingDeckId, revealed: false });
     return { ticket: { id, propositionId: p.id, cueId: chosen.id, question: chosen.question, propositionName: p.name }, remaining };
-  });
+  }
+  register('next-review', nextReview);
   register('reveal-review', ({ ticketId }) => {
     const now = Date.now();
     const { t, p, c, s } = validTicket(ticketId, false, now); t.revealed = true;
     const previews = scheduler.preview(p.schedule, now, s.settings);
     return { answer: c.answer, intervals: Object.fromEntries([1, 2, 3, 4].map(r => [r, previews[r].state === 2 ? previews[r].scheduled_days * 86400000 : previews[r].due - now])) };
   });
-  register('rate-review', ({ ticketId, rating, requestId }) => {
+  register('rate-review', ({ ticketId, rating, requestId, includeNext }) => {
     requiredText(requestId, 'Request ID');
     const previous = store.get().reviews.find(r => r.requestId === requestId);
     if (previous) { if (previous.ticketId !== ticketId || previous.rating !== rating) fail('This request ID was already used for different work.'); return { ok: true }; }
     if (![1, 2, 3, 4].includes(rating)) fail('Invalid rating.');
-    const now = Date.now(), { t } = validTicket(ticketId, true, now);
-    change(s => {
-      const p = prop(s, t.propositionId), c = p.cues.find(c => c.id === t.cueId);
+    const now = Date.now(), { t, s } = validTicket(ticketId, true, now);
+    store.recordReview(t.propositionId, p => {
+      const c = p.cues.find(c => c.id === t.cueId);
       const before = p.schedule, introduced = p.firstReviewedAt == null;
       p.schedule = scheduler.rate(before, rating, now, s.settings);
       p.learningCueId = [1, 3].includes(p.schedule.state) ? c.id : null;
       p.firstReviewedAt ??= now; c.latestRating = rating; c.lastReviewedAt = now; p.version++;
-      s.reviews.push({ id: randomUUID(), requestId, ticketId, propositionId: p.id, cueId: c.id, rating, at: now, before, after: p.schedule, introduced, deckIds: introduced ? memberships(s, p.id) : [], settings: structuredClone(s.settings) });
+      return { id: randomUUID(), requestId, ticketId, propositionId: p.id, cueId: c.id, rating, at: now, before, after: p.schedule, introduced, deckIds: introduced ? memberships(s, p.id) : [], settings: structuredClone(s.settings) };
     });
-    tickets.delete(ticketId); return { ok: true };
+    // A lost response or another tab can leave multiple tickets for this fact.
+    // The committed version invalidates all of them, but not other facts' tickets.
+    for (const issued of tickets.values()) {
+      if (issued.propositionId === t.propositionId && issued.version <= t.version) tickets.delete(issued.id);
+    }
+    notify();
+    if (includeNext === true) {
+      // Selection must see the committed schedule, current time and shared deck
+      // limits. A read failure cannot turn a durable grade into a failed save.
+      try { return { ok: true, next: nextReview(t.scope) }; }
+      catch { /* The client can retry next-review independently. */ }
+    }
+    return { ok: true };
   });
   function sideLinks(s) {
     if (s.sideConversations === undefined) return [];
