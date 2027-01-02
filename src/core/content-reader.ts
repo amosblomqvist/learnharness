@@ -77,6 +77,12 @@ function escapedFenceRanges(text: string, native: LiteralRange[]): { fences: Lit
  * ranges, including nested quotes/lists and implicit container endings.
  * Keep source offsets: never serialize the AST back into Markdown. */
 function nativeLiteralRanges(text: string, offset = 0): LiteralRange[] {
+	// CommonMark code/inlineCode nodes require at least one backtick, tilde
+	// fence (~~~), four-space indent, or tab; skip full Markdown parsing when
+	// none of those markers exist anywhere in the input.
+	if (!text.includes("`") && !text.includes("~~~") && !text.includes("    ") && !text.includes("\t")) {
+		return [];
+	}
 	const pending: MarkdownNode[] = [fromMarkdown(text, { extensions: [math({ singleDollarTextMath: true })], mdastExtensions: [mathFromMarkdown()] })];
 	const ranges: LiteralRange[] = [];
 	while (pending.length) {
@@ -153,7 +159,18 @@ export function readContentSpans(text: string): ContentSpan[] {
 	return spans;
 }
 
+/** Exact necessary condition for `readContentSpans` to emit any math span:
+ * either two dollar signs or a matched legacy delimiter pair (`\(...\)` / `\[...\]`). */
+export function hasPotentialMath(text: string): boolean {
+	const firstDollar = text.indexOf("$");
+	if (firstDollar !== -1 && text.indexOf("$", firstDollar + 1) !== -1) return true;
+	if (text.includes("\\(") && text.includes("\\)")) return true;
+	if (text.includes("\\[") && text.includes("\\]")) return true;
+	return false;
+}
+
 export function mapMathContent(text: string, transform: (body: string, display: boolean) => string): string {
+	if (!hasPotentialMath(text)) return text;
 	return readContentSpans(text).map(span => span.kind === "math" ? span.open + transform(span.body, span.display) + span.close : span.raw).join("");
 }
 
@@ -263,6 +280,17 @@ function decodeEscapedCodeFence(raw: string): string | null {
 /** Document escapes are not arbitrary string decoding. Complete known TeX
  * words win over the prefix `\\n`; native code is never rewritten. */
 export function recoverDocumentLayout(text: string): string {
+	if (!text.includes("\\n")) return text;
+	if (!/`{3,}|~{3,}/.test(text) && !text.includes("\\n\\n")) {
+		let hasUnknownEscapedN = false;
+		for (const match of text.matchAll(/(\\+)(n[A-Za-z]*)/g)) {
+			if (match[1]!.length % 2 === 1 && !knownTexCommand(match[2]!)) {
+				hasUnknownEscapedN = true;
+				break;
+			}
+		}
+		if (!hasUnknownEscapedN) return text;
+	}
 	const spans = readContentSpans(text);
 	const candidates = spans.filter(span => span.kind !== "code").map(span => span.raw).join("\u0000");
 	const declared = new Set([

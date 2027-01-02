@@ -35,13 +35,15 @@
 import type { AssistantMessage, ImageContent, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
 import { nativePoseBlocked, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText, pluginQuestionResultMatches, selectedPracticeHistoryOf, isSelectedPracticeSubmission, type PracticeTargetAnnotation } from "./native-messages.ts";
+import { ANTIGRAVITY_PROVIDER, ANTIGRAVITY_POSE_UNSYNCHRONIZED, ANTIGRAVITY_POSE_METADATA_UNAVAILABLE } from "./contracts/antigravity.ts";
+import { currentValidationEpoch, isOwnedImmutableData } from "./immutable-data.ts";
 import { omitLegacyPluginAnswerConfidence, readPluginQuestionMessageAnnotation, readPluginQuestionCancellation, type PluginQuestionAnnotationRead } from "./plugin-questions.ts";
 import { pluginProblemForCall, type PluginProblemSnapshot } from "./plugin-problems.ts";
 import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
 import { QUESTION_TOOLS } from "./pending.ts";
 import type { SubagentArtifactData, SubagentResultMeta } from "./contracts/jobs.ts";
 import type { PlanBlockData } from "./contracts/chat.ts";
-import { withTranscriptViewSource as sourced } from "./transcript-view-source.ts";
+import { transcriptViewSource, withTranscriptViewSource as sourced } from "./transcript-view-source.ts";
 
 /** One projected transcript part consumed by host renderers and phase/input
  * scanners. type selects the part vocabulary; common fields are optional
@@ -145,32 +147,47 @@ function lastSuccessfulPlanInit(parts: LhViewPart[]): number {
 	return idx;
 }
 
-/** Project the native record (+ live turn working list) into the client's
- *  view messages. Pure: the same input always projects to the same list. */
-export function projectView(messages: readonly LhMessage[], live?: LiveTurnState, pluginRecordBoundPractice = false): LhViewMessage[] {
-	const out: LhViewMessage[] = [];
-	const practice = selectedPracticeHistoryOf(messages);
-	// Output calls become text rather than tool parts, so read settled
-	// failures up front: a failed call must retain the normal error path.
-	const outputErrors = new Map<string, ToolResultMessage>();
-	for (const message of messages) {
-		if (message.role === "toolResult" && message.toolName === SEND_TO_USER_TOOL && message.isError) {
-			outputErrors.set(message.toolCallId, message);
-		}
-	}
+interface ProjectRangeContext {
+	live: LiveTurnState | undefined;
+	pluginRecordBoundPractice: boolean;
+	practice: ReturnType<typeof selectedPracticeHistoryOf>;
+	outputErrors: ReadonlyMap<string, ToolResultMessage>;
+	compaction: ReturnType<typeof activeCompactionOf>;
+	/** Length of the shared cached prefix in `out`. Appending to the final
+	 *  cached assistant group clones only that group instead of mutating it. */
+	cachedPrefixLen: number;
+}
+
+function projectMessagesRange(
+	messages: readonly LhMessage[],
+	startIndex: number,
+	out: LhViewMessage[],
+	ctx: ProjectRangeContext,
+): LhViewMessage[] {
+	const { live, pluginRecordBoundPractice, practice, outputErrors, compaction, cachedPrefixLen } = ctx;
+	let clonedCachedTail = false;
 
 	const lastAssistant = (): LhViewMessage | undefined => {
 		const last = out[out.length - 1];
-		return last && last.role === "assistant" ? last : undefined;
+		if (!last || last.role !== "assistant") return undefined;
+		if (!clonedCachedTail && out.length === cachedPrefixLen) {
+			const cloned: LhViewMessage = { ...last, parts: [...last.parts] };
+			const src = transcriptViewSource(last);
+			if (src) sourced(cloned, src.message, src.messageIndex, src.contentIndex);
+			out[out.length - 1] = cloned;
+			clonedCachedTail = true;
+			return cloned;
+		}
+		return last;
 	};
 	const findToolPart = (result: LhMessage & ToolResultMessage): LhViewPart | undefined => {
 		for (let i = out.length - 1; i >= 0; i--) {
 			// NEWEST-FIRST part scan within a group (the Lacan heal, 2026-10-04):
 			// a result pairs with the most RECENT call carrying its id. Unique
 			// ids (the uniquifier guarantees them for new turns) make scan order
-		// irrelevant; for legacy duplicate-id records (DeepSeek's per-response
-		// `call_0`) this routes each answer to its own call instead of letting
-		// a later result overwrite an earlier question's card.
+			// irrelevant; for legacy duplicate-id records (DeepSeek's per-response
+			// `call_0`) this routes each answer to its own call instead of letting
+			// a later result overwrite an earlier question's card.
 			const parts = out[i]!.parts;
 			for (let p = parts.length - 1; p >= 0; p--) {
 				const part = parts[p]!;
@@ -186,14 +203,8 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 		return undefined;
 	};
 
-	// The active compaction (owner round 14): the fold emits the CUT
-	// DIVIDER — the longer, at-the-seam marker — immediately BEFORE the
-	// first kept message, so the transcript shows exactly where history
-	// was summarized away. Everything before it stays visible to the
-	// user (full history is never hidden); only the MODEL's context jumps.
-	const compaction = activeCompactionOf(messages);
-
-	for (const [mi, m] of messages.entries()) {
+	for (let mi = startIndex; mi < messages.length; mi++) {
+		const m = messages[mi]!;
 		const role = (m as { role?: string }).role;
 
 		if (compaction && m.id === compaction.details.firstKeptMessageId) {
@@ -368,6 +379,167 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 	}
 
 	return out;
+}
+
+/** Project the native record (+ live turn working list) into the client's
+ *  view messages. Pure: the same input always projects to the same list. */
+export function projectView(messages: readonly LhMessage[], live?: LiveTurnState, pluginRecordBoundPractice = false): LhViewMessage[] {
+	const practice = selectedPracticeHistoryOf(messages);
+	// Output calls become text rather than tool parts, so read settled
+	// failures up front: a failed call must retain the normal error path.
+	const outputErrors = new Map<string, ToolResultMessage>();
+	for (const message of messages) {
+		if (message.role === "toolResult" && message.toolName === SEND_TO_USER_TOOL && message.isError) {
+			outputErrors.set(message.toolCallId, message);
+		}
+	}
+	// The active compaction (owner round 14): the fold emits the CUT
+	// DIVIDER — the longer, at-the-seam marker — immediately BEFORE the
+	// first kept message, so the transcript shows exactly where history
+	// was summarized away. Everything before it stays visible to the
+	// user (full history is never hidden); only the MODEL's context jumps.
+	const compaction = activeCompactionOf(messages);
+	return projectMessagesRange(messages, 0, [], {
+		live,
+		pluginRecordBoundPractice,
+		practice,
+		outputErrors,
+		compaction,
+		cachedPrefixLen: 0,
+	});
+}
+
+interface BaseViewProjection {
+	readonly epoch: object;
+	readonly view: readonly LhViewMessage[];
+	readonly ids: ReadonlySet<string>;
+	readonly toolCallIds: ReadonlySet<string>;
+	readonly outputErrors: ReadonlyMap<string, ToolResultMessage>;
+	readonly compaction: ReturnType<typeof activeCompactionOf>;
+	readonly hasSelectedPractice: boolean;
+	readonly hasUnresolvedPluginQuestion: boolean;
+}
+
+const baseViewCache = new WeakMap<readonly LhMessage[], Map<boolean, BaseViewProjection>>();
+
+function getBaseProjection(base: readonly LhMessage[], pluginRecordBoundPractice: boolean): BaseViewProjection {
+	const epoch = currentValidationEpoch();
+	let byMode = baseViewCache.get(base);
+	const cached = byMode?.get(pluginRecordBoundPractice);
+	if (cached && cached.epoch === epoch) return cached;
+
+	const ids = new Set<string>();
+	const toolCallIds = new Set<string>();
+	const outputErrors = new Map<string, ToolResultMessage>();
+	for (const message of base) {
+		if (typeof message.id === "string") ids.add(message.id);
+		if (message.role === "toolResult" && message.toolName === SEND_TO_USER_TOOL && message.isError) {
+			outputErrors.set(message.toolCallId, message);
+		} else if (message.role === "assistant") {
+			for (const block of message.content) {
+				if (block.type === "toolCall") toolCallIds.add(block.id);
+			}
+		}
+	}
+	const practice = selectedPracticeHistoryOf(base);
+	const compaction = activeCompactionOf(base);
+	const view = projectMessagesRange(base, 0, [], {
+		live: undefined,
+		pluginRecordBoundPractice,
+		practice,
+		outputErrors,
+		compaction,
+		cachedPrefixLen: 0,
+	});
+	let hasUnresolvedPluginQuestion = false;
+	for (const msg of view) {
+		for (const part of msg.parts) {
+			if (part.pluginQuestion !== undefined && part.state !== "output-available") {
+				hasUnresolvedPluginQuestion = true;
+				break;
+			}
+		}
+		if (hasUnresolvedPluginQuestion) break;
+	}
+	const entry: BaseViewProjection = {
+		epoch,
+		view,
+		ids,
+		toolCallIds,
+		outputErrors,
+		compaction,
+		hasSelectedPractice: practice !== null,
+		hasUnresolvedPluginQuestion,
+	};
+	if (!byMode) {
+		byMode = new Map();
+		baseViewCache.set(base, byMode);
+	}
+	byMode.set(pluginRecordBoundPractice, entry);
+	return entry;
+}
+
+function isNativePoseErrorSnapshot(entry: LhMessage): boolean {
+	return entry.role === "assistant" && entry.provider === ANTIGRAVITY_PROVIDER && entry.stopReason === "error" &&
+		(entry.errorMessage === ANTIGRAVITY_POSE_UNSYNCHRONIZED || entry.errorMessage === ANTIGRAVITY_POSE_METADATA_UNAVAILABLE);
+}
+
+function canProjectIncrementally(
+	cached: BaseViewProjection,
+	tail: readonly LhMessage[],
+	live: LiveTurnState | undefined,
+): boolean {
+	if (cached.hasSelectedPractice || cached.hasUnresolvedPluginQuestion) return false;
+	if (live) {
+		for (const id of live.streamingIds) {
+			if (cached.ids.has(id)) return false;
+		}
+		for (const callId of live.executions.keys()) {
+			if (cached.toolCallIds.has(callId)) return false;
+		}
+	}
+	for (const m of tail) {
+		const role = (m as { role?: string }).role;
+		if (role === "toolResult" || role === "custom") return false;
+		if (m.lhPracticePose !== undefined || m.lhPracticeClose !== undefined) return false;
+		if (cached.ids.has(m.id)) return false;
+		if (cached.compaction && m.id === cached.compaction.details.firstKeptMessageId) return false;
+		if (role === "assistant") {
+			if (isNativePoseErrorSnapshot(m)) return false;
+			if ((Array.isArray(m.lhPracticePoseAttempts) && m.lhPracticePoseAttempts.length > 0) ||
+				(Array.isArray(m.lhPracticeCloseAttempts) && m.lhPracticeCloseAttempts.length > 0)) return false;
+		}
+	}
+	return true;
+}
+
+/** Incremental projection for an owned immutable `base` plus live `tail`.
+ *  Preserves object identity for all unchanged historical `LhViewMessage`s
+ *  while guaranteeing exact parity with a fresh `projectView(messages, ...)`. */
+export function projectViewIncremental(
+	base: readonly LhMessage[],
+	tail: readonly LhMessage[],
+	messages: readonly LhMessage[],
+	live?: LiveTurnState,
+	pluginRecordBoundPractice = false,
+): LhViewMessage[] {
+	if (base.length === 0 || !isOwnedImmutableData(base)) {
+		return projectView(messages, live, pluginRecordBoundPractice);
+	}
+	const cached = getBaseProjection(base, pluginRecordBoundPractice);
+	if (!canProjectIncrementally(cached, tail, live)) {
+		return projectView(messages, live, pluginRecordBoundPractice);
+	}
+	if (tail.length === 0) return cached.view.slice();
+	const out = cached.view.slice();
+	return projectMessagesRange(messages, base.length, out, {
+		live,
+		pluginRecordBoundPractice,
+		practice: null,
+		outputErrors: cached.outputErrors,
+		compaction: cached.compaction,
+		cachedPrefixLen: cached.view.length,
+	});
 }
 
 /** The dock-owned tools: question tools (client-owned results — the dock
