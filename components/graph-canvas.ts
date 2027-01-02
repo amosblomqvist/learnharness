@@ -658,9 +658,14 @@ export class GraphCanvasRenderer {
 	// ── Cached world geometry ─────────────────────────────────────────────
 	// Everything above is drawn per frame; everything below is derived from
 	// data+visibility+settings+kFit and rebuilt ONLY when one of those
-	// changes (geoVersion). Camera moves just re-rasterize the same paths.
-	private geoVersion = 0; // bump = geometry inputs changed
-	private builtVersion = -1; // version the cache was built at
+	// changes. Camera moves just re-rasterize the same paths.
+	private geoVersion = 0; // bump = Path2D node/edge geometry inputs changed
+	private builtVersion = -1; // version the path cache was built at
+	private nodeLabelVersion = 0; // bump = node label wrap inputs changed
+	private nodeLabelBuiltVersion = -1;
+	private clusterLabelVersion = 0; // bump = cluster label wrap inputs changed
+	private clusterLabelBuiltVersion = -1;
+	private regionVersion = 0; // bump = region centroids/bitmap inputs changed
 	private nodesPath: Path2D | null = null;
 	private shaftsPath: Path2D = new Path2D();
 	private headsPath: Path2D = new Path2D();
@@ -679,6 +684,8 @@ export class GraphCanvasRenderer {
 	private labelLines = new Map<string, string[]>();
 	private worldLabelFont = "";
 	private world: WorldSizes = { nodeR: 0, glowOuter: 0, labelSize: 0, labelGap: 0 };
+	/** Intra-cluster edges, pre-bucketed once per setData. */
+	private edgesByCluster: CanvasEdge[][] = [];
 
 	constructor(
 		canvas: HTMLCanvasElement,
@@ -778,6 +785,19 @@ export class GraphCanvasRenderer {
 	setData(data: CanvasData): void {
 		this.data = data;
 		this.nodeById = new Map(data.nodes.map((n) => [n.id, n]));
+		// Pre-bucket cluster membership + intra-cluster edges once, O(|C|+|E|):
+		// buildRegions then walks only each cluster's own edges.
+		const clusterOf = new Map<string, number>();
+		data.clusters.forEach((cluster, i) => {
+			for (const id of cluster.members) clusterOf.set(id, i);
+		});
+		const edgesByCluster: CanvasEdge[][] = data.clusters.map(() => []);
+		for (const e of data.edges) {
+			const ci = clusterOf.get(e.from);
+			if (ci === undefined || clusterOf.get(e.to) !== ci) continue;
+			edgesByCluster[ci]!.push(e);
+		}
+		this.edgesByCluster = edgesByCluster;
 		let minX = Infinity;
 		let minY = Infinity;
 		let maxX = -Infinity;
@@ -806,12 +826,32 @@ export class GraphCanvasRenderer {
 		this.simCenter = { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
 		this.buildSim();
 		this.geoVersion++; // new data → rebuild world geometry
+		this.nodeLabelVersion++; // new labels → re-wrap
+		this.clusterLabelVersion++; // new cluster labels → re-wrap
+		this.regionVersion++; // new clusters/edges → rebuild regions
 		this.markDirty();
 	}
 
 	setSettings(settings: GraphRenderSettings): void {
+		const prev = this.settings;
 		this.settings = settings;
-		this.geoVersion++; // sizes/wrap width changed → rebuild geometry
+		if (!prev) {
+			this.geoVersion++;
+			this.nodeLabelVersion++;
+			this.clusterLabelVersion++;
+		} else {
+			// Only bump the versions whose inputs actually moved — an
+			// unrelated slider never re-wraps labels or rebuilds regions.
+			if (
+				settings.nodeSize !== prev.nodeSize ||
+				settings.arrowLength !== prev.arrowLength ||
+				settings.labelSize !== prev.labelSize
+			) {
+				this.geoVersion++;
+			}
+			if (settings.labelSize !== prev.labelSize) this.nodeLabelVersion++;
+			if (settings.clusterLabelSize !== prev.clusterLabelSize) this.clusterLabelVersion++;
+		}
 		this.markDirty();
 	}
 
@@ -820,7 +860,7 @@ export class GraphCanvasRenderer {
 	 *  emptied while typing. Forces a region bitmap rebuild. */
 	setRegionTuning(input: Partial<RegionTuning>): void {
 		this.regionTuning = sanitizeRegionTuning(input);
-		this.regionBuiltVersion = -2; // never equals geoVersion → rebuild
+		this.regionBuiltVersion = -2; // never equals regionVersion → rebuild
 		// Off switch turning off: drop the bitmap immediately so the
 		// blit stops on the next frame — the rebuild itself skips all
 		// compute (buildRegions).
@@ -889,8 +929,12 @@ export class GraphCanvasRenderer {
 	}
 
 	setVisible(visible: ReadonlySet<string> | null): void {
+		if (visible === null && this.visible === null) return;
 		this.visible = visible;
 		this.geoVersion++; // member visibility changes hulls + paths
+		this.nodeLabelVersion++; // visible node label set changes → re-wrap
+		this.clusterLabelVersion++; // visible cluster membership changes → re-wrap
+		this.regionVersion++; // visible members feed the region bitmap
 		this.markDirty();
 	}
 
@@ -1171,6 +1215,7 @@ export class GraphCanvasRenderer {
 			}
 		}
 		this.geoVersion++; // positions changed → geometry rebuild in draw()
+		this.regionVersion++; // centroids/bitmap follow positions (throttled in draw)
 		// Settled (drag released long ago, alpha annealed away)?
 		if (!this.dragId && this.sim.alpha() < SIM_SETTLE_ALPHA) {
 			this.simActive = false;
@@ -1259,7 +1304,6 @@ export class GraphCanvasRenderer {
 		if (!data || !settings) return;
 
 		const nodeR = settings.nodeSize;
-		this.worldLabelFont = `${LABEL_WEIGHT} ${settings.labelSize}px ${data.fontFamily}`;
 		this.world = {
 			nodeR,
 			glowOuter: nodeR * GLOW_SCALE,
@@ -1318,17 +1362,45 @@ export class GraphCanvasRenderer {
 		// Cluster regions are NOT built here: they rasterize into their own
 		// low-res bitmap (see buildRegions), on their own rebuild schedule
 		// (live-sim frames skip 2 of 3 rebuilds and blit the last bitmap).
+	}
 
-		// Label wrapping: measureText once per node per geometry build,
-		// never per frame. Wrap width keeps the bigger-label/bigger-wrap
-		// behavior from the sigma era.
-		this.labelLines = new Map();
+	/** Wrap node labels (measureText once per label-version change, never on
+	 *  position-only live-sim ticks). */
+	private buildNodeLabels(): void {
+		this.nodeLabelBuiltVersion = this.nodeLabelVersion;
+		const data = this.data;
+		const settings = this.settings;
+		if (!data || !settings) {
+			this.labelLines = new Map();
+			return;
+		}
 		const ctx = this.ctx;
 		const prevFont = ctx.font;
+		this.worldLabelFont = `${LABEL_WEIGHT} ${settings.labelSize}px ${data.fontFamily}`;
 		ctx.font = this.worldLabelFont;
 		const maxW = LABEL_MAX_WIDTH * (settings.labelSize / LABEL_SIZE);
+		const labelLines = new Map<string, string[]>();
+		const visible = this.visible;
 		for (const n of data.nodes) {
-			if (isVisible(n.id) && !isImpNodeId(n.id)) this.labelLines.set(n.id, wrapLabel(ctx, n.label, maxW));
+			if ((visible && !visible.has(n.id)) || isImpNodeId(n.id)) continue;
+			labelLines.set(n.id, wrapLabel(ctx, n.label, maxW));
+		}
+		ctx.font = prevFont;
+		this.labelLines = labelLines;
+	}
+
+	/** (Re)wrap every region-meta label at the screen-fixed cluster label font. */
+	private wrapRegionMetaLabels(): void {
+		const data = this.data;
+		const settings = this.settings;
+		if (!data || !settings) return;
+		const ctx = this.ctx;
+		const prevFont = ctx.font;
+		ctx.font = `${LABEL_WEIGHT} ${settings.clusterLabelSize}px ${data.fontFamily}`;
+		for (const rm of this.regionMeta) {
+			rm.lines = rm.label
+				? wrapRegionLabel(rm.label, REGION_LABEL_MAX_WIDTH, REGION_LABEL_MAX_LINES, (s) => ctx.measureText(s).width)
+				: null;
 		}
 		ctx.font = prevFont;
 	}
@@ -1387,6 +1459,7 @@ export class GraphCanvasRenderer {
 			this.regionCanvas = null;
 			this.regionRect = null;
 			this.regionMeta = [];
+			this.clusterLabelBuiltVersion = this.clusterLabelVersion;
 			return;
 		}
 		const visible = this.visible;
@@ -1414,19 +1487,21 @@ export class GraphCanvasRenderer {
 			this.regionCanvas = null;
 			this.regionRect = null;
 			this.regionMeta = [];
+			this.clusterLabelBuiltVersion = this.clusterLabelVersion;
 			return;
 		}
 
-		// Which cluster is a node in (for intra-cluster edges)?
-		const clusterOf = new Map<string, number>();
-		data.clusters.forEach((c, i) => {
-			for (const id of c.members) clusterOf.set(id, i);
-		});
-
 		// Label anchors ALWAYS compute (cheap — a centroid pass, no canvas):
 		// cluster labels follow their own `clusterLabels` setting and must
-		// survive the region paint being turned off.
-		this.regionMeta = [];
+		// survive the region paint being turned off. Position-only rebuilds
+		// reuse the previous wrapped lines when the label text is unchanged.
+		const rewrap = this.clusterLabelBuiltVersion !== this.clusterLabelVersion;
+		let needsWrap = rewrap;
+		const prevMeta = new Map<string, { label: string | null; lines: string[] | null }>();
+		if (!rewrap) {
+			for (const rm of this.regionMeta) prevMeta.set(rm.id, rm);
+		}
+		const nextMeta: typeof this.regionMeta = [];
 		data.clusters.forEach((cluster) => {
 			let members = 0;
 			let sumX = 0;
@@ -1440,33 +1515,29 @@ export class GraphCanvasRenderer {
 				sumY += n.y;
 			}
 			if (members > 0) {
-				this.regionMeta.push({
+				const label = cluster.label || null;
+				const prev = rewrap ? undefined : prevMeta.get(cluster.id);
+				const keep = prev !== undefined && prev.label === label;
+				if (!keep && label !== null) needsWrap = true;
+				nextMeta.push({
 					id: cluster.id,
-					label: cluster.label || null,
+					label,
 					cx: sumX / members,
 					cy: sumY / members,
 					hue: clusterHue(cluster.id),
-					lines: null,
+					lines: keep ? prev.lines : null,
 				});
 			}
 		});
+		this.regionMeta = nextMeta;
 
-		// Wrap the region labels ONCE per geometry build, at their
-		// SCREEN-fixed size (viewer-relative labels — this px size is what
-		// lands on screen at any zoom, so the wrap never goes stale mid-
-		// camera-move). Session names are short; file paths are not (wave
-		// 7) — the cap + ellipsis keeps the footprint bounded.
-		const settings = this.settings;
-		if (settings) {
-			const ctx = this.ctx;
-			const prevFont = ctx.font;
-			ctx.font = `${LABEL_WEIGHT} ${settings.clusterLabelSize}px ${data.fontFamily}`;
-			for (const rm of this.regionMeta) {
-				rm.lines = rm.label
-					? wrapRegionLabel(rm.label, REGION_LABEL_MAX_WIDTH, REGION_LABEL_MAX_LINES, (s) => ctx.measureText(s).width)
-					: null;
-			}
-			ctx.font = prevFont;
+		// Wrap the region labels ONLY when a label input moved (new data,
+		// visibility, cluster label size, or explicit setClusterLabels) or a
+		// newly revealed cluster lacks wrapped lines — never on position-only
+		// live-sim ticks.
+		if (needsWrap && this.settings) {
+			this.wrapRegionMetaLabels();
+			this.clusterLabelBuiltVersion = this.clusterLabelVersion;
 		}
 
 		// THE off switch (user 2026-09-15): compute is skipped, not just
@@ -1541,9 +1612,7 @@ export class GraphCanvasRenderer {
 			rctx.beginPath();
 			// Endpoints actually covered by a stroke's round caps.
 			const touched = new Set<string>();
-			for (const e of data.edges) {
-				if (clusterOf.get(e.from) !== ci) continue;
-				if (clusterOf.get(e.to) !== ci) continue;
+			for (const e of this.edgesByCluster[ci] ?? []) {
 				// Search filter: stroke only fully-visible edges. Invisible-node
 				// segments still stroked into the (visible-only) bitmap cut
 				// diagonal hue streaks across other clusters' regions (user-
@@ -1647,16 +1716,29 @@ export class GraphCanvasRenderer {
 		ctx.clearRect(0, 0, w, h);
 
 		this.frameCount++;
-		// Regions: rebuild on stale geometry at rest; during the live sim,
-		// every REGION_EVERY-th frame (others blit the last bitmap).
+		// Regions: rebuild on stale region inputs at rest; during the live
+		// sim, every REGION_EVERY-th frame (others blit the last bitmap).
 		if (
-			this.regionBuiltVersion !== this.geoVersion &&
+			this.regionBuiltVersion !== this.regionVersion &&
 			(!this.simActive || this.frameCount % REGION_EVERY === 0)
 		) {
 			this.buildRegions();
-			this.regionBuiltVersion = this.geoVersion;
+			this.regionBuiltVersion = this.regionVersion;
+		}
+		// Cluster label wrap follows its own version (label text/size/font),
+		// gated on fresh regionMeta so throttled sim frames never advance
+		// clusterLabelBuiltVersion ahead of newly revealed clusters.
+		if (
+			this.regionBuiltVersion === this.regionVersion &&
+			this.clusterLabelBuiltVersion !== this.clusterLabelVersion
+		) {
+			if (this.settings) {
+				this.wrapRegionMetaLabels();
+				this.clusterLabelBuiltVersion = this.clusterLabelVersion;
+			}
 		}
 		if (this.builtVersion !== this.geoVersion) this.buildGeometry();
+		if (this.nodeLabelBuiltVersion !== this.nodeLabelVersion) this.buildNodeLabels();
 		if (!this.nodesPath) return;
 
 		const { x: tx, y: ty, k } = this.transform;
