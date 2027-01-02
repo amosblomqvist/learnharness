@@ -10,7 +10,7 @@
  * 404 unknown chat. Both teach and practice use the shared rendering
  * engine; only this route opts into the learner record projection.
  */
-import { sessionMarkdown } from "@/src/core";
+import { copyImmutableData, sessionMarkdown } from "@/src/core";
 import { getChat } from "@/src/server";
 
 /** Filename-safe title (own module scope on purpose: tiny + pure). `ascii`
@@ -35,7 +35,13 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
 	const { id } = await ctx.params;
 	const record = getChat(id);
 	if (!record) return Response.json({ error: "Unknown chat" }, { status: 404 });
-	const markdown = sessionMarkdown(record.messages, { title: record.title, anchors: false, learnerRecord: true, createdAt: record.createdAt });
+	// Repeated plugin problem lookups can reuse validation on an owned snapshot.
+	// Keep ordinary downloads on their original path without copying the history.
+	const hasPluginProblem = record.messages.some(message =>
+		message.role === "toolResult" && message.details && typeof message.details === "object" && "pluginProblem" in message.details,
+	);
+	const messages = hasPluginProblem ? copyImmutableData(record.messages) : record.messages;
+	const markdown = sessionMarkdown(messages, { title: record.title, anchors: false, learnerRecord: true, createdAt: record.createdAt });
 	return new Response(markdown, {
 		headers: {
 			"content-type": "text/markdown; charset=utf-8",

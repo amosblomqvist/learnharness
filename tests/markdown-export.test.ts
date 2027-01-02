@@ -167,6 +167,34 @@ describe("GET /api/chats/:id/markdown", () => {
 		assert.match(body, /x²\/2 \+ C/);
 	});
 
+	it("preserves both recorded statements for a repeated plugin result and isolates successive downloads", async () => {
+		const chat = createChat("Plugin exercises", "practice");
+		const result = (id: string, statement: string) => ({
+			id, role: "toolResult", toolName: "code_problem", toolCallId: "call", isError: false, timestamp: 1796716801000,
+			details: { pluginProblem: {
+				protocolVersion: 1, problemId: "shared", pluginId: "coding", typeId: "code", label: "Coding practice", contractVersion: 1,
+				input: { statement, mode: "composition", modelSolution: "PRIVATE-SOLUTION", payload: "PRIVATE-PAYLOAD" },
+				problemSchema: { type: "string" }, submissionSchema: { type: "string" },
+				requiresSubmissionRefinement: false, requiresProcessing: false,
+			} },
+		});
+		const pose = { id: "pose", role: "assistant", content: [{ type: "toolCall", id: "call", name: "code_problem", arguments: {} }], timestamp: 1796716800000 };
+		const first = result("r1", "First exercise.");
+		const download = () => GET(new Request("http://x/api"), { params: Promise.resolve({ id: chat.id }) });
+		saveMessages(chat.id, [pose, first, result("r2", "Second exercise.")]);
+		const previous = await download();
+		saveMessages(chat.id, [pose, first, result("r2", "Edited second exercise.")]);
+		const current = await download();
+		for (const [response, statement] of [[previous, "Second exercise."], [current, "Edited second exercise."]] as const) {
+			assert.equal(response.status, 200);
+			const body = await response.text();
+			// Both historical results have the same call and problem IDs; their own
+			// recorded statements, not their position or the latest save, drive output.
+			assert.deepEqual([...body.matchAll(/^### Problem[^\n]*\n\n([^\n]+)/gm)].map(match => match[1]), ["First exercise.", statement]);
+			assert.doesNotMatch(body, /PRIVATE-/);
+		}
+	});
+
 	it("an empty session exports the header and creation time", async () => {
 		const chat = createChat("Quiet one");
 		const res = await GET(new Request("http://x/api"), { params: Promise.resolve({ id: chat.id }) });
