@@ -19,7 +19,7 @@ function fixture() {
 	const animations: ReturnType<typeof makeAnimation>[] = [];
 	function makeAnimation(frames: Keyframe[], options: KeyframeAnimationOptions) {
 		const animation = {
-			frames, duration: options.duration, currentTime: 0 as number | null,
+			frames, duration: options.duration, easing: options.easing, currentTime: 0 as number | null,
 			playState: "running", pending: false, cancelled: false, retargets: 0,
 			effect: {
 				setKeyframes(next: Keyframe[]) { animation.frames = next; animation.retargets++; },
@@ -53,7 +53,7 @@ function fixture() {
 	} as unknown as HTMLElement;
 	const morph = createDockMorph();
 	let reserves = 0;
-	const layout = (key: string, opening: boolean) => morph.layout(shell, key, opening, () => { reserves++; });
+	const layout = (key: string, opening: boolean, duration?: number) => morph.layout(shell, key, opening, () => { reserves++; }, duration);
 	const start = () => {
 		layout("question:false", false);
 		natural = 211.78;
@@ -194,6 +194,25 @@ describe("dock opening height retargeting", () => {
 		assert.equal(closing.retargets, 0);
 		assert.equal(closing.duration, 120);
 		assert.deepEqual(closing.frames, [{ height: "211.78px" }, { height: "44px" }]);
+	});
+	it("reverses a deliberate fold from the actual painted height", () => {
+		const f = fixture();
+		f.natural = 546; f.layout("practice:true", true);
+		f.natural = 144; f.layout("practice:false", false);
+		const closing = f.animations.at(-1)!;
+		assert.equal(closing.duration, 120);
+		assert.equal(closing.easing, "cubic-bezier(0.2, 0.8, 0.2, 1)");
+		f.advance(100); f.visible = 420;
+		f.natural = 546; f.layout("practice:true", true);
+		assert.equal(closing.cancelled, true);
+		assert.deepEqual(f.animations.at(-1)!.frames, [{ height: "420px" }, { height: "546px" }]);
+	});
+	it("skips a motion-sensitive fold", () => {
+		const f = fixture();
+		f.natural = 546; f.layout("practice:true", true);
+		f.natural = 144; f.layout("practice:false", false, 0);
+		assert.equal(f.animations.length, 0);
+		assert.equal(f.reserves, 2);
 	});
 	it("leaves initial appearance and ordinary typing growth unanimated", () => {
 		const f = fixture();

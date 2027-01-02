@@ -59,7 +59,7 @@ async function fixture(kind: "question" | "practice", initialHint?: WidthHint, {
 			pendingThinkingInput={false} preparing={false} preparationStatus={null} onSaveQuestionDraft={noop} compactionRunning={false}
 			onSubmitThinking={noop} requiresReveal={state.requiresReveal} readingThinking="" readingThinkingRevision={0} onReadingThinking={noop}
 			phase="probe" turns={[]} contextTokens={null} cliContextWindow={null} composer={null} onSubmitAnswer={noop}
-			onModelChange={noop} onReserve={noop} onOpenPlan={noop} queuedSteers={[]} />
+			onModelChange={noop} onReserve={noop} onReserveFrame={noop} onOpenPlan={noop} queuedSteers={[]} />
 		</StickToBottom>;
 	}
 	const tree = () => <AppearanceProvider initialTheme={DEFAULT_THEME} initialAppearance={{ adaptiveQuestions: adaptive }}><Overlay /></AppearanceProvider>;

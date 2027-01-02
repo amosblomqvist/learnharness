@@ -236,6 +236,8 @@ body {
 .lh-chat-dock-overlay {
 	inset-inline: var(--lh-dock-scrollbar-inset, 0px);
 }
+/* Native overscroll at the end of a question must stay inside the dock. */
+.lh-chat-dock-overlay [data-dock-contained-questions] [data-dock-scroll-area] { overscroll-behavior-y: contain; }
 
 /* When the dock fills the available chat pane, its shell shares the
    transcript's inset. Base the breakpoint on this pane, not the window:

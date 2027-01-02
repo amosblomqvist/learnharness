@@ -115,32 +115,65 @@ async function wheelTranscriptPadding(page, deltaY, label) {
 	return margin;
 }
 
-async function startTrace(page) {
-	return page.evaluate(({ columnSelector, spacerSelector }) => {
+async function startTrace(page, foldedSelector, postPaint = false) {
+	return page.evaluate(({ columnSelector, spacerSelector, foldedSelector, postPaint }) => {
 		const column = document.querySelector(columnSelector);
 		const content = column.parentElement;
 		const scroll = content.parentElement;
 		const spacer = content.querySelector(spacerSelector);
 		const snapshots = [];
-		let frame;
+		const visible = scroll.getBoundingClientRect();
+		const anchor = foldedSelector && [...column.querySelectorAll("p")].find(p => {
+			const r = p.getBoundingClientRect();
+			return r.top >= visible.top && r.top < visible.top + visible.height / 6;
+		});
+		let frame, timer;
+		let active = true;
 		const record = () => {
-			const sample = { top: scroll.scrollTop, total: scroll.scrollHeight, viewport: scroll.clientHeight, reserve: spacer.offsetHeight };
+			if (!active) return;
+			const overlay = document.querySelector(".lh-chat-dock-overlay");
+			const fixedTop = selector => overlay?.querySelector(selector)?.getBoundingClientRect().top ?? null;
+			const sample = { top: scroll.scrollTop, total: scroll.scrollHeight, viewport: scroll.clientHeight, reserve: spacer.offsetHeight,
+				...(foldedSelector ? {
+					anchor: anchor?.getBoundingClientRect().top ?? null, folded: !!document.querySelector(foldedSelector),
+					dock: overlay.getBoundingClientRect().height, dockTop: overlay.getBoundingClientRect().top,
+					upperTop: fixedTop("[data-dock-scroll-area]"),
+					fixed: [
+						fixedTop('[data-testid="practice-thinking-field"],[data-testid="thinking-field"],[data-testid="answer-field"]'),
+						fixedTop('[data-testid="practice-send"], form button[type="submit"]'),
+						fixedTop("[data-question-options]"),
+						document.querySelector('[data-testid="stats-bar"]')?.getBoundingClientRect().top ?? null,
+					],
+					innerHeight: overlay.querySelector("[data-dock-scroll-area]")?.scrollHeight ?? null,
+					toEnd: scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop,
+				} : {}) };
 			if (JSON.stringify(sample) !== JSON.stringify(snapshots.at(-1))) snapshots.push(sample);
 		};
 		const observer = new ResizeObserver(record);
-		observer.observe(content);
-		observer.observe(spacer);
-		scroll.addEventListener("scroll", record);
-		const tick = () => { record(); frame = requestAnimationFrame(tick); };
-		tick();
+		if (!postPaint) {
+			observer.observe(content);
+			observer.observe(spacer);
+			scroll.addEventListener("scroll", record);
+		}
+		const tick = () => {
+			// A WAAPI geometry sample can precede the reserve's own rAF
+			// update. Only compare the two after that frame's paint.
+			if (postPaint) timer = setTimeout(record, 0);
+			else record();
+			frame = requestAnimationFrame(tick);
+		};
+		record();
+		frame = requestAnimationFrame(tick);
 		window.stopScrollSmokeTrace = () => {
+			active = false;
 			cancelAnimationFrame(frame);
+			clearTimeout(timer);
 			observer.disconnect();
 			scroll.removeEventListener("scroll", record);
 			return snapshots;
 		};
 		return snapshots[0];
-	}, { columnSelector, spacerSelector });
+	}, { columnSelector, spacerSelector, foldedSelector, postPaint });
 }
 
 async function bottom(page) {
@@ -169,6 +202,111 @@ async function waitForNaturalHeight(page, fitsViewport = false) {
 	} catch (error) {
 		if (error.name !== "TimeoutError") throw error;
 		assert.fail(`Unused space remains below the transcript: ${JSON.stringify(await dimensions())}`);
+	}
+}
+
+async function checkExplicitDockInteractions(page, { bar, region, form, kind, atRest, fold }) {
+	// Read after paint, not in the middle of React's layout effects. Record
+	// the actual WAAPI timings without stretching or mocking the transition.
+	const startRevealTrace = () => page.evaluate(() => {
+		const samples = [], animations = [];
+		const original = Element.prototype.animate;
+		Element.prototype.animate = function (frames, options) {
+			const animation = original.call(this, frames, options);
+			if (this.closest(".lh-chat-dock-overlay")) {
+				const keys = animation.effect.getKeyframes();
+				const kind = keys.some(f => f.height !== undefined) ? "height" :
+					keys.some(f => f.maxWidth !== undefined) ? "width" :
+						keys.some(f => f.opacity !== undefined) ? "content" : null;
+				if (kind) {
+					const { duration, easing } = animation.effect.getTiming();
+					animations.push({ kind, duration, easing });
+				}
+			}
+			return animation;
+		};
+		let active = true;
+		const read = () => {
+			if (!active) return;
+			const dock = document.querySelector(".lh-chat-dock-overlay").getBoundingClientRect().height;
+			const spacer = document.querySelector('[data-testid="dock-spacer"]').getBoundingClientRect().height;
+			samples.push({ dock, spacer });
+			requestAnimationFrame(() => setTimeout(read, 0));
+		};
+		requestAnimationFrame(() => setTimeout(read, 0));
+		window.stopExplicitDockTrace = () => {
+			active = false;
+			Element.prototype.animate = original;
+			return { samples, animations };
+		};
+	});
+	for (const motion of ["no-preference", "reduce"]) {
+		await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: motion }]);
+		for (const input of ["click", "Enter"]) {
+			await atRest();
+			await fold("fold before " + motion + " " + input);
+			await delay(300);
+			if (input === "Enter") {
+				// Enter activates a keyboard-focused control, not a control
+				// that the app (or a test's bare .focus()) focused for us.
+				await page.keyboard.down("ArrowRight");
+				await page.$eval(bar, node => node.focus({ preventScroll: true }));
+				await page.keyboard.up("ArrowRight");
+				assert.ok(await page.$eval(bar, node => document.activeElement === node && !node.hasAttribute("data-lh-mouse-focus")), "bar has keyboard focus");
+			}
+			await startRevealTrace();
+			if (input === "click") await page.click(bar);
+			else await page.keyboard.press("Enter");
+			await page.waitForSelector(region, { visible: true });
+			await delay(300);
+			const trace = await page.evaluate(() => window.stopExplicitDockTrace());
+			const label = motion + " " + input;
+			assert.ok(trace.samples.length >= 2, label + ": sampled painted frames");
+			assert.ok(trace.samples.every(sample => Math.abs(sample.dock - sample.spacer) <= 10),
+				label + ": the painted reserve tracks the dock " + JSON.stringify(trace.samples));
+			const animations = trace.animations.filter(a => a.duration > 0);
+			if (motion === "reduce") assert.deepEqual(animations, [], label + ": no dock motion");
+			else {
+				assert.ok(animations.some(a => a.kind === "height") && animations.some(a => a.kind === "content"),
+					label + ": height and content should still animate");
+				for (const a of animations) {
+					assert.equal(a.duration, a.kind === "content" ? 160 : 120, label + ": main duration");
+					assert.equal(a.easing, "cubic-bezier(0.2, 0.8, 0.2, 1)", label + ": main easing");
+				}
+			}
+			await atRest();
+		}
+	}
+	await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "no-preference" }]);
+
+	// The mouse can be on the transcript while focus remains in an answer.
+	// Editing that answer breaks the pair of deliberately separate gestures.
+	const field = form + ' [data-testid="' + (kind === "practice" ? "practice-thinking-field" : "thinking-field") + '"] [contenteditable=true]';
+	for (const input of ["Backspace", "text"]) {
+		await page.click(field);
+		if (input === "Backspace") await page.keyboard.sendCharacter("X");
+		await atRest();
+		const contentBefore = await page.$eval(field, el => el.textContent);
+		await wheelTranscriptPadding(page, -100, "before editor " + input);
+		assert.equal(await page.$(bar), null, "first gesture only arms");
+		await delay(300);
+		if (input === "Backspace") await page.keyboard.press("Backspace");
+		else await page.keyboard.sendCharacter("Q"); // trusted input without keydown
+		assert.notEqual(await page.$eval(field, el => el.textContent), contentBefore, "answer was edited");
+		await wheelTranscriptPadding(page, -100, "after editor " + input);
+		await delay(300);
+		assert.equal(await page.$(bar), null, "editing disarms the previous wheel vote");
+		await wheelTranscriptPadding(page, -100, "fresh second gesture after editor " + input);
+		await page.waitForSelector(bar, { visible: true });
+		await delay(300);
+		await page.click(bar);
+		await page.waitForSelector(region, { visible: true });
+		await atRest();
+		if (input === "text") {
+			await page.click(field);
+			await page.keyboard.press("Backspace");
+		}
+		await delay(300);
 	}
 }
 
@@ -226,6 +364,656 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 		browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 			env: childEnv, userDataDir: path.join(home, "browser"), headless: true, args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"] });
 		const smokeCase = process.env.LH_SCROLL_SMOKE_CASE;
+		const runDockCases = smokeCase !== "narrow-composer" && smokeCase !== "sticky-thinking";
+		if (runDockCases) {
+			for (const kind of ["practice", "teach"]) await t.test(`${kind} dock shares the viewport and gives back folded space`, async child => {
+				const id = `chat_scroll_dock_${kind}`;
+				const at = new Date().toISOString();
+				const problem = assistant("problem", [{ type: "toolCall", id: "p1", name: "problem", arguments: { statement: prose(24), modelSolution: "Synthetic answer." } }], "toolUse");
+				const result = { id: "result", role: "toolResult", toolCallId: "p1", toolName: "problem", content: [{ type: "text", text: "ok" }], isError: false, timestamp: 3 };
+				const tallQuiz = assistant("quiz", [{ ...quiz.content[0], arguments: { ...quiz.content[0].arguments, question: prose(24) } }], "toolUse");
+				await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic dock", kind, createdAt: at, updatedAt: at,
+					messages: [user("u1", "Synthetic lesson"), reply("a1", 36), ...(kind === "practice" ? [problem, result] : [tallQuiz])] }));
+				const page = await browser.newPage();
+				const card = kind === "practice" ? "practice-dock" : "question-dock";
+				const bar = `[data-testid="${card}-bar"]`;
+				const geometry = () => page.$eval(columnSelector, column => {
+					const scroll = column.parentElement.parentElement;
+					const overlay = document.querySelector(".lh-chat-dock-overlay").getBoundingClientRect();
+					const spacer = document.querySelector('[data-testid="dock-spacer"]').getBoundingClientRect();
+					return { column: scroll.clientHeight, dock: overlay.height, spacer: spacer.height,
+						toEnd: scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop };
+				});
+				try {
+					await page.setViewport({ width: 1180, height: 880, hasTouch: true });
+					await page.setRequestInterception(true);
+					page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+					assert.equal((await page.goto(`${base}/chat/${id}`, { timeout: 60_000, waitUntil: "domcontentloaded" }))?.status(), 200);
+					await page.waitForSelector(`[data-testid="${card}"] [data-dock-scroll-area]`, { visible: true });
+					await page.evaluate(() => document.fonts.ready.then(() => undefined));
+					await bottom(page);
+					await delay(450); // Let mount/resize and keyboard-focus scroll settle.
+					const open = await geometry();
+					assert.ok(open.dock <= Math.floor(open.column * 5 / 6) + 2, JSON.stringify(open));
+					assert.ok(open.dock > open.column * 2 / 3, "long content should use its available space");
+					const form = `[data-testid="${card}"]`;
+					const controls = await page.$eval(form, node => {
+						const box = node.closest("[data-dock-viewport]").getBoundingClientRect();
+						const submit = [...node.querySelectorAll("button")].find(button => button.textContent.includes("Submit"));
+						return submit && submit.getBoundingClientRect().top >= box.top && submit.getBoundingClientRect().bottom <= box.bottom + 1;
+					});
+					assert.ok(controls, "submit control remains visible below the scrolling content");
+					const overlay = ".lh-chat-dock-overlay";
+					const region = form + " [data-dock-scroll-area]";
+					// Use a quiet interval for unrelated setup steps. The rapid-pair
+					// regression below deliberately does not wait for that interval.
+					const quiet = () => delay(300);
+					const atRest = async () => {
+						const wait = () => page.waitForFunction(selector => {
+							const el = document.querySelector(selector).parentElement.parentElement;
+							return el.scrollHeight - el.clientHeight - el.scrollTop <= 2;
+						}, {}, columnSelector);
+						await wait(); await delay(100); await wait();
+					};
+					const finishTrace = () => page.evaluate(() => window.stopScrollSmokeTrace());
+					const assertStill = async (label, run, folded = false) => {
+						await atRest();
+						const first = await startTrace(page, bar);
+						await run();
+						await quiet();
+						const trace = await finishTrace();
+						const near = (a, b) => a === null ? b === null : b !== null && Math.abs(a - b) <= 2;
+						assert.ok(trace.every(sample => sample.folded === folded
+							&& near(sample.top, first.top) && near(sample.anchor, first.anchor)
+							&& near(sample.reserve, first.reserve) && near(sample.dockTop, first.dockTop)
+							&& near(sample.upperTop, first.upperTop) && sample.innerHeight === first.innerHeight
+							&& sample.fixed.every((position, index) => near(position, first.fixed[index]))),
+							label + ": the first gesture must not move any part of the dock or transcript: " + JSON.stringify(trace));
+						assert.equal(await page.$(overlay + "[data-dock-pulling], " + overlay + "[data-dock-opening-pull]"), null, "no elastic preview");
+					};
+					const fold = async (label, delta = -8) => {
+						await quiet();
+						await wheelTranscriptPadding(page, -440, label + ": first gesture");
+						await quiet();
+						assert.equal(await page.$(bar), null, "first gesture must leave dock open");
+						await wheelTranscriptPadding(page, delta, label + ": second gesture");
+						await page.waitForSelector(bar, { visible: true });
+					};
+
+					await checkExplicitDockInteractions(page, { bar, region, form, kind, atRest, fold });
+
+					// Two normal wheel notches should work on the second, even
+					// when there wasn't 200 ms of silence between them.
+					await wheelTranscriptPadding(page, -100, "rapid fold pair: first notch");
+					assert.equal(await page.$(bar), null, "scrollable dock's first notch only arms");
+					await delay(65);
+					await page.mouse.wheel({ deltaY: -100 });
+					await page.waitForSelector(bar, { visible: true });
+					await delay(450);
+					await wheelTranscriptPadding(page, 100, "one deliberate notch opens the folded dock");
+					await page.waitForSelector(region, { visible: true });
+					await delay(450);
+
+					// A native inner scroll can leave the browser transaction non-cancelable
+					// even for the next deliberate notch. Only its contained edge may fold.
+					const nestedTop = await page.$eval(region, el => {
+						el.scrollTop = 20;
+						const box = el.getBoundingClientRect();
+						return { x: box.left + box.width / 2, y: box.top + 10, contains: getComputedStyle(el).overscrollBehaviorY };
+					});
+					assert.equal(nestedTop.contains, "contain");
+					await page.mouse.move(nestedTop.x, nestedTop.y);
+					await page.mouse.wheel({ deltaY: -100 });
+					await page.waitForFunction(sel => document.querySelector(sel).scrollTop === 0, {}, region);
+					assert.equal(await page.$(bar), null, "native approach doesn't fold");
+					await delay(90);
+					await page.$eval(region, el => el.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true, cancelable: false })));
+					await page.waitForSelector(bar, { visible: true });
+					await delay(450);
+
+					// Probe the actual scrollport clamp at fractional scale, not a mock of
+					// scrollTop. A pair still opens if the final packet cannot be canceled.
+					const viewport = page.viewport(), scale = kind === "practice" ? 1.25 : 1.5;
+					await page.setViewport({ ...viewport, deviceScaleFactor: scale });
+					const clamp = await page.$eval(columnSelector, (column, scale) => {
+						const scroll = column.parentElement.parentElement, zoom = scroll.style.zoom;
+						scroll.style.zoom = String(scale);
+						const shim = document.createElement("div");
+						shim.dataset.scrollSmokeClamp = ""; shim.style.flex = "none"; scroll.append(shim);
+						let residual = 0;
+						for (let i = 0; i < 32; i++) {
+							shim.style.height = `${10 + i / 8}px`;
+							scroll.scrollTop = scroll.scrollHeight;
+							const clamped = scroll.scrollTop;
+							scroll.scrollTop += 100;
+							residual = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop;
+							if (scroll.scrollTop === clamped && residual > 0.01 && residual <= 2) break;
+						}
+						const t = performance.now();
+						const wheel = (time, cancelable) => {
+							const event = new WheelEvent("wheel", { deltaY: 100, bubbles: true, cancelable });
+							Object.defineProperty(event, "timeStamp", { value: time });
+							column.dispatchEvent(event);
+						};
+						scroll.scrollTop -= 24; wheel(t, true);
+						scroll.scrollTop = scroll.scrollHeight; wheel(t + 90, false);
+						return { residual, zoom };
+					}, scale);
+					assert.ok(clamp.residual > 0.01 && clamp.residual <= 2, `positive clamped residue at ${scale}x: ${clamp.residual}`);
+					await page.waitForSelector(region, { visible: true });
+					await page.$eval(columnSelector, (column, zoom) => {
+						column.parentElement.parentElement.style.zoom = zoom;
+						document.querySelector("[data-scroll-smoke-clamp]").remove();
+					}, clamp.zoom);
+					await page.setViewport(viewport); await bottom(page); await delay(450);
+
+					// A single burst can contain one large wheel event, many packets,
+					// or a long touchpad tail. None of its distance is a second gesture.
+					let margin;
+					await assertStill("one large upward burst", async () => {
+						margin = await wheelTranscriptPadding(page, -1200, "first upward gesture");
+						for (const deltaY of [-100, -90, -70, -50, -30, -10]) await page.mouse.wheel({ deltaY });
+					});
+					// A consumed first gesture may not escape use-stick-to-bottom.
+					const beforeGrowth = await page.$eval(columnSelector, column => {
+						const scroll = column.parentElement.parentElement;
+						const before = { total: scroll.scrollHeight, top: scroll.scrollTop };
+						const el = document.createElement("div"); el.id = "synthetic-growth"; el.style.height = "180px"; column.append(el);
+						return before;
+					});
+					await page.waitForFunction((selector, before) => {
+						const el = document.querySelector(selector).parentElement.parentElement;
+						return el.scrollHeight >= before.total + 175 && el.scrollTop >= before.top + 175 && el.scrollHeight - el.clientHeight - el.scrollTop <= 2;
+					}, {}, columnSelector, beforeGrowth);
+					assert.equal(await page.$('[aria-label="Scroll to bottom"]'), null);
+					await page.$eval("#synthetic-growth", el => el.remove());
+					await delay(450);
+					await wheelTranscriptPadding(page, 80, "reverse direction");
+					await quiet();
+					await assertStill("first gesture after reversal", async () => {
+						margin = await wheelTranscriptPadding(page, -120, "up again");
+					});
+					// A small second gesture, not a pixel threshold, commits a normal
+					// height morph. The spacer must follow the actual painted dock.
+					const beforeFold = await startTrace(page, bar, true);
+					await wheelTranscriptPadding(page, -8, "second upward gesture");
+					await page.waitForSelector(bar, { visible: true });
+					await delay(450);
+					const folded = await geometry();
+					const foldTrace = await finishTrace();
+					assert.ok(foldTrace.filter(sample => !sample.folded).every(sample => Math.abs(sample.top - beforeFold.top) <= 2 && Math.abs(sample.anchor - beforeFold.anchor) <= 2), "Transcript moved before fold");
+					const firstMovement = foldTrace.find(sample => Math.abs(sample.top - beforeFold.top) > 2);
+					assert.ok(firstMovement?.folded && firstMovement.reserve < beforeFold.reserve, "Movement preceded reclaim");
+					assert.equal(foldTrace.filter((sample, index) => sample.folded && !foldTrace[index - 1]?.folded).length, 1, "one fold transition");
+					assert.ok(open.spacer - folded.spacer > 100 && Math.abs(folded.spacer - folded.dock) <= 2, JSON.stringify({ open, folded }));
+					assert.ok(folded.toEnd <= 2, "reserve shrink reaches the real bottom");
+					const steps = foldTrace.filter(sample => sample.folded);
+					assert.ok(new Set(steps.map(sample => sample.reserve)).size >= 3, "reserve follows multiple painted closing frames");
+					assert.ok(steps.every(sample => Math.abs(sample.toEnd) <= 3), "transcript stays anchored to the moving reserve, even on a delayed frame");
+					assert.ok(steps.every(sample => Math.abs(sample.reserve - sample.dock) <= 2), "painted geometry and reserve remain coupled");
+
+					// A non-scroll control or a plugin-owned event does not arm
+					// the folded dock. Nor does a native mixed-axis rounded alignment.
+					await page.$eval(columnSelector, column => {
+						const probe = document.createElement("div");
+						probe.innerHTML = '<div role="tab" tabindex="0">Tab</div><div contenteditable="plaintext-only">Editor</div><details><summary>Disclosure</summary></details>';
+						probe.style.cssText = "position:absolute;top:0;height:0;overflow:hidden";
+						column.append(probe);
+						for (const [selector, key] of [["[role=tab]", "ArrowDown"], ["[contenteditable]", "End"], ["summary", " "]]) {
+							probe.querySelector(selector).dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+						}
+						for (const wheel of [{ deltaX: 50, deltaY: 10 }, { shiftKey: true, deltaY: 50 }]) {
+							probe.dispatchEvent(new WheelEvent("wheel", { ...wheel, bubbles: true, cancelable: true }));
+						}
+						const claimed = new WheelEvent("wheel", { deltaY: 60, bubbles: true, cancelable: true });
+						claimed.preventDefault();
+						probe.dispatchEvent(claimed);
+						probe.remove();
+					});
+					await quiet();
+					assert.ok(await page.$(bar));
+					await page.$eval(columnSelector, column => {
+						const scroll = column.parentElement.parentElement;
+						scroll.scrollTop = scroll.scrollHeight - scroll.clientHeight - 1;
+					});
+					await delay(450);
+					assert.ok((await geometry()).toEnd > 0 && (await geometry()).toEnd <= 2);
+					await page.mouse.wheel({ deltaX: 5, deltaY: 1 });
+					await quiet();
+					assert.ok(await page.$(bar), "a lone pixel of mixed-axis return cannot reveal");
+					assert.equal((await geometry()).toEnd, 0, "native alignment reaches the exact end");
+					// A sideways-dominant approach can reach the end before its
+					// own small vertical-dominant tail. That tail is not a new
+					// deliberate edge gesture just because the axis ratio flipped.
+					await page.$eval(columnSelector, column => {
+						const scroll = column.parentElement.parentElement;
+						scroll.scrollTop = scroll.scrollHeight - scroll.clientHeight - 8;
+					});
+					await delay(450);
+					await wheelTranscriptPadding(page, 0, "diagonal approach to bottom");
+					await page.mouse.wheel({ deltaX: 20, deltaY: 10 });
+					await page.mouse.wheel({ deltaX: 1, deltaY: 8 });
+					await quiet();
+					assert.ok(await page.$(bar), "diagonal arrival's vertical tail does not reopen");
+					assert.ok((await geometry()).toEnd <= 2, "diagonal arrival reaches the true end");
+					await wheelTranscriptPadding(page, 100, "fresh deliberate gesture after diagonal arrival");
+					await page.waitForSelector(region, { visible: true });
+					await delay(450);
+					await fold("close before sideways touch arrival");
+					await delay(450);
+					// Chromium can also finish a single pixel of native alignment
+					// during a sideways-dominant touch, even though no deliberate
+					// vertical gesture has been recognized by the dock.
+					await page.$eval(columnSelector, column => {
+						const scroll = column.parentElement.parentElement;
+						scroll.scrollTop = scroll.scrollHeight - scroll.clientHeight - 1;
+					});
+					await delay(450);
+					assert.ok((await geometry()).toEnd > 0 && (await geometry()).toEnd <= 2);
+					const diagonalMargin = await wheelTranscriptPadding(page, 0, "sideways touch at rounded bottom");
+					const touchY = diagonalMargin.y + 45;
+					assert.ok(await page.$eval(columnSelector, (node, x, y) => document.elementFromPoint(x, y) === node, diagonalMargin.x, touchY), "diagonal touch starts on transcript padding");
+					const diagonalFinger = await page.touchscreen.touchStart(diagonalMargin.x, touchY);
+					for (const [x, y] of [[11, -9], [23, -19], [34, -28]]) {
+						await diagonalFinger.move(diagonalMargin.x + x, touchY + y);
+						await delay(35);
+					}
+					await diagonalFinger.end();
+					await delay(450);
+					assert.ok(await page.$(bar), "sideways-dominant native touch arrival is not an opening gesture");
+					assert.equal((await geometry()).toEnd, 0, "native touch reaches the exact end");
+					// A local pointerdown while the height morph is in flight must
+					// not cancel the bottom anchor or revive the initiating gesture.
+					await page.evaluate(({ overlay, bar }) => {
+						window.scrollSmokeOpeningPointer = false;
+						const dock = document.querySelector(overlay);
+						const watch = () => {
+							const shell = dock.querySelector("[data-attachment-composer]");
+							const target = dock.querySelector('[data-testid="practice-thinking-field"],[data-question-options]');
+							if (!dock.querySelector(bar) && target && shell.getAnimations().some(animation => animation.playState === "running")) {
+								target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+								window.scrollSmokeOpeningPointer = true;
+								observer.disconnect();
+							}
+						};
+						const observer = new MutationObserver(watch);
+						observer.observe(dock, { childList: true, attributes: true, subtree: true });
+					}, { overlay, bar });
+					await wheelTranscriptPadding(page, 440, "one vertical opening gesture after diagonal-only arrival");
+					for (const deltaY of [90, 60, 30, 10]) await page.mouse.wheel({ deltaY });
+					await page.waitForSelector(region, { visible: true });
+					await delay(450);
+					assert.ok(await page.evaluate(() => window.scrollSmokeOpeningPointer), "a local pointerdown arrived during the opening morph");
+					assert.ok((await geometry()).toEnd <= 2, "opening preserves the bottom anchor");
+
+					// Keep the opening morph observable while a reverse wheel burst
+					// begins. Reversal at the dock padding must not forward scroll
+					// to the transcript during the transition. Once the animation
+					// settles, that same stream must be eligible to arm a close.
+					await fold("close before reverse-wheel opening");
+					await delay(450);
+					const reviewShell = "[data-attachment-composer]";
+					await page.$eval(reviewShell, node => {
+						const animate = node.animate.bind(node);
+						node.animate = (frames, options) => animate(frames, { ...options, duration: 700 });
+					});
+					await page.evaluate(({ overlay, bar, region, reviewShell, columnSelector }) => {
+						// Start at the first animated frame, not after a Puppeteer
+						// round trip that could accidentally become a new wheel burst.
+						window.scrollSmokeReverse = new Promise((resolve, reject) => {
+							const deadline = performance.now() + 3000;
+							const samples = [];
+							let post = 0;
+							const step = () => {
+								const dock = document.querySelector(overlay);
+								const animate = !!dock?.querySelector(reviewShell)?.getAnimations().some(animation => animation.playState === "running");
+								if (!samples.length && (document.querySelector(bar) || !document.querySelector(region) || !animate)) {
+									if (performance.now() > deadline) { reject(new Error("No opening animation")); return; }
+									requestAnimationFrame(step);
+									return;
+								}
+								// Use dock padding: forwarding would synchronously move
+								// the transcript, unlike a dispatch on a scrollable child.
+								const scroll = document.querySelector(columnSelector).parentElement.parentElement;
+								const before = scroll.scrollTop;
+								const event = new WheelEvent("wheel", { deltaY: -120 / (1 + samples.length / 5), bubbles: true, cancelable: true });
+								dock.dispatchEvent(event);
+								samples.push({ animate, prevented: event.defaultPrevented, movement: scroll.scrollTop - before, folded: !!document.querySelector(bar) });
+								if ((!animate && ++post >= 3) || performance.now() > deadline) { resolve(samples); return; }
+								setTimeout(step, 50);
+							};
+							requestAnimationFrame(step);
+						});
+					}, { overlay, bar, region, reviewShell, columnSelector });
+					await wheelTranscriptPadding(page, 8, "commit opening before reversal");
+					const reversedWheel = await page.evaluate(() => window.scrollSmokeReverse);
+					assert.ok(reversedWheel.some(sample => sample.animate) && reversedWheel.filter(sample => !sample.animate).length >= 3, JSON.stringify(reversedWheel));
+					assert.ok(reversedWheel.filter(sample => sample.animate).every(sample => sample.prevented && Math.abs(sample.movement) <= 2), "reverse wheel cannot escape an opening dock: " + JSON.stringify(reversedWheel));
+					assert.ok(reversedWheel.every(sample => !sample.folded), "one continuous reversed burst never folds the dock again");
+					await quiet();
+					assert.ok((await geometry()).toEnd <= 2, "opening anchor survives the reversed burst");
+					await page.$eval(overlay, node => node.dispatchEvent(new WheelEvent("wheel", { deltaY: -8, bubbles: true, cancelable: true })));
+					await page.waitForSelector(bar, { visible: true });
+					await delay(850);
+
+					// A new upward touch contact starting on either edge during
+					// an opening transition must be explicitly
+					// consumed. Synthetic TouchEvents prove cancellation (unlike
+					// relying on a particular browser's inertial native behavior).
+					await page.evaluate(({ overlay, bar, region, reviewShell, columnSelector }) => {
+						window.scrollSmokeOpeningTouch = new Promise((resolve, reject) => {
+							const deadline = performance.now() + 3000;
+							const wait = () => {
+								const dock = document.querySelector(overlay);
+								const target = document.querySelector(region);
+								const animate = dock?.querySelector(reviewShell)?.getAnimations().some(animation => animation.playState === "running");
+								if (!target || document.querySelector(bar) || !animate) {
+									if (performance.now() > deadline) { reject(new Error("No opening animation for touch")); return; }
+									requestAnimationFrame(wait);
+									return;
+								}
+								target.scrollTop = 0;
+								const scroll = document.querySelector(columnSelector).parentElement.parentElement;
+								const contact = (surface, identifier) => {
+									const r = surface.getBoundingClientRect();
+									const y = Math.max(0, r.top) + 20;
+									const touch = clientY => new Touch({ identifier, target: surface, clientX: r.x + 18, clientY });
+									const send = (type, clientY) => {
+										const changed = [touch(clientY)];
+										const active = type === "touchend" ? [] : changed;
+										const event = new TouchEvent(type, { bubbles: true, cancelable: true, touches: active, targetTouches: active, changedTouches: changed });
+										surface.dispatchEvent(event);
+										return event.defaultPrevented;
+									};
+									const before = scroll.scrollTop;
+									send("touchstart", y);
+									const prevented = send("touchmove", y + 70);
+									const movement = scroll.scrollTop - before;
+									send("touchend", y + 70);
+									return { prevented, movement };
+								};
+								resolve({
+									inner: contact(target, 99),
+									transcript: contact(document.querySelector(columnSelector), 100),
+								});
+							};
+							requestAnimationFrame(wait);
+						});
+					}, { overlay, bar, region, reviewShell, columnSelector });
+					const openingMargin = await wheelTranscriptPadding(page, 8, "commit opening before fresh touch");
+					const freshTouch = await page.evaluate(() => window.scrollSmokeOpeningTouch);
+					assert.ok(Object.values(freshTouch).every(sample => sample.prevented && Math.abs(sample.movement) <= 2), "fresh touch cannot escape either edge of the opening dock: " + JSON.stringify(freshTouch));
+					// Also exercise a real new CDP touch contact on transcript
+					// padding during this same stretched opening, the repro
+					// where native scrolling displaced the transcript.
+					assert.ok(await page.$eval(reviewShell, node => node.getAnimations().some(animation => animation.playState === "running")), "opening still animating");
+					assert.ok(await page.$eval(columnSelector, (node, point) => document.elementFromPoint(point.x, point.y) === node, openingMargin), "fresh touch starts on transcript padding");
+					const openingFinger = await page.touchscreen.touchStart(openingMargin.x, openingMargin.y);
+					await openingFinger.move(openingMargin.x, openingMargin.y + 45);
+					await openingFinger.move(openingMargin.x, openingMargin.y + 150);
+					await openingFinger.end();
+					await delay(850);
+					assert.ok((await geometry()).toEnd <= 2 && !await page.$(bar));
+					await page.$eval(reviewShell, node => { delete node.animate; });
+
+					// Native inner scrolling gets its own entire burst, including
+					// packets after the scrollbar reaches the edge. That arrival is
+					// gesture one; the next deliberate gesture may fold the dock.
+					const nested = await page.$eval(region, el => {
+						el.scrollTop = 100;
+						const box = el.getBoundingClientRect();
+						return { x: box.x + box.width / 2, y: box.y + Math.min(box.height / 2, 24), top: el.scrollTop };
+					});
+					assert.ok(nested.top >= 100);
+					await assertStill("nested wheel stays native", async () => {
+						await page.mouse.move(nested.x, nested.y);
+						await page.mouse.wheel({ deltaY: -50 });
+						await page.waitForFunction((selector, top) => document.querySelector(selector).scrollTop < top - 20, {}, region, nested.top);
+					});
+					await assertStill("inner arrival and inertia", async () => {
+						await page.$eval(region, el => { el.scrollTop = 20; });
+						await page.mouse.move(nested.x, nested.y);
+						await page.mouse.wheel({ deltaY: -120 });
+						await page.waitForFunction(selector => document.querySelector(selector).scrollTop === 0, {}, region);
+						await page.$eval(region, el => {
+							for (const wheel of [{ deltaX: 2, deltaY: -1 }, { deltaX: 0, deltaY: 0 }]) {
+								el.dispatchEvent(new WheelEvent("wheel", { ...wheel, bubbles: true, cancelable: true }));
+							}
+						});
+						for (const deltaY of [-100, -70, -30, -10]) await page.mouse.wheel({ deltaY });
+						await page.$eval(region, el => el.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true, cancelable: false })));
+					});
+					await page.mouse.move(nested.x, nested.y);
+					await page.mouse.wheel({ deltaY: -8 });
+					await page.waitForSelector(bar, { visible: true });
+					await delay(450);
+					assert.ok((await geometry()).toEnd <= 2);
+
+					// Return through the transcript normally (the arrival burst
+					// never reopens); a separate downward gesture does.
+					await wheelTranscriptPadding(page, -160, "read older history");
+					await page.waitForFunction(selector => { const el = document.querySelector(selector).parentElement.parentElement; return el.scrollHeight - el.clientHeight - el.scrollTop >= 100; }, {}, columnSelector);
+					await quiet();
+					await wheelTranscriptPadding(page, 200, "reach latest transcript");
+					await page.mouse.wheel({ deltaY: 120 });
+					await delay(300);
+					assert.ok(await page.$(bar), "arrival burst does not reveal the dock");
+					assert.ok((await geometry()).toEnd <= 2);
+					await wheelTranscriptPadding(page, 8, "separate downward gesture at bottom");
+					await page.waitForSelector(region, { visible: true });
+					await delay(450);
+
+					// Consume both committing overshoot and continuation. A new
+					// scroll after folding is ordinary native transcript movement.
+					await quiet();
+					await wheelTranscriptPadding(page, -440, "first gesture before overshoot");
+					await quiet();
+					const beforeExcess = await startTrace(page, bar);
+					await wheelTranscriptPadding(page, -440, "second oversized gesture");
+					await page.waitForSelector(bar, { visible: true });
+					await page.mouse.wheel({ deltaY: -40 });
+					await delay(650);
+					const excess = await geometry();
+					const excessTrace = await finishTrace();
+					assert.ok(excessTrace.filter(sample => sample.folded).every(sample => Math.abs(sample.toEnd) <= 3), "committed gesture never replays overshoot");
+					assert.ok(excessTrace.filter(sample => !sample.folded).every(sample => Math.abs(sample.top - beforeExcess.top) <= 2));
+					assert.ok(excess.toEnd <= 2);
+					await wheelTranscriptPadding(page, -40, "new scroll after fold");
+					await page.waitForFunction(selector => { const el = document.querySelector(selector).parentElement.parentElement; return el.scrollHeight - el.clientHeight - el.scrollTop >= 37; }, {}, columnSelector);
+					assert.ok((await geometry()).toEnd <= 43, "only new scroll distance is applied");
+					assert.ok(await page.$(bar));
+					await page.click(bar);
+					await page.waitForSelector(region, { visible: true });
+					await delay(450);
+
+					// Explicit navigation remains immediate, including a key
+					// pressed before the closing animation has settled.
+					if (kind === "practice") {
+						const shell = "[data-attachment-composer]";
+						await page.$eval(shell, node => {
+							const animate = node.animate.bind(node);
+							node.animate = (frames, options) => animate(frames, { ...options, duration: 700 });
+						});
+						for (const key of ["End", "PageDown"]) {
+							await atRest();
+							await page.$eval(columnSelector, column => { const el = column.parentElement.parentElement; el.tabIndex = 0; el.focus({ preventScroll: true }); });
+							await fold("fold before " + key);
+							assert.ok(await page.$eval(shell, node => node.getAnimations().some(animation => animation.playState === "running")));
+							await page.keyboard.press(key);
+							await page.waitForSelector(region, { visible: true, timeout: 3000 });
+							await delay(850);
+							await atRest();
+							assert.ok((await geometry()).toEnd <= 2 && !await page.$(bar), key + " reveals immediately");
+						}
+						await fold("fold before external navigation");
+						const externalTop = await page.$eval(columnSelector, column => {
+							const scroll = column.parentElement.parentElement;
+							scroll.scrollTop = Math.max(0, scroll.scrollTop - 900);
+							return scroll.scrollTop;
+						});
+						await delay(850);
+						const preservedTop = await page.$eval(columnSelector, column => column.parentElement.parentElement.scrollTop);
+						assert.ok(Math.abs(preservedTop - externalTop) <= 2, "independent scroll navigation takes precedence");
+						await page.click(bar);
+						await page.waitForSelector(region, { visible: true });
+						await delay(850);
+						// External movement in the same task as the committing
+						// event cannot remove the animated reserve.
+						for (let attempt = 0; attempt < 2; attempt++) {
+							await atRest();
+							await quiet();
+							await wheelTranscriptPadding(page, -120, "first gesture before same-task navigation");
+							await quiet();
+							await startTrace(page, bar);
+							await page.$eval(columnSelector, column => {
+								const scroll = column.parentElement.parentElement;
+								scroll.dispatchEvent(new WheelEvent("wheel", { deltaY: -350, bubbles: true, cancelable: true }));
+								scroll.scrollTop -= 120;
+							});
+							await page.waitForSelector(bar, { visible: true });
+							await delay(850);
+							const trace = await finishTrace();
+							const closing = trace.filter(sample => sample.folded);
+							assert.ok(new Set(closing.map(sample => sample.reserve)).size >= 5);
+							assert.ok(closing.every((sample, i) => (!i || Math.abs(sample.top - closing[i - 1].top) < 150) && Math.abs(sample.reserve - sample.dock) < 100));
+							await page.click(bar);
+							await page.waitForSelector(region, { visible: true });
+							await delay(850);
+						}
+						await page.$eval(shell, node => { delete node.animate; });
+					}
+
+					// Both native docks: a tap is not a swipe; multiple moves in
+					// one contact are not a second gesture even after a pause.
+					await atRest();
+					margin = await wheelTranscriptPadding(page, 0, "touch test location");
+					await assertStill("first touch contact", async () => {
+						const tap = await page.touchscreen.touchStart(margin.x, margin.y);
+						await tap.end();
+						const finger = await page.touchscreen.touchStart(margin.x, margin.y);
+						await finger.move(margin.x, margin.y + 80);
+						await delay(300);
+						await finger.move(margin.x, margin.y + 168);
+						await finger.end();
+					});
+					const secondClose = await page.touchscreen.touchStart(margin.x, margin.y);
+					await secondClose.move(margin.x, margin.y + 28);
+					await page.waitForSelector(bar, { visible: true });
+					await secondClose.move(margin.x, margin.y + 130);
+					await secondClose.end();
+					await delay(650);
+					assert.ok((await geometry()).toEnd <= 2, "touch overshoot is consumed");
+					const openFinger = await page.touchscreen.touchStart(margin.x, margin.y + 210);
+					await openFinger.move(margin.x, margin.y + 138);
+					await openFinger.move(margin.x, margin.y + 40);
+					await openFinger.end();
+					await page.waitForSelector(region, { visible: true });
+					await delay(450);
+					await atRest();
+
+					if (kind === "practice") {
+						await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
+						await assertStill("reduced motion first gesture", async () => {
+							await wheelTranscriptPadding(page, -440, "reduced motion first gesture");
+						});
+						await wheelTranscriptPadding(page, -8, "reduced motion second gesture");
+						await page.waitForSelector(bar, { visible: true });
+						await delay(450);
+						await page.click(bar);
+						await page.waitForSelector(region, { visible: true });
+						await atRest();
+						await page.$eval(columnSelector, column => { const el = column.parentElement.parentElement; el.tabIndex = 0; el.focus({ preventScroll: true }); });
+						await page.keyboard.press("PageUp");
+						await page.waitForSelector(bar, { visible: true });
+						await delay(450);
+						assert.ok((await geometry()).toEnd <= 2, "first PageUp closes before reading movement");
+						await page.keyboard.press("PageUp");
+						await page.waitForFunction(selector => { const el = document.querySelector(selector).parentElement.parentElement; return el.scrollHeight - el.clientHeight - el.scrollTop > 100; }, {}, columnSelector);
+						assert.ok(await page.$(bar));
+					}
+					child.diagnostic(JSON.stringify({ open, folded, excess }));
+				} finally { await page.close(); }
+			});
+		}
+		if (runDockCases) {
+			for (const kind of ["practice", "teach"]) await t.test(`${kind} non-scrollable dock folds and unfolds on one gesture`, async () => {
+				const id = `chat_scroll_short_dock_${kind}`, at = new Date().toISOString();
+				const problem = assistant("problem", [{ type: "toolCall", id: "p1", name: "problem", arguments: { statement: "What is voltage?", modelSolution: "Potential difference." } }], "toolUse");
+				const result = { id: "result", role: "toolResult", toolCallId: "p1", toolName: "problem", content: [{ type: "text", text: "ok" }], isError: false, timestamp: 3 };
+				await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Short dock", kind, createdAt: at, updatedAt: at,
+					messages: [user("u1", "Synthetic lesson"), reply("a1", 36), ...(kind === "practice" ? [problem, result] : [quiz])] }));
+				const page = await browser.newPage();
+				const card = kind === "practice" ? "practice-dock" : "question-dock";
+				const bar = `[data-testid="${card}-bar"]`, region = `[data-testid="${card}"] [data-dock-scroll-area]`;
+				try {
+					await page.setViewport({ width: 1180, height: 880, hasTouch: true });
+					await page.setRequestInterception(true);
+					page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+					assert.equal((await page.goto(`${base}/chat/${id}`, { timeout: 60_000, waitUntil: "domcontentloaded" }))?.status(), 200);
+					await page.waitForSelector(region, { visible: true });
+					await page.evaluate(() => document.fonts.ready.then(() => undefined));
+					await bottom(page); await delay(450);
+					const scrollers = await page.$eval(".lh-chat-dock-overlay", el => [...el.querySelectorAll("*")].filter(n =>
+						n instanceof HTMLElement && n.clientHeight > 0 && n.getClientRects().length && /^(auto|scroll)$/.test(getComputedStyle(n).overflowY)
+						&& n.scrollHeight > n.clientHeight && getComputedStyle(n).visibility === "visible").map(n => n.outerHTML.slice(0, 100)));
+					assert.deepEqual(scrollers, [], "the test's short dock must have no actual vertical scrolling");
+					await wheelTranscriptPadding(page, -100, "one wheel on non-scrollable dock");
+					await page.waitForSelector(bar, { visible: true });
+					await delay(450);
+					await wheelTranscriptPadding(page, 100, "one wheel at folded bottom");
+					await page.waitForSelector(region, { visible: true });
+					await delay(450);
+					const margin = await wheelTranscriptPadding(page, 0, "single touch fold location");
+					const close = await page.touchscreen.touchStart(margin.x, margin.y);
+					await close.move(margin.x, margin.y + 70); await close.end();
+					await page.waitForSelector(bar, { visible: true });
+					await delay(450);
+					const open = await page.touchscreen.touchStart(margin.x, margin.y + 100);
+					await open.move(margin.x, margin.y + 30); await open.end();
+					await page.waitForSelector(region, { visible: true });
+					await delay(450);
+					assert.ok(await page.$eval(columnSelector, column => {
+						const el = column.parentElement.parentElement;
+						return el.scrollHeight - el.clientHeight - el.scrollTop <= 2;
+					}), "one touch reopening follows the bottom");
+				} finally { await page.close(); }
+			});
+			await t.test("the scroll-down button stays reachable when the entire dock scrolls", async () => {
+				const id = "chat_tiny_dock";
+				const at = new Date().toISOString();
+				await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic tiny dock",
+					createdAt: at, updatedAt: at, messages: [user("u1", "Synthetic lesson"), reply("a1", 36)] }));
+				const page = await browser.newPage();
+				const button = '[aria-label="Scroll to bottom"]';
+				try {
+					await page.setViewport({ width: 1180, height: 880 });
+					await page.setRequestInterception(true);
+					page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+					assert.equal((await page.goto(`${base}/chat/${id}`, { timeout: 60_000, waitUntil: "domcontentloaded" }))?.status(), 200);
+					await page.waitForSelector(inputSelector("composer"));
+					await page.evaluate(() => document.fonts.ready.then(() => undefined));
+					await bottom(page);
+					await delay(450);
+					await wheelTranscriptPadding(page, -1500, "park the transcript");
+					await delay(450);
+					await wheelTranscriptPadding(page, -400, "continue reading");
+					await page.waitForSelector(button);
+					await delay(400);
+					await page.setViewport({ width: 1180, height: 230 });
+					await page.waitForFunction(() => getComputedStyle(document.querySelector(".lh-chat-dock-overlay").lastElementChild).overflowY === "auto");
+					await delay(250);
+					const hit = await page.$eval(button, node => {
+						const r = node.getBoundingClientRect();
+						return node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+					});
+					assert.ok(hit, "scroll button must be clickable even when its former parent scrolls");
+					await page.click(button);
+					await page.waitForSelector(button, { hidden: true });
+				} finally { await page.close(); }
+			});
+		}
+
+		if (smokeCase === "dock-budget") return;
 		if (smokeCase !== "sticky-thinking") await t.test("narrow composer controls", async child => {
 			try { await checkNarrowComposer({ browser, base, data, request, child, customModel: model, quiz }); }
 			finally { await request(base, "/api/settings/appearance", "PUT", {}); }
@@ -365,9 +1153,9 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				replyStart = scenario === "send" ? Promise.withResolvers() : undefined;
 				replyDone = Promise.withResolvers();
 				const history = [user("u1", "Earlier synthetic question."), reply("a1", answer ? 12 : 2), user("u2", "Another synthetic question."), reply("a2", answer ? 14 : 3)];
-				// With the tall draft this still overflows the viewport even when
-				// the transcript has no extra padding; after submit it fits again.
-				const messages = [...(short ? [] : history), user("u3", "Synthetic start of the last turn."), reply("a3", short ? 2 : answer ? 4 : 36), ...(answer ? [quiz] : [])];
+				// Keep enough history to be scrolled with a tall draft, even in
+				// short sessions whose settled transcript fits the viewport.
+				const messages = [...(short ? [] : history), user("u3", "Synthetic start of the last turn."), reply("a3", answer ? 4 : 36), ...(answer ? [quiz] : [])];
 				await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic Scroll Smoke", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages }));
 				const page = await browser.newPage();
 				const navigations = [];
@@ -377,7 +1165,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				page.on("console", msg => { if (["warning", "error"].includes(msg.type())) browserErrors.push(msg.text()); });
 				try {
 					page.setDefaultTimeout(15_000);
-					await page.setViewport({ width: 1180, height: short ? 920 : 880 });
+					await page.setViewport({ width: 1180, height: short ? 960 : 880 });
 					await page.setRequestInterception(true);
 					page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
 					const load = { timeout: answer ? 15_000 : 45_000 }; // First route compiles cold.
@@ -397,6 +1185,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					await page.focus(selector);
 					if (answer) {
 						const reserveBefore = await page.$eval(spacerSelector, el => el.offsetHeight);
+						const fieldBefore = await page.$eval(selector, el => el.scrollHeight);
 						for (let i = 0; i < 14; i++) {
 							if (i) {
 								await page.keyboard.down("Shift");
@@ -405,7 +1194,14 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 							}
 							await page.keyboard.type(`Example draft line ${i + 1}`);
 						}
-						await page.waitForFunction((spacer, prior) => document.querySelector(spacer).offsetHeight > prior + 100, {}, spacerSelector, reserveBefore);
+						// A tall draft must really grow, but the overlay stops at its
+						// viewport budget; additional draft lines scroll within it.
+						await page.waitForFunction(({ field, spacer, column, reserveBefore, fieldBefore }) => {
+							const scroll = document.querySelector(column).parentElement.parentElement;
+							const maximum = Math.floor(scroll.clientHeight * 5 / 6);
+							return document.querySelector(field).scrollHeight > fieldBefore + 100
+								&& document.querySelector(spacer).offsetHeight >= Math.min(reserveBefore + 101, maximum) - 1;
+						}, {}, { field: selector, spacer: spacerSelector, column: columnSelector, reserveBefore, fieldBefore });
 						await page.$eval(selector, el => {
 							const selection = getSelection(), range = document.createRange();
 							range.selectNodeContents(el);
@@ -414,6 +1210,14 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						await page.keyboard.press("Backspace");
 					}
 					await page.keyboard.type("Synthetic input.");
+					if (short) {
+						// Keep the pre-submit form visibly tall with editable blank
+						// lines, not stale spacer height. The submitted text trims
+						// to one line, so the real submit handoff has space to give back.
+						await page.keyboard.down("Shift");
+						try { for (let i = 0; i < 13; i++) await page.keyboard.press("Enter"); }
+						finally { await page.keyboard.up("Shift"); }
+					}
 					assert.equal(await page.$eval(selector, el => el.textContent.trim()), "Synthetic input.");
 					await bottom(page);
 					const before = await startTrace(page);
@@ -455,7 +1259,14 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						await delay(400); // Include the settle animation, not just the status flip.
 						const settled = await page.evaluate(() => window.stopScrollSmokeTrace());
 						assert.ok(settled.every(({ top }) => Math.abs(top - reading.top) <= 1), `Settle moved the reader: ${JSON.stringify(settled)}`);
-						assert.ok(settled.at(-1).total < reading.total, "Space below the reading viewport was not released");
+						// Spare height may have gone away when the draft was erased, before
+						// settlement. Only real content or the floor protecting this reader
+						// (three pixels past the viewport) can justify remaining space.
+						const natural = await page.$eval(columnSelector, column =>
+							column.getBoundingClientRect().height + document.querySelector(".lh-chat-dock-overlay").getBoundingClientRect().height);
+						const allowed = Math.ceil(Math.max(natural, reading.top + reading.viewport + 3));
+						assert.ok(settled.at(-1).total <= allowed + 1,
+							`Space below the reading viewport was not released: ${JSON.stringify({ reading, settled, natural, allowed })}`);
 						await bottom(page);
 						await waitForNaturalHeight(page);
 						return;
