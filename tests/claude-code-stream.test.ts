@@ -924,7 +924,7 @@ test("a call the CLI could not parse may be followed by ordinary text instead of
 	});
 }
 
-test("usage maps input/output/cacheRead/cacheWrite with zero cost, message_delta overriding message_start", async (t) => {
+test("usage maps input/output/cacheRead/cacheWrite/cacheWrite1h with zero cost, message_delta overriding message_start", async (t) => {
 	const { events } = await runScenario(t, getToolScenario());
 	const done = getLastEvent(events);
 	assert.ok(done.type === "done");
@@ -933,6 +933,7 @@ test("usage maps input/output/cacheRead/cacheWrite with zero cost, message_delta
 		output: 59,
 		cacheRead: 0,
 		cacheWrite: 1102,
+		cacheWrite1h: 1102,
 		totalTokens: 1163,
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 	});
@@ -1014,9 +1015,9 @@ test("refusal stop reason → error", async (t) => {
 });
 
 /** What the CLI streams when a response breaks off and it retries: the open block closed, then a marked message_stop. */
-function abandonedAttempt(blocks: string[], openIndex: number): string[] {
+function abandonedAttempt(blocks: string[], openIndex: number, usage: object = { output_tokens: 8 }): string[] {
 	return [
-		streamEvent({ type: "message_start", message: { usage: { output_tokens: 8 } } }),
+		streamEvent({ type: "message_start", message: { usage } }),
 		...blocks,
 		streamEvent({ type: "content_block_stop", index: openIndex }),
 		JSON.stringify({ type: "stream_event", event: { type: "message_stop" }, abandoned_blocks: { api_message_id: "msg_abandoned", from_block_index: 0 } }),
@@ -1041,11 +1042,19 @@ test("a tool call from an abandoned attempt is never admitted; the retried call 
 	const stale: ToolUse = { id: "toolu_abandoned", name: "read", arguments: { path: "stale" } };
 	const retried: ToolUse = { id: "toolu_retried", name: "read", arguments: { path: "a" } };
 	const staleBlocks = toToolUseMessage([stale]).slice(1, -3);
-	const { runClaude, calls } = createFakeRun(t, [...abandonedAttempt([...staleBlocks, OPEN_THINKING.replace('"index":0', '"index":1')], 1), ...toToolUseMessage([retried]), callTool(retried), REPLY]);
+	const abandoned = abandonedAttempt([...staleBlocks, OPEN_THINKING.replace('"index":0', '"index":1')], 1, {
+		output_tokens: 8, cache_creation_input_tokens: 24,
+		cache_creation: { ephemeral_1h_input_tokens: 11, ephemeral_5m_input_tokens: 13 },
+	});
+	const retryLines = toToolUseMessage([retried]);
+	retryLines[0] = streamEvent({ type: "message_start", message: { usage: { input_tokens: 2, output_tokens: 1, cache_creation_input_tokens: 20 } } });
+	const { runClaude, calls } = createFakeRun(t, [...abandoned, ...retryLines, callTool(retried), REPLY]);
 	const streamFunction = createClaudeCodeStreamFunction(runClaude);
 
 	const toolMessage = await runTurn(streamFunction, [HI]);
 	assert.deepEqual(toolMessage.content, [{ type: "toolCall", id: retried.id, name: "read", arguments: { path: "a" } }]);
+	assert.equal(toolMessage.usage.cacheWrite, 20);
+	assert.equal(toolMessage.usage.cacheWrite1h, undefined, "the retry did not report a split");
 	const reply = await runTurn(streamFunction, [HI, toolMessage, toToolResult(retried, "contents of a")]);
 	assert.equal(getText(reply), "contents of a");
 	await assertCleanedUp(getOnlyCall(calls));

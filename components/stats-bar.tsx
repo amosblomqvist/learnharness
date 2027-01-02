@@ -2,7 +2,7 @@
 
 import { useCallback, useContext, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { ANTIGRAVITY_PROVIDER, CLAUDE_CODE_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
+import { ANTIGRAVITY_PROVIDER, CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
 import { formatTokens, formatUsd, planCostLabel, prettyModel } from "@/components/usage-format";
 import { ComposerModelSeed, ModelControl, catalogLimits, composerModelLabel, longestThinkingLabel, modelLabelCells, useModelCatalog } from "@/components/model-picker";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
@@ -83,7 +83,7 @@ export function StatsBar({
 	const seed = useContext(ComposerModelSeed);
 	const [{ modelCells, thinkingCells }, setFit] = useState(() => ({
 		modelCells: modelLabelCells(composerModelLabel(seed?.model?.id)),
-		thinkingCells: longestThinkingLabel(seed?.levels, seed?.thinkingLevel),
+		thinkingCells: longestThinkingLabel(seed?.levels, seed?.thinkingLevel, seed),
 	}));
 	const updateFit = useCallback((modelCells: number, thinkingCells: number) => setFit({ modelCells, thinkingCells }), []);
 	const scope = useId().replace(/[^a-zA-Z0-9-]/g, "");
@@ -92,10 +92,12 @@ export function StatsBar({
 	// its padding/gaps, both pills' chrome + borders, and their mono labels
 	// (including the two carets). Then add the mic and stats allowances.
 	const rowRem = 5.875;
-	// A catalog can hydrate a longer thinking label for the same model
-	// than the first-paint record knows. Reserve all built-in spellings so
-	// that never squeezes the mic or moves a breakpoint after paint.
-	const rowCells = modelCells + Math.max(thinkingCells, longestThinkingLabel()) + 2;
+	// Reserve every possible label for this provider, even if a same-model
+	// reconnect or pin edit makes Off mean something different. The catalog
+	// update must not squeeze the mic or move a breakpoint after paint.
+	const custom = selectedModel === undefined ? seed?.model?.provider === CUSTOM_PROVIDER.id
+		: selectedModel.startsWith(`${CUSTOM_PROVIDER.id}:`);
+	const rowCells = modelCells + Math.max(thinkingCells, longestThinkingLabel(undefined, undefined, { offUsesServerDefault: custom })) + 2;
 	const labeledMicRem = 2.75; // icon, gap and 12px horizontal padding per side
 	const compactStatsRem = hasStats ? 2 : 0; // 20px button + 12px gap
 	const rule = (rem: number, cells: number, px: number, style: string) =>

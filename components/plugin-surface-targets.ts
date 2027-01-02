@@ -1,6 +1,6 @@
 import type { PluginSidePanelContext, PluginSurfaceTarget } from "@/src/core";
 import type { PanelViewKey } from "./right-panel-layout";
-import type { InteractionLayersController } from "./interaction-layers";
+import type { InteractionLayer, InteractionLayersController } from "./interaction-layers";
 import { rightPanelState, type RightPanelState } from "./right-panel-state";
 
 /** Private, live view-instance registry. Tokens carry no serializable routing data. */
@@ -53,6 +53,13 @@ export function findSurfaceBoundary(target: PluginSurfaceTarget | undefined): Su
 /** Capture the active page once; never fall back to an older retained page. */
 export function findCurrentSurfaceBoundary(document: Document): SurfaceBoundary | undefined {
 	return findSurfaceBoundary(currentPages.get(document)?.target);
+}
+
+/** The view covering a page's main body. A side question opened from a surface sits in the
+ * same stack, in front of the cover, without covering anything itself. */
+export function coveringView(controller: InteractionLayersController, stack: HTMLElement | null | undefined): InteractionLayer | undefined {
+	return controller.getSnapshot().findLast(({ kind, rootRef: { current: root } }) =>
+		kind === "view" && !!root && !!stack?.contains(root) && !root.hasAttribute("data-plugin-floating-window"));
 }
 
 export function requireSurfaceBoundary(target: PluginSurfaceTarget | undefined): SurfaceBoundary {
