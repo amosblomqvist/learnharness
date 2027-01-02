@@ -1,6 +1,5 @@
-import type { PluginFrontendContext, PluginSurfaceTarget, PluginUi, PluginWidgetHandle, PluginButtonProps } from "learnharness-plugin-api";
+import type { PluginFrontendContext, PluginMarkdownEditorHandle, PluginSurfaceTarget, PluginUi, PluginWidgetHandle, PluginButtonProps } from "learnharness-plugin-api";
 import { createDocuments, type DocumentState, type NoteDocument } from "./documents.ts";
-import { mountEditor } from "./editor.ts";
 import type { NoteSnapshot, SaveResult } from "./storage.ts";
 
 const sessions = ["teaching", "practice"] as const;
@@ -44,22 +43,17 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
   status.append(feedback, controls);
   root.append(status, surface);
   container.append(root);
-  let editor: ReturnType<typeof mountEditor> | undefined;
+  let editor: PluginMarkdownEditorHandle | undefined;
   // The host retains both inactive tabs and the collapsed right panel. A
   // reveal does not remount the editor, and the collapsed panel keeps its
   // inner width during its transition. Observe visibility, not layout size.
   const isVisible = () => surface.isConnected && !surface.closest("[hidden]");
   let wasVisible = false;
   let pendingEnd = false;
-  const takeEnd = () => {
-    const scroll = pendingEnd && isVisible();
-    pendingEnd = false;
-    return scroll;
-  };
+  // Before the note loads there is no editor to scroll yet.
   const requestEnd = () => {
-    if (pendingEnd) return;
-    pendingEnd = true;
-    editor?.scrollToEnd(takeEnd);
+    if (editor) editor.scrollToEnd();
+    else pendingEnd = true;
   };
   const syncVisibility = () => {
     const visible = isVisible();
@@ -117,10 +111,11 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
     current = state;
     if (reset !== state.reset) { editor?.dispose(); editor = undefined; reset = state.reset; }
     if (state.text !== null) {
-      if (editor) editor.update(state.text);
+      if (editor) editor.update({ value: state.text });
       else {
-        editor = mountEditor(surface, ui, state.text, signal, text => note.edit(text));
-        if (pendingEnd) editor.scrollToEnd(takeEnd);
+        editor = ui.mountMarkdownEditor(surface, { label: "Session notes", value: state.text, find: "Find in notes", onChange: text => note.edit(text) }, { signal });
+        if (pendingEnd) editor.scrollToEnd();
+        pendingEnd = false;
       }
       focusWhenReady();
     }

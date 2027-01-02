@@ -170,7 +170,10 @@ handling; this is not a guarantee for every OS/IME or layout-specific key.
   **Retry answer** and the plugin's buttons, where shown, then back to the input. This
   also works while the window is pinned to the right panel.
 - A focused plugin editor can claim **Tab** and **Shift+Tab** for its own binding,
-  such as indentation, instead of a host field, row, or thinking action.
+  such as indentation, instead of a host field, row, or thinking action. The
+  Markdown editor that Session Notes uses indents with them.
+- In that Markdown editor, **Esc** closes its Find if it is open. Otherwise it leaves
+  the editor, even with text selected, and the next **Esc** closes the tab or dialog.
 - **Esc** acts on the active field or topmost surfaced layer first: for example,
   leave a field, dismiss a menu/dialog, or close Find. Handlers claim the event
   so one Esc does not also act on lower layers. With no layer claiming it, the

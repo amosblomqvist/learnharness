@@ -759,6 +759,7 @@ The plugin owns values and persistence; feed accepted values back through `updat
 | `mountCheckbox` | `label`, `checked`, `onChange`; optional `indeterminate`, `disabled` |
 | `mountInput` | `label`, string `value`, `onChange`; optional `type: "text" \| "number"`, `placeholder`, `min`, `max`, `step`, `disabled`, `readOnly` |
 | `mountTextarea` | `label`, string `value`, `onChange`; optional `placeholder`, `rows`, `disabled`, `readOnly` |
+| `mountMarkdownEditor` | `label`, string `value`, `onChange`; optional `placeholder`, `find`, `disabled`, `readOnly`; extra handle method `scrollToEnd` |
 | `mountDisclosure` | `label`, `expanded`, `content`, `onChange`; optional `disabled` |
 | `mountOptionList` | `label`, `mode: "single" \| "multiple"`, `options`, `selected` keys, `onChange`; optional `disabled` |
 | `mountAnsweredOptions` | `label`, `options` with explicit selected/correct flags |
@@ -983,6 +984,38 @@ plugin fence renderers do not run. It omits auxiliary copy/download/retry/expand
 disclosure controls. Links retain native new-tab behavior with `noopener noreferrer`;
 invalid Mermaid shows its error/source directly. Do not fabricate a worker result just
 to obtain Markdown styling or import a private renderer.
+
+**Editing Markdown.** `mountMarkdownEditor` is the live editor Session Notes uses. Text is
+formatted while the learner types, and the Markdown itself shows at the caret. Use it
+instead of bundling an editor:
+
+```ts
+let text = card.answer;
+const editor = ctx.ui.mountMarkdownEditor(container, {
+  label: "Answer", value: text, onChange: next => { text = next; },
+}, { signal });
+editor.focus();
+```
+
+- `onChange` runs only when the learner edits, so text they never touch can be saved
+  back exactly as it was loaded. Line endings are LF in the text it passes.
+- The text stays as typed until you pass `value` in an update. That replaces it without
+  calling `onChange`. Other updates, such as `{ disabled: true }`, leave it alone.
+- It has no border and .75rem of padding. In a container with a set height it fills the
+  container and scrolls. Otherwise it grows with its text from the container's
+  `min-height`. Alignment and `--lh-prose-size` come from the container. Don't style
+  the elements inside it: they can change.
+- Tab and Shift+Tab indent. Escape leaves the editor, and the next Escape closes the
+  tab, dialog or window around it, so don't add your own Escape handling.
+- `find` turns on Find with a magnifier at the top right and Ctrl/⌘+F in the editor. Its
+  text names the control, for example `"Find in notes"`.
+- `scrollToEnd()` scrolls an editor with its own scrollbar to the end, without moving the
+  caret or focus. It does nothing while the editor is hidden.
+
+The editor loads the first time one is mounted. `update`, `focus` and `scrollToEnd` work
+straight away: the calls apply once it has loaded, except that a click or key press
+before then cancels `focus`. Older apps do not have this method; feature-detect it if
+your plugin supports them.
 
 **Code in an editor.** Use `ctx.ui.highlightCode({ text, language }, { signal })` for
 an editor that owns the actual text and selection. Unlike `mountMarkdown`, this does

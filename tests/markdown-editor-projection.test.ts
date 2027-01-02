@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { projectMarkdown, renderSpans } from "../src/markdown.ts";
+import { projectMarkdown, renderSpans } from "../components/markdown-editor/markdown.ts";
 
 test("maps parsed heading, inline code/math, display math, Mermaid and table to exact source offsets", () => {
   const lines = ["# Title ###  ", "Intro 🚀 with `a$b` and $a^2$.", "$$\na + b\n$$", "~~~mermaid\nflowchart LR\nA-->B\n~~~", "| A | B |\n|---|---|\n| 1 | 2 |"];

@@ -82,6 +82,18 @@ export interface PluginInputProps extends PluginTextFieldProps {
 	step?: number;
 }
 export interface PluginTextareaProps extends PluginTextFieldProps { rows?: number }
+export interface PluginMarkdownEditorProps extends PluginTextFieldProps {
+	/** Turn on Find in this editor, with its button at the top right and
+	 * Mod+F while the editor has focus. The text names it, for example
+	 * "Find in notes". Off when omitted, and while `disabled`. */
+	find?: string;
+}
+export interface PluginMarkdownEditorHandle extends PluginFocusableWidgetHandle<PluginMarkdownEditorProps> {
+	/** Scroll an editor with its own scrollbar to the end, without moving the
+	 * caret or focus. Does nothing while hidden. Clicking, typing or scrolling in
+	 * the editor first cancels it. Later text does not scroll. */
+	scrollToEnd(): void;
+}
 export interface PluginDisclosureProps {
 	label: string;
 	expanded: boolean;
@@ -412,6 +424,17 @@ export interface PluginUi {
 	mountInput(container: HTMLElement, props: PluginInputProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginInputProps>;
 	/** Live controlled native multiline input. */
 	mountTextarea(container: HTMLElement, props: PluginTextareaProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginTextareaProps>;
+	/** Mount the live Markdown editor: formatted while the learner types, with the
+	 * Markdown itself shown at the caret. onChange runs only when the learner
+	 * edits. The text stays as typed until an update passes `value`; that
+	 * replaces it, without calling onChange. Line endings become LF in
+	 * onChange's text. Tab and Shift+Tab indent. Escape closes Find if it is
+	 * open, and otherwise leaves the editor; the next Escape closes the tab,
+	 * dialog or window around it. The editor has no border and .75rem of
+	 * padding, fills a container with a set height and otherwise grows with its
+	 * text. It loads on first use; updates, focus() and scrollToEnd() made before
+	 * then still apply. */
+	mountMarkdownEditor(container: HTMLElement, props: PluginMarkdownEditorProps, options: PluginWidgetOptions): PluginMarkdownEditorHandle;
 	/** Controlled inline disclosure. No modal layer or persisted expansion. */
 	mountDisclosure(container: HTMLElement, props: PluginDisclosureProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginDisclosureProps>;
 	/** Native question-option presentation and local selection mechanics only.
