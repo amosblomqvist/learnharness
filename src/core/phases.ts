@@ -138,7 +138,7 @@ export function phaseTimeline(messages: readonly PhaseMessage[]): Phase3[] {
 
 // ─── the native fold (Wave D: record-side phase over LhMessage[]) ───────────
 
-import { probeDoneResultIds, type LhMessage } from "./native-messages.ts";
+import { nativeInputCause, probeDoneResultIds, type LhMessage } from "./native-messages.ts";
 
 /** The phase at `upToIndex` (inclusive; default: the last message) of a
  *  NATIVE record. probe→plan advances at the probe_done call's clean
@@ -176,4 +176,12 @@ export function phaseAt3Lh(messages: readonly LhMessage[], upToIndex?: number): 
 		}
 	}
 	return phase;
+}
+
+/** An initial or revised plan presentation waits for learner input. Plans
+ *  rewritten after teaching begins do not pause background delivery. */
+export function awaitingPlanReply(messages: readonly LhMessage[]): boolean {
+	const presentation = messages.findLastIndex((message) => message.role === "custom" && message.customType === "plan-block");
+	if (presentation < 0 || phaseAt3Lh(messages) !== "plan") return false;
+	return !messages.slice(presentation + 1).some((message) => nativeInputCause(message, messages) === "learner");
 }

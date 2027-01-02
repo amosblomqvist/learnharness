@@ -139,8 +139,8 @@ test("phaseAt3: empty transcript is probe", () => {
 
 // ─── the native fold (phaseAt3Lh over LhMessage[]) ──────────────────────────
 
-import type { LhMessage } from "../src/core/native-messages.ts";
-import { phaseAt3Lh } from "../src/core/phases.ts";
+import { newPlanBlockMessage, newUserSteer, type LhMessage } from "../src/core/native-messages.ts";
+import { awaitingPlanReply, phaseAt3Lh } from "../src/core/phases.ts";
 
 /** A native toolResult (the probe_done conclusion). */
 function toolResult(toolName: string, isError = false): LhMessage {
@@ -174,6 +174,20 @@ function assistantProbeCall(): LhMessage {
 		content: [{ type: "toolCall", id: "call_probe_done", name: "probe_done", arguments: {} }],
 	} as LhMessage;
 }
+
+test("plan presentations pause before teaching, including after a requested revision", () => {
+	const planning = [assistantProbeCall(), toolResult("probe_done")];
+	const presented = [...planning, newPlanBlockMessage("first-plan", {})];
+	const replied = [...presented, newUserSteer("Move limits earlier", "learner-reply")];
+	const revised = [...replied, newPlanBlockMessage("revised-plan", {})];
+	const teaching = [...revised, assistantQuizCall({ nodeId: "limits" })];
+
+	assert.equal(awaitingPlanReply(planning), false);
+	assert.equal(awaitingPlanReply(presented), true);
+	assert.equal(awaitingPlanReply(replied), false);
+	assert.equal(awaitingPlanReply(revised), true);
+	assert.equal(awaitingPlanReply([...teaching, newPlanBlockMessage("mid-lesson-plan", {})]), false);
+});
 
 test("phaseAt3Lh (native fold): probe→plan at the clean probe_done result; plan→teach at the first tagged quiz CALL", () => {
 	const done = toolResult("probe_done");
