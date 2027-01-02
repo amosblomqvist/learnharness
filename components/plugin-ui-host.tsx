@@ -130,7 +130,7 @@ function validatePopover({ title, content, preferredSide, align, onClose }: Plug
 	if (onClose !== undefined && typeof onClose !== "function") throw new TypeError("Popover onClose must be a callback.");
 }
 
-const FOCUSABLE = "button, a[href], input, select, textarea, [tabindex]";
+const FOCUSABLE = "button, a[href], input, select, textarea, summary, [tabindex]";
 /** What a side question opens from: its anchor, or the control the anchor holds. */
 const sideQuestionControl = (anchor: HTMLElement) => [anchor, ...anchor.querySelectorAll<HTMLElement>(FOCUSABLE)]
 	.find(element => element.matches(FOCUSABLE) && isInteractionElementVisible(element));

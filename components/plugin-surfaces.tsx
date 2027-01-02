@@ -3,7 +3,7 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from "react";
 import type { PluginPageActionContext, PluginSurfaceTarget } from "@/src/core";
 import { useInteractionLayers } from "./interaction-layers";
-import { findSurfaceBoundary, registerSurfaceBoundary } from "./plugin-surface-targets";
+import { coveringView, findSurfaceBoundary, registerSurfaceBoundary } from "./plugin-surface-targets";
 import { pageSurfaceRank } from "./page-surface-frame";
 import type { PanelViewKey } from "./right-panel-layout";
 import { restoreRegisteredSidePanels } from "./right-panel-restoration";
@@ -90,13 +90,11 @@ export function SurfaceRegion({ target, children }: { target: PluginSurfaceTarge
 		};
 		const reconcile = () => {
 			const views = controller.getSnapshot().filter(layer => layer.kind === "view" && !!layer.rootRef.current && stack.contains(layer.rootRef.current));
-			// A side question opened from a surface sits over it without covering it.
-			const cover = views.findLastIndex(layer => !layer.rootRef.current!.hasAttribute("data-plugin-floating-window"));
-			const foreground = views[cover]?.rootRef.current;
+			const cover = coveringView(controller, stack);
 			const covered = new Set<HTMLElement>();
-			if (foreground) {
+			if (cover) {
 				for (const child of boundary.body.children) if (child !== stack && child instanceof HTMLElement) covered.add(child);
-				for (const view of views.slice(0, cover)) if (view.rootRef.current) covered.add(view.rootRef.current);
+				for (const view of views.slice(0, views.indexOf(cover))) if (view.rootRef.current) covered.add(view.rootRef.current);
 			}
 			for (const element of retained.keys()) if (!covered.has(element)) restore(element);
 			for (const element of covered) {

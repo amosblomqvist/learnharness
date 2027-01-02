@@ -1085,7 +1085,8 @@ including dictation. It makes no model call and saves nothing, so update `messag
 
 - `anchor` is a visible button on the current page, or an element holding only that button.
   A visible control outside the page throws. A hidden or disabled one, or an element
-  without one, opens nothing. Don't use one in a menu or popover: the window closes with it.
+  without one, opens nothing. If the button is in a shadow root, pass the button itself.
+  Don't use one in a menu or popover: the window closes with it.
 - The window opens at the top right, below the page's controls. Opened from inside a
   surface or floating window, it stays in front of it, including when the learner pins or
   unpins a surface. A surface opened later covers it. A floating window opened later is in

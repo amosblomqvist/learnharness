@@ -7,7 +7,7 @@ import { FloatingWindow, FloatingWindowHeader } from "./floating-window";
 import { fitFloatingFrame, type FloatingFrame, type FloatingViewport } from "./floating-window-geometry";
 import { closestThroughShadow, containsThroughShadow } from "./focus-origin";
 import { InteractionLayerOwner, isInteractionElementVisible, useInteractionLayer, type CloseOutcome, type InteractionLayer } from "./interaction-layers";
-import type { SurfaceBoundary } from "./plugin-surface-targets";
+import { coveringView, type SurfaceBoundary } from "./plugin-surface-targets";
 import { enterRegion } from "./plugin-surface-shell";
 import { pageSurfaceRank } from "./page-surface-frame";
 import { placeBelowControls } from "./side-thread-float";
@@ -72,17 +72,24 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 		finally { entering.current = false; }
 	};
 	// Whether the learner was last in this side question. A dialog it opened, or a click on
-	// its own text, can leave nothing focused; a click or focus elsewhere on the page ends it.
+	// its own text, can leave nothing focused. A click or focus elsewhere ends it, except in
+	// a dialog or surface in front of it: the learner comes back from those.
 	const lastUsed = useRef(false);
 	useLayoutEffect(() => {
 		if (!anchor) return;
 		const doc = boundary.body.ownerDocument;
-		const track = ({ target }: Event) => {
+		// Dragging the page's scrollbar counts as a click there but keeps focus here, so a key pressed here counts too.
+		const types = ["focusin", "pointerdown", "keydown"];
+		const track = ({ type, target }: Event) => {
 			if (root.current?.contains(target as Node)) lastUsed.current = true;
-			else if (!controller.getActiveModal()) lastUsed.current = false;
+			else if (type === "keydown" || (type === "focusin" && target === doc.body) || controller.getActiveModal()
+				|| (boundary.stack?.contains(target as Node) && !isInteractionElementVisible(root.current))) return;
+			else lastUsed.current = false;
 		};
-		for (const type of ["focusin", "pointerdown"]) doc.addEventListener(type, track, true);
-		return () => { for (const type of ["focusin", "pointerdown"]) doc.removeEventListener(type, track, true); };
+		// The window can take focus before this runs.
+		if (root.current?.contains(doc.activeElement)) lastUsed.current = true;
+		for (const type of types) doc.addEventListener(type, track, true);
+		return () => { for (const type of types) doc.removeEventListener(type, track, true); };
 	}, [anchor, boundary, controller]);
 	// Unpinning the control's surface puts it on top again. Register after it,
 	// so the window stays in front.
@@ -92,12 +99,12 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 		ownerId: controller.ownerOf(boundary.body)?.id ?? null,
 		// A nonmodal float owns keys while focus is in it. It doesn't make a
 		// click into the uncovered page, sidebar, or companion inert.
-		// A side question also owns them while nothing has focus, if it was used last or is
-		// over a surface: focus can return to it, and Escape doesn't act on what is below.
+		// A side question also owns them while nothing has focus, if it was used last:
+		// focus can return to it, and Escape doesn't act on what is below.
 		isAvailable: () => {
 			if (!isInteractionElementVisible(root.current)) return false;
 			const { activeElement, body } = root.current.ownerDocument;
-			return entering.current || root.current.contains(activeElement) || ((lastUsed.current || overSurface()) && (!activeElement?.isConnected || activeElement === body));
+			return entering.current || root.current.contains(activeElement) || (lastUsed.current && (!activeElement?.isConnected || activeElement === body));
 		},
 		focusInitial, onClose: requestClose,
 	});
@@ -112,7 +119,7 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 	const isFloating = (view: InteractionLayer) => !!view.rootRef.current?.hasAttribute(FLOATING);
 	const below = views.filter(view => view.order < layer.order);
 	const raised = !docked && (anchor ? below.some(view => isFloating(view) || inStack(view))
-		: below.some(inStack) && !views.some(view => inStack(view) && !isFloating(view)));
+		: below.some(inStack) && !coveringView(controller, boundary.stack));
 	// What holds the control, kept for when the control is removed or leaves the page.
 	const source = useRef<HTMLElement | null>(null);
 	const trackSource = useCallback(() => {
@@ -136,14 +143,14 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 				// A floating window owns keys only while it has focus, so its control isn't eligible yet.
 				const floating = from?.hasAttribute(FLOATING) ? controller.getSnapshot().find(layer => layer.rootRef.current === from) : undefined;
 				const onPage = !anchor || (!!opener && containsThroughShadow(boundary.frame, opener));
-				if (onPage && (controller.isElementEligible(opener) || (floating && !controller.getActiveModal() && from!.contains(opener) && isInteractionElementVisible(opener)))) {
+				if (onPage && (controller.isElementEligible(opener) || (floating && !controller.getActiveModal() && containsThroughShadow(from!, opener!) && isInteractionElementVisible(opener)))) {
 					opener!.focus({ preventScroll: true });
 					const active = opener!.ownerDocument.activeElement;
 					if (!anchor || (active && active !== active.ownerDocument.body && containsThroughShadow(active, opener!))) return;
 				}
 				// The control is gone or can't hold focus: keep the keys with what held it, or what covers that.
 				if (floating && !controller.getActiveModal() && isInteractionElementVisible(from)) { floating.focusInitial?.(); return; }
-				const cover = controller.getSnapshot().findLast(view => view.kind === "view" && !!boundary.stack?.contains(view.rootRef.current) && !view.rootRef.current!.hasAttribute(FLOATING))?.rootRef.current ?? null;
+				const cover = coveringView(controller, boundary.stack)?.rootRef.current ?? null;
 				enterRegion(boundary, controller.isElementEligible(from) ? from! : controller.isElementEligible(cover) ? cover! : boundary.body, true);
 			});
 		};
@@ -152,11 +159,21 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 	const enterWhenPlaced = () => {
 		if (passive || docked || entered.current || controller.getActiveModal() || !isInteractionElementVisible(box.current)) return;
 		const foreground = controller.getTopLayerFor(box.current);
-		const own = controller.getLayer(id);
-		// A side question is in front of the surfaces before it, also when its control is beside them in the right panel.
-		const inFront = !!anchor && !!own && foreground?.kind === "view" && foreground.order < own.order
-			&& (inStack(foreground) || (!!foreground.rootRef.current && containsThroughShadow(foreground.rootRef.current, anchor)));
-		if (foreground && foreground.id !== id && !foreground.rootRef.current?.hasAttribute(FLOATING) && !inFront) return;
+		if (foreground && foreground.id !== id) {
+			const floating = isFloating(foreground);
+			if (!anchor) { if (!floating) return; }
+			else {
+				const own = controller.getLayer(id);
+				if (!own || foreground.kind !== "view") return;
+				if (foreground.order > own.order) {
+					// A window opened since then already has focus. Don't take it later either.
+					if (floating) entered.current = true;
+					return;
+				}
+				// A side question is in front of the surfaces before it, also when its control is beside them in the right panel.
+				if (!floating && !inStack(foreground) && !(foreground.rootRef.current && containsThroughShadow(foreground.rootRef.current, anchor))) return;
+			}
+		}
 		entered.current = true;
 		focusInitial();
 	};

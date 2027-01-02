@@ -479,6 +479,97 @@ for (const from of ["the page", "a floating window"]) it(`a side question opened
 	assert.equal(document.activeElement, anchor);
 }));
 
+/** A click that focuses nothing, as on plain text. */
+const clickText = (target: Element) => act(async () => { target.dispatchEvent(new window.Event("pointerdown", { bubbles: true })); document.body.focus(); });
+
+it("with nothing focused, Escape goes to the surface or side question the learner last used", async () => withFixture(async f => {
+	const buttons = [0, 1].map(() => document.createElement("button")), text = document.createElement("p"), caller = new AbortController(), closed: string[] = [];
+	await act(async () => { f.ui.openSurface({ title: "Review", content(root) { root.append(text, ...buttons); } }, { signal: caller.signal }); });
+	const open = (index: number, title: string) => act(async () => { f.ui.openSideQuestion(buttons[index]!, { ...sideProps, title, onClose: () => { closed.push(title); } }, { signal: caller.signal }); });
+	const reply = (title: string) => document.querySelector(`[aria-label='${title}'] [data-testid='side-thread']`);
+	await open(0, "First"); await open(1, "Second");
+	await clickText(reply("First")!);
+	await f.escape();
+	assert.deepEqual(closed, ["First"], "not the window opened last");
+	assert.equal(document.activeElement, buttons[0]);
+	// A scrollbar takes the click but not the focus.
+	const field = reply("Second")!.querySelector<HTMLElement>("[data-testid='side-thread-input']")!;
+	field.focus();
+	await act(async () => { text.dispatchEvent(new window.Event("pointerdown", { bubbles: true })); });
+	await act(async () => { field.dispatchEvent(Object.assign(new window.Event("keydown", { bubbles: true }), { key: "a" })); });
+	document.body.focus();
+	await f.escape();
+	assert.deepEqual(closed, ["First", "Second"], "typing in it after scrolling the page counts");
+	assert.ok(surface("Review"));
+	await open(0, "Third");
+	await clickText(text);
+	await f.escape();
+	assert.equal(surface("Review"), undefined, "after a click on the surface, Escape is the surface's");
+	assert.deepEqual(closed, ["First", "Second"], "the question leaves with its surface, not as a user close");
+}));
+
+it("closing a surface opened from a side question returns to the question", async () => withFixture(async f => {
+	const { slot, caller } = await sideSource(f);
+	await act(async () => { f.ui.openSideQuestion(slot, { ...sideProps, actions: [{ key: "a", label: "Open card", onSelect() {} }] }, { signal: caller.signal }); });
+	const action = sideButton("Open card")!;
+	action.focus();
+	const card = await f.open("Card", inputContent("Card field"));
+	assert.equal(document.activeElement, surface("Card").querySelector("input"));
+	await act(async () => card.dispose());
+	assert.equal(document.activeElement, action);
+	// Safari doesn't focus the clicked action.
+	await clickText(action);
+	await f.open("Card", inputContent("Card field"));
+	await f.escape(document.activeElement as HTMLElement);
+	assert.equal(surface("Card"), undefined); assert.ok(sideBox());
+	await f.escape();
+	assert.equal(sideBox(), null); assert.ok(surface("Review"), "the next Escape closes only the question");
+	await act(async () => { f.ui.openSideQuestion(slot, sideProps, { signal: caller.signal }); });
+	const review = surface("Review").querySelector("input")!;
+	const gone = document.createElement("button"); review.after(gone); gone.focus();
+	const other = await f.open("Other");
+	gone.remove();
+	await act(async () => other.dispose());
+	assert.ok(surface("Review").contains(document.activeElement), "a learner who came from the surface returns there");
+}));
+
+it("a popover beside or inside a side question stays usable, and a later surface still covers it", async () => withFixture(async f => {
+	const caller = new AbortController(), native = document.querySelector<HTMLElement>("[data-native-body] button")!;
+	const popup = () => document.querySelector<HTMLElement>("[data-testid='plugin-popover']");
+	const openPopover = (anchor: HTMLElement) => act(async () => { f.ui.openPopover(anchor, { title: "Tool", content: inputContent("Tool field") }, { signal: caller.signal }); });
+	const usable = async (anchor: HTMLElement, name: string) => {
+		anchor.focus();
+		await openPopover(anchor);
+		assert.ok(popup(), name); assert.equal(popup()!.closest("[inert]"), null, name);
+		assert.equal(document.activeElement, popup()!.querySelector("input"), name);
+		await openPopover(anchor);
+		assert.equal(popup(), null);
+	};
+	await act(async () => { f.ui.openSideQuestion(native, sideProps, { signal: caller.signal }); });
+	await usable(native, "on the page");
+	await act(async () => { sideButton("Close side conversation")!.click(); });
+	const { slot, button } = await sideSource(f);
+	await act(async () => { f.ui.openSideQuestion(slot, { ...sideProps, actions: [{ key: "a", label: "Save", onSelect() {} }] }, { signal: caller.signal }); });
+	await usable(sideButton("Save")!, "in the question");
+	await usable(button, "on the surface below it");
+	button.focus();
+	await openPopover(button);
+	const cover = await f.open("Cover");
+	assert.equal(popup()!.hasAttribute("inert"), true);
+	await act(async () => cover.dispose());
+	assert.equal(popup()!.hasAttribute("inert"), false);
+}));
+
+it("closing a side question returns focus to a button in a shadow root of a floating window", async () => withFixture(async f => {
+	const caller = new AbortController(), input = document.createElement("input"), host = document.createElement("div"), button = document.createElement("button");
+	host.attachShadow({ mode: "open" }).append(button);
+	await act(async () => { f.ui.openFloatingWindow({ title: "Cards", content(root) { root.append(input, host); } }, { signal: caller.signal }); });
+	await act(async () => { f.ui.openSideQuestion(button, sideProps, { signal: caller.signal }); });
+	await act(async () => { document.querySelector<HTMLElement>("[aria-label='Close side conversation']")!.click(); });
+	assert.notEqual(document.activeElement, input);
+	assert.ok([button, host].includes(document.activeElement as HTMLElement));
+}));
+
 it("a side question opened from the right panel takes focus above an unrelated surface", async () => withFixture(async f => {
 	const { slot, button, caller } = await sideSource(f, true);
 	await act(async () => { document.querySelector<HTMLElement>("[aria-label='Pin Review to right panel']")!.click(); });

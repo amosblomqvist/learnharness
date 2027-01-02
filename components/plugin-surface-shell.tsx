@@ -79,7 +79,9 @@ export function PluginSurface({ pluginId, viewId, title, background = "dimmed", 
 		queueMicrotask(() => {
 			if (boundary.signal.aborted || controller.getGeneration() !== generation || controller.getFocusRevision() !== revision) return;
 			if (controller.isElementEligible(opener)) { opener!.focus({ preventScroll: true }); return; }
-			const foreground = [...controller.getSnapshot()].reverse().find(layer => layer.kind === "view" && layer.rootRef.current && boundary.stack?.contains(layer.rootRef.current));
+			// A side question in front takes focus back only if the learner came from it.
+			const foreground = [...controller.getSnapshot()].reverse().find(layer => layer.kind === "view" && layer.rootRef.current && boundary.stack?.contains(layer.rootRef.current) &&
+				(!layer.rootRef.current.hasAttribute("data-plugin-floating-window") || controller.isElementEligible(layer.rootRef.current)));
 			const surviving = foreground?.rootRef.current ?? boundary.body;
 			enterRegion(boundary, surviving, true);
 		});
