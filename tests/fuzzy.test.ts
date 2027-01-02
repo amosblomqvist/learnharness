@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { fuzzyScore } from "../src/core/fuzzy.ts";
+import { fuzzyScore, prepareFuzzyScore } from "../src/core/fuzzy.ts";
 
 // The picker's search ranking (pi's /model pattern): tokens must each match
 // some field; exact beats prefix beats buried substring; whole-query
@@ -33,6 +33,17 @@ describe("fuzzyScore", () => {
 		assert.ok(split !== null && joined !== null);
 		// same per-token points; joined earns the +50 contiguity bonus
 		assert.ok(joined > split, `${joined} > ${split}`);
+	});
+
+	it("reuses normalized query tokens without changing rank or matching across fields", () => {
+		const queries = ["   ", "  LÉNSE λ   ", "waves unrecognized", "\t optic  phase "];
+		const candidates = [
+			["Lénse λ"], ["a lénse", "λ"], ["Lens"], ["phase optics"], ["OPTIC PHASE"], [],
+		];
+		for (const query of queries) {
+			const score = prepareFuzzyScore(query);
+			assert.deepEqual(candidates.map(fields => score(...fields)), candidates.map(fields => fuzzyScore(query, ...fields)));
+		}
 	});
 
 	it("empty query matches everything at score 0", () => {

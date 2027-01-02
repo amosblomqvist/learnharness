@@ -5,6 +5,10 @@
  * prefixes beat buried substrings. Pure core; the picker sorts by score.
  */
 
+function queryTokens(query: string): string[] {
+	return query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+}
+
 /** Score one candidate, or null when any token matches no field.
  *  Higher is better; ties break naturally by list order (stable sort).
  *
@@ -14,7 +18,17 @@
  *  "z-ai/glm-5.3-flash" loses to a model whose id contains "glm flash"
  *  verbatim — as it should). */
 export function fuzzyScore(query: string, ...fields: string[]): number | null {
-	const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+	return scoreTokens(queryTokens(query), fields);
+}
+
+/** Parse once when the same query ranks a collection of candidates. */
+export function prepareFuzzyScore(query: string): (...fields: string[]) => number | null {
+	const tokens = queryTokens(query);
+	const phrase = tokens.join(" ");
+	return (...fields) => scoreTokens(tokens, fields, phrase);
+}
+
+function scoreTokens(tokens: readonly string[], fields: readonly string[], phrase?: string): number | null {
 	if (tokens.length === 0) return 0;
 	const hay = fields.map((f) => f.toLowerCase());
 
@@ -32,7 +46,7 @@ export function fuzzyScore(query: string, ...fields: string[]): number | null {
 		if (best < 0) return null;
 		total += best;
 	}
-	const joined = tokens.join(" ");
+	const joined = phrase ?? tokens.join(" ");
 	if (hay.some((f) => f.includes(joined))) total += 50;
 	return total;
 }
