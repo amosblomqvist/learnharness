@@ -25,12 +25,23 @@ Edit each model's pins offline:
 | Context budget | User pin → reported limit → **8192 fallback** |
 | Maximum output | User pin → reported limit → **4096 fallback** |
 | Reasoning support | User declaration → reported support |
+| Effort levels | User pin → reported list → standard list |
 
 When no other recognized context limit is reported, LearnHarness uses `max_model_len` from servers such as oMLX and vLLM for the context budget only. Reconnect to the same endpoint to refresh previously discovered limits; saved pins still win for models that remain listed.
 
 Positive integer token pins are accepted, including small output limits; blank removes a pin. The editor labels reported, fallback, and pinned values. **These are request/compaction budgets, not commands to resize the backend's context.** Configure the server separately and match its active limits. Reconnecting prunes pins only to the resulting model IDs.
 
-Reasoning support declares a capability; it does not enable execution. The normal Pi effort picker remains available, but **Off may not disable a backend's default thinking**. There is no model-name inference, Ollama preset, thinking-map/compatibility editor, or nonstandard-header editor.
+When a server lists a model's effort levels in `/models`, LearnHarness offers the recognized levels. It reads the formats used by OpenRouter, DeepSeek, Splash, 9Router, Vercel, Requesty, Hugging Face, NanoGPT, OpenCode Zen, Synthetic, Venice and Kilo. A server that reports reasoning without a usable list gets Pi's standard levels: minimal, low, medium and high. To load levels for an existing endpoint, open its row in **Settings → Providers** and click **Connect** at the same URL. Neither disconnecting nor re-entering an already authorized key is necessary. A saved effort that's no longer offered is shown and run at the supported level Pi selects, without rewriting the saved preference.
+
+**Off** depends on what the server reports and how Pi sends the request:
+
+- For ordinary OpenAI-compatible requests, Off sends `reasoning_effort: "none"` when discovery or a pin says it's supported. If Pi leaves out the thinking control, the picker says **server default**: the server may still think.
+- When the model reports that thinking is mandatory, the picker hides Off if it has another recognized level to offer.
+- On known hosts, Pi keeps its native thinking controls (such as DeepSeek's `thinking` toggle or OpenRouter's nested `reasoning.effort`) and its existing rules for omitting unsupported effort fields.
+
+You can pick each model's levels yourself if the server does not report them accurately. Your choice replaces the reported list and counts as reasoning support unless you explicitly set **Reasoning effort: Not supported**. Include `off` in a pin for an ordinary OpenAI-compatible endpoint only if it accepts `none`. **Use reported** clears the level pin when you save, without clearing the model's other pins.
+
+Reasoning support declares a capability; it does not enable execution. There is no model-name inference, Ollama preset, thinking-map/compatibility editor, or nonstandard-header editor.
 
 ## Images
 

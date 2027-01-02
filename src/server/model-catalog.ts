@@ -21,7 +21,7 @@ import { clampThinkingLevel, getSupportedThinkingLevels, type Api, type Model } 
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { piModels } from "../agent/models.ts";
-import { customProviderAvailable } from "./custom-provider.ts";
+import { customProviderAvailable, offUsesServerDefault } from "./custom-provider.ts";
 import { chatGPTConnected, chatGPTModel, chatGPTModels, chatGPTStatus, refreshChatGPTModels } from "../agent/chatgpt-bridge.ts";
 import { NATIVE_SUBSCRIPTIONS } from "../core/contracts/subscriptions.ts";
 import { nativeSubscriptionId, nativeSubscriptionConnected, nativeSubscriptionModel, nativeSubscriptionModels, refreshSubscriptionModels } from "../agent/subscription-bridge.ts";
@@ -75,9 +75,10 @@ import {
  * this snapshot as permission to send; the client still reads the record. */
 export function firstComposerModel(models: ModelsSettings | undefined, session?: ChatSettings) {
 	const model = session?.model ?? models?.strong?.model;
-	const thinkingLevel = session?.thinkingLevel ?? models?.strong?.thinkingLevel;
+	const preferredLevel = session?.thinkingLevel ?? models?.strong?.thinkingLevel;
 	const entry = model && connectionModel(model.provider, model.id);
-	return { model, thinkingLevel, levels: entry ? getSupportedThinkingLevels(entry) : undefined };
+	const thinkingLevel = preferredLevel && entry?.provider === CUSTOM_PROVIDER.id ? clampThinkingLevel(entry, preferredLevel) : preferredLevel;
+	return { model, thinkingLevel, levels: entry ? getSupportedThinkingLevels(entry) : undefined, ...(entry && offUsesServerDefault(entry) ? { offUsesServerDefault: true } : {}) };
 }
 
 /** The picker's client-safe model entry (contract: core/contracts/models.ts). */
@@ -200,6 +201,7 @@ export function toModelDto(model: Model<Api>): ModelDto {
 		reasoning: model.reasoning,
 		input: [...model.input],
 		supportedLevels: getSupportedThinkingLevels(model),
+		...(offUsesServerDefault(model) ? { offUsesServerDefault: true } : {}),
 		cost: model.provider === CLAUDE_CODE_PROVIDER || model.provider === ANTIGRAVITY_PROVIDER || model.provider === CUSTOM_PROVIDER.id ? null : {
 			input: model.cost.input,
 			output: model.cost.output,
@@ -349,22 +351,21 @@ function clampLevelFor(provider: string, id: string, level: ThinkingLevel): Thin
 	return model ? clampThinkingLevel(model, level) : level;
 }
 
-/** The models-section write's level translation: every slot's pinned
- *  thinkingLevel clamps against THE SLOT'S OWN model (the parser requires
- *  a model on every slot write — owner, 2026-09-22). Pure: catalog in,
- *  clamped section out; the route applies it after validation. */
-export function clampModelsLevels(settings: ModelsSettings): ModelsSettings {
+/** Translate a slot's effort against its own model. Custom ladders can change
+ *  after a reconnect, so an unchanged model + level stays a preference even
+ *  when a replace-whole settings write edits cache retention or another tier. */
+export function clampModelsLevels(settings: ModelsSettings, stored?: ModelsSettings): ModelsSettings {
 	const out: ModelsSettings = {};
 	for (const name of MODEL_SLOTS) {
 		const slot = settings[name];
 		if (!slot?.model) continue;
-		out[name] =
-			slot.thinkingLevel !== undefined
-				? {
-						...slot,
-						thinkingLevel: clampLevelFor(slot.model.provider, slot.model.id, slot.thinkingLevel),
-					}
-				: slot;
+		const { provider, id } = slot.model;
+		const previous = stored?.[name];
+		const unchangedCustom = provider === CUSTOM_PROVIDER.id && previous?.model?.provider === provider
+			&& previous.model.id === id && previous.thinkingLevel === slot.thinkingLevel;
+		out[name] = slot.thinkingLevel === undefined || unchangedCustom
+			? slot
+			: { ...slot, thinkingLevel: clampLevelFor(provider, id, slot.thinkingLevel) };
 	}
 	return out;
 }

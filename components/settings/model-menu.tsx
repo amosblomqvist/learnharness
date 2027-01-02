@@ -25,6 +25,7 @@ import type { ModelCatalogEntry } from "@/src/core";
 import { ANTIGRAVITY_PROVIDER, CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER, fuzzyScore, subscriptionLabel } from "@/src/core";
 import { formatTokens } from "@/components/usage-format";
 import { CATALOG_REFRESH_MESSAGES, refreshRemoteModelCatalog } from "@/components/model-catalog";
+import { thinkingLabel } from "@/components/thinking-default";
 import { SearchMenuList } from "./search-menu-list";
 
 function priceLabel(cost: ModelCatalogEntry["cost"]): string {
@@ -134,12 +135,15 @@ export function ModelMenuList({
  *  supports, ✓ on the effective one. Same shape as the chat selector's. */
 export function ThinkingMenuList({
 	levels,
+	model,
 	effectiveLevel,
 	onPick,
 	empty,
 	footer,
 }: {
 	levels: string[];
+	/** The model the levels belong to, for its label of Off. */
+	model?: { offUsesServerDefault?: boolean };
 	effectiveLevel: string | undefined;
 	onPick: (level: string) => void;
 	/** Shown instead of the list when there are no levels. */
@@ -161,7 +165,7 @@ export function ThinkingMenuList({
 							level === effectiveLevel ? "bg-muted/60 text-card-foreground" : "text-card-foreground"
 						}`}
 					>
-						<span>{level}</span>
+						<span>{thinkingLabel(level, model)}</span>
 						{level === effectiveLevel && <span aria-hidden>✓</span>}
 					</button>
 				))
