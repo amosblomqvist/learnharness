@@ -15,24 +15,27 @@ const mainFile = fileURLToPath(new URL("../electron/main.cjs", import.meta.url))
 const mainSource = readFileSync(mainFile, "utf8");
 const requireMain = createRequire(mainFile);
 
-function helperFixture(connected = true, channel = true) {
+function helperFixture({ connected = true, channel = true, platform = "win32", env = {} }: {
+	connected?: boolean; channel?: boolean; platform?: NodeJS.Platform; env?: Record<string, string>;
+} = {}) {
 	let allowAppReady!: () => void;
 	const appReady = new Promise<void>((resolve) => { allowAppReady = resolve; });
 	let allowReadiness!: () => void;
 	const readiness = new Promise<void>((resolve) => { allowReadiness = resolve; });
-	const state = { quits: 0, exits: [] as number[], windows: 0, readinessCalls: 0, stdinReads: 0, signal: undefined as AbortSignal | undefined };
+	const state = { quits: 0, exits: [] as number[], windows: 0, gpuOptOuts: 0, readinessCalls: 0, stdinReads: 0, signal: undefined as AbortSignal | undefined };
 	const logs: string[] = [];
 	const errors: string[] = [];
 	// Match Electron 44's Windows override, not a native pipe.
 	const stdin = new Readable({ read() {} });
 	stdin.push(null);
 	const process = Object.assign(new EventEmitter(), {
-		platform: "win32", argv: ["electron", "--browser-service"], env: {},
+		platform, argv: ["electron", "--browser-service"], env,
 		connected, channel: channel ? {} : undefined,
 	});
 	Object.defineProperty(process, "stdin", { get() { state.stdinReads++; return stdin; } });
 	const app = {
 		setName() {}, commandLine: { appendSwitch() {} }, whenReady: () => appReady,
+		disableHardwareAcceleration() { state.gpuOptOuts++; },
 		quit() { state.quits++; }, exit(code: number) { state.exits.push(code); },
 	};
 	class FakeWindow {
@@ -88,6 +91,17 @@ describe("browser-service IPC-owned lifetime", () => {
 		assert.equal(helper.state.quits, 1);
 	});
 
+	it("announces readiness without applying the desktop GPU opt-out", async () => {
+		const helper = helperFixture({ platform: "linux", env: { LH_DISABLE_GPU: "1" } });
+		helper.allowAppReady();
+		helper.allowReadiness();
+		await turn();
+		assert.deepEqual(helper.logs, ["BROWSER_SERVICE_CDP 54321"]);
+		assert.deepEqual(helper.errors, []);
+		assert.equal(helper.state.gpuOptOuts, 0);
+		helper.disconnect();
+	});
+
 	it("disconnect during readiness aborts it, quits once, and never announces", async () => {
 		const helper = helperFixture();
 		helper.allowAppReady();
@@ -115,7 +129,7 @@ describe("browser-service IPC-owned lifetime", () => {
 
 	it("fails closed without both a connected IPC channel and connection state", async () => {
 		for (const [connected, channel] of [[false, false], [true, false], [false, true]]) {
-			const helper = helperFixture(connected, channel);
+			const helper = helperFixture({ connected, channel });
 			await turn();
 			assert.deepEqual(helper.state.exits, [1]);
 			assert.match(helper.errors.join("\n"), /requires connected parent IPC/);

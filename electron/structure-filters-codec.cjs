@@ -27,7 +27,7 @@ function readStructureFilters(raw) {
 	let value;
 	try { value = JSON.parse(raw); }
 	catch { return; }
-	if (value?.version !== 1 || Object.keys(value).some(key => key !== "version" && key !== "sessions") ||
+	if (value?.version !== 1 ||
 		!Array.isArray(value.sessions) || value.sessions.length > MAX_SESSIONS) return;
 	const sessions = new Map();
 	for (const entry of value.sessions) {

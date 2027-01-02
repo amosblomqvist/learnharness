@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
@@ -90,6 +90,7 @@ export function DraftShell({
 	onSend,
 	startError = false,
 	setupCta,
+	inputRef,
 	mode = "teach",
 	picks = [],
 	onOpenPicker,
@@ -116,6 +117,7 @@ export function DraftShell({
 	 *  affordance home carries, rendered above the draft shell — passed by
 	 *  NewSession, which owns the configured state and the SetupDialog. */
 	setupCta?: ReactNode;
+	inputRef?: RefObject<HTMLDivElement | null>;
 	/** THE PICK BAR (owner round 10): the SAME pill the home screen
 	 *  carries above its composer — dashed "Pick nodes" when empty,
 	 *  count + Clear when picked. The draft screen has
@@ -168,7 +170,8 @@ export function DraftShell({
 	};
 	/* Run end focuses the composer (owner, 2026-10-01): the hands are on
 	 * the keyboard from the stop. An asynchronous failure leaves focus alone. */
-	const composerInputRef = useRef<HTMLDivElement>(null);
+	const localInputRef = useRef<HTMLDivElement>(null);
+	const composerInputRef = inputRef ?? localInputRef;
 	const dictationWasActiveRef = useRef(false);
 	useEffect(() => {
 		if (dictation.active) {
@@ -177,7 +180,7 @@ export function DraftShell({
 			dictationWasActiveRef.current = false;
 			if (!dictation.error && isInteractionScopeEligible(composerInputRef.current, controller)) composerInputRef.current!.focus();
 		}
-	}, [dictation.active, dictation.error, controller]);
+	}, [dictation.active, dictation.error, controller, composerInputRef]);
 	return (
 		/* CHROME-LESS CREATION SURFACE (owner round 11, 2026-10-05): the
 		 * drafts join home's register — no TopBar, no title (the serif title
@@ -345,6 +348,7 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 	// the learner sends the draft themselves.
 	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
 	const [setupOpen, setSetupOpen] = useState(false);
+	const composerInputRef = useRef<HTMLDivElement>(null);
 
 	const kindAvailable = pluginKind?.available ?? true;
 	const send = useCallback((captureImages?: CaptureClipboardSubmission) => {
@@ -428,6 +432,7 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 						}}
 					/>
 				}
+				inputRef={composerInputRef}
 				setupCta={
 					zeroKeys ? (
 						<ZeroKeysPill inline onOpen={() => setSetupOpen(true)} />
@@ -445,10 +450,9 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 					)
 				}
 			/>
-			{/* First-run setup: the send interception's landing surface — stage
-			    1 is the self-contained first-key screen (zero-keys wave). */}
 			<SetupDialog
 				open={setupOpen}
+				returnFocusFallback={composerInputRef.current ?? undefined}
 				onClose={() => setSetupOpen(false)}
 				onDone={() => {
 					setSetupOpen(false);

@@ -760,7 +760,7 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
  * keep the normal line spacing and let the padded box hug its content. */
 [data-session-surface] :is(
 	:not(.katex-display) > .katex:not(.lh-nobreak *):has(> .katex-html > .katex-base:only-child),
-	.lh-nobreak:has(> .katex:only-child > .katex-html > .katex-base:only-child, > :only-child .katex > .katex-html > .katex-base:only-child)
+	.lh-nobreak:has(> .lh-nobreak-flow > .katex:only-child > .katex-html > .katex-base:only-child, > .lh-nobreak-flow > :only-child .katex > .katex-html > .katex-base:only-child)
 ):not(:where([data-question-preview] *)) {
 	overflow-x: auto;
 	overflow-y: hidden;
@@ -785,6 +785,25 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 	padding: 0.5em 0.2em;
 	margin: -0.5em -0.2em;
 	max-width: calc(100% + 0.4em);
+}
+/* The extra span generates no box unless the transcript needs the fallback. */
+.lh-nobreak-flow {
+	display: contents;
+}
+/* Without baseline-source, a scrolling inline-block aligns its bottom edge
+ * with the prose baseline. Inline flex exposes its child's first baseline
+ * without giving up the scrollport. Keep math and punctuation in ONE flex
+ * item so they still wrap together and the closing marks follow the last line. */
+@supports not (baseline-source: first) {
+	[data-session-surface] .lh-transcript-column :is(:not(.katex-display) > .katex:not(.lh-nobreak *), .lh-nobreak:has(.katex)):not(:where([data-question-preview] *, [data-question-measure-unwrapped] *)) {
+		display: inline-flex;
+
+		/* Wrap to the scrollport's width even when one piece still overflows. */
+		& > :is(.katex-html, .lh-nobreak-flow) {
+			display: block;
+			min-inline-size: 0;
+		}
+	}
 }
 /* The adaptive question probe still prefers enough width to keep spans whole.
  * For its hidden width scan only, collect each atom's full overflow locally:
@@ -1163,7 +1182,7 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 	margin-left: auto;
 	margin-right: -0.5rem;
 }
-.lh-electron [data-right-panel-header] > header {
+.lh-electron [data-right-panel-last] > header {
 	padding-right: calc(0.75rem + var(--lh-wco-right, 0px));
 }
 /* A visible main-column reveal means the companion is absent and the
@@ -1439,6 +1458,16 @@ header.lh-wco-gutter div:has(> [data-testid="recording-sign"]) {
 	content-visibility: auto;
 }
 
+/* Keep native anchoring off during manual compensation, and measure only
+   the newly mounted prefix before returning it to its normal layout. */
+[data-history-prepend="anchor"] {
+	overflow-anchor: none;
+}
+
+[data-older-transcript-row][data-history-prepend="measure"] {
+	content-visibility: visible;
+}
+
 /* A short entry's bottom-aligned trigger or a dock-only action may overhang
    its row. Let those controls paint without losing their hit box. */
 .lh-transcript-assistant[data-older-transcript-row]:has(.lh-transcript-action-rail:is([data-at-anchor], [data-bleed])) {
@@ -1479,3 +1508,134 @@ header.lh-wco-gutter div:has(> [data-testid="recording-sign"]) {
 	.lh-source-highlight,
 	.lh-focus-flash { animation-timing-function: step-end; }
 }
+
+/* The live Markdown editor (ctx.ui.mountMarkdownEditor). It fills a container
+   with a set height or min-height, and otherwise grows with its text. The grid
+   gives CodeMirror a definite height in both cases, so clicking below short
+   text still places the caret. */
+.lh-md-editor-widget { height: 100%; min-height: inherit; min-width: 0; }
+.lh-md-editor {
+	--lh-md-editor-find-inset: .65rem;
+	--lh-md-editor-find-size: 2rem;
+	position: relative;
+	display: grid;
+	grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+	height: 100%;
+	min-height: inherit;
+}
+.lh-md-editor[hidden] { display: none; }
+.lh-md-editor .cm-editor { min-width: 0; isolation: isolate; }
+.lh-md-editor .cm-editor.cm-focused { outline: none; }
+.lh-md-editor .cm-scroller {
+	overflow: auto;
+	font-family: var(--font-prose);
+	font-size: var(--lh-prose-size);
+	line-height: var(--lh-prose-leading);
+}
+.lh-md-editor .cm-editor .cm-content { padding: .75rem; caret-color: currentColor; }
+/* At the start of the text a scroll margin alone can't uncover what is under
+   the magnifier. Keep the same scrolling inset open or closed. */
+.lh-md-editor:has(> .lh-md-editor-find) .cm-editor .cm-content {
+	padding-block-start: calc(var(--lh-md-editor-find-inset) + var(--lh-md-editor-find-size) + .75rem);
+}
+.lh-md-editor .cm-content[aria-disabled=true] { opacity: .5; cursor: not-allowed; }
+.lh-md-editor .cm-placeholder { color: var(--muted-foreground); }
+.lh-md-editor .cm-line:not(:where([data-lh-md-list], [data-lh-md-quote], [data-lh-md-code])) { padding: 0; }
+.lh-md-editor .lh-md-editor-delimiter {
+	font-family: var(--font-mono);
+	color: var(--muted-foreground);
+}
+.lh-md-editor .lh-md-editor-token { color: var(--lh-md-editor-token-light, inherit); }
+.dark .lh-md-editor .lh-md-editor-token { color: var(--lh-md-editor-token-dark, inherit); }
+
+.lh-md-editor .lh-md-editor-block { min-width: 0; white-space: normal; }
+/* Blank Markdown lines already give separate blocks breathing room. */
+.lh-md-editor .lh-md-editor-block .lh-prose > :first-child { margin-block-start: 0; }
+.lh-md-editor .lh-md-editor-block .lh-prose > :last-child { margin-block-end: 0; }
+/* These renderer wells have their own external margins as well. */
+.lh-md-editor .lh-md-editor-block :is(.katex-display, [data-streamdown="code-block"]) { margin-block: 0; }
+.lh-md-editor .lh-md-editor-inline {
+	display: inline;
+	white-space: normal;
+}
+/* The SDK owns the wrappers and DOM. Make just the formatting boxes inline;
+   don't detach children, parse their HTML, or make the widget editable. */
+.lh-md-editor .lh-md-editor-inline > [data-plugin-ui-widget],
+.lh-md-editor .lh-md-editor-inline > [data-plugin-ui-widget] > .lh-prose,
+.lh-md-editor .lh-md-editor-inline > [data-plugin-ui-widget] > .lh-prose > p {
+	display: contents;
+}
+
+/* Like Cheat Sheets, keep the trigger anchored while Find expands left.
+   Neither state reserves a toolbar row or takes width from the editor. */
+.lh-md-editor-find {
+	position: absolute;
+	inset-block-start: var(--lh-md-editor-find-inset);
+	inset-inline-end: var(--lh-md-editor-find-inset);
+	z-index: 3;
+	box-sizing: border-box;
+	display: flex;
+	align-items: center;
+	inline-size: var(--lh-md-editor-find-size);
+	block-size: var(--lh-md-editor-find-size);
+	border: 1px solid var(--input);
+	border-radius: var(--radius-md, 8px);
+	background: var(--background);
+	color: var(--muted-foreground);
+	font: .875rem/1.35 var(--font-ui, ui-monospace, monospace);
+}
+.lh-md-editor-find[data-open=true] { inline-size: min(20rem, calc(100% - 2 * var(--lh-md-editor-find-inset))); }
+.lh-md-editor-find-field:not([hidden]) {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	min-inline-size: 0;
+	gap: .375rem;
+	padding-inline-start: .625rem;
+}
+.lh-md-editor-find input {
+	flex: 1;
+	min-inline-size: 0;
+	padding: 0;
+	border: 0;
+	outline: none;
+	box-shadow: none;
+	background: transparent;
+	color: var(--foreground);
+	font: inherit;
+}
+.lh-md-editor-find input::placeholder { color: var(--muted-foreground); }
+.lh-md-editor-find-count {
+	flex: none;
+	max-inline-size: 8ch;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: .75rem;
+	font-variant-numeric: tabular-nums;
+	color: color-mix(in oklab, var(--muted-foreground) 72%, var(--foreground));
+}
+.lh-md-editor-find-count:empty { display: none; }
+.lh-md-editor-find-button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	inline-size: 1.5rem;
+	block-size: 1.5rem;
+	border-radius: calc(var(--radius-md, 8px) - 1px);
+	color: var(--muted-foreground);
+}
+.lh-md-editor-find-button:not(:disabled):hover { background: var(--accent); color: var(--foreground); }
+.lh-md-editor-find-button:disabled { opacity: .4; }
+.lh-md-editor-find-button:focus-visible { outline: 1px solid var(--ring); outline-offset: -2px; }
+.lh-md-editor-find-button svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.lh-md-editor-find-toggle {
+	inline-size: auto;
+	block-size: 100%;
+	aspect-ratio: 1;
+}
+.lh-md-editor-find-toggle svg { stroke-width: 1.8; }
+.lh-md-editor-find-toggle[aria-expanded=true] { color: var(--foreground); }
+.lh-md-editor-find-match { background: color-mix(in oklab, var(--primary) 25%, transparent); }
+.lh-md-editor-find-current { background: var(--primary); color: var(--primary-foreground); }

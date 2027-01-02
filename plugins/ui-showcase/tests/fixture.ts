@@ -61,7 +61,8 @@ function renderTreeContent(record: MountRecord): void {
   }
 }
 
-export function createFixture() {
+/** `missing` names UI methods that an older app doesn't have. */
+export function createFixture(missing: readonly (keyof PluginUi)[] = []) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "document");
   const { document } = parseHTML("<!doctype html><html><body><main></main></body></html>");
   Object.defineProperty(globalThis, "document", { configurable: true, value: document });
@@ -71,6 +72,7 @@ export function createFixture() {
   const calls: string[] = [];
   const ui = new Proxy({}, {
     get(_object, key: string) {
+      if ((missing as readonly string[]).includes(key)) return undefined;
       if (!key.startsWith("mount") && !key.startsWith("open")) throw new Error(`Unexpected UI API: ${key}`);
       return (...args: any[]) => {
         const pageWidget = key === "openSurface" || key === "openSidePanel";

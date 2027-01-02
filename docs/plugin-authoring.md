@@ -759,6 +759,7 @@ The plugin owns values and persistence; feed accepted values back through `updat
 | `mountCheckbox` | `label`, `checked`, `onChange`; optional `indeterminate`, `disabled` |
 | `mountInput` | `label`, string `value`, `onChange`; optional `type: "text" \| "number"`, `placeholder`, `min`, `max`, `step`, `disabled`, `readOnly` |
 | `mountTextarea` | `label`, string `value`, `onChange`; optional `placeholder`, `rows`, `disabled`, `readOnly` |
+| `mountMarkdownEditor` | `label`, string `value`, `onChange`; optional `placeholder`, `find`, `disabled`, `readOnly`; extra handle method `scrollToEnd` |
 | `mountDisclosure` | `label`, `expanded`, `content`, `onChange`; optional `disabled` |
 | `mountOptionList` | `label`, `mode: "single" \| "multiple"`, `options`, `selected` keys, `onChange`; optional `disabled` |
 | `mountAnsweredOptions` | `label`, `options` with explicit selected/correct flags |
@@ -773,9 +774,10 @@ The plugin owns values and persistence; feed accepted values back through `updat
 | `openDialog` | Accessible `title`, `content`, optional `onClose` |
 | `openSurface` | Accessible `title`, `content`; optional `background`, `onClose`; optional explicit live-view target and `dockable` opening option |
 | `openFloatingWindow` | Accessible `title` and visible caption, `content`, optional `onClose`; optional explicit live-view target and `dockable` opening option |
+| `openSideQuestion` | Controlled `messages`, `draft`, `onDraftChange`, `onAsk`, `onStop`; optional `title`, `answering`, `partial`, `error`, `onRetry`, `actions`, `readOnlyReason`, `onClose` and `dockable` opening option |
 | `openSidePanel` | Ad hoc entry: accessible `title` (tab label), `content`, optional `onClose`; optional explicit live-view target |
 
-Mount methods take a container before props; `openMenu` and `openPopover` take an anchor. See the types
+Mount methods take a container before props; `openMenu`, `openPopover` and `openSideQuestion` take an anchor. See the types
 for complete signatures. Callbacks may be async; errors surface rather than count as success.
 
 Calling `openMenu` again from the same UI owner with the exact same anchor element
@@ -983,6 +985,38 @@ disclosure controls. Links retain native new-tab behavior with `noopener norefer
 invalid Mermaid shows its error/source directly. Do not fabricate a worker result just
 to obtain Markdown styling or import a private renderer.
 
+**Editing Markdown.** `mountMarkdownEditor` is the live editor Session Notes uses. Text is
+formatted while the learner types, and the Markdown itself shows at the caret. Use it
+instead of bundling an editor:
+
+```ts
+let text = card.answer;
+const editor = ctx.ui.mountMarkdownEditor(container, {
+  label: "Answer", value: text, onChange: next => { text = next; },
+}, { signal });
+editor.focus();
+```
+
+- `onChange` runs only when the learner edits, so text they never touch can be saved
+  back exactly as it was loaded. Line endings are LF in the text it passes.
+- The text stays as typed until you pass `value` in an update. That replaces it without
+  calling `onChange`. Other updates, such as `{ disabled: true }`, leave it alone.
+- It has no border and .75rem of padding. In a container with a set height it fills the
+  container and scrolls. Otherwise it grows with its text from the container's
+  `min-height`. Alignment and `--lh-prose-size` come from the container. Don't style
+  the elements inside it: they can change.
+- Tab and Shift+Tab indent. Escape leaves the editor, and the next Escape closes the
+  tab, dialog or window around it, so don't add your own Escape handling.
+- `find` turns on Find with a magnifier at the top right and Ctrl/⌘+F in the editor. Its
+  text names the control, for example `"Find in notes"`.
+- `scrollToEnd()` scrolls an editor with its own scrollbar to the end, without moving the
+  caret or focus. It does nothing while the editor is hidden.
+
+The editor loads the first time one is mounted. `update`, `focus` and `scrollToEnd` work
+straight away: the calls apply once it has loaded, except that a click or key press
+before then cancels `focus`. Older apps do not have this method; feature-detect it if
+your plugin supports them.
+
 **Code in an editor.** Use `ctx.ui.highlightCode({ text, language }, { signal })` for
 an editor that owns the actual text and selection. Unlike `mountMarkdown`, this does
 not render or mount anything. It returns sorted, nonoverlapping `[from, to)` UTF-16
@@ -1076,6 +1110,41 @@ selection. The host restores focus or selection where safe and possible. The X
 on the tab is a real close. Don't add a second copy of the widget or its chrome.
 An ad hoc opening remains temporary even when pinned.
 
+**Side questions.** `ctx.ui.openSideQuestion(anchor, props, {signal})` opens the app's
+own Side question window over a conversation your plugin owns, for example a
+[managed agent](#managed-conversational-agents). The host renders and places the window,
+including dictation. It makes no model call and saves nothing, so update `messages`,
+`partial` and `answering` as the reply arrives, and keep `draft` yourself.
+
+- `anchor` is a visible focusable control on the current page, usually a button, or an
+  element holding only that control. A visible control outside the page throws. A hidden or
+  disabled one, or an element without one, opens nothing. If the control is in a shadow
+  root, pass the control itself. Don't use one in a menu or popover: the window closes
+  with it. A [top-bar item](#custom-top-bar-controls) in **More plugin actions** is fine: More
+  closes and the window opens. It also stays open when the item moves between the bar and
+  More, which pinning can cause. Pass `ctx.signal` there, because the item's own `signal`
+  ends at each move.
+- The window opens at the top right, below the page's controls. Opened from inside a
+  surface or floating window, it stays in front of it, including when the learner pins or
+  unpins a surface. A surface opened later covers it. A floating window opened later is in
+  front of it, unless a surface covers the page: that also covers floating windows, so use a
+  dialog there instead. Unpinning brings the unpinned window to the front, as it does for
+  surfaces.
+- It closes when `anchor` is removed, moved off the page or left without a control, or the
+  content that owns it ends. To show progress on the control once the window is open,
+  disable it rather than replacing it. Closing this way and `dispose()` don't call
+  `onClose`. When the learner closes it while dictating, the words reach `onDraftChange`
+  first.
+- `onAsk` returns or resolves `false` to keep the draft. Resolve it once you accept the
+  question, not when the reply is done: until then, or until `answering`, another Send or
+  Retry does nothing. **Retry answer** appears only with `onRetry`, while the last question
+  has no reply.
+- `actions` are buttons above the input. Plain **Tab** moves from the input through
+  **Stop**, **Retry answer** and the enabled actions, where shown, then back.
+- `readOnlyReason` shows your text instead of the input, dictation, Send and Retry, for a
+  conversation that can't continue. Your `actions` stay, and so does **Stop** while
+  `answering`.
+
 #### Registered page windows
 
 Register a factory during activation if the host should remember layout per page:
@@ -1135,9 +1204,11 @@ See the [page-window contract](plugin-session-extension-contract.md#registered-p
 #### Right panel
 
 The nonmodal right-hand split is shared with docked native Side Questions.
-The page reflows beside it; the learner controls the width. Multiple entries have tabs;
-only the active one is interactive, and switching tabs or hiding the whole panel keeps
-its live content mounted for that visit.
+The page reflows beside it; the learner controls the width. Multiple entries have tabs,
+and the learner can drag a tab to split the panel into several side by side. Each shows
+its active tab, and only shown tabs are interactive. Switching or moving tabs, or hiding
+the whole panel, keeps live content mounted for that visit, so size content to its
+container rather than to the window.
 
 - **Registered (recommended for ordinary panels):** `ctx.registerSidePanel({id, title, mount})`
   during activation gives the host a factory with a stable identity. Registration alone

@@ -12,7 +12,7 @@
  * wins, and after a swap the WRITE clamps server-side, the signal
  * re-reads, and the clamped truth displays).
  */
-import { DEFAULT_THINKING_ORDER } from "@/src/core";
+import { CUSTOM_PROVIDER, DEFAULT_THINKING_ORDER, THINKING_LEVELS } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 
 /** Display labels for the levels (shared by every trigger that shows
@@ -30,6 +30,12 @@ export const THINKING_LABEL: Record<string, string> = {
 	max: "max",
 };
 
+/** A level as shown for one model. "off" reads "server default" where it sends
+ *  nothing, because the server may still think. */
+export function thinkingLabel(level: string, model?: { offUsesServerDefault?: boolean }): string {
+	return level === "off" && model?.offUsesServerDefault ? "server default" : THINKING_LABEL[level] ?? level;
+}
+
 /** The level a fresh pick of `supported` populates with. Empty support
  *  (shouldn't happen — the catalog always reports at least ["off"])
  *  resolves "off", matching the server's fallback. */
@@ -38,6 +44,22 @@ export function defaultOrderLevel(supported: readonly ThinkingLevel[]): Thinking
 		if (supported.includes(level)) return level;
 	}
 	return supported[0] ?? "off";
+}
+
+/** Read-only projection. Custom metadata can change without a model pick, so
+ * show what Pi will run without overwriting the user's saved preference. Match
+ * Pi's clamp: prefer the first supported level at or above the requested one,
+ * then the highest supported level below it. The catalog is already in Pi order. */
+export function displayedThinkingLevel(
+	preferred: ThinkingLevel | undefined,
+	model?: { provider: string; supportedLevels: readonly ThinkingLevel[] },
+): ThinkingLevel | undefined {
+	if (!preferred || model?.provider !== CUSTOM_PROVIDER.id) return preferred;
+	const levels = model.supportedLevels;
+	if (levels.includes(preferred)) return preferred;
+	const requested = THINKING_LEVELS.indexOf(preferred);
+	if (requested === -1) return levels[0] ?? "off";
+	return levels.find(level => THINKING_LEVELS.indexOf(level) >= requested) ?? levels.at(-1) ?? "off";
 }
 
 /** An EXPLICIT level always rides — even when the fresh pick's model

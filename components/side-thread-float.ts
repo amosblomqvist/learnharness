@@ -17,6 +17,19 @@ function clearTrafficLights(placement: FloatingPlacement, contentHeight: number,
 	return { style: { left: at.x, top: at.y, width: style.width }, maxHeight: Math.min(maxHeight, viewport.height - at.y - EDGE) };
 }
 
+/** At the top right of the page, below its controls and clear of a right panel. */
+export function placeBelowControls(viewport: FloatingViewport, area: { top: number; right: number }): FloatingPlacement {
+	const { trafficLights, windowControls } = viewport;
+	const right = Math.min(viewport.width, area.right || viewport.width);
+	// Beside a wide right panel the window may extend over the sidebar, as when dragged.
+	const width = Math.max(0, Math.min(WIDTH, right - 2 * EDGE));
+	const left = Math.max(EDGE, right - width - EDGE);
+	const nativeBottom = trafficLights && left < trafficLights.width ? trafficLights.height
+		: windowControls && left + width > viewport.width - windowControls.width ? windowControls.height : 0;
+	const top = Math.max(EDGE, nativeBottom, area.top + EDGE);
+	return { style: { left, width, top }, maxHeight: Math.max(0, Math.min(CAP_VH * viewport.height, viewport.height - top - EDGE)) };
+}
+
 export function placeSideThread({ kind, rect, viewport, contentHeight }: {
 	kind: "composer" | "dock" | "rect";
 	rect: Rect;

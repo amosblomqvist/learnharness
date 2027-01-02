@@ -76,9 +76,9 @@ redoes a composer edit. Rebinding Why frees **Mod+Y** for composer redo.
 Reset, and Reset all controls. Only the shortcuts you changed are saved, on this
 device and not in the learning-data settings file. A browser keeps them in
 localStorage (`lh:keymap`). The desktop app keeps them in
-`ui-preferences-shortcuts.json` in its profile folder, because its localStorage
-starts empty on each launch; if that file is damaged, shortcuts are the defaults
-and the file is left as it is. While the file can't be read or written, Settings →
+`ui-preferences.json` in its profile folder, because its localStorage starts
+empty on each launch; if they can't be read there, shortcuts are the defaults and
+the file is left as it is. While they can't be read or written, Settings →
 Keyboard says that changes will be lost on restart. Contextual
 question keys are shown as **Fixed — part of this screen**, not rebindable.
 While a question is using **1–9**, Space or the arrows, those go to the question
@@ -90,7 +90,8 @@ Tab and Esc also have dedicated handling outside ordinary registry dispatch.
 
 ## Moving between panels
 
-The sidebar, the page and the side panel sit side by side. **Alt+Left** and
+The sidebar, the page and the side panel sit side by side, and the side panel can
+itself be split into several, each a stop of its own. **Alt+Left** and
 **Alt+Right** (⌥ on macOS) move focus one panel over. They skip a hidden panel
 without opening it, stop at the outer ones, and return to where focus last was
 in that panel. Arriving does not choose a control, so **Enter** runs the page's
@@ -130,7 +131,8 @@ and their drafts and does nothing if there are no tabs.
 
 **Mod+W** closes the active right-panel tab, just like its X, when keyboard
 focus is in the tab strip or the active tab's content (including an editor or
-side-question composer). A new press elsewhere leaves the existing window
+side-question composer). When the panel is split, that is the tab of the panel you
+are in, and **Ctrl+Tab** cycles the tabs of that panel only. A new press elsewhere leaves the existing window
 shortcut alone.
 Chrome reserves **Mod+W** for closing the browser tab; use the right-panel tab's
 X or rebind the action to an available chord in **Settings → Keyboard**.
@@ -164,8 +166,14 @@ handling; this is not a guarantee for every OS/IME or layout-specific key.
   field. The expanded select-question dock has its own rows↔thinking cycle below.
 - **Shift+Tab** cycles the model's thinking level, including while typing; it is
   not backward focus traversal. Dialogs contain focus without adding a Tab loop.
+- In a plugin's side question window, **Tab** moves from the input through **Stop**,
+  **Retry answer** and the plugin's buttons, where shown, then back to the input. This
+  also works while the window is pinned to the right panel.
 - A focused plugin editor can claim **Tab** and **Shift+Tab** for its own binding,
-  such as indentation, instead of a host field, row, or thinking action.
+  such as indentation, instead of a host field, row, or thinking action. The
+  Markdown editor that Session Notes uses indents with them.
+- In that Markdown editor, **Esc** closes its Find if it is open. Otherwise it leaves
+  the editor, even with text selected, and the next **Esc** closes the tab or dialog.
 - **Esc** acts on the active field or topmost surfaced layer first: for example,
   leave a field, dismiss a menu/dialog, or close Find. Handlers claim the event
   so one Esc does not also act on lower layers. With no layer claiming it, the
@@ -179,9 +187,9 @@ fallback Esc cancellation. If the recorder cannot confirm it received the end
 of the audio, it keeps any transcript it recovered in the draft and pauses the
 pending action so you can review the text before continuing.
 
-Tab and Shift+Tab do not move focus in the right panel; Shift+Tab still cycles
-the thinking level unless the focused content uses it. Inactive tabs cannot
-receive focus.
+Except in a pinned plugin side question, Tab does not move focus in the right panel.
+Shift+Tab never does; it still cycles the thinking level unless the focused content
+uses it. Inactive tabs cannot receive focus.
 An embedded document (such as an iframe) owns its own key events.
 Ctrl+Tab/Ctrl+Shift+Tab switch companion entries while focus is inside the panel
 and the chords reach the app renderer; ordinary Chrome/Chromium browser chrome
@@ -191,7 +199,8 @@ An eligible unhandled Esc closes the active entry rather than aborting a turn.
 Global, chat and eligible plugin action shortcuts work from the panel, and Enter
 runs the page's main action (see below). Dictation from the panel goes to the
 open question's thinking field, else the message box, and focus stays where it
-is. Native Side Questions retain their own close, Enter and dictation behavior.
+is. Side questions, the lesson's and a plugin's, retain their own close, Enter and
+dictation behavior.
 The separator uses Left/Right to resize.
 
 If the engine isn't ready, Dictate or **Mod+D** opens **Set up dictation**.
@@ -199,6 +208,13 @@ Tab moves through the dialog; Escape closes it after any open menu or editor
 has handled its own Escape. **Done** closes setup without starting a recording.
 Other dictation failures leave focus in place and do not change the usual Tab
 cycle. Press **Mod+D** to try again.
+
+On Graph or quiet Home, **Down** from the **Extract files** button or neutral
+main-panel focus enters the import list when it has a Cancel or Close button.
+**Up/Down** and **Home/End** move between its buttons. **Space** activates the
+focused button, and **Enter** does too once you've moved to it by keyboard.
+**Esc** returns to Extract files without changing the queue. Tab still cycles
+fields as usual.
 
 With eligible tutor text selected and the selection toolbar visible, plain Tab from
 the transcript (or neutral document focus) enters its first enabled action. Left/Right,
@@ -333,10 +349,13 @@ File-path attachment chips and drag-and-drop keep their existing behavior.
   open, focuses that view's search instead. In a session, opens a
   literal, case-insensitive search of displayed session text, including offscreen
   scroll content but excluding hidden/collapsed content, draft fields, and embedded
-  documents. **Enter / Shift+Enter** in the Find field move to the next/previous
-  match with wrap. **Esc** closes Find, clears highlights, and restores prior
-  focus. Reopening retains the query and reading position within that session;
-  changing sessions resets Find. A foreground menu/dialog takes priority.
+  documents. In long sessions, `+` marks a partial count while earlier messages
+  load. A new search jumps to its oldest match once counting finishes, unless
+  you already chose a match with **Enter / Shift+Enter** or the arrow buttons.
+  These controls move to the next/previous available match with wrap.
+  **Esc** closes Find, clears highlights, and restores prior focus. Reopening
+  retains the query and reading position within that session; changing sessions
+  resets Find. A foreground menu/dialog takes priority.
 
 ## Maintainer entry points
 

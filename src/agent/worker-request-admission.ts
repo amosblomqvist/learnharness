@@ -98,9 +98,17 @@ const continuations = continuationGlobal[CONTINUATIONS_KEY] ??= new WeakMap();
 /** The native Claude adapter offers a real, parked tool continuation. Key it
  * by the internal request signal so it survives Pi's lazy stream forwarding;
  * no provider ID, stop reason alone, or transcript field grants a handoff. */
-export function offerWorkerContinuation(signal: AbortSignal | undefined, offer: Continuation): void {
+export function offerWorkerContinuation(signal: AbortSignal | undefined, offer: Continuation): boolean {
 	const request = signal && continuations.get(signal);
-	if (request) request.offer = offer;
+	if (!request) return false;
+	request.offer = offer;
+	return true;
+}
+
+/** Let a wrapper that passes its own signal to the provider keep the handoff. */
+export function relayWorkerContinuation(from: AbortSignal | undefined, to: AbortSignal): void {
+	const request = from && continuations.get(from);
+	if (request) continuations.set(to, request);
 }
 
 /** One pull-through consumer, no copied event queue. Native producers retain

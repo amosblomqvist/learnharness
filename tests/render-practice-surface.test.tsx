@@ -108,6 +108,7 @@ describe("PracticeDock", () => {
 			<PracticeDock problemCallId="p" input={{ statement }} followUp expanded={expanded} onExpand={() => {}} onSubmit={() => {}} />,
 		);
 		const html = dock(true);
+		assert.match(html, /<button[^>]+data-dock-problem-label=""[^>]+aria-expanded="false"/, "the retry control keeps its space above the reading lines");
 		for (const marker of ["md-code", "md-table", "md-math", "Values are in kPa.", "Caption: measurements were taken at sea level.", "A passage to interpret.", "YOUR THINKING", "Show full problem"]) {
 			assert.ok(html.includes(marker), marker);
 		}

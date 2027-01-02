@@ -60,7 +60,7 @@ function FollowUpReference({ fullStatement, context }: { fullStatement: string; 
 	const [full, setFull] = useState(false);
 	return (
 		<>
-			{context !== null && <button type="button" aria-expanded={full} onClick={() => setFull(!full)}
+			{context !== null && <button type="button" data-dock-problem-label="" aria-expanded={full} onClick={() => setFull(!full)}
 				className="mb-1 flex cursor-pointer items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground">
 				<ChevronRightIcon className={cn("size-3", full && "rotate-90")} />
 				{full ? "Hide full problem" : "Show full problem"}
@@ -225,7 +225,7 @@ export function PracticeDock({ viewReader, problemCallId, input, followUp, expan
 			<div data-dock-scroll-area="" className="max-h-[var(--dock-max-h,40vh)] overflow-y-auto px-4 pt-3 pb-2">
 				{followUp ? <FollowUpReference key={source} fullStatement={fullStatement} context={statement.context} /> : (
 					<>
-						<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Problem</div>
+						<div data-dock-problem-label="" className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Problem</div>
 						<div className="lh-prose text-[15px]">
 							<ToolContentResponse>{fullStatement}</ToolContentResponse>
 						</div>
@@ -273,8 +273,10 @@ export function PracticeDock({ viewReader, problemCallId, input, followUp, expan
 						}
 					}}
 					placeholder="Work here, think out loud."
+					data-dock-thinking-height=""
+					style={{ maxHeight: "var(--dock-thinking-max-h, 16rem)" }}
 					className={cn(
-						"field-sizing-content lh-input max-h-64 min-h-16 w-full resize-none bg-transparent px-2.5 pb-2 outline-none placeholder:text-muted-foreground",
+						"field-sizing-content lh-input min-h-16 w-full resize-none bg-transparent px-2.5 pb-2 outline-none placeholder:text-muted-foreground",
 					)}
 				/>
 				{/* The submit row (owner round 4, 2026-10-05): IDENTICAL to the
