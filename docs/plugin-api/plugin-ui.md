@@ -3069,6 +3069,8 @@ surface or floating window, it stays in front of it. `anchor` is the
 control, or an element holding only that control: the window closes when
 it is removed, moved off the page or left without a control. Opening from
 a hidden or disabled control, or an element without one, does nothing.
+From a top-bar item it opens from **More plugin actions** too, and stays
+open when the item moves there or back, until the item is unregistered.
 
 ```ts
 openSideQuestion(anchor: HTMLElement, props: PluginSideQuestionProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginSideQuestionProps>;

@@ -21,7 +21,7 @@ import { highlightPluginCode } from "@/components/code-highlighting";
 import { PluginTree, validatePluginTree } from "@/components/plugin-tree";
 import { MenuShell } from "@/components/menu-shell";
 import { AnchoredPopover } from "./anchored-popover";
-import { anchorContentScope, bindPluginContentScope } from "./plugin-content-scope";
+import { anchorContentScope, bindPluginContentScope, topBarItemScope } from "./plugin-content-scope";
 import { registerEditorTabHandler } from "./plugin-editor-tab";
 import { containsThroughShadow } from "./focus-origin";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
@@ -274,23 +274,27 @@ export function createPluginUiStore() {
 				};
 			}
 			function openPageWidget<Props extends PluginFloatingWindowProps & Pick<PluginSurfaceProps, "background">>(kind: "cover" | "floating" | "side-question", targetOrProps: PluginSurfaceTarget | Props,
-				propsOrOptions: Props | PluginDockableWidgetOptions, explicitOptions?: PluginDockableWidgetOptions, registered?: RegisteredWindowPresentation & { viewId: string }, anchor?: HTMLElement) {
+				propsOrOptions: Props | PluginDockableWidgetOptions, explicitOptions?: PluginDockableWidgetOptions, registered?: RegisteredWindowPresentation & { viewId: string }, control?: HTMLElement) {
 				const options = explicitOptions ?? propsOrOptions as PluginDockableWidgetOptions;
 				// An expired caller has no authority to capture or validate a page.
 				if (lifetime.aborted || options.signal.aborted) return { update() {}, dispose() {} };
 				const dockable = options.dockable === true;
 				const props = (explicitOptions ? propsOrOptions : targetOrProps) as Props;
 				const boundary = registered?.boundary ?? requireSurfaceBoundary(explicitOptions ? targetOrProps as PluginSurfaceTarget : findCurrentSurfaceBoundary(document)?.target);
+				const topBarItem = control && topBarItemScope(control);
+				// More is outside the page. Open from its trigger instead, and close it as an ordinary action does.
+				const more = topBarItem && !containsThroughShadow(boundary.frame, control!) ? boundary.controller.ownerOf(control!) : null;
+				const anchor = more?.anchorRef?.current ?? control;
 				if (anchor && !containsThroughShadow(boundary.frame, anchor)) throw new Error("A side question must be opened from a control on the current page.");
 				const original = kind === "cover" || anchor ? boundary.stack!.querySelector<HTMLElement>("[data-session-surface-mounts]")! : boundary.body;
 				const focused = original.ownerDocument.activeElement;
 				const opener = anchor && !anchor.contains(focused) ? sideQuestionControl(anchor) ?? anchor : !registered?.passive && focused instanceof HTMLElement ? focused : null;
 				const beforeDispose: NonNullable<Runtime["beforeDispose"]> = {};
 				const finishSideRecording: { current?: () => Promise<void> } = {};
-				const anchorScope = anchor && anchorContentScope(anchor);
+				const anchorScope = topBarItem ? topBarItem.registration : anchor && anchorContentScope(anchor);
 				let frame = registered?.frame;
 				let frameReady: FloatingFrame | undefined;
-				return mount(original, props, options, (props, runtime) => {
+				const handle = mount(original, props, options, (props, runtime) => {
 					if (kind === "side-question") {
 						const { title, content: _content, onClose: _onClose, background: _background, ...side } = props as unknown as PluginSideQuestionProps & PluginSurfaceProps;
 						return <PluginFloatingWindow title={title} pluginId={pluginId} boundary={boundary} opener={opener} dock={runtime.dock} requestClose={runtime.closePageWidget!}
@@ -320,6 +324,8 @@ export function createPluginUiStore() {
 					if (anchor) {
 						// A plugin may remove or move the control without ending its mount.
 						const observer = new MutationObserver(() => {
+							// Moving a top-bar item to or from More, as pinning can, isn't the plugin removing it.
+							if (topBarItem?.mount.aborted) return;
 							if (!containsThroughShadow(boundary.frame, anchor) || (!anchor.matches(FOCUSABLE) && !anchor.querySelector(FOCUSABLE))) runtime.dispose();
 						});
 						for (const node of new Set([anchor.ownerDocument, anchor.getRootNode()])) observer.observe(node, { childList: true, subtree: true });
@@ -357,6 +363,8 @@ export function createPluginUiStore() {
 						runtime.dock.openPanel();
 					}
 				});
+				if (more) boundary.controller.requestClose(more.id, "dismiss");
+				return handle;
 			}
 			function focusable<Props extends { disabled?: boolean }>(container: HTMLElement, props: Props, options: PluginWidgetOptions,
 				render: (props: Props, runtime: Runtime, current: () => Props) => ReactNode, validate: (props: Props) => void,

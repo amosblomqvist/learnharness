@@ -1087,7 +1087,10 @@ including dictation. It makes no model call and saves nothing, so update `messag
   element holding only that control. A visible control outside the page throws. A hidden or
   disabled one, or an element without one, opens nothing. If the control is in a shadow
   root, pass the control itself. Don't use one in a menu or popover: the window closes
-  with it.
+  with it. A [top-bar item](#custom-top-bar-controls) in **More plugin actions** is fine: More
+  closes and the window opens. It also stays open when the item moves between the bar and
+  More, which pinning can cause. Pass `ctx.signal` there, because the item's own `signal`
+  ends at each move.
 - The window opens at the top right, below the page's controls. Opened from inside a
   surface or floating window, it stays in front of it, including when the learner pins or
   unpins a surface. A surface opened later covers it. A floating window opened later is in

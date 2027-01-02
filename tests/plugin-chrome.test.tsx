@@ -7,7 +7,7 @@ import { renderWithInteractionLayers as renderToStaticMarkup } from "./interacti
 import { placedPluginActions, pluginActionDisabled, fitPluginTopBarActions, PluginSidebarActions, PluginGraphActions, PluginTopBarActions } from "../components/plugin-chrome.tsx";
 import { TopBar } from "../components/top-bar.tsx";
 import { PluginWidgets } from "../components/plugins.tsx";
-import { usePageSurfaceBoundary } from "../components/plugin-surfaces.tsx";
+import { SurfaceRegion, usePageSurfaceBoundary } from "../components/plugin-surfaces.tsx";
 import { SidebarProvider, useSidebar } from "../components/sidebar.tsx";
 import type { FrontendPlugin } from "../components/plugin-manager.ts";
 import type { PluginActionContext, PluginFrontendContext, PluginTopBarMountContext } from "../src/core/plugins.ts";
@@ -190,6 +190,48 @@ describe("explicit plugin chrome", () => {
 			await act(async () => { unregister(); unregister(); });
 			assert.equal(control(), null); assert.equal(mounts[2]!.signal.aborted, true);
 			assert.deepEqual(cleaned, mounts.map(mount => mount.signal));
+		} finally { await f.close(); }
+	});
+
+	it("a side question opens from a top-bar item in the bar or More, and stays open when the item moves", async () => {
+		let unregister!: () => void, closes = 0;
+		function Page() {
+			const body = useRef<HTMLDivElement>(null);
+			const target = usePageSurfaceBoundary({ bodyRef: body, active: true, viewKey: "fixture" });
+			const read = () => createPluginSessionActionContext({ ...session, surfaceTarget: target! }, () => session.view);
+			return <><div ref={body}><TopBar><h1 data-plugin-chrome-title>Fixture</h1><div className="min-w-4 flex-1" />
+				{target && <PluginTopBarActions context={read()} captureContext={read} />}</TopBar><SurfaceRegion target={target}>{null}</SurfaceRegion></div><PluginWidgets /></>;
+		}
+		const f = await mountPluginChrome({ activate(ctx) {
+			unregister = ctx.registerTopBarItem({ id: "ask", label: "Ask", width: 150, sessions: ["teaching"], mount(slot) {
+				const button = slot.ownerDocument.createElement("button");
+				button.dataset.ask = "";
+				button.addEventListener("click", () => ctx.ui.openSideQuestion(button, { messages: [], draft: "", onDraftChange() {}, onAsk: () => true, onStop() {}, onClose: () => { closes++; } }, { signal: ctx.signal }));
+				slot.append(button);
+			} });
+		} }, <Page />);
+		try {
+			const ask = () => f.document.querySelector<HTMLButtonElement>("[data-ask]");
+			const more = () => f.document.querySelector<HTMLButtonElement>('[aria-label="More plugin actions"]');
+			const field = () => f.document.querySelector<HTMLElement>('[data-testid="side-thread-input"]');
+			const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 5)); });
+			const press = async () => { await act(async () => { ask()!.focus(); }); await f.click(ask()!); await settle(); };
+			await press(); assert.ok(field(), "opens from the bar");
+			await f.resize(240); await settle(); assert.equal(ask(), null, "the item moved to More"); assert.ok(field());
+			await f.resize(900); await settle(); assert.ok(ask(), "the item moved back"); assert.ok(field());
+			await act(async () => { field()!.dispatchEvent(Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape" })); }); await settle();
+			assert.equal(field(), null); assert.equal(closes, 1);
+
+			await f.resize(240); await f.click(more()!); await press();
+			assert.equal(ask(), null, "More closes"); assert.equal(f.document.activeElement, field(), "the window has focus");
+			await act(async () => { field()!.dispatchEvent(Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape" })); }); await settle();
+			assert.equal(field(), null); assert.equal(closes, 2); assert.equal(f.document.activeElement, more(), "focus returns to the More button");
+
+			await f.resize(900); await press(); assert.ok(field());
+			await act(async () => { ask()!.remove(); }); await settle(); assert.equal(field(), null, "the plugin removed its control");
+			await f.resize(240); await f.click(more()!); await press(); assert.ok(field());
+			await act(async () => { unregister(); }); await settle(); assert.equal(field(), null, "unregistering the item closes it");
+			assert.equal(closes, 2);
 		} finally { await f.close(); }
 	});
 
