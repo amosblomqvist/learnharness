@@ -29,6 +29,9 @@ const reply = (id, length) => assistant(id, [{ type: "text", text: prose(length)
 const quiz = assistant("quiz", [{ type: "toolCall", id: "q1", name: "quiz", arguments: {
 	question: "Which part of the example makes sense?", options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }], correctAnswer: "yes", explanation: "Yes is correct.",
 } }], "toolUse");
+// Its dock covers the transcript, leaving only the reserved space in view.
+const tallQuiz = structuredClone(quiz);
+tallQuiz.content[0].arguments.question = prose(12);
 
 function loopbackProvider(waitForStart, waitForFinish, withReasoning) {
 	return createServer(async (req, res) => {
@@ -356,6 +359,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 			["resize", "erased-thinking submit stays put and releases spare space on a height-only resize"],
 			["short", "erased-thinking submit stays put and a settled short reply leaves no extra space"],
 			["stop", "stopping a short reply leaves no extra space"],
+			["tall", "submitting a question that covers the transcript keeps its answer in view"],
 			["reading", "settling after a small scroll up preserves the reading position"],
 		]) {
 			const answer = scenario !== "send";
@@ -367,7 +371,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				const history = [user("u1", "Earlier synthetic question."), reply("a1", answer ? 12 : 2), user("u2", "Another synthetic question."), reply("a2", answer ? 14 : 3)];
 				// With the tall draft this still overflows the viewport even when
 				// the transcript has no extra padding; after submit it fits again.
-				const messages = [...(short ? [] : history), user("u3", "Synthetic start of the last turn."), reply("a3", short ? 2 : answer ? 4 : 36), ...(answer ? [quiz] : [])];
+				const messages = [...(short || scenario === "tall" ? [] : history), user("u3", "Synthetic start of the last turn."), reply("a3", short || scenario === "tall" ? 2 : answer ? 4 : 36), ...(answer ? [scenario === "tall" ? tallQuiz : quiz] : [])];
 				await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic Scroll Smoke", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages }));
 				const page = await browser.newPage();
 				const navigations = [];
@@ -395,7 +399,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						await page.waitForSelector('[data-testid="question-dock"] button[role="radio"][aria-checked="true"]');
 					}
 					await page.focus(selector);
-					if (answer) {
+					if (answer && scenario !== "tall") {
 						const reserveBefore = await page.$eval(spacerSelector, el => el.offsetHeight);
 						for (let i = 0; i < 14; i++) {
 							if (i) {
@@ -437,6 +441,11 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					const trace = await page.evaluate(() => window.stopScrollSmokeTrace());
 					const lowest = trace.reduce((a, b) => a.top <= b.top ? a : b);
 					assert.ok(lowest.top >= before.top - 8, `Transcript jumped up ${before.top - lowest.top}px: ${JSON.stringify({ before, lowest })}`);
+					if (scenario === "tall") {
+						const { card, dock } = await page.evaluate(() => ({ card: [...document.querySelectorAll('[data-testid="answered-card"]')].at(-1).getBoundingClientRect().bottom,
+							dock: document.querySelector('[data-testid="composer"]').getBoundingClientRect().top }));
+						assert.ok(card > 200 && card <= dock, `The answered card must end in view above the composer: ${JSON.stringify({ card, dock })}`);
+					}
 					await page.waitForSelector(composerButton("Stop"));
 					if (scenario === "resize") {
 						await page.setViewport({ width: 1180, height: 660 });

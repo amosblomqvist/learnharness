@@ -2416,8 +2416,11 @@ export function Chat({
 						    keeps at-rest transcript content scrolling fully clear of
 						    the overlay — the flow-space replacement for the old
 						    sticky dock. Zero only pre-measurement (the first layout
-						    effect reports before paint). */}
-						<div aria-hidden data-testid="dock-spacer" style={{ height: dockReserve }} />
+						    effect reports before paint).
+						    Never the browser's scroll anchor: once the dock covers
+						    the viewport this is all that's visible, and Chromium
+						    would scroll a new answer card out of view to hold it. */}
+						<div aria-hidden data-testid="dock-spacer" className="[overflow-anchor:none]" style={{ height: dockReserve }} />
 				</ConversationContent>
 				{/* The dock: an overlay sibling of the scroller (the
 				    use-stick-to-bottom pattern). The scroll-down button lives
