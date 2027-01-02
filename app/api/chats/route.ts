@@ -72,8 +72,11 @@ export async function POST(req: Request) {
 	if (picks.length > 0) {
 		const byId = new Map(stores.graphStore.readNodes().map((n) => [n.id, n]));
 		const pickedNodes = picks.map((p) => byId.get(p.id)).filter((n) => n !== undefined);
+		// Every included chain names only selected nodes. Reuse that lookup
+		// instead of materializing the full graph for each line.
+		const names = Object.fromEntries(pickedNodes.map((node) => [node.id, node]));
 		const chainLines = chainsForSelection(pickedNodes, stores.graphStore.readChains()).map((c) =>
-			formatChainLine(c, Object.fromEntries(byId)),
+			formatChainLine(c, names),
 		);
 		stores.chatStore.saveMessages(chat.id, [newGraphContextMessage(picks, chainLines)]);
 	}
