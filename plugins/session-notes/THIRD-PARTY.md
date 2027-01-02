@@ -1,7 +1,5 @@
 # Third-party notices
 
-Bundled runtime dependencies and their licenses are listed in `THIRD-PARTY-LICENSES.txt` in the built package.
-
 ## Lucide `notebook-pen` (lucide-react 1.33.0)
 
 https://lucide.dev/icons/notebook-pen

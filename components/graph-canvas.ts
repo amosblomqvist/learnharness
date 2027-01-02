@@ -75,6 +75,7 @@ import {
 } from "@/src/core";
 
 export type { GraphRenderSettings };
+export type PhysicsTuningMode = "reheat" | "at-rest" | "next-drag";
 
 // ─── Public data contract ──────────────────────────────────────────────────
 
@@ -620,6 +621,7 @@ export class GraphCanvasRenderer {
 	private simActive = false;
 	private dragId: string | null = null;
 	private dragOrigin: Pt | null = null;
+	private dragStarted = false;
 	private simMoved = false; // any real movement since the last commit
 	private commitTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -669,6 +671,7 @@ export class GraphCanvasRenderer {
 	private regionMeta: { id: string; label: string | null; lines: string[] | null; cx: number; cy: number; hue: number }[] = [];
 	private regionTuning: RegionTuning = DEFAULT_REGION_TUNING;
 	private physicsTuning: PhysicsTuning = DEFAULT_PHYSICS_TUNING;
+	private physicsTuningNeedsBuild = false;
 	/** Gravity center for the live sim (graph bbox centroid at setData). */
 	private simCenter: Pt = { x: 0, y: 0 };
 	private regionBuiltVersion = -1;
@@ -828,25 +831,21 @@ export class GraphCanvasRenderer {
 		this.markDirty();
 	}
 
-	/** Live-sim physics controls: rebuilds the sim from the CURRENT
-	 *  node positions (same node objects — x/y and any drag pin fx/fy
-	 *  survive; velocities restart clean, which reads as "re-relax with
-	 *  the new feel"). A mid-settle change re-anneals, which is the
-	 *  honest response to new physics. An unchanged tuning is a no-op,
-	 *  and `reheat: false` (the saved tuning applied on load) only
-	 *  rebuilds: re-annealing then would move and re-save the layout on
-	 *  every visit. */
-	setPhysicsTuning(input: Partial<PhysicsTuning>, reheat = true): void {
+	/** Manual edits rebuild and reheat; initial tuning builds at rest.
+	 *  A reset must not even rebuild the sim: doing so during a drag or
+	 *  settle would change that motion and its eventual positions write.
+	 *  Keep the new tuning for the next real drag, data load or physics edit. */
+	setPhysicsTuning(input: Partial<PhysicsTuning>, mode: PhysicsTuningMode = "reheat"): void {
 		const next = sanitizePhysicsTuning(input);
 		const cur = this.physicsTuning;
 		if ((Object.keys(next) as (keyof PhysicsTuning)[]).every((k) => next[k] === cur[k])) return;
 		this.physicsTuning = next;
+		if (mode === "next-drag") {
+			this.physicsTuningNeedsBuild = true;
+			return;
+		}
 		this.buildSim();
-		// Reheat: a tuning change re-anneals the layout from its current
-		// state, so mode toggles (off/vertical/radial) visibly RE-FORM the
-		// graph instead of waiting for the next drag. Mid-drag is safe —
-		// buildSim preserved the pinned node's fx/fy.
-		if (this.sim && reheat) {
+		if (this.sim && mode === "reheat") {
 			this.sim.alpha(1);
 			this.simActive = true;
 		}
@@ -965,7 +964,11 @@ export class GraphCanvasRenderer {
 					this.dragOrigin !== null &&
 					Math.hypot(pos.x - this.dragOrigin.x, pos.y - this.dragOrigin.y) > CLICK_SLOP;
 				if (moved) {
-					// First real movement: reheat and glue the node to the cursor.
+					// Apply a reset only at the start of a new drag, not when
+					// an already-moving pointer sends its next event.
+					if (!this.dragStarted && this.physicsTuningNeedsBuild) this.buildSim();
+					this.dragStarted = true;
+					// Real movement: reheat and glue the node to the cursor.
 					if (this.commitTimer) {
 						clearTimeout(this.commitTimer);
 						this.commitTimer = null;
@@ -1007,6 +1010,7 @@ export class GraphCanvasRenderer {
 			}
 			this.dragId = node.id;
 			this.dragOrigin = pos;
+			this.dragStarted = false;
 			const n = this.simById.get(node.id);
 			if (n) {
 				n.fx = n.x;
@@ -1329,10 +1333,9 @@ export class GraphCanvasRenderer {
 		ctx.font = prevFont;
 	}
 
-	/** (Re)create the live sim from data.nodes at their current
-	 *  positions + the current physics tuning. Called by setData and
-	 *  setPhysicsTuning. */
+	/** (Re)create the live sim from current positions and tuning. */
 	private buildSim(): void {
+		this.physicsTuningNeedsBuild = false;
 		const data = this.data;
 		if (!data || data.nodes.length === 0) {
 			this.sim = null;

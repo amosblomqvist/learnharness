@@ -1,7 +1,9 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { after, describe, it } from "node:test";
+import fsDefault from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { after, describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 const testData = fs.mkdtempSync(path.join(os.tmpdir(), "lh-cli-catalog-data-"));
 process.env.LH_DATA_DIR = testData;
@@ -365,29 +367,65 @@ describe("pi thinking truth (pinned against pi-ai upgrades)", () => {
 		assert.throws(() => piEngineFor("prober"), /no configured model for role "prober"/);
 	});
 });
-/** Runs fn with PATH and HOME pointed at a temp dir, so the CLI lookup only
- *  finds a claude binary when installed is true. */
-function withClaudeInstalled(installed: boolean, fn: () => void, enabled = true): void {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "claude-catalog-"));
-	const saved = { PATH: process.env.PATH, HOME: process.env.HOME, npm_config_prefix: process.env.npm_config_prefix };
+/** Keep the process-wide filesystem mock and environment changes synchronous. */
+function withClaudeInstalled(installed: boolean, fn: () => undefined, enabled = true): void {
+	const saved = {
+		PATH: process.env.PATH,
+		HOME: process.env.HOME,
+		USERPROFILE: process.env.USERPROFILE,
+		APPDATA: process.env.APPDATA,
+		npm_config_prefix: process.env.npm_config_prefix,
+	};
 	const settings = readSettings();
-	writeSettings({ ...(settings ?? { version: 1 }), claudeCode: { enabled } });
-
-	if (installed) fs.writeFileSync(path.join(dir, "claude"), "#!/bin/sh\n", { mode: 0o755 });
-	process.env.PATH = dir;
-	process.env.HOME = dir;
-	delete process.env.npm_config_prefix;
-
+	const dir = fs.mkdtempSync(path.resolve(os.tmpdir(), "claude-catalog-"));
+	const windows = process.platform === "win32";
+	const binaryName = windows ? "claude.exe" : "claude";
 	try {
-		fn();
+		writeSettings({ ...(settings ?? { version: 1 }), claudeCode: { enabled } });
+		if (installed) {
+			fs.writeFileSync(path.join(dir, binaryName), "", { mode: 0o755 });
+		} else {
+			// Simulate an off-PATH install in the scratch home so the missing cases
+			// catch a broken mask even on a machine without Claude installed.
+			const fallback = path.join(dir, ".local", "bin");
+			fs.mkdirSync(fallback, { recursive: true });
+			fs.writeFileSync(path.join(fallback, binaryName), "", { mode: 0o755 });
+		}
+		process.env.PATH = dir;
+		process.env.HOME = dir;
+		if (windows) {
+			process.env.USERPROFILE = dir;
+			process.env.APPDATA = dir;
+		}
+		delete process.env.npm_config_prefix;
+
+		// Discovery also checks fixed install directories outside PATH and HOME.
+		const accessSync = fsDefault.accessSync;
+		const access = mock.method(fsDefault, "accessSync", (candidate: fs.PathLike, mode?: number) => {
+			if (mode === fs.constants.X_OK && typeof candidate === "string"
+				&& /^(claude|claude\.exe)$/i.test(path.basename(candidate)) && path.dirname(candidate) !== dir) {
+				throw new Error("Claude executable is outside the fixture directory");
+			}
+			accessSync(candidate, mode);
+		});
+		try {
+			syncBuiltinESMExports();
+			fn();
+		} finally {
+			access.mock.restore();
+			syncBuiltinESMExports();
+		}
 	} finally {
 		for (const [name, value] of Object.entries(saved)) {
 			if (value === undefined) delete process.env[name];
 			else process.env[name] = value;
 		}
-		if (settings) writeSettings(settings);
-		else fs.rmSync(SETTINGS_FILE, { force: true });
-		fs.rmSync(dir, { recursive: true, force: true });
+		try {
+			if (settings) writeSettings(settings);
+			else fs.rmSync(SETTINGS_FILE, { force: true });
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
 	}
 }
 
@@ -432,8 +470,8 @@ describe("the claude-code provider (native CLI authentication, no LearnHarness k
 	});
 
 	it('providerKeyPresent("claude-code") requires both explicit opt-in and executable presence', () => {
-		withClaudeInstalled(true, () => assert.equal(providerKeyPresent("claude-code"), true));
-		withClaudeInstalled(false, () => assert.equal(providerKeyPresent("claude-code"), false));
+		withClaudeInstalled(true, () => { assert.equal(providerKeyPresent("claude-code"), true); });
+		withClaudeInstalled(false, () => { assert.equal(providerKeyPresent("claude-code"), false); });
 		withClaudeInstalled(true, () => {
 			assert.equal(providerKeyPresent("claude-code"), false);
 			assert.equal(catalogProviders().find((p) => p.id === "claude-code")?.keyPresent, false);

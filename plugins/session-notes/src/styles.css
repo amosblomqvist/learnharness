@@ -13,41 +13,6 @@
   min-width: 0;
 }
 
-.lh-session-notes .cm-editor { height: 100%; }
-.lh-session-notes .cm-editor.cm-focused { outline: none; }
-.lh-session-notes .cm-scroller {
-  overflow: auto;
-  font-family: var(--font-prose);
-  font-size: var(--lh-prose-size);
-  line-height: var(--lh-prose-leading);
-}
-.lh-session-notes .cm-editor .cm-content { padding: .75rem; caret-color: currentColor; }
-.lh-session-notes .cm-line:not(:where([data-lh-md-list], [data-lh-md-quote], [data-lh-md-code])) { padding: 0; }
-.lh-session-notes .lh-notes-delimiter {
-  font-family: var(--font-mono);
-  color: var(--muted-foreground);
-}
-.lh-session-notes .lh-notes-token { color: var(--lh-notes-token-light, inherit); }
-.dark .lh-session-notes .lh-notes-token { color: var(--lh-notes-token-dark, inherit); }
-
-.lh-session-notes .lh-notes-block { min-width: 0; white-space: normal; }
-/* Blank Markdown lines already give separate blocks breathing room. */
-.lh-session-notes .lh-notes-block .lh-prose > :first-child { margin-block-start: 0; }
-.lh-session-notes .lh-notes-block .lh-prose > :last-child { margin-block-end: 0; }
-/* These renderer wells have their own external margins as well. */
-.lh-session-notes .lh-notes-block :is(.katex-display, [data-streamdown="code-block"]) { margin-block: 0; }
-.lh-session-notes .lh-notes-inline {
-  display: inline;
-  white-space: normal;
-}
-/* The SDK owns the wrappers and DOM. Make just the formatting boxes inline;
-   don't detach children, parse their HTML, or make the widget editable. */
-.lh-session-notes .lh-notes-inline > [data-plugin-ui-widget],
-.lh-session-notes .lh-notes-inline > [data-plugin-ui-widget] > .lh-prose,
-.lh-session-notes .lh-notes-inline > [data-plugin-ui-widget] > .lh-prose > p {
-  display: contents;
-}
-
 .lh-session-notes-error:not([hidden]) {
   display: flex;
   align-items: start;

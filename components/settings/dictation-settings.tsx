@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { DICTATION_ENGINES, GROQ_DICTATION_MODELS, isDictationEngineId, isGroqDictationModel, normalizeBaseUrl, type LocalSttStatus } from "@/src/core";
 import { useDictationLanguage } from "@/components/dictation-preference";
 import { useDictationActive } from "@/components/dictation-state";
@@ -11,7 +11,7 @@ import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
 
 /** Small fixed catalog, using the same shell and keyboard behavior as the
  * other settings menus. No search box needed for two or five choices. */
-function DictationChoiceMenu({ label, selected, choices, placeholder, testid, disabled, onPick }: {
+function DictationChoiceMenu({ label, selected, choices, placeholder, testid, disabled, onPick, focusRef }: {
 	label: string;
 	selected: string;
 	choices: readonly { id: string; label: string }[];
@@ -19,9 +19,11 @@ function DictationChoiceMenu({ label, selected, choices, placeholder, testid, di
 	testid: string;
 	disabled: boolean;
 	onPick: (id: string) => void;
+	focusRef?: RefObject<HTMLButtonElement | null>;
 }) {
 	const [open, setOpen] = useState(false);
-	const triggerRef = useRef<HTMLButtonElement>(null);
+	const ownTriggerRef = useRef<HTMLButtonElement>(null);
+	const triggerRef = focusRef ?? ownTriggerRef;
 	const interactions = useInteractionLayers();
 	useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
 	useEffect(() => {
@@ -52,7 +54,7 @@ function DictationChoiceMenu({ label, selected, choices, placeholder, testid, di
 	</>;
 }
 
-export function DictationEngineSetting() {
+export function DictationEngineSetting({ focusRef }: { focusRef?: RefObject<HTMLButtonElement | null> } = {}) {
 	const preference = useDictationLanguage();
 	const active = useDictationActive();
 	const selected = preference.selectedEngine ?? "";
@@ -61,7 +63,7 @@ export function DictationEngineSetting() {
 	return <>
 		<SettingsRow label="Engine" dimmed={active} testid="row-dictation-engine">
 			<DictationChoiceMenu label="Dictation engine" selected={selected} choices={DICTATION_ENGINES} placeholder={placeholder}
-				testid="dictation-engine" disabled={disabled} onPick={value => {
+				testid="dictation-engine" disabled={disabled} focusRef={focusRef} onPick={value => {
 					if (isDictationEngineId(value)) void preference.savePatch({ engine: value });
 				}} />
 		</SettingsRow>
@@ -85,7 +87,7 @@ const actionClass = "shrink-0 rounded-sm border border-border px-2 py-1 text-xs 
 const inputClass = "min-w-0 w-48 max-w-[65%] rounded-sm border border-border bg-background px-2 py-1 text-xs";
 function mb(bytes: number) { return `${Math.round(bytes / 1_000_000)} MB`; }
 
-export function ParakeetDictationSettings() {
+export function ParakeetDictationSettings({ onReadyChange }: { onReadyChange?: (ready: boolean) => void } = {}) {
 	const active = useDictationActive();
 	const [status, setStatus] = useState<LocalSttStatus | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -131,6 +133,9 @@ export function ParakeetDictationSettings() {
 		}
 	}
 	const model = status?.model;
+	const ready = model?.state === "ready" && !busy && !error;
+	useEffect(() => { onReadyChange?.(ready); }, [onReadyChange, ready]);
+	useEffect(() => () => { onReadyChange?.(false); }, [onReadyChange]);
 	return <>
 		<SettingsRow label="Parakeet TDT 0.6B v3" hint={model?.state === "downloading" ? `Downloading ${mb(model.receivedBytes)} of ${mb(model.totalBytes)}…` : model?.state === "ready" ? `Ready · ${mb(model.totalBytes)}` : model ? `Download · ${mb(model.totalBytes)}` : "Checking model…"}>
 			{model && <button type="button" disabled={active || busy} className={actionClass} onClick={() => void action(model.state === "missing" ? "POST" : "DELETE")}>
@@ -242,7 +247,7 @@ export function CustomDictationSettings({ shown, expanded, onToggle, onFold }: {
 			{dirty && <div className="flex justify-end gap-2"><button type="button" className={actionClass} disabled={locked} onClick={() => void saveEndpoint()}>Save</button></div>}
 			{savedUrl && <>
 				<SettingsRow label="API key" hint="Optional; bound to this server">
-					<input className={inputClass} aria-label="Transcription server key" type="password" value={key} disabled={locked || dirty || present === null} onChange={e => setKey(e.target.value)} onKeyDown={e => fieldKey(e, () => void changeKey("PUT"))} placeholder={present ? "Configured" : "Not set"} autoComplete="off" />
+					<input className={inputClass} aria-label="Transcription server key" type="password" value={key} disabled={locked || dirty || present === null} onChange={e => setKey(e.target.value)} onKeyDown={e => fieldKey(e, () => void changeKey("PUT"))} placeholder={present ? "••••••••" : "Paste key…"} autoComplete="off" />
 				</SettingsRow>
 				<div className="flex justify-end gap-2">
 					{present && <button type="button" className={actionClass} disabled={locked || dirty} onClick={() => void changeKey("DELETE")}>Delete key</button>}
