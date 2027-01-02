@@ -28,6 +28,16 @@ export function isInteractionScopeEligible(scope: HTMLElement | null, controller
 	return true;
 }
 
+/** Shown on the current page and not behind a full-page view, dialog or menu.
+ * Unlike command scope, focus in a floating window or the right panel does not
+ * hide the page, and neither does being scrolled away or partly behind a
+ * floating window. */
+export function isShownOnPage(scope: HTMLElement | null, controller?: InteractionLayersController | null): boolean {
+	if (!isInteractionElementVisible(scope)) return false;
+	if (!controller) return !hasLegacyInteractionForeground(scope.ownerDocument, scope);
+	return controller.isElementEligible(scope) && !controller.coverOf(scope);
+}
+
 // A native question owns its global row/rail shortcuts except when the
 // event comes from the actual control of a standalone plugin widget that
 // needs that key. Do not claim an entire plugin subtree (e.g. a disclosure's
@@ -43,12 +53,7 @@ export function isPluginWidgetLocalKey(event: KeyboardEvent): boolean {
 	if (!(target instanceof HTMLElement) || target.ownerDocument.activeElement !== target || event.altKey || event.ctrlKey || event.metaKey) return false;
 	for (let node = target.parentElement; node; node = node.parentElement) {
 		const claim = widgetKeys.get(node);
-		if (claim && target.matches(claim.selector)) {
-			// The dock's number keys are host-only. A focused standalone widget
-			// neither receives a numeric selection shortcut nor changes the
-			// unrelated dock's draft when the user presses a digit on it.
-			return claim.keys.includes(event.key) || /^[1-9]$/.test(event.key);
-		}
+		if (claim && target.matches(claim.selector)) return claim.keys.includes(event.key);
 	}
 	return false;
 }

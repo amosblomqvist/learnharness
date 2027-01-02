@@ -3,10 +3,11 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from "react";
 import type { PluginPageActionContext, PluginSurfaceTarget } from "@/src/core";
 import { useInteractionLayers } from "./interaction-layers";
-import { findSurfaceBoundary, registerSurfaceBoundary } from "./plugin-surface-targets";
+import { coveringView, findSurfaceBoundary, registerSurfaceBoundary } from "./plugin-surface-targets";
 import { pageSurfaceRank } from "./page-surface-frame";
 import type { PanelViewKey } from "./right-panel-layout";
 import { restoreRegisteredSidePanels } from "./right-panel-restoration";
+import { restoreRegisteredPageWindows } from "./registered-page-windows";
 import { usePlugins } from "./plugins";
 
 /** A re-entered (even hide-retained) view always receives a fresh target. */
@@ -22,7 +23,7 @@ export function usePageSurfaceBoundary({ active, viewKey, bodyRef, frameRef, pan
 	readSessionPanel?: () => Extract<PluginPageActionContext, { surface: "session" }> | undefined;
 }): PluginSurfaceTarget | undefined {
 	const controller = useInteractionLayers();
-	const { manager } = usePlugins();
+	const { manager, uiStore } = usePlugins();
 	const latest = useRef({ panelView, panelAvailable, readSessionPanel }); latest.current = { panelView, panelAvailable, readSessionPanel };
 	const layoutKey = panelView && JSON.stringify(panelView);
 	const [current, setCurrent] = useState<{ viewKey: string; target: PluginSurfaceTarget }>();
@@ -38,7 +39,7 @@ export function usePageSurfaceBoundary({ active, viewKey, bodyRef, frameRef, pan
 			if (key[0] === "draft") return { ...base, surface: "draft", kind: key[1] };
 			if (key[0] === "plugin-view") return { ...base, surface: "plugin-view", pluginId: key[1], viewId: key[2] };
 			const session = latest.current.readSessionPanel?.();
-			if (session?.surfaceTarget === boundary.target && session.sessionId === key[1]) return { ...base, surface: "session", sessionId: session.sessionId, kind: session.kind, view: session.view };
+			if (session?.surfaceTarget === boundary.target && session.sessionId === key[1]) return { ...base, surface: "session", sessionId: session.sessionId, kind: session.kind, sessionKindId: session.sessionKindId, view: session.view };
 		};
 		setCurrent({ viewKey, target: boundary.target });
 		return () => lifetime.abort();
@@ -46,8 +47,11 @@ export function usePageSurfaceBoundary({ active, viewKey, bodyRef, frameRef, pan
 	const target = active && current?.viewKey === viewKey && findSurfaceBoundary(current.target) ? current.target : undefined;
 	useLayoutEffect(() => {
 		const boundary = findSurfaceBoundary(target);
-		if (boundary && manager && panelAvailable) return restoreRegisteredSidePanels(boundary, manager);
-	}, [target, manager, panelAvailable]);
+		if (!boundary || !manager || !panelAvailable) return;
+		const stopPanels = restoreRegisteredSidePanels(boundary, manager);
+		const stopWindows = uiStore && restoreRegisteredPageWindows(boundary, manager, uiStore);
+		return () => { stopPanels(); stopWindows?.(); };
+	}, [target, manager, uiStore, panelAvailable]);
 	return target;
 }
 
@@ -86,11 +90,11 @@ export function SurfaceRegion({ target, children }: { target: PluginSurfaceTarge
 		};
 		const reconcile = () => {
 			const views = controller.getSnapshot().filter(layer => layer.kind === "view" && !!layer.rootRef.current && stack.contains(layer.rootRef.current));
-			const foreground = views.at(-1)?.rootRef.current;
+			const cover = coveringView(controller, stack);
 			const covered = new Set<HTMLElement>();
-			if (foreground) {
+			if (cover) {
 				for (const child of boundary.body.children) if (child !== stack && child instanceof HTMLElement) covered.add(child);
-				for (const view of views) if (view.rootRef.current && view.rootRef.current !== foreground) covered.add(view.rootRef.current);
+				for (const view of views.slice(0, views.indexOf(cover))) if (view.rootRef.current) covered.add(view.rootRef.current);
 			}
 			for (const element of retained.keys()) if (!covered.has(element)) restore(element);
 			for (const element of covered) {

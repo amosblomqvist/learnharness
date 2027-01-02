@@ -2,36 +2,109 @@
 
 import { useCallback, useEffect, useRef } from "react";
 import { useStickToBottomContext, type StickToBottomContext } from "use-stick-to-bottom";
-import { messageAnchorId, messageIdFromHash } from "@/src/core";
+import { messageAnchorId, messageIdFromHash, sourceTextJumpId, type LhViewMessage } from "@/src/core";
+import type { OverviewDestination } from "./session-overview-model";
+import { ARRIVAL_MS } from "./arrival-flash";
+
+/** Mirror both anchor kinds rendered by Chat: individual prose blocks,
+ * including later Plan targets, and legacy steps without any prose. */
+export function historyTarget(messages: readonly LhViewMessage[], first: ReadonlyMap<string, string>, target: string) {
+	for (const [index, message] of messages.entries()) {
+		if (message.role !== "assistant") continue;
+		const part = message.parts.findIndex(p => p.type === "text" ? sourceTextJumpId(p, first) === target
+			: p.type === "step-start" && p.sourceMessageId === target && !first.has(target));
+		if (part >= 0) return { index, part };
+	}
+	return null;
+}
 
 export type SessionScrollContext = Pick<StickToBottomContext, "scrollRef" | "stopScroll">;
 
 /** Scroll only the session's own containers (including tall question/code
  * areas), never sidebar/chrome. Inner containers move first, then the main
  * transcript. stopScroll releases the sticky-bottom animation BEFORE jumping. */
-export function scrollSessionTarget(target: Range | HTMLElement, scope: HTMLElement, context: SessionScrollContext | null): void {
-	const node = "startContainer" in target ? target.startContainer : target;
+export function scrollSessionTarget(target: Range | HTMLElement, scope: HTMLElement, context: SessionScrollContext | null, { revealMathX = false }: { revealMathX?: boolean } = {}): void {
+	const isRange = "startContainer" in target;
+	const node = isRange ? target.startContainer : target;
 	const main = context?.scrollRef.current;
 	if (main?.contains(node)) context!.stopScroll();
 	for (let element = node.parentElement; element && scope.contains(element); element = element.parentElement) {
 		const view = element.ownerDocument.defaultView;
 		const style = typeof view?.getComputedStyle === "function" ? view.getComputedStyle(element) : null;
-		if (element !== main && (!style || !/(auto|scroll)/.test(style.overflowY) || element.scrollHeight <= element.clientHeight)) continue;
+		const scrollY = element === main || (!!style && /^(auto|scroll)$/.test(style.overflowY) && element.scrollHeight > element.clientHeight);
+		// Find opts into revealing a highlight within an overwide formula.
+		// Citation ranges and message jumps leave the learner's X position alone.
+		const scrollMathX = revealMathX && isRange && element !== main && !!style && /^(auto|scroll)$/.test(style.overflowX) &&
+			element.scrollWidth > element.clientWidth && element.matches(".katex, .katex-display, .lh-nobreak:has(.katex)");
+		if (!scrollY && !scrollMathX) continue;
 		const rect = target.getBoundingClientRect();
 		const container = element.getBoundingClientRect();
-		element.scrollTo({ top: element.scrollTop + rect.top - container.top - 16, behavior: "instant" });
+		const options: ScrollToOptions = { behavior: "instant" };
+		if (scrollY) options.top = element.scrollTop + rect.top - container.top - 16;
+		if (scrollMathX) {
+			const left = container.left + element.clientLeft;
+			const right = left + element.clientWidth;
+			// If the match itself is wider than the viewport, favor its start.
+			const shift = rect.left < left ? rect.left - left : Math.max(0, Math.min(rect.right - right, rect.left - left));
+			if (shift) options.left = element.scrollLeft + shift;
+		}
+		if (options.top !== undefined || options.left !== undefined) element.scrollTo(options);
 	}
 }
 
-/** React owns message markup; this controller adds no messages or content.
- * Arrival on a full load is the browser's own hash scroll; this watcher owns
- * SPA arrivals (graph links) and later hash changes. The mount path polls on
- * a short interval ON PURPOSE: the transcript scroller's ref is attached by a
- * LATER SIBLING (StickToBottom.Content), hydration orderings vary, and a
- * frame-chained rAF proved cancellable mid-flight in dev (the owner's
- * every-link-lands-at-bottom report, 2026-10-13) — a synchronous tick that
- * retries until both elements exist has no cancellation window. */
-export function SessionMessageNavigation() {
+const flashes = new WeakMap<HTMLElement, { target: HTMLElement; band: HTMLElement; timer: number }>();
+function clearSourceHighlight(scope: HTMLElement) {
+	const flash = flashes.get(scope);
+	if (!flash) return;
+	scope.ownerDocument.defaultView?.clearTimeout(flash.timer);
+	flash.target.removeAttribute("data-source-arrival");
+	flash.band.remove();
+	flashes.delete(scope);
+}
+
+export function jumpToSessionTarget(target: HTMLElement, scope: HTMLElement, context: SessionScrollContext | null, onJumpScroll?: (top: number) => void): void {
+	if (!scope.contains(target)) return;
+	const scroller = context?.scrollRef.current ?? scope;
+	const previousTop = scroller.scrollTop;
+	scrollSessionTarget(target, scope, context);
+	if (scroller.scrollTop !== previousTop) onJumpScroll?.(scroller.scrollTop);
+	const view = scroller.ownerDocument.defaultView;
+	if (!view || !scroller.contains(target)) return;
+	clearSourceHighlight(scroller);
+	// Paint in the scroller, not in the destination's box. Centered reading
+	// columns, inset cards, and content-visibility must not clip the band.
+	const rect = target.getBoundingClientRect();
+	const top = rect.top - scroller.getBoundingClientRect().top + scroller.scrollTop - scroller.clientTop;
+	const band = scroller.ownerDocument.createElement("div");
+	band.className = "lh-source-highlight";
+	band.setAttribute("aria-hidden", "true");
+	band.style.top = `${Math.max(0, top)}px`;
+	band.style.height = `${Math.max(2, rect.height)}px`;
+	band.style.animationDuration = `${ARRIVAL_MS}ms`;
+	target.setAttribute("data-source-arrival", "");
+	scroller.append(band);
+	flashes.set(scroller, { target, band, timer: view.setTimeout(() => clearSourceHighlight(scroller), ARRIVAL_MS) });
+}
+
+/** Resolve an exact occurrence in this transcript, never a repeated heading
+ * by its label or a reused provider ID. Live Markdown may not have painted
+ * its heading yet; in that case the owning passage is still a valid jump. */
+export function resolveOverviewTarget(scope: HTMLElement, target: OverviewDestination): HTMLElement | null {
+	const row = Array.from(scope.querySelectorAll<HTMLElement>("[data-session-overview-entry]"))
+		.find(entry => entry.getAttribute("data-session-overview-entry") === target.id) ?? null;
+	if (!row || !target.heading) return row;
+	const prose = row.querySelector(".lh-source-passage > .lh-prose");
+	const heading = prose?.querySelectorAll<HTMLElement>(":scope > :is(h1,h2,h3,h4,h5,h6), :scope > [data-streamdown-block] > :is(h1,h2,h3,h4,h5,h6)")[target.heading.index];
+	return heading?.tagName === `H${target.heading.depth}` ? heading : row;
+}
+
+/** A source link may target a message outside the mounted transcript.
+ * Request that range and retry as hydration or record adoption replaces
+ * the anchor. StickToBottom.Content attaches the scroller as a sibling. */
+export function SessionMessageNavigation({ onMissingTarget, onJumpScroll }: {
+	onMissingTarget: (messageId: string) => void;
+	onJumpScroll: (scrollTop: number) => void;
+}) {
 	const context = useStickToBottomContext();
 	// ABSORB IDENTITY CHURN (the 2026-10-13 heisenbug): use-stick-to-bottom
 	// re-creates stopScroll (and thus this context) while its initial scroll
@@ -42,14 +115,9 @@ export function SessionMessageNavigation() {
 	// logging shifting the timing).
 	const contextRef = useRef(context);
 	contextRef.current = context;
+	const onMissingTargetRef = useRef(onMissingTarget);
+	onMissingTargetRef.current = onMissingTarget;
 	const lastJump = useRef<{ hash: string; target: HTMLElement } | null>(null);
-	const flash = useRef<{ target: HTMLElement; timer: number } | null>(null);
-	const clearFlash = useCallback(() => {
-		if (!flash.current) return;
-		window.clearTimeout(flash.current.timer);
-		flash.current.target.classList.remove("lh-source-highlight");
-		flash.current = null;
-	}, []);
 	/** Synchronous arrival: release the bottom-follow lock, scroll every
 	 * session container so the passage sits near the top, flash it. Returns
 	 * true when this hash is (now) jumped-to. */
@@ -57,54 +125,45 @@ export function SessionMessageNavigation() {
 		const { scrollRef, stopScroll } = contextRef.current;
 		const hash = window.location.hash;
 		const messageId = messageIdFromHash(hash);
+		if (!messageId) return false;
 		const main = scrollRef.current;
-		const target = messageId ? document.getElementById(messageAnchorId(messageId)) : null;
-		if (!main || !target || !main.contains(target)) return false;
+		if (!main) return false;
+		const target = document.getElementById(messageAnchorId(messageId));
+		if (!target || !main.contains(target)) {
+			onMissingTargetRef.current(messageId);
+			return false;
+		}
 		if (lastJump.current?.hash === hash && lastJump.current.target === target) return true;
-		stopScroll();
-		scrollSessionTarget(target, main, { scrollRef, stopScroll });
-		clearFlash();
-		target.classList.add("lh-source-highlight");
-		flash.current = { target, timer: window.setTimeout(clearFlash, 2_000) };
+		jumpToSessionTarget(target, main, { scrollRef, stopScroll }, onJumpScroll);
 		lastJump.current = { hash, target };
 		return true;
-	}, [clearFlash]);
-
-	// Arrival on mount (a graph link opened this session, or a full load
-	// carried the hash): retry on a short interval until the scroller and the
-	// anchor both exist, then stop. The ~4s watchdog covers a never-arriving
-	// anchor (a deleted message) — the session simply opens where it opens.
-	useEffect(() => {
-		if (!window.location.hash) return;
-		let ticks = 0;
-		const id = window.setInterval(() => {
-			// Keep watching PAST the first success: hydration / record adoption
-			// can REPLACE the node that was just jumped to (observed on cold
-			// dev loads, 2026-10-13) — jump() re-targets the fresh node and
-			// re-flashes it, while steady-state ticks are no-ops via the
-			// lastJump guard. ~20s watchdog covers a cold compile (observed
-			// 6.8s SSR flush) or slow first load; a deleted-message anchor
-			// gives up and the session opens as-is.
-			if (++ticks > 300) window.clearInterval(id);
-			else jump();
-		}, 64);
-		return () => window.clearInterval(id);
-	}, [jump]);
+	}, [onJumpScroll]);
 
 	useEffect(() => {
+		let retry: number | undefined;
 		const onHash = () => {
+			window.clearInterval(retry);
 			lastJump.current = null;
-			clearFlash();
+			const main = contextRef.current.scrollRef.current;
+			if (main) clearSourceHighlight(main);
+			if (!messageIdFromHash(window.location.hash)) return;
 			jump();
+			// Keep watching after a jump: hydration may replace its anchor.
+			// The lastJump guard makes steady-state ticks no-ops.
+			let ticks = 0;
+			retry = window.setInterval(() => {
+				if (++ticks > 300) window.clearInterval(retry);
+				else jump();
+			}, 64);
 		};
+		onHash();
 		window.addEventListener("hashchange", onHash);
 		window.addEventListener("popstate", onHash);
-		// Cleanup removes LISTENERS ONLY: never clearFlash/lastJump here — a
-	// dep-churned re-run must not strip a live flash (see the note above).
 		return () => {
+			window.clearInterval(retry);
 			window.removeEventListener("hashchange", onHash);
 			window.removeEventListener("popstate", onHash);
 		};
-	}, [jump, clearFlash]);
+	}, [jump]);
 	return null;
 }

@@ -13,6 +13,13 @@ type Config = Required<DictationSettings>;
 const HEADER_LIMIT = 8192;
 const RESPONSE_LIMIT = 1024 * 1024;
 const OPENAI_ERROR_LIMIT = 16 * 1024;
+// Canonical Qwen3-ASR language names plus its silence marker, not arbitrary labels.
+// https://github.com/QwenLM/Qwen3-ASR/blob/c17a131fe028b2e428b6e80a33d30bb4fa57b8df/qwen_asr/inference/utils.py
+const QWEN_ASR_LABELS = new Set([
+	"Arabic", "Cantonese", "Chinese", "Czech", "Danish", "Dutch", "English", "Filipino", "Finnish", "French",
+	"German", "Greek", "Hindi", "Hungarian", "Indonesian", "Italian", "Japanese", "Korean", "Macedonian", "Malay",
+	"None", "Persian", "Polish", "Portuguese", "Romanian", "Russian", "Spanish", "Swedish", "Thai", "Turkish", "Vietnamese",
+]);
 const response = (body: object, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 const failure = (message: string, status = 400) => response({ message }, status);
 const stale = () => failure("Dictation settings changed during recording. Record again with the current settings.", 409);
@@ -185,6 +192,10 @@ export async function batchTranscriptionPost(request: Request, engine: string, d
 		}
 		const result = JSON.parse(new TextDecoder().decode(await readBytes(upstream, RESPONSE_LIMIT, signal))) as { text?: unknown } | null;
 		if (!result || typeof result.text !== "string") return failure(`${label} returned an invalid transcription.`, 502);
+		if (engine === "custom") {
+			const qwenPrefix = /^language ([A-Z][a-z]+)<asr_text>/.exec(result.text);
+			if (qwenPrefix && QWEN_ASR_LABELS.has(qwenPrefix[1] ?? "")) return response({ text: result.text.slice(qwenPrefix[0].length) });
+		}
 		return response({ text: result.text });
 	} catch {
 		if (request.signal.aborted) return failure("Dictation cancelled.", 499);

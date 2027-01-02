@@ -38,6 +38,7 @@ import type { ChatSettings } from "./contracts/chat.ts";
 import { isSearchEngineId, type SearchEngineId } from "./search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel, type DictationEngineId, type DictationLanguage, type GroqDictationModel } from "./dictation.ts";
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
+import { parsePluginKindId } from "./session-kinds.ts";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides } from "./themes.ts";
 import type { KeyAction } from "./keyboard.ts";
 
@@ -256,6 +257,13 @@ export interface CustomModel {
 	context?: number;
 	/** Max output tokens, from the endpoint. Absent → the default. */
 	maxTokens?: number;
+	/** The effort levels the endpoint lists, in Pi's order and never "off".
+	 *  Discovery writes an empty list for an explicit "none"-only ladder.
+	 *  Absent means no usable list, so Pi's standard set applies if reasoning. */
+	thinkingLevels?: ThinkingLevel[];
+	/** Whether the endpoint accepts effort "none" to turn thinking off. False
+	 *  means the model always thinks. Absent means the endpoint did not say. */
+	canTurnOff?: boolean;
 }
 
 /** A user pin for one custom model: it beats what the endpoint publishes
@@ -267,6 +275,9 @@ export interface CustomModelOverride {
 	context?: number;
 	maxTokens?: number;
 	reasoning?: boolean;
+	/** Replaces the endpoint's effort levels. "off" requests explicit Off
+	 *  where Pi supports it; Pi still owns the provider's wire format. */
+	thinkingLevels?: ThinkingLevel[];
 }
 
 /** The single custom endpoint's stored config (delta section). */
@@ -554,6 +565,11 @@ export interface CompactionSettings {
 	includeReasoning?: boolean;
 }
 
+/** Plugin record kinds' host-owned switches, keyed by full record kind id
+ *  (session/record kinds stage C, owner q54: graph.enabled stays graph-only).
+ *  extraction absent = on; off = no trigger, no ring, manual extract refused. */
+export type RecordsSettings = Record<string, { extraction?: boolean }>;
+
 /** THE record. Every section optional (delta); unknown top-level keys are
  *  preserved verbatim by the sanitizer (forward-compat with newer records). */
 export interface UserSettings {
@@ -571,6 +587,7 @@ export interface UserSettings {
 	customProvider?: CustomProviderSettings;
 	appearance?: AppearanceSettings;
 	graph?: GraphSettings;
+	records?: RecordsSettings;
 	compaction?: CompactionSettings;
 	[key: string]: unknown;
 }
@@ -668,7 +685,8 @@ function sanitizeGeneral(raw: Record<string, unknown>): GeneralSettings {
 	return out;
 }
 
-const THINKING_LEVELS: readonly ThinkingLevel[] = [
+/** Every Pi effort level, in Pi's order. */
+export const THINKING_LEVELS: readonly ThinkingLevel[] = [
 	"off",
 	"minimal",
 	"low",
@@ -677,6 +695,13 @@ const THINKING_LEVELS: readonly ThinkingLevel[] = [
 	"xhigh",
 	"max",
 ];
+
+/** Pi's levels among an endpoint's effort names, in Pi's order. Names Pi has no
+ *  level for ("auto", "default") drop, because mapping them would be a guess. */
+export function parseThinkingLevels(raw: readonly unknown[]): ThinkingLevel[] {
+	const names = new Set(raw.map((name) => (typeof name === "string" ? name.trim().toLowerCase() : "")));
+	return THINKING_LEVELS.filter((level) => names.has(level));
+}
 
 function sanitizeRoleOverride(raw: unknown): RoleModelOverride | undefined {
 	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
@@ -732,6 +757,8 @@ function sanitizeCustomModelOverride(raw: unknown): CustomModelOverride | undefi
 	const maxTokens = positiveInt(rec.maxTokens);
 	if (maxTokens) out.maxTokens = Math.max(CUSTOM_MODEL_PIN_FLOOR, maxTokens);
 	if (typeof rec.reasoning === "boolean") out.reasoning = rec.reasoning;
+	const thinkingLevels = Array.isArray(rec.thinkingLevels) ? parseThinkingLevels(rec.thinkingLevels) : [];
+	if (thinkingLevels.length) out.thinkingLevels = thinkingLevels;
 	return Object.keys(out).length ? out : undefined;
 }
 
@@ -756,7 +783,8 @@ export function sanitizeCustomModelOverrides(
 
 /** The customProvider section: normalized base URL (invalid → dropped) and
  *  discovered models (ids trimmed, dupes/empties dropped; image kept only when
- *  true; token counts only as positive ints). Clamp-never-reject. */
+ *  true; token counts only as positive ints; effort levels only Pi's names).
+ *  Clamp-never-reject. */
 function sanitizeCustomProvider(raw: Record<string, unknown>): CustomProviderSettings {
 	const out: CustomProviderSettings = {};
 	if (typeof raw.credentialBindingId === "string" && /^[a-f0-9]{32}$/.test(raw.credentialBindingId)) out.credentialBindingId = raw.credentialBindingId;
@@ -780,6 +808,13 @@ function sanitizeCustomProvider(raw: Record<string, unknown>): CustomProviderSet
 			if (context) model.context = context;
 			const maxTokens = positiveInt(rec.maxTokens);
 			if (maxTokens) model.maxTokens = maxTokens;
+			if (Array.isArray(rec.thinkingLevels)) {
+				const levels = parseThinkingLevels(rec.thinkingLevels);
+				// An actual [] (or recognized Off alone) is meaningful; a
+				// nonempty array of only unknown names is no usable report.
+				if (rec.thinkingLevels.length === 0 || levels.length > 0) model.thinkingLevels = levels.filter((level) => level !== "off");
+			}
+			if (typeof rec.canTurnOff === "boolean") model.canTurnOff = rec.canTurnOff;
 			byId.set(id, model);
 		}
 		out.models = [...byId.values()];
@@ -927,6 +962,18 @@ function sanitizeGraph(raw: Record<string, unknown>): GraphSettings {
 	return out;
 }
 
+/** Plugin record switches: only full plugin record kind ids with a boolean
+ *  extraction survive (clamp-never-reject: anything else drops). */
+function sanitizeRecords(raw: Record<string, unknown>): RecordsSettings {
+	const out: RecordsSettings = {};
+	for (const [id, value] of Object.entries(raw)) {
+		if (!parsePluginKindId(id) || value === null || typeof value !== "object" || Array.isArray(value)) continue;
+		const extraction = boolOrDrop((value as Record<string, unknown>).extraction);
+		out[id] = extraction === undefined ? {} : { extraction };
+	}
+	return out;
+}
+
 /** clamp-never-reject (the sanitizer's discipline): a finite positive
  *  number floors to COMPACTION_THRESHOLD_FLOOR, anything else drops (the
  *  factory default resolves at read time). Exported for the PUT parser's
@@ -992,6 +1039,9 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	}
 	if (r.graph !== null && typeof r.graph === "object" && !Array.isArray(r.graph)) {
 		out.graph = sanitizeGraph(r.graph as Record<string, unknown>);
+	}
+	if (r.records !== null && typeof r.records === "object" && !Array.isArray(r.records)) {
+		out.records = sanitizeRecords(r.records as Record<string, unknown>);
 	}
 	if (r.compaction !== undefined && r.compaction !== null && typeof r.compaction === "object") {
 		out.compaction = sanitizeCompaction(r.compaction as Record<string, unknown>);

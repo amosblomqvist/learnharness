@@ -1,18 +1,20 @@
 "use client";
 
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
-import { PanelRightCloseIcon, PanelRightOpenIcon, PinOff } from "lucide-react";
+import { PanelRightCloseIcon, PanelRightOpenIcon } from "lucide-react";
 import type { PluginSurfaceTarget } from "@/src/core";
 import { Button } from "@/components/ui/button";
 import { TopBar } from "./top-bar";
 import { RightPanelTabs } from "./right-panel-tabs";
+import { RightPanelTabDrag } from "./right-panel-tab-drag";
+import { FloatingPinButton } from "./floating-window";
 import { useInteractionLayers } from "./interaction-layers";
 import { findCurrentSurfaceBoundary, findSurfaceBoundary } from "./plugin-surface-targets";
 import { rootRem } from "./question-layout";
 import { SIDEBAR_AUTOCLOSE, useSidebar } from "./sidebar";
-import { NATIVE_SIDE_PANEL, NATIVE_SIDE_PANEL_IDENTITY, panelChromeMinimum, panelExpansionTarget, panelMinimumFrame, panelWidth, rightPanelState, type RightPanelState } from "./right-panel-state";
+import { NATIVE_SIDE_PANEL, NATIVE_SIDE_PANEL_IDENTITY, panelChromeMinimum, panelColumnWidths, panelExpansionTarget, panelMinimums, panelMinimumFrame, panelWidth, rightPanelState, type RightPanelState } from "./right-panel-state";
 import { rightPanelLayouts, type PanelIntent } from "./right-panel-layout";
-const INITIAL = { entries: [], active: null, visible: false } as const;
+const INITIAL: ReturnType<RightPanelState["getSnapshot"]> = { entries: [], columns: [], active: null, visible: false };
 const NativePanelChrome = createContext(false);
 export const useRightPanelChrome = () => useContext(NativePanelChrome);
 
@@ -32,10 +34,6 @@ export function RightPanelRevealButton({ target, floating = false }: { target: P
 const empty = () => INITIAL;
 const subscribeEmpty = () => () => {};
 
-function desiredWidth(element: HTMLElement, state: RightPanelState | undefined) {
-	return state?.getSnapshot().preferredWidth ?? rightPanelLayouts(element.ownerDocument).legacyWidth ?? 22 * rootRem(element.ownerDocument);
-}
-
 /** Full-height companion, sibling of the entire main column. Native and plugin
  * mounts share geometry; hidden/inactive entries retain actual mounted DOM. */
 export function RightPanelRegion({ regionRef: region, native, nativeThread, nativeRestored, nativeTarget, onNativeClose, onNativeFloat }: {
@@ -52,7 +50,7 @@ export function RightPanelRegion({ regionRef: region, native, nativeThread, nati
 	const nativeLayout = useRef({ nativeThread, nativeRestored }); nativeLayout.current = { nativeThread, nativeRestored };
 	const attachedNative = useRef<string | undefined>(undefined);
 	const [state, setState] = useState<RightPanelState>();
-	const [geometry, setGeometry] = useState({ width: 352, total: 0, chromeMinimum: 0 });
+	const [geometry, setGeometry] = useState({ base: 352, first: 352, total: 0, chromeMinimum: 0 });
 	const snapshot = useSyncExternalStore(state?.subscribe ?? subscribeEmpty, state?.getSnapshot ?? empty, empty);
 	const hasNative = native !== undefined && native !== null && native !== false;
 	useLayoutEffect(() => {
@@ -60,7 +58,10 @@ export function RightPanelRegion({ regionRef: region, native, nativeThread, nati
 		setState(rightPanelState(region.current, interaction));
 	}, [interaction, region]);
 	const open = snapshot.visible;
-	const active = snapshot.entries.find(entry => entry.id === snapshot.active);
+	const { columns } = snapshot;
+	const wanted = columns.length ? columns.map(column => column.width) : [snapshot.preferredWidth ?? geometry.first];
+	const widths = geometry.total ? panelColumnWidths(wanted, geometry.total, geometry.chromeMinimum) : wanted;
+	const sum = (items: readonly number[]) => items.reduce((all, item) => all + item, 0);
 	useLayoutEffect(() => {
 		const element = region.current;
 		const body = element?.parentElement;
@@ -74,13 +75,14 @@ export function RightPanelRegion({ regionRef: region, native, nativeThread, nati
 			const chromeMinimum = panelChromeMinimum(overlayProbe.current?.getBoundingClientRect().width ?? 0, rem);
 			if (previousTotal && (previousTotal !== total || previousChrome !== chromeMinimum)) state.finishMotion();
 			previousTotal = total; previousChrome = chromeMinimum;
-			const width = panelWidth(desiredWidth(element, state), total, chromeMinimum);
+			const base = 22 * rem, first = rightPanelLayouts(element.ownerDocument).legacyWidth ?? base;
+			state.setFrame({ total, base, first, chromeMinimum });
 			const minimumFrame = panelMinimumFrame(chromeMinimum);
 			state.setNarrow(desktop && total < minimumFrame, () => {
 				const outside = Math.max(0, window.innerWidth - body.clientWidth);
 				window.lh?.expandWindow(panelExpansionTarget(minimumFrame, outside, sidebarRequested, 18 * rem, SIDEBAR_AUTOCLOSE));
 			});
-			setGeometry(old => old.total === total && old.width === width && old.chromeMinimum === chromeMinimum ? old : { total, width, chromeMinimum });
+			setGeometry(old => old.total === total && old.base === base && old.first === first && old.chromeMinimum === chromeMinimum ? old : { total, base, first, chromeMinimum });
 		};
 		measure();
 		const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
@@ -91,7 +93,7 @@ export function RightPanelRegion({ regionRef: region, native, nativeThread, nati
 		window.addEventListener("resize", measure);
 		const offZoom = window.lh?.onZoom?.(measure);
 		return () => { observer?.disconnect(); offZoom?.(); window.removeEventListener("resize", measure); };
-	}, [state, sidebarRequested, snapshot.preferredWidth]);
+	}, [state, sidebarRequested]);
 	useLayoutEffect(() => {
 		if (!state || !hasNative || !nativeRoot.current) return;
 		const { nativeThread, nativeRestored } = nativeLayout.current;
@@ -120,18 +122,28 @@ export function RightPanelRegion({ regionRef: region, native, nativeThread, nati
 		const intent: PanelIntent = { id: NATIVE_SIDE_PANEL_IDENTITY, nativeThread };
 		state.updateIntent(intent);
 	}, [state, nativeThread, nativeRestored, nativeTarget]);
-	const resize = (desired: number, commit = true) => {
-		const root = region.current;
-		const total = root?.parentElement?.clientWidth ?? 0;
-		if (!root || !total) return;
-		const chromeMinimum = panelChromeMinimum(overlayProbe.current?.getBoundingClientRect().width ?? 0, rootRem(root.ownerDocument));
-		const width = panelWidth(desired, total, chromeMinimum);
-		// A drag against a temporary clamp must not replace the preferred width.
-		if (Math.abs(width - panelWidth(desiredWidth(root, state), total, chromeMinimum)) < 0.5) return;
-		state?.finishMotion(); state?.setPreferredWidth(width, commit);
-		setGeometry({ total, width, chromeMinimum });
+	/** How wide the panel right of a divider can get. The first divider is between
+	 * the main column and the first panel, and the others between two panels. */
+	const dividerRange = (index: number, from: readonly number[]): [number, number] => {
+		if (from.length === 1) return [panelWidth(0, geometry.total, geometry.chromeMinimum), panelWidth(Infinity, geometry.total, geometry.chromeMinimum)];
+		const minimums = panelMinimums(from.length, geometry.chromeMinimum), min = minimums[index]!;
+		return [min, Math.max(min, index ? from[index]! + from[index - 1]! - minimums[index - 1]! : geometry.total - 320 - sum(from.slice(1)))];
 	};
-	const drag = useRef<{ pointer: number; x: number; width: number; lifetime: AbortSignal | undefined } | null>(null);
+	const resize = (index: number, desired: number, commit = true, from: readonly number[] = widths) => {
+		if (!state || !geometry.total || from.length !== columns.length) return;
+		const [min, max] = dividerRange(index, from), width = Math.max(min, Math.min(desired, max));
+		const next = [...from];
+		next[index] = width;
+		if (index) next[index - 1] = from[index - 1]! + from[index]! - width;
+		// A drag against a temporary clamp must not replace the preferred width.
+		if (next.every((item, at) => Math.abs(item - widths[at]!) < 0.5)) return;
+		// While the panels don't get the widths they ask for, changing one
+		// would change all, so what is shown becomes what they ask for.
+		const squeezed = wanted.length > 1 && widths.some((item, at) => Math.abs(item - wanted[at]!) >= 0.5);
+		state.finishMotion();
+		state.setWidths(new Map(columns.flatMap((column, at) => squeezed || at === index || (index > 0 && at === index - 1) ? [[column.id, next[at]!] as const] : [])), commit);
+	};
+	const drag = useRef<{ pointer: number; index: number; x: number; widths: readonly number[]; lifetime: AbortSignal | undefined } | null>(null);
 	const finishDrag = (pointer: number) => {
 		const start = drag.current;
 		if (start?.pointer !== pointer) return;
@@ -143,31 +155,49 @@ export function RightPanelRegion({ regionRef: region, native, nativeThread, nati
 		    its CSS length must remain measurable during auto-suppression. */}
 		<div ref={overlayProbe} data-right-panel-wco-probe="" aria-hidden="true" className="pointer-events-none invisible absolute top-0 left-0 h-0" style={{ width: "var(--lh-wco-right, 0px)" }} />
 		<aside ref={region} id={id} data-right-panel="" aria-label="Right panel" hidden={!open} inert={!open} aria-hidden={!open || undefined}
-		className="lh-right-panel lh-no-drag relative flex min-h-0 min-w-0 shrink-0 flex-col items-end border-l border-border bg-background"
-		style={{ "--lh-panel-width": geometry.total ? `${geometry.width}px` : "22rem", maxWidth: "100%" } as React.CSSProperties}>
-		<div data-right-panel-inner="" className="flex h-full min-h-0 shrink-0 flex-col" style={{ width: "calc(var(--lh-panel-width) - 1px)" }}>
-			{state && snapshot.entries.length > 0 && <div data-right-panel-header="" className="shrink-0"><TopBar sidebarToggle={false}>
-				<RightPanelHideButton onHide={state.hide} />
-				<RightPanelTabs state={state} entries={snapshot.entries} active={snapshot.active} />
-				{active?.id === NATIVE_SIDE_PANEL && <Button type="button" size="icon-xs" variant="ghost" className="shrink-0" data-right-panel-native-pin="" aria-label="Float side conversation" title="Unpin to float" onClick={onNativeFloat}><PinOff aria-hidden="true" /></Button>}
-			</TopBar></div>}
+		className="lh-right-panel lh-no-drag relative flex min-h-0 min-w-0 shrink-0 flex-col items-end bg-background"
+		style={{ "--lh-panel-width": geometry.total ? `${sum(widths)}px` : "22rem", maxWidth: "100%" } as React.CSSProperties}>
+		{/* Each panel is a column: a frame behind it, its header, and its tabs'
+		    content, which the state places. Lines between panels take the gaps. */}
+		<div data-right-panel-inner="" className="relative grid h-full min-h-0 shrink-0 gap-x-px"
+			style={{ width: "calc(var(--lh-panel-width) - 1px)", gridTemplateRows: "auto minmax(0, 1fr)",
+				gridTemplateColumns: columns.length > 1 ? widths.map(width => `${width - 1}px`).join(" ") : "minmax(0, 1fr)" }}>
+			{columns.map((column, index) => <div key={column.id} data-lh-panel="side" data-right-panel-in={column.id} className="pointer-events-none" style={{ gridColumn: index + 1, gridRow: "1 / 3" }} />)}
+			{state && columns.map((column, index) => {
+				const active = column.entries.find(entry => entry.id === column.active);
+				return <div key={column.id} data-right-panel-header="" data-right-panel-in={column.id} data-right-panel-last={index === columns.length - 1 ? "" : undefined}
+					className="min-w-0" style={{ gridColumn: index + 1, gridRow: 1 }}><TopBar sidebarToggle={false}>
+					{index === 0 && <RightPanelHideButton onHide={state.hide} />}
+					<RightPanelTabs state={state} column={column.id} entries={column.entries} active={column.active} />
+					{active?.id === NATIVE_SIDE_PANEL && <FloatingPinButton unpin className="shrink-0" data-right-panel-native-pin="" label="Float side conversation" title="Unpin to float" onClick={() => onNativeFloat?.()} />}
+					{active?.unpin && <FloatingPinButton unpin preserveFocus className="shrink-0" data-right-panel-unpin="" label={active.unpinLabel ?? `Unpin ${active.title}`} title={active.unpinLabel ?? "Unpin"} onClick={active.unpin} />}
+				</TopBar></div>;
+			})}
 			{hasNative && <div ref={nativeRoot} tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col outline-none" data-right-panel-entry=""><NativePanelChrome.Provider value>{native}</NativePanelChrome.Provider></div>}
 			<div data-right-panel-mounts="" style={{ display: "contents" }} />
 		</div>
-		{/* Last in DOM: the resize hitbox carves out even the native drag band. */}
-		<div role="separator" aria-label="Resize right panel" aria-orientation="vertical" tabIndex={0}
-			aria-valuemin={Math.round(panelWidth(0, geometry.total, geometry.chromeMinimum))} aria-valuemax={Math.round(panelWidth(Infinity, geometry.total, geometry.chromeMinimum))} aria-valuenow={Math.round(geometry.width)}
-			className="lh-no-drag absolute inset-y-0 -left-1 z-20 w-2 touch-none cursor-col-resize hover:bg-primary/25 focus-visible:bg-primary/25 focus-visible:outline-none"
-			onPointerDown={event => {
-				if (event.button !== 0) return;
-				event.preventDefault(); drag.current = { pointer: event.pointerId, x: event.clientX, width: region.current!.getBoundingClientRect().width, lifetime: state?.getPageLifetime() };
-				event.currentTarget.setPointerCapture(event.pointerId);
-			}}
-			onPointerMove={event => { const start = drag.current; if (start?.pointer === event.pointerId && start.lifetime === state?.getPageLifetime() && !start.lifetime?.aborted) resize(start.width + start.x - event.clientX, false); }}
-			onLostPointerCapture={event => finishDrag(event.pointerId)} onPointerCancel={event => finishDrag(event.pointerId)} onPointerUp={event => finishDrag(event.pointerId)}
-			onKeyDown={event => {
-				if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-				event.preventDefault(); event.stopPropagation(); resize(geometry.width + (event.key === "ArrowLeft" ? 16 : -16));
-			}} />
+		{/* Last in DOM: the resize hitboxes carve out even the native drag band. */}
+		{widths.map((width, index) => {
+			const [min, max] = dividerRange(index, widths);
+			return <div key={columns[index]?.id ?? 0} role="separator" aria-label={index ? "Resize panels" : "Resize right panel"} aria-orientation="vertical" tabIndex={0} data-right-panel-in={columns[index]?.id}
+				aria-valuemin={Math.round(min)} aria-valuemax={Math.round(max)} aria-valuenow={Math.round(width)}
+				className={`lh-no-drag absolute inset-y-0 z-20 w-2 touch-none cursor-col-resize hover:bg-primary/25 focus-visible:bg-primary/25 focus-visible:outline-none ${index ? "before:absolute before:inset-y-0 before:left-1 before:w-px before:bg-border" : ""}`}
+				style={{ left: sum(widths.slice(0, index)) - 4 }}
+				onPointerDown={event => {
+					if (event.button !== 0) return;
+					event.preventDefault(); drag.current = { pointer: event.pointerId, index, x: event.clientX, widths, lifetime: state?.getPageLifetime() };
+					event.currentTarget.setPointerCapture(event.pointerId);
+				}}
+				onPointerMove={event => {
+					const start = drag.current;
+					if (start?.pointer === event.pointerId && start.lifetime === state?.getPageLifetime() && !start.lifetime?.aborted) resize(start.index, start.widths[start.index]! + start.x - event.clientX, false, start.widths);
+				}}
+				onLostPointerCapture={event => finishDrag(event.pointerId)} onPointerCancel={event => finishDrag(event.pointerId)} onPointerUp={event => finishDrag(event.pointerId)}
+				onKeyDown={event => {
+					if (event.altKey || event.ctrlKey || event.metaKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+					event.preventDefault(); event.stopPropagation(); resize(index, width + (event.key === "ArrowLeft" ? 16 : -16));
+				}} />;
+		})}
+		{state && <RightPanelTabDrag region={region} state={state} />}
 	</aside></>;
 }

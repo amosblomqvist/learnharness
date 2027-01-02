@@ -1,12 +1,13 @@
 import React, { act, useRef } from "react";
 (globalThis as Record<string, unknown>).React = React;
+import { keyboardFocus } from "./helpers/keyboard-focus.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderWithInteractionLayers as renderToStaticMarkup } from "./interaction-layer-render.tsx";
 import { placedPluginActions, pluginActionDisabled, fitPluginTopBarActions, PluginSidebarActions, PluginGraphActions, PluginTopBarActions } from "../components/plugin-chrome.tsx";
 import { TopBar } from "../components/top-bar.tsx";
 import { PluginWidgets } from "../components/plugins.tsx";
-import { usePageSurfaceBoundary } from "../components/plugin-surfaces.tsx";
+import { SurfaceRegion, usePageSurfaceBoundary } from "../components/plugin-surfaces.tsx";
 import { SidebarProvider, useSidebar } from "../components/sidebar.tsx";
 import type { FrontendPlugin } from "../components/plugin-manager.ts";
 import type { PluginActionContext, PluginFrontendContext, PluginTopBarMountContext } from "../src/core/plugins.ts";
@@ -18,9 +19,10 @@ import { waitForPluginIcon } from "./helpers/plugin-icon.ts";
 const sidebar = { placement: "sidebar", surface: "sidebar" } as const;
 // Chrome forwards the opaque target; this fixture never mounts a surface.
 const surfaceTarget = Object.freeze({}) as PluginSurfaceTarget;
-const session = createPluginSessionActionContext({ placement: "top-bar", surface: "session", sessionId: "session-1", kind: "teaching", surfaceTarget }, () => ({
-	sessionId: "session-1", kind: "teaching", title: "Session", messages: [], transcript: [], status: "ready", reconciliation: "ready", busy: false, compacting: false, phase: "probe", contextTokens: null, queuedSteers: [], composer: { text: "" }, input: { type: "text", sessionId: "session-1", sessionKind: "teaching", surfaceTarget, channels: ["content"] },
-}));
+const readView: Parameters<typeof createPluginSessionActionContext>[1] = () => ({
+	sessionId: "session-1", kind: "teaching", sessionKindId: "teach", title: "Session", messages: [], transcript: [], status: "ready", reconciliation: "ready", busy: false, compacting: false, phase: "probe", contextTokens: null, queuedSteers: [], composer: { text: "" }, input: { type: "text", sessionId: "session-1", sessionKind: "teaching", sessionKindId: "teach", surfaceTarget, channels: ["content"] },
+});
+const session = createPluginSessionActionContext({ placement: "top-bar", surface: "session", sessionId: "session-1", kind: "teaching", sessionKindId: "teach", surfaceTarget }, readView);
 function plugin(id = "fixture"): FrontendPlugin {
 	return { info: pluginInfo(id), phase: "active", views: [{ id: "overview", name: "Overview", mount() {} }],
 		actions: [{ id: "run", name: "Run", run() {} }], placements: [], actionBusy: [], selectionActions: [], busy: false };
@@ -151,10 +153,17 @@ describe("explicit plugin chrome", () => {
 			assert.equal(after?.surface === "session" && after.view.title, "New snapshot");
 			f.document.addEventListener("keydown", () => { externalKeys++; });
 			await act(async () => {
-				control()!.focus();
+				keyboardFocus(control()!, window);
 				for (const name of ["Enter", " ", "ArrowLeft", "1"]) assert.equal(key(control()!, name).defaultPrevented, false);
 			});
 			assert.deepEqual([leafKeys, externalKeys], [4, 0]);
+			const elsewhere = f.document.querySelector<HTMLElement>('[data-plugin-action="fixture/top"]')!;
+			await act(async () => {
+				control()!.addEventListener("keydown", () => elsewhere.focus(), { once: true });
+				key(control()!, "Enter");
+			});
+			assert.equal(f.document.activeElement, elsewhere);
+			assert.equal(externalKeys, 0, "a control that gives up focus on Enter still keeps the key");
 			await act(async () => { key(f.document.querySelector('[data-plugin-action="fixture/top"]')!, "Enter"); });
 			assert.equal(externalKeys, 1, "ordinary action keys keep their existing routing");
 			await f.click(control()!); assert.ok(child());
@@ -182,6 +191,55 @@ describe("explicit plugin chrome", () => {
 			await act(async () => { unregister(); unregister(); });
 			assert.equal(control(), null); assert.equal(mounts[2]!.signal.aborted, true);
 			assert.deepEqual(cleaned, mounts.map(mount => mount.signal));
+		} finally { await f.close(); }
+	});
+
+	for (const shadow of [false, true]) it(`a side question opens from a top-bar item${shadow ? "'s shadow root" : ""} in the bar or More, and stays open when the item moves`, async () => {
+		let unregister!: () => void, mounted: HTMLButtonElement | undefined, closes = 0;
+		function Page() {
+			const body = useRef<HTMLDivElement>(null);
+			const target = usePageSurfaceBoundary({ bodyRef: body, active: true, viewKey: "fixture" });
+			const read = () => createPluginSessionActionContext({ ...session, surfaceTarget: target! }, readView);
+			return <><div ref={body}><TopBar><h1 data-plugin-chrome-title>Fixture</h1><div className="min-w-4 flex-1" />
+				{target && <PluginTopBarActions context={read()} captureContext={read} />}</TopBar><SurfaceRegion target={target}>{null}</SurfaceRegion></div><PluginWidgets /></>;
+		}
+		const f = await mountPluginChrome({ activate(ctx) {
+			unregister = ctx.registerTopBarItem({ id: "ask", label: "Ask", width: 150, sessions: ["teaching"], mount(slot) {
+				const button = slot.ownerDocument.createElement("button");
+				mounted = button;
+				button.addEventListener("click", () => ctx.ui.openSideQuestion(button, { messages: [], draft: "", onDraftChange() {}, onAsk: () => true, onStop() {}, onClose: () => { closes++; } }, { signal: ctx.signal }));
+				if (!shadow) { slot.append(button); return; }
+				const host = slot.ownerDocument.createElement("div");
+				host.attachShadow({ mode: "open" }).append(button); slot.append(host);
+			} });
+		} }, <Page />, { prepareDom(dom) {
+			// React reads it for a key pressed in a focused text field.
+			Object.assign(dom.window, { getSelection: () => ({ anchorNode: null, anchorOffset: 0, focusNode: null, focusOffset: 0 }) });
+			return () => { Reflect.deleteProperty(dom.window, "getSelection"); };
+		} });
+		try {
+			const ask = () => mounted?.isConnected ? mounted : null;
+			const popover = () => f.document.querySelector('[data-testid="plugin-top-bar-popover"]');
+			const more = () => f.document.querySelector<HTMLButtonElement>('[aria-label="More plugin actions"]');
+			const field = () => f.document.querySelector<HTMLElement>('[data-testid="side-thread-input"]');
+			const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 5)); });
+			const press = async () => { await act(async () => { ask()!.focus(); }); await f.click(ask()!); await settle(); };
+			await press(); assert.ok(field(), "opens from the bar");
+			await f.resize(240); await settle(); assert.equal(ask(), null, "the item moved to More"); assert.ok(field());
+			await f.resize(900); await settle(); assert.ok(ask(), "the item moved back"); assert.ok(field());
+			await act(async () => { field()!.dispatchEvent(Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape" })); }); await settle();
+			assert.equal(field(), null); assert.equal(closes, 1);
+
+			await f.resize(240); await f.click(more()!); assert.ok(popover()?.contains(shadow ? (ask()!.getRootNode() as ShadowRoot).host : ask()), "the item is in More"); await press();
+			assert.equal(popover(), null, "More closes"); assert.equal(f.document.activeElement, field(), "the window has focus");
+			await act(async () => { field()!.dispatchEvent(Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape" })); }); await settle();
+			assert.equal(field(), null); assert.equal(closes, 2); assert.equal(f.document.activeElement, more(), "focus returns to the More button");
+
+			await f.resize(900); await press(); assert.ok(field());
+			await act(async () => { ask()!.remove(); }); await settle(); assert.equal(field(), null, "the plugin removed its control");
+			await f.resize(240); await f.click(more()!); await press(); assert.ok(field());
+			await act(async () => { unregister(); }); await settle(); assert.equal(field(), null, "unregistering the item closes it");
+			assert.equal(closes, 2);
 		} finally { await f.close(); }
 	});
 

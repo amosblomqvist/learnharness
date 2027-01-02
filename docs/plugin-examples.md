@@ -10,6 +10,7 @@ building or exercising it: plugins are trusted local code, not sandboxed extensi
 | Start here | Role | What to learn |
 | --- | --- | --- |
 | [Hello plugin](../examples/plugins/hello-plugin/README.md) | Minimal starter; no build | Frontend activation, a view, explicit action placements, a host button/dialog and per-mount cleanup |
+| [Takeaway Notebook](../examples/plugins/takeaway-notebook/README.md) | Optional no-build example | Full prompt recipes, session-scoped tools and questions, custom record extraction and a Home record view |
 | [UI Showcase](../plugins/ui-showcase/README.md) | Runnable Community developer gallery | All 27 public UI methods, controlled values, family-local Reset and overlay ownership |
 | [Flashcards](../plugins/flashcards/README.md) | Core source reference | A complete feature: knowledge/document input, durable worker outcomes, plugin-owned storage, tree, review surfaces and settings |
 | [Coding questions](../plugins/coding-questions/README.md) | Core source reference | Teaching questions and repeated practice submissions, controlled editors, processing observations and saved-result rendering |
@@ -56,6 +57,7 @@ The downloaded authoring kit preserves the repository layout:
     hello-plugin/
     managed-agent/
     teaching-extension/
+    takeaway-notebook/
   plugins/
     flashcards/
     coding-questions/
@@ -234,8 +236,7 @@ feature safeguards, not a sandbox for arbitrary plugin JavaScript.
 Read the [README](../plugins/session-notes/README.md) for what stays editable and what
 is mounted as host Markdown. [`src/main.ts`](../plugins/session-notes/src/main.ts)
 connects the side panel, top-bar action and selection action.
-[`src/editor.ts`](../plugins/session-notes/src/editor.ts) keeps text and selection in
-CodeMirror, mounts rich Markdown widgets and applies host syntax ranges to source.
+The text itself is in the host's Markdown editor, `ctx.ui.mountMarkdownEditor`.
 [`src/documents.ts`](../plugins/session-notes/src/documents.ts) owns the draft and
 save lifecycle.
 
@@ -249,7 +250,7 @@ into 14 families. Start in [`src/gallery.ts`](../plugins/ui-showcase/src/gallery
 | Pickers | `mountModelPicker`, `mountThinkingPicker`, `mountKnowledgePicker` |
 | Writing | `mountComposer`, `mountDictation`, `mountStandardComposer` |
 | Controls/content | `mountButton`, `mountBadge`, `mountSettingsRows`, `mountMarkdown`, `mountTree`, `mountWorkerResult` |
-| Standalone controls | `mountToggle`, `mountSelect`, `mountSlider`, `mountSegmentedControl`, `mountCheckbox`, `mountInput`, `mountTextarea`, `mountDisclosure` |
+| Standalone controls | `mountToggle`, `mountSelect`, `mountSlider`, `mountSegmentedControl`, `mountCheckbox`, `mountInput`, `mountTextarea`, `mountMarkdownEditor`, `mountDisclosure` |
 | Options/confidence | `mountOptionList`, `mountAnsweredOptions`, `mountConfidencePicker`, `mountConfidenceReadout` |
 | Overlays | `openMenu`, `openDialog`, `openSurface` |
 

@@ -4,6 +4,7 @@ import { afterEach, test } from "node:test";
 import { parseHTML } from "linkedom";
 import { appendToPrimaryInput, DICTATION_ACTIVE_ELSEWHERE, finishDictation, useDictation, useDictationTarget, type Dictation } from "../components/dictation.tsx";
 import { usePluginDictation } from "../components/plugin-dictation.tsx";
+import { PluginSideQuestion } from "../components/plugin-side-question.tsx";
 import { claimPluginInputFocus, dispatchFocusedPluginShortcut } from "../components/plugin-input-focus.ts";
 import { notifySettingsSaved } from "../components/settings-signal.ts";
 import { isDictationActive } from "../components/dictation-state.ts";
@@ -47,7 +48,7 @@ async function fixture() {
 	dom.window.HTMLElement.prototype.focus = function () { active = this; };
 	const state = {
 		core: [] as string[], question: [] as string[], plugin: [] as string[], other: [] as string[],
-		questionClaimed: false, showPlugin: true, showCore: true, disabled: false, captures: 0, stops: 0,
+		questionClaimed: false, showPlugin: true, showCore: true, disabled: false, captures: 0, stops: 0, tokens: 0,
 		append: undefined as ((text: string) => void | Promise<void>) | undefined,
 		mic: undefined as Promise<{ getTracks: () => { stop: () => void }[] }> | undefined,
 	};
@@ -62,7 +63,7 @@ async function fixture() {
 		WebSocket: Socket, AudioContext: AudioGraph, AudioWorkletNode: Worklet,
 		IS_REACT_ACT_ENVIRONMENT: true,
 		fetch: async (url: string) => {
-			if (url === "/api/stt/token") return Response.json({ token: "test-token" });
+			if (url === "/api/stt/token") { state.tokens++; return Response.json({ token: "test-token" }); }
 			assert.equal(url, "/api/settings");
 			return Response.json({ settings: { version: 1, dictation: { language: "en" } }, dictationEngine: "deepgram" });
 		},
@@ -97,7 +98,7 @@ async function fixture() {
 	}
 	const { createRoot } = await import("react-dom/client");
 	const root = createRoot(document.getElementById("root")!);
-	const render = async () => { await act(async () => { root.render(<Harness />); }); };
+	const render = async (side: React.ReactNode = null) => { await act(async () => { root.render(<><Harness />{side}</>); }); };
 	dispose = async () => { await act(async () => { root.unmount(); }); };
 	await render();
 	await act(async () => { notifySettingsSaved("dictation"); });
@@ -362,4 +363,144 @@ test("stop without a finish waiter safely consumes async transcript rejection", 
 	await act(async () => { socket.open(); socket.final("text"); f.plugin.stop(); socket.end(); });
 	assert.equal(f.plugin.error, "delivery failed");
 	assert.equal(isDictationActive(), false);
+});
+
+async function sideWindow() {
+	const f = await fixture(), scope = new AbortController(), warmRequests = f.state.tokens;
+	const asked: string[] = [], changes: string[] = [], failures: unknown[] = [];
+	const finishBeforeClose: { current?: () => Promise<void> } = {};
+	const model = { draft: "", readOnlyReason: undefined as string | undefined, write: undefined as ((text: string) => Promise<void>) | undefined, reply: undefined as Promise<boolean> | undefined };
+	const render = () => f.render(<PluginSideQuestion title="Side question" readOnlyReason={model.readOnlyReason} anchor={document.body} docked={false} pin={null} startDrag={() => {}}
+		signal={scope.signal} finishBeforeClose={finishBeforeClose} close={() => {}} report={err => failures.push(err)}
+		messages={[]} draft={model.draft} onDraftChange={text => { changes.push(text); return model.write?.(text); }}
+		onAsk={text => { asked.push(text); return model.reply ?? true; }} onStop={() => {}} />);
+	await render();
+	const mic = () => document.querySelector<HTMLButtonElement>('[aria-label$=" side dictation"]')!;
+	const send = () => document.querySelector<HTMLButtonElement>('[aria-label="Send side question"]')!;
+	const field = () => document.querySelector<HTMLTextAreaElement>('[aria-label="Side question"]')!;
+	return { ...f, get core() { return f.core; }, scope, model, warmRequests, hide: () => f.render(), render, mic, send, field, asked, changes, failures, finishBeforeClose };
+}
+
+test("the side window owns focused dictation, never takes the main mic, and sends only the delivered draft", async () => {
+	const f = await sideWindow();
+	await act(async () => f.core.toggle());
+	assert.equal(f.mic().disabled, true);
+	f.field().focus();
+	await f.event("toggle-dictation");
+	assert.equal(f.core.phase, "connecting");
+	assert.equal(f.state.captures, 1, "the focused side shortcut cannot stop or steal the main mic");
+	await f.event("cancel-dictation");
+	assert.equal(f.mic().disabled, false);
+	await f.event("toggle-dictation");
+	assert.equal(f.core.phase, "idle");
+	const socket = Socket.all.at(-1)!;
+	await act(async () => { socket.open(); socket.final("last words"); });
+	assert.ok(document.querySelector('[data-testid="side-input-meter"]'));
+	f.model.draft = "Edited while recording  ";
+	await f.render();
+	const delivery = deferred<void>();
+	f.model.write = () => delivery.promise;
+	await act(async () => { f.send().click(); socket.end(); });
+	assert.deepEqual(f.changes, ["Edited while recording last words"]);
+	assert.deepEqual(f.asked, [], "Send waits for the plugin to accept the final transcript");
+	assert.equal(f.field().value, "Edited while recording last words");
+	await act(async () => delivery.resolve());
+	assert.deepEqual(f.asked, ["Edited while recording last words"]);
+	assert.equal(f.field().value, "");
+	assert.deepEqual(f.state.core, []);
+});
+
+test("a failed side draft delivery leaves the question editable and never sends it", async () => {
+	const f = await sideWindow();
+	const delivery = deferred<void>();
+	f.model.write = () => delivery.promise;
+	await act(async () => f.mic().click());
+	const socket = Socket.all.at(-1)!;
+	await act(async () => { socket.open(); socket.final("keep these words"); });
+	await act(async () => { f.send().click(); socket.end(); });
+	const error = new Error("Could not save this draft");
+	await act(async () => delivery.reject(error));
+	assert.ok(document.querySelector('[role="alert"]')?.textContent?.includes(error.message));
+	assert.deepEqual(f.failures, [error]);
+	assert.equal(f.field().value, "keep these words");
+	assert.deepEqual(f.asked, []);
+});
+
+test("a side window's card signal discards buffered speech and retires a pending Send", async () => {
+	const f = await sideWindow();
+	f.model.draft = "Card one"; await f.render();
+	await act(async () => f.mic().click());
+	const socket = Socket.all.at(-1)!;
+	await act(async () => { socket.open(); socket.final("late transcript"); });
+	await act(async () => { f.send().click(); f.scope.abort(); socket.end(); });
+	assert.equal(isDictationActive(), false);
+	assert.equal(f.state.stops, 1);
+	assert.deepEqual(f.asked, []);
+	assert.deepEqual(f.changes, []);
+	assert.deepEqual(f.state.core, []);
+});
+
+test("a side window turning read-only ends its recording and never hands the shortcut to the main mic", async () => {
+	const f = await sideWindow();
+	f.field().focus();
+	await act(async () => f.mic().click());
+	assert.equal(isDictationActive(), true);
+	f.model.readOnlyReason = "This card was deleted."; await f.render();
+	assert.equal(isDictationActive(), false); assert.equal(f.state.stops, 1);
+	await f.event("toggle-dictation");
+	assert.equal(f.core.phase, "idle"); assert.equal(isDictationActive(), false);
+});
+
+test("opening more side questions preserves the warmed token without requesting microphone access", async () => {
+	const f = await sideWindow();
+	assert.ok(f.warmRequests > 0, "the native recorder already warmed its token");
+	await f.hide();
+	await f.render();
+	assert.equal(f.state.tokens, f.warmRequests);
+	assert.equal(f.state.captures, 0);
+});
+
+test("a side question goes out once while the plugin decides, and a refusal keeps the draft", async () => {
+	const f = await sideWindow(), refused = deferred<boolean>();
+	f.model.draft = "Why?"; f.model.reply = refused.promise; await f.render();
+	await act(async () => { f.send().click(); f.send().click(); });
+	assert.deepEqual(f.asked, ["Why?"]);
+	await act(async () => refused.resolve(false));
+	assert.equal(f.field().value, "Why?"); assert.deepEqual(f.changes, []);
+	f.model.reply = undefined;
+	await act(async () => f.send().click());
+	assert.deepEqual(f.asked, ["Why?", "Why?"]); assert.deepEqual(f.changes, [""]);
+});
+
+test("accepting a question never clears a newer draft with the same text", async () => {
+	const f = await sideWindow(), accepted = deferred<boolean>();
+	f.model.draft = "Why?"; f.model.reply = accepted.promise; await f.render();
+	await act(async () => f.send().click());
+	f.model.draft = ""; await f.render();
+	f.model.draft = "Why?"; await f.render();
+	await act(async () => accepted.resolve(true));
+	assert.equal(f.field().value, "Why?"); assert.deepEqual(f.changes, []);
+});
+
+test("closing while dictating can wait for the last words to reach the draft", async () => {
+	const f = await sideWindow();
+	assert.equal(f.finishBeforeClose.current, undefined, "nothing to wait for");
+	await act(async () => f.mic().click());
+	const socket = Socket.all.at(-1)!;
+	await act(async () => { socket.open(); socket.final("last words"); });
+	let finished = false, finish!: Promise<void>;
+	await act(async () => { finish = f.finishBeforeClose.current!().then(() => { finished = true; }); });
+	assert.equal(finished, false);
+	await act(async () => { socket.end(); await finish; });
+	assert.deepEqual(f.changes, ["last words"]);
+});
+
+test("a side answer accepted after the window closes never calls its retired draft writer", async () => {
+	const f = await sideWindow(), response = deferred<boolean>();
+	f.model.draft = "Previous question"; f.model.reply = response.promise; await f.render();
+	await act(async () => f.send().click());
+	assert.deepEqual(f.asked, ["Previous question"]);
+	await act(async () => f.scope.abort()); await f.hide();
+	await act(async () => response.resolve(true));
+	assert.deepEqual(f.changes, [], "the retired window must not write an empty draft");
 });

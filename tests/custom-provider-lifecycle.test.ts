@@ -6,6 +6,7 @@ import path from "node:path";
 import { after, beforeEach, test } from "node:test";
 import { createCanvas } from "@napi-rs/canvas";
 import { normalizeContext, fauxAssistantMessage, fauxToolCall, type Message } from "@earendil-works/pi-ai";
+import type { CustomModel } from "../src/core/settings.ts";
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "lh-custom-lifecycle-"));
 const originalEnv = process.env;
@@ -17,7 +18,8 @@ await import("../src/server/keys.ts");
 const { readCustomAuth } = await import("../src/store/auth.ts");
 const { persistCustomAuth, customAuthState } = await import("../src/server/custom-provider-auth.ts");
 const { authorizeFixture } = await import("./helpers/custom-provider-auth.ts");
-const { modelCatalog, catalogContextLimits } = await import("../src/server/model-catalog.ts");
+const { modelCatalog, catalogContextLimits, firstComposerModel } = await import("../src/server/model-catalog.ts");
+const { PUT: saveModels } = await import("../app/api/settings/[section]/route.ts");
 const { callCost } = await import("../src/server/pricing.ts");
 const { createReadTool } = await import("../src/agent/tools/read.ts");
 const { installCustomProviderSource } = await import("../src/server/custom-provider.ts");
@@ -72,6 +74,51 @@ test("original saved thinking preference recovers after capability expansion and
 	await run(engine); configure("http://first/v1", true); await run(engine); configure(); await run(engine);
 	assert.deepEqual(requests.map((r) => r.body.reasoning_effort), [undefined, "high", undefined]);
 });
+test("an existing Off pin follows refreshed capabilities in the display seed and upcoming requests", async () => {
+	const session = { model: { provider: "custom", id: "m" }, thinkingLevel: "off" } as const;
+	const engine = piEngineForSpec({ ...session.model, thinkingLevel: session.thinkingLevel });
+	const record = readSettings()!;
+	const customProvider = record.customProvider!;
+	writeSettings({ ...record, customProvider: { ...customProvider, models: [
+		{ ...customProvider.models![0]!, reasoning: true, thinkingLevels: ["low", "high"], canTurnOff: false },
+	] } });
+	assert.equal(firstComposerModel(undefined, session).thinkingLevel, "low");
+	assert.equal((await run(engine)).stopReason, "stop");
+	assert.equal(requests[0]!.body.reasoning_effort, "low");
+	writeSettings(record);
+	assert.equal(firstComposerModel(undefined, session).thinkingLevel, "off");
+	assert.equal((await run(engine)).stopReason, "stop");
+	assert.equal(requests[1]!.body.reasoning_effort, undefined);
+});
+test("whole-section tier saves preserve unchanged Custom effort while clamping new picks", async () => {
+	const strong = { model: { provider: "custom", id: "m" }, thinkingLevel: "off" } as const;
+	const record = readSettings()!;
+	const customProvider = record.customProvider!;
+	const primary: CustomModel = { ...customProvider.models![0]!, reasoning: true, thinkingLevels: ["low", "high"] };
+	const other: CustomModel = { ...primary, id: "other", thinkingLevels: ["high"], canTurnOff: false };
+	const updateCatalog = (canTurnOff: boolean) => {
+		writeSettings({ ...readSettings()!, customProvider: { ...customProvider, models: [{ ...primary, canTurnOff }, other] } });
+	};
+	const put = (body: unknown) => saveModels(new Request("http://localhost/api/settings/models", {
+		method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+	}), { params: Promise.resolve({ section: "models" }) });
+	writeSettings({ ...record, models: { strong } });
+	updateCatalog(false);
+	assert.equal(firstComposerModel(readSettings()?.models).thinkingLevel, "low");
+
+	const cheap = { model: { provider: "custom", id: "other" }, thinkingLevel: "off" };
+	assert.equal((await put({ strong, cheap })).status, 200);
+	const stored = readSettings()!.models!;
+	assert.deepEqual(stored, { strong, cheap: { ...cheap, thinkingLevel: "high" } });
+	assert.equal((await put({ ...stored, strong: { ...strong, cacheRetention: "short" } })).status, 200);
+	assert.deepEqual(readSettings()?.models?.strong, { ...strong, cacheRetention: "short" });
+	updateCatalog(true);
+	assert.equal(firstComposerModel(readSettings()?.models).thinkingLevel, "off", "saved Off returns after capability expansion");
+	assert.equal((await put({ ...readSettings()!.models, strong: { ...strong, thinkingLevel: "max" } })).status, 200);
+	assert.equal(readSettings()?.models?.strong?.thinkingLevel, "high", "an actual effort change still clamps");
+	assert.deepEqual(requests, [], "tier saves and display do not call the endpoint");
+});
+
 test("unset preference reselects the existing default against current reasoning metadata", async () => {
 	const engine = piEngineForSpec({ provider: "custom", id: "m" });
 	configure("http://first/v1", true); await run(engine);

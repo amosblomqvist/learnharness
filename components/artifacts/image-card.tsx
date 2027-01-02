@@ -65,7 +65,7 @@ export function ImageCard({ part }: ArtifactPartProps) {
 
 function StoredImageCard({ details }: { details: ShowImageDetails }) {
 	const { image, failed } = useImageSnapshot(details.snapshotId);
-	if (!image) return <div className="my-4 text-sm text-muted-foreground" role="status">{failed ? "Image snapshot could not be loaded." : "Loading image…"}</div>;
+	if (!image) return <div className="text-sm text-muted-foreground" role="status">{failed ? "Image snapshot could not be loaded." : "Loading image…"}</div>;
 	return <ImagePresentation image={{ ...image, path: details.path, caption: details.caption }} />;
 }
 
@@ -80,7 +80,7 @@ export function ImagePresentation({ image }: { image: ImageSnapshot & Pick<ShowI
 		/* Auto dimensions let the width/60vh constraints scale the whole picture
 		   proportionally, never enlarge it. The wrapper hugs its displayed width;
 		   w-0 + min-w-full keeps the caption from widening the card. */
-		<figure className="my-4 mx-auto w-fit max-w-full" data-testid="image-card">
+		<figure className="mx-auto w-fit max-w-full" data-testid="image-card">
 			<div className="w-fit max-w-full overflow-hidden rounded-lg">
 				{/* An in-memory image from the record; no Next image optimization. */}
 				{/* eslint-disable-next-line @next/next/no-img-element */}

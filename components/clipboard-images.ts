@@ -1,6 +1,5 @@
 import { isSubmissionImageMimeType } from "@/src/core";
 import { MAX_IMPORT_BODY_BYTES } from "@/lib/notes-import-limits";
-import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
 
 /** Clipboard files and items can expose the same native file through separate
  * JS wrappers. Keep one copy across the two lists and preserve repeats within
@@ -62,10 +61,11 @@ export class ClipboardImageDraft {
 		this.notice = "";
 	}
 
-	capture(onChange: () => void): ReturnType<CaptureClipboardSubmission> {
-		const captured = this.images;
-		return { files: captured.map(image => image.file), accepted: () => {
-			this.remove(new Set(captured.map(image => image.id)));
+	capture(onChange: () => void) {
+		const files = this.images.map(image => image.file);
+		const ids = new Set(this.images.map(image => image.id));
+		return { files, ids, accepted: () => {
+			this.remove(ids);
 			onChange();
 		} };
 	}

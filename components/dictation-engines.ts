@@ -1,7 +1,7 @@
 "use client";
 
-import { deepgramListenUrl, DICTATION_MAX_PCM_BYTES, DICTATION_ENGINES } from "@/src/core";
-import type { DictationRunConfig } from "./dictation-preference";
+import { deepgramListenUrl, DICTATION_MAX_PCM_BYTES, DICTATION_ENGINES, type DictationEngineId, type DictationSettings } from "@/src/core";
+import type { ConfirmedDictationRunConfig, DictationRunConfig } from "./dictation-preference";
 
 export const DICTATION_KEYLESS = "Dictation needs a Deepgram key";
 export const WARM_TOKEN_TTL_MS = 3 * 60_000;
@@ -25,15 +25,22 @@ export function createWarmMinter(mint: () => Promise<string>, now: () => number 
 	return m;
 }
 
-export class DictationSetupError extends Error {
-	constructor(message: string, readonly row: string) { super(message); }
+export class DictationSetupError extends Error {}
+
+export const DICTATION_KEY_IDS = { deepgram: "DEEPGRAM_API_KEY", openai: "OPENAI_API_KEY", groq: "GROQ_API_KEY" } as const;
+export function dictationSetupReady(engine: DictationEngineId | null | undefined, section: DictationSettings | undefined,
+	keys: readonly { id: string; present: boolean }[] | null, localModelReady: boolean): boolean {
+	if (!engine || !section) return false;
+	if (engine === "custom") return Boolean(section.customBaseUrl && section.customModel);
+	if (engine === "parakeet") return localModelReady;
+	return keys?.some(key => key.id === DICTATION_KEY_IDS[engine] && key.present) === true;
 }
 
 async function mintFreshToken(): Promise<string> {
 	const res = await fetch("/api/stt/token");
 	const data = await res.json() as { token?: string; message?: string };
 	if (!res.ok || !data.token) {
-		if (res.status === 503) throw new DictationSetupError(DICTATION_KEYLESS, "DEEPGRAM_API_KEY");
+		if (res.status === 503) throw new DictationSetupError(DICTATION_KEYLESS);
 		throw new Error(data.message ?? `Deepgram token route ${res.status}`);
 	}
 	return data.token;
@@ -131,6 +138,9 @@ function deepgramSession(config: DictationRunConfig, token: Promise<string>, eve
 			} else settle(new Error(`Deepgram connection lost (${event.code})`));
 		});
 	}
+	// A key can disappear between settings confirmation and token minting.
+	// Settle immediately even if the permission/audio graph is still pending.
+	void token.catch(settle);
 	return {
 		result: done.result,
 		connect: () => { void token.then(open, settle); },
@@ -196,25 +206,23 @@ function batchSession(config: DictationRunConfig, events: SessionEvents): Dictat
 }
 
 /** Refuse missing setup before opening the mic. No other engine is tried. */
-export async function startDictationSession(config: DictationRunConfig, events: SessionEvents, signal: AbortSignal): Promise<DictationSession> {
+export async function startDictationSession(config: ConfirmedDictationRunConfig, events: SessionEvents, signal: AbortSignal): Promise<DictationSession> {
 	if (config.engine === "deepgram") {
+		if (config.deepgramKeyPresent === false) throw new DictationSetupError(DICTATION_KEYLESS);
 		// Mint concurrently with mic initialization; the socket remains mic-gated.
-		const token = warmTokens.mint();
-		void token.catch(() => {});
-		return deepgramSession(config, token, events);
+		return deepgramSession(config, warmTokens.mint(), events);
 	}
 	if (config.engine === "parakeet") {
 		const response = await fetch("/api/stt/local", { signal });
 		const status = await response.json() as { model?: { state?: string } };
-		if (!response.ok || status.model?.state !== "ready") throw new DictationSetupError("Download the Parakeet speech model", "dictation");
+		if (!response.ok || !dictationSetupReady(config.engine, config, null, status.model?.state === "ready")) throw new DictationSetupError("Download the Parakeet speech model");
 	} else if (config.engine === "custom") {
-		if (!config.customBaseUrl || !config.customModel) throw new DictationSetupError("Set up the transcription server", "dictation");
+		if (!dictationSetupReady(config.engine, config, null, false)) throw new DictationSetupError("Set up the transcription server");
 	} else {
-		const keyId = config.engine === "openai" ? "OPENAI_API_KEY" : "GROQ_API_KEY";
 		const response = await fetch("/api/keys", { signal });
 		const body = await response.json() as { keys?: { id: string; present: boolean }[] };
 		if (!response.ok || !Array.isArray(body.keys)) throw new Error("Could not check dictation credentials");
-		if (!body.keys.some(key => key.id === keyId && key.present)) throw new DictationSetupError(`Dictation needs ${config.engine === "openai" ? "an OpenAI" : "a Groq"} API key`, "dictation");
+		if (!dictationSetupReady(config.engine, config, body.keys, false)) throw new DictationSetupError(`Dictation needs ${config.engine === "openai" ? "an OpenAI" : "a Groq"} API key`);
 	}
 	return batchSession(config, events);
 }

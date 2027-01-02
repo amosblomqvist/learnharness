@@ -30,6 +30,8 @@ for (const varName of [
 	"EXA_API_KEY",
 	"FIRECRAWL_API_KEY",
 	"OLLAMA_API_KEY",
+	"DEEPSEEK_SEARCH_API_KEY",
+	"DEEPSEEK_API_KEY",
 	"GOOGLE_SEARCH_API_KEY",
 	"GOOGLE_CSE_ID",
 	"OPENAI_API_KEY",
@@ -85,9 +87,19 @@ describe("boot fill-gap + precedence", () => {
 		const row = keyStatuses().find((s) => s.id === "OPENROUTER_API_KEY")!;
 		assert.equal(row.source, "env");
 		assert.ok(row.shadowedByEnv, "file value differs from the env value");
-		assert.equal(row.masked, `…${ENV_OWNED.slice(-4)} (${ENV_OWNED.length} chars)`);
+		assert.equal(row.masked, `••••••••${ENV_OWNED.slice(-4)}`);
 		assert.equal(authStore.authVars().OPENROUTER_API_KEY, "sk-or-v1-filefilefile", "file copy untouched");
 		assert.equal(externalCliEnv().OPENROUTER_API_KEY, ENV_OWNED, "external CLIs retain launch-env ownership");
+	});
+
+	it("external CLIs exclude DeepSeek Search credentials injected from storage", () => {
+		assert.ok(saveKey("DEEPSEEK_SEARCH_API_KEY", "fake-search-only").ok);
+		try {
+			assert.equal(process.env.DEEPSEEK_SEARCH_API_KEY, "fake-search-only");
+			assert.equal(externalCliEnv().DEEPSEEK_SEARCH_API_KEY, undefined);
+		} finally {
+			deleteKey("DEEPSEEK_SEARCH_API_KEY");
+		}
 	});
 
 	it("external CLIs never receive the desktop API capability", () => {

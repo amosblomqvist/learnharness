@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import type { Agent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import { createAppAgent } from "./app-agent.ts";
+import { CLAUDE_CODE_PROVIDER } from "./claude-code/constants.ts";
+import type { ClaudeStreamOptions } from "./claude-code/stream.ts";
 import { closeLiveAcpSession, commitLiveAcpSession, verifyAcpExternalInputOccurrence, type AcpPendingExternalInput, type RunAcpBinary } from "./antigravity/acp-agent.ts";
 import type { AssistantMessage, JsonValue, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
 import { Value } from "typebox/value";
@@ -294,8 +296,10 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 						console.error("[plugin-agents] Plugin accounting failure", { definitionId: d.id, sessionId: s.record.id });
 					}
 				};
+				const claude = engine.model.provider === CLAUDE_CODE_PROVIDER;
 				const agent = createAppAgent({
-					sessionId: s.record.id,
+					// Stored IDs are plugin-local; Claude's in-memory lookup must only match this run.
+					sessionId: claude ? randomUUID() : s.record.id,
 					initialState: {
 						systemPrompt: d.instructions, model: engine.model,
 						thinkingLevel: engine.level ?? d.model.thinkingLevel,
@@ -303,7 +307,11 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 						// history; omit unsafe old batches from handoff context only.
 						messages: clone(nativeAcp ? savedMessages : runnable), tools,
 					},
-					streamFn: engine.streamFn,
+					streamFn: claude ? (model, context, options) => {
+						const owned: ClaudeStreamOptions = { ...options, pluginRunOwned: true,
+							signal: options?.signal ? AbortSignal.any([options.signal, run.controller.signal]) : run.controller.signal };
+						return engine.streamFn(model, context, owned);
+					} : engine.streamFn,
 					prepareRequest: async () => {
 						active();
 						if (s.record.pending.length && (!staged || staged.committed)) throw new Error("Cannot request model while external input is unresolved");
@@ -419,6 +427,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 					try { commit(s, { ...s.record, status: "error", error: errorText(error) }); } catch { /* commit already failed closed */ }
 				}
 			} finally {
+				run.controller.abort();
 				if (s.run === run) s.run = undefined;
 				if (!disposed) { s.partial = undefined; notify(s); }
 			}

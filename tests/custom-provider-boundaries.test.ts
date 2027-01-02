@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, beforeEach, test, mock } from "node:test";
+import type { CustomModel } from "../src/core/settings.ts";
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "lh-custom-boundaries-"));
 const originalEnv = process.env;
@@ -57,21 +58,21 @@ test("actual GET /api/keys fully redacts every custom key length and preserves o
 	const rows = async () => (await (await inventory.GET()).json()).keys as import("../src/core/auth-keys.ts").AuthKeyStatus[];
 	assert.equal(keys.saveKey("OPENAI_API_KEY", "ordinary-provider-key-abcd").ok, true);
 	const ordinary = (await rows()).find(row => row.id === "OPENAI_API_KEY")!;
-	assert.equal(ordinary.masked, "…abcd (26 chars)");
+	assert.equal(ordinary.masked, "••••••••abcd");
 	try {
 		for (const value of ["1", "12", "123", "1234", "synthetic-custom-secret-longer-than-four"]) {
 			assert.equal((await mutate({ baseUrl: "http://new/v1", authMode: "apiKey", key: value })).status, 200);
 			assert.equal(keys.keyValue(CUSTOM_PROVIDER.envVar), value, "short keys still save unchanged");
 			const statuses = await rows();
 			const custom = statuses.find(row => row.id === CUSTOM_PROVIDER.envVar)!;
-			assert.equal(custom.masked, "••••"); assert.equal(custom.present, true); assert.equal(custom.source, "file");
+			assert.equal(custom.masked, "••••••••"); assert.equal(custom.present, true); assert.equal(custom.source, "file");
 			assert.ok(!JSON.stringify(custom).includes(value));
 			assert.deepEqual(statuses.find(row => row.id === "OPENAI_API_KEY"), ordinary);
 		}
 		process.env.LH_IGNORE_ENV_KEYS = "0";
 		process.env[CUSTOM_PROVIDER.envVar] = "765"; authEnvRecord().realEnv.add(CUSTOM_PROVIDER.envVar);
 		const custom = (await rows()).find(row => row.id === CUSTOM_PROVIDER.envVar)!;
-		assert.equal(custom.masked, "••••"); assert.equal(custom.source, "env"); assert.equal(custom.present, true); assert.equal(custom.shadowedByEnv, true);
+		assert.equal(custom.masked, "••••••••"); assert.equal(custom.source, "env"); assert.equal(custom.present, true); assert.equal(custom.shadowedByEnv, true);
 		assert.ok(!JSON.stringify(custom).includes("765"));
 	} finally {
 		authEnvRecord().realEnv.delete(CUSTOM_PROVIDER.envVar); delete process.env[CUSTOM_PROVIDER.envVar]; process.env.LH_IGNORE_ENV_KEYS = "1";
@@ -205,6 +206,24 @@ test("offline pins accept 512/1, retain support declaration, and do not probe", 
 	const res = await mutate({ overrides: { m: { context: 1, maxTokens: 512, reasoning: false } } }, "PATCH");
 	assert.equal(res.status, 200); assert.equal(requests.length, 0);
 	assert.deepEqual(current().customProvider.overrides.m, { context: 1, maxTokens: 512, reasoning: false });
+});
+test("effort pins round-trip offline and removing a level pin keeps the other settings", async () => {
+	const models: CustomModel[] = [{ id: "m", reasoning: true, thinkingLevels: ["low"], canTurnOff: false }, { id: "sibling" }];
+	seed({ baseUrl: "http://old/v1", authMode: "keyless", models });
+	const authBefore = fs.readFileSync(path.join(scratch, "auth.json"), "utf8");
+	const otherPins = { m: { context: 16384, maxTokens: 512, reasoning: true }, sibling: { maxTokens: 1024 } };
+	const overrides = { ...otherPins, m: { ...otherPins.m, thinkingLevels: ["max", "off", "max"] } };
+	const saved = await mutate({ overrides }, "PATCH");
+	assert.equal(saved.status, 200);
+	assert.deepEqual(current().customProvider.overrides, { ...otherPins, m: { ...otherPins.m, thinkingLevels: ["off", "max"] } });
+	assert.deepEqual((await get().json()).overrides, current().customProvider.overrides);
+	assert.equal((await mutate({ overrides: { m: { thinkingLevels: [] } } }, "PATCH")).status, 400);
+	assert.equal((await mutate({ overrides: otherPins }, "PATCH")).status, 200);
+	assert.deepEqual((await get().json()).overrides, otherPins);
+	assert.deepEqual(current().customProvider.models, models);
+	assert.equal(current().version, 1);
+	assert.equal(fs.readFileSync(path.join(scratch, "auth.json"), "utf8"), authBefore);
+	assert.deepEqual(requests, []);
 });
 test("settings-write failure restores previous key/config and reports failure", async () => {
 	setFileKey("old-key");
