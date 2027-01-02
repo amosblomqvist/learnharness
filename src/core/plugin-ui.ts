@@ -473,7 +473,7 @@ export interface PluginUi {
 	 * surface or floating window, it stays in front of it. `anchor` is the
 	 * control, or an element holding only that control: the window closes when
 	 * it is removed, moved off the page or left without a control. Opening from
-	 * a hidden control does nothing. */
+	 * a hidden or disabled control does nothing. */
 	openSideQuestion(anchor: HTMLElement, props: PluginSideQuestionProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginSideQuestionProps>;
 	/** Open a nonmodal entry in the current page's shared right panel. Its body
 	 * reflows beside the page; inactive tabs retain mounted content. Page departure,
