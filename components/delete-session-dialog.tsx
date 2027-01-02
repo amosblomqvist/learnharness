@@ -28,7 +28,7 @@ export const SESSION_DELETE_COPY: DeleteDialogCopy = {
 	label: "Delete session",
 	testid: "delete-session-dialog",
 	heading: "Delete session?",
-	body: "This permanently removes the session — its messages, background jobs, and extraction records. Everything it added to the graph stays unless you check below. This cannot be undone.",
+	body: "This permanently removes the session — its messages, saved Session Notes, background jobs, and extraction records. Everything it added to the graph stays unless you check below. This cannot be undone.",
 	traces: TRACES_COPY,
 };
 
@@ -42,7 +42,7 @@ export function folderDeleteCopy(input: { sessions: number; noRecord?: number; s
 		? ` ${count(input.notes, "imported notes file", "imported notes files")} inside ${input.notes === 1 ? "moves" : "move"} to ${input.parentName === null ? "the top level" : `“${input.parentName}”`}.`
 		: "";
 	const allWithoutRecord = input.noRecord === input.sessions;
-	const records = allWithoutRecord ? "messages and background jobs" : "messages, background jobs, and extraction records";
+	const records = allWithoutRecord ? "messages, saved Session Notes, and background jobs" : "messages, saved Session Notes, background jobs, and extraction records";
 	const graphNote = allWithoutRecord ? "" : " Everything they added to the graph stays unless you check below.";
 	return {
 		label: "Delete folder",
@@ -66,12 +66,12 @@ export interface DeletionChoice {
 	traces: { title: string; body: string; disabled: boolean } | null;
 }
 export function deletionChoice(record: ChatRecordView): DeletionChoice {
-	const removes = "This permanently removes the session — its messages, background jobs, and extraction records.";
+	const removes = "This permanently removes the session — its messages, saved Session Notes, background jobs, and extraction records.";
 	switch (record.status) {
 		case "graph":
 			return { intro: `${removes} Everything it added to the graph stays unless you check below. This cannot be undone.`, traces: { title: TRACES_COPY.title, body: TRACES_COPY.body, disabled: false } };
 		case "none":
-			return { intro: "This permanently removes the session — its messages and background jobs. This cannot be undone.", traces: null };
+			return { intro: "This permanently removes the session — its messages, saved Session Notes, and background jobs. This cannot be undone.", traces: null };
 		case "plugin":
 			return record.record.purge
 				? { intro: `${removes} Everything it added to ${record.record.label} stays unless you check below. This cannot be undone.`,
@@ -118,7 +118,7 @@ export function DeleteSessionDialog({
 	record?: ChatRecordView;
 	onClose: () => void;
 	/** Success path — the sidebar owns navigation + list patching. */
-	onDeleted: (id: string, mode: ChatDeleteMode, graphRevision: number) => void;
+	onDeleted: (id: string, mode: ChatDeleteMode, graphRevision: number, notesCleanupWarning?: string) => void;
 }) {
 	const [traces, setTraces] = useState(false);
 	const [busy, setBusy] = useState(false);
@@ -150,6 +150,7 @@ export function DeleteSessionDialog({
 				error?: string;
 				code?: string;
 				graphRevision?: number;
+				notesCleanupWarning?: string;
 			};
 			if (!res.ok) {
 				// 409 (turn/jobs running) and 503 (extraction winding down) are
@@ -158,7 +159,7 @@ export function DeleteSessionDialog({
 				setBusy(false);
 				return;
 			}
-			onDeleted(chat.id, mode, body.graphRevision ?? 0);
+			onDeleted(chat.id, mode, body.graphRevision ?? 0, body.notesCleanupWarning);
 		} catch {
 			setFailure({ code: "network", error: "Delete failed — network error. Try again." });
 			setBusy(false);
@@ -306,7 +307,7 @@ export function DeleteFolderDialog({
 	folder: { id: string; name: string; copy: DeleteDialogCopy; scope: FolderDeletionScope } | null;
 	onStale: (message: string) => void;
 	onClose: () => void;
-	onDeleted: (result: { deletedChatIds: string[]; graphRevision: number }) => void;
+	onDeleted: (result: { deletedChatIds: string[]; graphRevision: number; notesCleanupWarning?: string }) => void;
 }) {
 	const [traces, setTraces] = useState(false);
 	const [busy, setBusy] = useState(false);
@@ -330,7 +331,7 @@ export function DeleteFolderDialog({
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(folder.scope),
 			});
-			const body = (await res.json()) as { error?: string; code?: string; graphRevision?: number; deletedChatIds?: string[] };
+			const body = (await res.json()) as { error?: string; code?: string; graphRevision?: number; deletedChatIds?: string[]; notesCleanupWarning?: string };
 			if (body.code === "folder_scope_changed" || body.code === "not_found") {
 				onStale(body.error ?? "This folder changed. Nothing was deleted.");
 				return;
@@ -340,7 +341,7 @@ export function DeleteFolderDialog({
 				setBusy(false);
 				return;
 			}
-			onDeleted({ deletedChatIds: body.deletedChatIds ?? [], graphRevision: body.graphRevision ?? 0 });
+			onDeleted({ deletedChatIds: body.deletedChatIds ?? [], graphRevision: body.graphRevision ?? 0, notesCleanupWarning: body.notesCleanupWarning });
 		} catch {
 			setFailure({ code: "network", error: "Delete failed — network error. Try again." });
 			setBusy(false);

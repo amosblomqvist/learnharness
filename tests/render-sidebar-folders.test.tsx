@@ -59,7 +59,7 @@ it("folder deletion removes the graph copy only when all sessions have no record
 		copy={folderDeleteCopy({ sessions: 2, noRecord, subfolders: 0, notes: 0, parentName: null })} traces={false} busy={false}
 		failure={null} onTraces={() => {}} onClose={() => {}} onRun={() => {}} />);
 	const allWithoutRecord = render(2);
-	assert.match(allWithoutRecord, /messages and background jobs\./);
+	assert.match(allWithoutRecord, /messages, saved Session Notes, and background jobs\./);
 	assert.doesNotMatch(allWithoutRecord, /delete-traces-checkbox|extraction records|graph/);
 	const mixed = render(1);
 	assert.match(mixed, /delete-traces-checkbox/);

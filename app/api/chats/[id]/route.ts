@@ -131,6 +131,7 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
 		stats: outcome.stats,
 		jobsRemoved: outcome.jobsRemoved,
 		graphRevision: outcome.graphRevision,
+		notesCleanupWarning: outcome.notesCleanupWarning,
 		report: outcome.report,
 	});
 }

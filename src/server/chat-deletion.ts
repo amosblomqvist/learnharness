@@ -16,12 +16,16 @@ import { stores } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { clearTurnFailure } from "./turn-runs.ts";
 
+import { PATHS } from "../../config.ts";
+import { prepareSessionNoteCleanup, sessionNoteCleanupWarning, type SessionNoteCleanup } from "../store/session-notes-cleanup.ts";
+
 const WIND_DOWN_TIMEOUT_MS = 10_000;
 const WIND_DOWN_POLL_MS = 50;
 
 type Effect = "not_attempted" | "completed" | "possibly_partial";
 interface ChatDeletionEntry {
 	chatId: string;
+	noteCleanup?: SessionNoteCleanup;
 	coverage: { status: Effect; removedRows: number; skipped: string[] };
 	purge: Effect | "not_requested";
 	source: "kept" | "deleted" | "delete_failed";
@@ -32,6 +36,10 @@ export interface DeletionReport {
 }
 export function deletionReport(chatIds: readonly string[]): DeletionReport {
 	return { graph: "not_attempted", chats: chatIds.map(chatId => ({ chatId, coverage: { status: "not_attempted", removedRows: 0, skipped: [] }, purge: "not_requested", source: "kept" })) };
+}
+
+export function deletionNotesWarning(report: DeletionReport): string | undefined {
+	return sessionNoteCleanupWarning(report.chats.flatMap(entry => entry.noteCleanup ? [entry.noteCleanup] : []));
 }
 
 export class ChatDeletionError extends Error {
@@ -77,7 +85,7 @@ function requireCurrent(reservation: ChatDeletionReservation, plan: DeletePlan, 
 	const { chat, target } = plan;
 	reservation.requireActive(chat.id);
 	const current = loaded ?? stores.chatStore.getChat(chat.id);
-	if (!current) throw notFound(chat.id);
+	if (!current || current.id !== chat.id) throw notFound(chat.id);
 	if (chat.createdAt !== current.createdAt || chat.kind !== current.kind ||
 		(target?.status === "none" && !isNativeSessionKind(current.kind) && !hasNoBoundRecord(current)) ||
 		((target?.status === "plugin" || target?.status === "graph") && target.isCurrent?.(current) === false)) throw bindingUnavailable(chat.id);
@@ -103,7 +111,7 @@ export async function deleteReservedChats<T>(
 	try {
 		const chats = chatIds.map(id => {
 			const chat = stores.chatStore.getChat(id);
-			if (!chat) throw notFound(id);
+			if (!chat || chat.id !== id) throw notFound(id);
 			const work = runningWorkBlocker(id);
 			if (work) throw work;
 			return chat;
@@ -221,12 +229,17 @@ export function deleteReservedChatRecord(chat: SavedChatRecord, reservation: Cha
 		entry.coverage = { status: cleanup.skipped.length ? "possibly_partial" : "completed", ...cleanup };
 	}
 	requireActive();
+	// Notes can belong to any saved session, even when the plugin is disabled.
+	// Capture identity before unlink; only a confirmed deletion authorizes removal.
+	const removeNote = prepareSessionNoteCleanup(PATHS, chat.id);
 	const jobsRemoved = stores.jobStore.deleteJobsForChat(chat.id);
 	if (!stores.chatStore.deleteChat(chat.id)) {
 		entry.source = "delete_failed";
 		throw new Error("Could not remove the selected session record");
 	}
 	entry.source = "deleted";
+	const noteCleanup = removeNote?.();
+	if (noteCleanup) entry.noteCleanup = noteCleanup;
 	// Retire local ownership only after a real unlink. Native CLI history is not application data.
 	void closeLiveAcpSession(chat.id);
 	discardChatDeliveries(chat.id);
@@ -238,14 +251,14 @@ export function deleteReservedChatRecord(chat: SavedChatRecord, reservation: Cha
 
 export type ChatDeleteOutcome =
 	| { ok: false; status: number; code: string; error: string; jobIds?: string[]; report?: DeletionReport }
-	| { ok: true; mode: ChatDeleteMode; stats: ChatDeletionStats; jobsRemoved: number; graphRevision: number; report: DeletionReport };
+	| { ok: true; mode: ChatDeleteMode; stats: ChatDeletionStats; jobsRemoved: number; graphRevision: number; report: DeletionReport; notesCleanupWarning?: string };
 
 export async function deleteChatSession(chatId: string, mode: ChatDeleteMode): Promise<ChatDeleteOutcome> {
 	try {
 		return await deleteReservedChats([chatId], mode, () => undefined, ([plan], reservation, report) => {
 			const stats = markGraphDeletion(report, () => deleteChatTraces(stores, chatId, hasNoBoundRecord(plan!.chat) ? "preserve" : mode));
 			const jobsRemoved = deleteReservedChatRecord(plan!.chat, reservation, plan!.entry);
-			return { ok: true, mode, stats, jobsRemoved, graphRevision: graphRevision(), report };
+			return { ok: true, mode, stats, jobsRemoved, graphRevision: graphRevision(), report, notesCleanupWarning: deletionNotesWarning(report) };
 		});
 	} catch (error) {
 		const outcome = error instanceof ChatDeletionError ? error : deletionIoFailure(error, deletionReport([chatId]));

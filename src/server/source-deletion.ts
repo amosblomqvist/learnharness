@@ -5,7 +5,7 @@ import { extractionStatuses, isChatExtractionRunning } from "../agent/subagents/
 import { stores } from "./stores.ts";
 import { sourceDirectory } from "./source-organization.ts";
 import {
-	ChatDeletionError, deleteReservedChatRecord, deleteReservedChats, deletionIoFailure, deletionReport, type DeletionReport,
+	ChatDeletionError, deletionNotesWarning, deleteReservedChatRecord, deleteReservedChats, deletionIoFailure, deletionReport, type DeletionReport,
 	markGraphDeletion, requireDeletionReservation, runningWorkBlocker,
 } from "./chat-deletion.ts";
 import { equalFolderDeletionScopes, FolderDeletionPendingError, protectFolderScope, requireFolderScopesUnchanged } from "./folder-deletion-scope.ts";
@@ -67,7 +67,7 @@ function withoutSelection(directory: SourceDirectory, request: SourceDeletionReq
 
 /** Graph Sources only removes the selected graph traces, even when requested
  * to delete the chats too. Preflight every selected binding before any effect. */
-export async function deleteSources(raw: unknown): Promise<SourceDirectory & { graphRevision: number; report?: DeletionReport }> {
+export async function deleteSources(raw: unknown): Promise<SourceDirectory & { graphRevision: number; report?: DeletionReport; notesCleanupWarning?: string }> {
 	const request = parseSourceDeletion(raw);
 	const selected = new Set(request.sourceIds);
 	const initial = sourceDirectory.read();
@@ -91,7 +91,7 @@ export async function deleteSources(raw: unknown): Promise<SourceDirectory & { g
 			if (targets.length && (extractionStatuses().length || (needsHost && ids.some(isChatExtractionRunning)))) throw extractionBusy();
 			const saved = ids.map(id => {
 				const chat = stores.chatStore.getChat(id);
-				if (!chat) throw new SourceDeletionError("Session no longer exists.", 404, "not_found");
+				if (!chat || chat.id !== id) throw new SourceDeletionError("Session no longer exists.", 404, "not_found");
 				if (!isNativeSessionKind(chat.kind) && !hasNoBoundRecord(chat)) {
 					const target = chatRecordTarget(chat, classifyChatSessionKind(chat, host), host);
 					if (target.status === "unavailable" || ((target.status === "graph" || target.status === "plugin") && target.isCurrent?.(chat) === false)) {
@@ -120,7 +120,7 @@ export async function deleteSources(raw: unknown): Promise<SourceDirectory & { g
 				});
 				for (const [i, chat] of saved.entries()) deleteReservedChatRecord(chat, reservation, report.chats[i]!);
 				if (JSON.stringify(proposed.organization) !== JSON.stringify(directory.organization)) stores.sourceOrganizationStore.write(proposed.organization);
-				return { ...sourceDirectory.read(), graphRevision: graphRevision(), ...(request.deleteSessions ? { report } : {}) };
+				return { ...sourceDirectory.read(), graphRevision: graphRevision(), ...(request.deleteSessions ? { report, notesCleanupWarning: deletionNotesWarning(report) } : {}) };
 			} catch (error) { throw request.deleteSessions ? deletionIoFailure(error, report) : error; }
 		} finally { reservation.release(); }
 	} catch (error) { return sourceDeletionError(error, initial); }
@@ -162,7 +162,7 @@ function withoutTree(directory: SourceDirectory, scope: FolderDeletionScope): So
 
 /** The reviewed tree is optimistic through wind-down, just like native-only
  * deletion. Only an async destructive window must exclude scope changes. */
-export async function deleteFolderWithSessions(folderId: string, mode: ChatDeleteMode, rawScope: unknown): Promise<SourceDirectory & { graphRevision: number; deletedChatIds: string[]; report: DeletionReport }> {
+export async function deleteFolderWithSessions(folderId: string, mode: ChatDeleteMode, rawScope: unknown): Promise<SourceDirectory & { graphRevision: number; deletedChatIds: string[]; report: DeletionReport; notesCleanupWarning?: string }> {
 	if (mode !== "preserve" && mode !== "purge") throw new SourceDeletionError('mode must be "preserve" or "purge"', 400, "bad_mode");
 	const expected = parseFolderDeletionScope(rawScope);
 	const initial = sourceDirectory.read();
@@ -180,7 +180,7 @@ export async function deleteFolderWithSessions(folderId: string, mode: ChatDelet
 			markGraphDeletion(report, () => deleteSourcesTraces(stores, new Set(expected.chatIds), mode, preserveIds));
 			for (const { chat, entry } of plans) deleteReservedChatRecord(chat, reservation, entry);
 			stores.sourceOrganizationStore.write(next.organization);
-			return { ...sourceDirectory.read(), graphRevision: graphRevision(), deletedChatIds: expected.chatIds, report };
+			return { ...sourceDirectory.read(), graphRevision: graphRevision(), deletedChatIds: expected.chatIds, report, notesCleanupWarning: deletionNotesWarning(report) };
 		});
 	} catch (error) {
 		// Preserve the native folder purge refusal when the directory still
