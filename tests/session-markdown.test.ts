@@ -740,3 +740,29 @@ describe("tutor citations in session markdown", () => {
 		assert.doesNotMatch(exported, /lh-citation:/);
 	});
 });
+
+describe("practice history with per-response call IDs", () => {
+	for (const learnerRecord of [true, false]) {
+		it(`keeps a skipped solution private when a later problem reuses the IDs (learnerRecord=${learnerRecord})`, () => {
+			const messages = [
+				callMsg("a1", "call_0", "problem", { statement: "First problem", modelSolution: "Hidden solution" }),
+				result("r1", "call_0", "problem", null),
+				callMsg("a2", "call_0", "conclude", { outcome: "dismissed" }),
+				result("r2", "call_0", "conclude", null),
+				callMsg("a3", "call_0", "problem", { statement: "Second problem", modelSolution: "Second solution" }),
+				result("r3", "call_0", "problem", null),
+				callMsg("a4", "call_0", "conclude", { outcome: "solved", verdict: "Correct method" }),
+				result("r4", "call_0", "conclude", null),
+			];
+			const md = sessionMarkdown(messages, { learnerRecord });
+			assert.match(md, /First problem[\s\S]*skipped this problem[\s\S]*Second problem[\s\S]*Correct method[\s\S]*Second solution/);
+			assert.doesNotMatch(md, /Hidden solution/);
+			assert.equal(md.match(/Model solution/g)?.length, 1);
+			if (!learnerRecord) {
+				const lesson = sideChatLessonDocument(messages);
+				assert.match(lesson, /First problem[\s\S]*skipped this problem[\s\S]*Second problem[\s\S]*Second solution/);
+				assert.doesNotMatch(lesson, /Hidden solution/);
+			}
+		});
+	}
+});
