@@ -52,6 +52,7 @@ import { providerKeyPresent, readProviderKeyMissing } from "./keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
 import { ANTIGRAVITY_LEARNER_WRITE_FAILED, ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
 import { AcpLearnerWriteError, closeLiveAcpSession, verifyAcpResumePrefix, type AcpColdQuestion } from "../agent/antigravity/acp-agent.ts";
+import { interruptAntigravityUsage } from "../agent/antigravity/activity.ts";
 import { markUnsynchronizedNativePose, nativePoseError, NativePoseSettlementError, settleNativeResume } from "./antigravity-pose.ts";
 import {
 	extractionEnabled,
@@ -444,6 +445,10 @@ export async function handleChatInput(
 	// persist (nothing durable changes); wake-pipeline turns ride the same
 	// path. The affected tier is strong — the conversation chain's own tier
 	// (a chat.model override still resolves through it).
+	const callPurpose = { background: input.type === "steers" || (input.type === "continue" && reconstructRequestCause(record.messages) !== "foreground") };
+	// Cold catalogue discovery is also exclusive. A real foreground native
+	// send may stop the optional check before waiting on that preflight.
+	if (!buildAgent && !callPurpose.background && conversation.provider === ANTIGRAVITY_PROVIDER) interruptAntigravityUsage();
 	if (isSubscriptionProvider(conversation.provider) || conversation.provider === ANTIGRAVITY_PROVIDER) await refreshConnectionCatalog(conversation.provider);
 	const refreshed = stores.chatStore.getChat(chatId);
 	if (!refreshed) return Response.json({ error: "Unknown chat" }, { status: 404 });
@@ -469,7 +474,6 @@ export async function handleChatInput(
 	// placement mirrors the BYOK/key gates — BEFORE appends and
 	// beginTurn, no liveness effects — and the record re-reads after
 	// because compaction appends the marker.
-	const callPurpose = { background: input.type === "steers" || (input.type === "continue" && reconstructRequestCause(record.messages) !== "foreground") };
 	let requestCycle: SubscriptionRequestCycle | undefined;
 	const tentativeSideIds = new Set<string>();
 	const admittedSideIds = new Set<string>();

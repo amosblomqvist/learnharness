@@ -7,6 +7,9 @@ import { after, test } from "node:test";
 import { createFauxCore, fauxAssistantMessage, type TranscriptContext } from "@earendil-works/pi-ai";
 import type { SideChatThread } from "../src/core/contracts/chat.ts";
 import type { RunAcpBinary } from "../src/agent/antigravity/acp-agent.ts";
+import { reserveAntigravityUsage } from "../src/agent/antigravity/activity.ts";
+import { serializeCitation } from "../src/core/citations.ts";
+import { newSideQuestion, newSideThread, parseSideAskInput } from "../src/core/side-chat.ts";
 import { withHeldChatRename } from "./helpers/held-chat-rename.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "lh-agy-side-settle-"));
@@ -298,4 +301,40 @@ for (const change of ["settings", "compaction", "selection", "replacement", "del
 		if (change === "replacement") assert.deepEqual(chatStore.getChat(chat.id)!.sideChats,[replacement]);
 		else assert.equal(chatStore.getChat(chat.id),null);
 	}
+});
+
+test("only a new valid side ask interrupts an Antigravity usage check", async (t) => {
+	const { chat, anchor } = session();
+	// Select Antigravity for side asks without allowing the production service to launch its CLI.
+	settingsStore.writeSettings({
+		version: 1,
+		antigravity: { enabled: false },
+		agent: { models: { sideQuestion: { model: { provider: "antigravity", id: engine.model.id } } } },
+	});
+	const thread = newSideThread(anchor);
+	const question = newSideQuestion("Explain this", []);
+	thread.messages = [question, { id: "saved-answer", role: "assistant", text: "Saved answer", at: question.at }];
+	chatStore.updateSideChats(chat.id, () => [thread]);
+	const quote = serializeCitation({
+		version: 1, chatId: chat.id, messageId: "missing-source", text: anchor.blockText,
+		start: 0, end: anchor.blockText.length, prefix: "", suffix: "",
+	});
+
+	const usage = reserveAntigravityUsage();
+	assert.ok(usage);
+	t.after(usage.release);
+	const ask = (input: object) => sideChats.ask(chat.id, parseSideAskInput({ threadId: thread.id, ...input }));
+	const duplicate = await ask({ text: question.text, requestId: question.id });
+	assert.equal(duplicate.status, 200);
+	assert.deepEqual(doneFrom(await duplicate.text()), thread);
+	assert.equal(usage.signal.aborted, false);
+	const invalid = await ask({ text: "Why?", quotes: [anchor.blockText], quoteCitations: [quote] });
+	assert.equal(invalid.status, 400);
+	assert.equal(usage.signal.aborted, false);
+	assert.equal((await ask({ retry: true })).status, 409);
+	assert.equal(usage.signal.aborted, false);
+	assert.deepEqual(chatStore.getChat(chat.id)!.sideChats, [thread]);
+
+	assert.equal((await ask({ text: "A new question" })).status, 503, "the CLI is disabled");
+	assert.equal(usage.signal.aborted, true, "valid input takes priority before catalogue discovery");
 });

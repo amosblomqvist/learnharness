@@ -19,6 +19,7 @@ import { QUESTION_TOOLS } from "../../core/pending.ts";
 import { markUnadmittedUsage } from "../subscription-request-cycle.ts";
 import { AcpClient, type AcpContentBlock, type AcpPromptResult, type AcpSessionUpdate, type AcpUsage } from "./acp-client.ts";
 import { getAntigravityBinary } from "./binary.ts";
+import { awaitAntigravityUsage, beginAntigravityOperation, interruptAntigravityUsage, trackAntigravityChild } from "./activity.ts";
 import { selectAcpHistoryHandoff, type AcpHistoryHandoffOptions } from "./handoff.ts";
 import { antigravityRuntimeAllowed } from "./catalog.ts";
 import { AntigravityError } from "./constants.ts";
@@ -57,7 +58,7 @@ export function defaultRunAcp(args: string[], options: RunAcpBinaryOptions): Chi
 	const binary = getAntigravityBinary();
 	// On POSIX the owned group includes AGY's per-session worker. Never send
 	// group signals to an injected runner or an arbitrary existing process.
-	return binary ? spawn(binary, args, { cwd: options.cwd, env: { ...options.env, AGY_CLI_DISABLE_AUTO_UPDATE: "true" }, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"], windowsHide: true }) : null;
+	return binary ? trackAntigravityChild(spawn(binary, args, { cwd: options.cwd, env: { ...options.env, AGY_CLI_DISABLE_AUTO_UPDATE: "true" }, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"], windowsHide: true }), true) : null;
 }
 
 export function createAssistantSnapshot(model: Model<Api>): AssistantMessage & Pick<LhMessage, "cliContextWindow" | "cliContextUsed"> {
@@ -437,6 +438,8 @@ export interface AcpFrontendOptions {
 	resumeOwner?: string;
 	onUsage?: (usage: AssistantMessage["usage"], model: string) => void;
 	runAcp?: RunAcpBinary;
+	/** Host-confirmed foreground lesson/side turn; optional quota yields to it. */
+	interruptUsageCheck?: boolean;
 	/** Permit for each native inference span. Local MCP execution does not hold it. */
 	acquireRequest?: (signal: AbortSignal) => Promise<() => void>;
 	resume?: AntigravityResumeReference;
@@ -535,7 +538,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 	const drain = (queue: AgentMessage[], mode: "all" | "one-at-a-time") => queue.splice(0, mode === "all" ? queue.length : 1);
 	const context = (): AgentContext => ({ messages: [...state.messages], tools: [...state.tools] });
 
-	const run = async (input: AgentMessage[], controller: AbortController, registerSteer: (callback: () => void) => void) => {
+	const run = async (input: AgentMessage[], controller: AbortController, registerSteer: (callback: () => void) => void, precedingUsage?: Parameters<typeof awaitAntigravityUsage>[0]) => {
 		const signal = controller.signal;
 		let authority = opts.authority;
 		let revoked = false;
@@ -904,6 +907,12 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			for (const message of [...input, ...queued]) {
 				if (!firstCargo.has(message)) await append(message);
 				else if (maySteer()) state.messages.push(message);
+			}
+			// Keep the submitted input even when a preceding usage process
+			// never retires. Do not start native preparation/mutation yet.
+			if (precedingUsage) {
+				if (opts.interruptUsageCheck && !signal.aborted) interruptAntigravityUsage(precedingUsage);
+				await awaitAntigravityUsage(precedingUsage, signal);
 			}
 			const resumeRef = resumeReference ?? (chatId && !opts.invalidateResume ? ephemeralReferences.get(chatId) : undefined);
 			const invalidate = (durableAlreadyInvalidated = false) => {
@@ -1525,9 +1534,11 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 		if (active) return Promise.reject(new Error("Agent is already running"));
 		const controller = new AbortController();
 		const currentRun = { controller, done: Promise.resolve(), steer: () => {} };
+		const operation = runAcp === defaultRunAcp ? beginAntigravityOperation() : undefined;
 		active = currentRun;
 		errorMessage = undefined;
-		currentRun.done = Promise.resolve().then(() => run(input, controller, callback => { currentRun.steer = callback; })).finally(() => {
+		currentRun.done = Promise.resolve().then(() => run(input, controller, callback => { currentRun.steer = callback; }, operation?.wait)).finally(() => {
+			operation?.release();
 			active = undefined;
 			streamingMessage = undefined;
 			pendingToolCalls.clear();

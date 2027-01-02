@@ -18,6 +18,7 @@ import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope }
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import { isSubscriptionProvider } from "../agent/subscription-connections.ts";
 import { ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
+import { antigravityUsagePending, interruptAntigravityUsage } from "../agent/antigravity/activity.ts";
 import { usageWasAdmitted } from "../agent/subscription-request-cycle.ts";
 import { composeSideChatInstructions, nativeSideLessonHandoff, sideNativeMessages, streamSideAnswer } from "../agent/side-chat.ts";
 import { closeLiveAcpSession, commitLiveAcpSession, verifyAcpResumePrefix, type RunAcpBinary } from "../agent/antigravity/acp-agent.ts";
@@ -42,7 +43,7 @@ type CachedSideEngine = SideEngine | "metadata-unavailable" | null;
 
 export interface SideChatDeps {
 	chatStore: ChatStore;
-	engineFor: (record: ChatRecord) => Promise<SideEngine | Response>;
+	engineFor: (record: ChatRecord, checkAsk?: () => Response | undefined) => Promise<SideEngine | Response>;
 	/** Pure cached resolution for read projections; never probes a provider. */
 	cachedEngineFor?: (record: ChatRecord) => CachedSideEngine;
 	instructions: () => string;
@@ -191,20 +192,8 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		return thread ? responseFor(chatId, thread, runs.get(runKey(chatId, threadId))) : Response.json({ error: "Unknown side conversation" }, { status: 404 });
 	}
 
-	async function ask(chatId: string, input: SideAskInput): Promise<Response> {
-		if (chatDeletionReserved(chatId)) return deletionPendingResponse();
-		await deps.beforeAsk?.(chatId);
-		if (chatDeletionReserved(chatId)) return deletionPendingResponse();
-		const initial = read(chatId);
-		if (!initial) return Response.json({ error: "Unknown chat" }, { status: 404 });
-		const engine = await deps.engineFor(initial);
-		if (chatDeletionReserved(chatId)) return deletionPendingResponse();
-		if (engine instanceof Response) return engine;
-		// No awaits between reading, deduplicating, saving and registration.
-		const record = read(chatId);
-		if (!record) return Response.json({ error: "Unknown chat" }, { status: 404 });
-		const refusal = engine.refuseSession?.(record);
-		if (refusal) return refusal;
+	function resolveAsk(record: ChatRecord, input: SideAskInput) {
+		const chatId = record.id;
 		const threads = record.sideChats ?? [];
 		const publicThreads = projectThreads(record);
 		let target = input.threadId ? threads.find((thread) => thread.id === input.threadId) : undefined;
@@ -237,12 +226,40 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 			return responseFor(chatId, publicTarget, active);
 		}
 		if (active) return Response.json({ error: "This side conversation is still being answered" }, { status: 409 });
+		const last = publicTarget.messages.at(-1);
+		const failed = last?.role === "assistant" && last.error !== undefined;
+		if (input.retry && !failed && !sideThreadAwaitsAnswer(target)) return Response.json({ error: "Nothing to retry" }, { status: 409 });
+		return { target, publicTarget, key, failed };
+	}
+
+	async function ask(chatId: string, input: SideAskInput): Promise<Response> {
+		if (chatDeletionReserved(chatId)) return deletionPendingResponse();
+		await deps.beforeAsk?.(chatId);
+		if (chatDeletionReserved(chatId)) return deletionPendingResponse();
+		const initial = read(chatId);
+		if (!initial) return Response.json({ error: "Unknown chat" }, { status: 404 });
+		const engine = await deps.engineFor(initial, () => {
+			if (chatDeletionReserved(chatId)) return deletionPendingResponse();
+			const current = read(chatId);
+			if (!current) return Response.json({ error: "Unknown chat" }, { status: 404 });
+			const check = resolveAsk(current, input);
+			return check instanceof Response ? check : undefined;
+		});
+		if (chatDeletionReserved(chatId)) return deletionPendingResponse();
+		if (engine instanceof Response) return engine;
+		// No awaits between reading, deduplicating, saving and registration.
+		const record = read(chatId);
+		if (!record) return Response.json({ error: "Unknown chat" }, { status: 404 });
+		const refusal = engine.refuseSession?.(record);
+		if (refusal) return refusal;
+		const check = resolveAsk(record, input);
+		if (check instanceof Response) return check;
+		const { target, publicTarget, key, failed } = check;
 
 		let thread = target;
 		let modelThread = target;
 		if (input.retry) {
-			const last = publicTarget.messages.at(-1);
-			if (last?.role === "assistant" && last.error !== undefined) {
+			if (failed) {
 				if (publicTarget !== target) {
 					// Repair the exact terminal status before reanswering. A
 					// UI-only error cannot authorize omitting otherwise saved
@@ -253,7 +270,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 				}
 				// Keep failed evidence in durable/UI history; omit only from this retry request.
 				modelThread = { ...thread, messages: thread.messages.slice(0, thread.messages.findLastIndex((message) => message.role === "user") + 1) };
-			} else if (!sideThreadAwaitsAnswer(target)) return Response.json({ error: "Nothing to retry" }, { status: 409 });
+			}
 		} else {
 			const question = newSideQuestion(input.text, input.quotes);
 			if (input.quoteCitations?.length) question.quoteCitations = [...input.quoteCitations];
@@ -423,7 +440,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		settled: (chatId, threadId) => runs.get(runKey(chatId, threadId))?.settled ?? Promise.resolve() };
 }
 
-async function productionEngineFor(record: ChatRecord): Promise<SideEngine | Response> {
+async function productionEngineFor(record: ChatRecord, checkAsk?: () => Response | undefined): Promise<SideEngine | Response> {
 	// Read-only sessions (stage B, owner P5): an unavailable plugin session
 	// kind refuses side questions too — they are model work in the session.
 	const sessionKind = await resolveChatSessionKind(record);
@@ -431,6 +448,13 @@ async function productionEngineFor(record: ChatRecord): Promise<SideEngine | Res
 	const available = (current: ChatRecord | null) => sessionKindStillCurrent(sessionKind, record, current);
 	const spec = resolveSideQuestionSpec(record.settings, stores.settingsStore.readSettings());
 	if (!spec) return Response.json(modelsNotConfigured(["strong"]), { status: 503 });
+	// A cold refresh can block on quota. Validate before interrupting it,
+	// then recheck the latest thread after discovery, before saving.
+	if (spec.provider === ANTIGRAVITY_PROVIDER && checkAsk && antigravityUsagePending()) {
+		const response = checkAsk();
+		if (response) return response;
+		interruptAntigravityUsage();
+	}
 	if (isSubscriptionProvider(spec.provider) || spec.provider === ANTIGRAVITY_PROVIDER) await refreshConnectionCatalog(spec.provider);
 	if (!providerKeyPresent(spec.provider)) return Response.json(providerKeyMissingEnvelope(spec.provider, ["strong"]), { status: 503 });
 	try {
