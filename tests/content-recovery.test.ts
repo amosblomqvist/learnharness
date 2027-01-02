@@ -127,6 +127,35 @@ test("recovery converges after one pass, including multiple debris characters", 
 		assert.equal(repairMathForDisplay(once), once);
 	}
 });
+test("physical display layouts with a formula on a fence line are framed (#388)", () => {
+	const framed = "Sum:\n$$\n" + math`\sum\frac{3}{5^n}` + "\n=" + math`\frac35` + "\n$$\nThen $S$.";
+	for (const source of [
+		"Sum:\n$$" + math`\sum\frac{3}{5^n}` + "\n=" + math`\frac35` + "$$\nThen $S$.", // opener line holds the formula, close ends a line
+		"Sum:\n$$\n" + math`\sum\frac{3}{5^n}` + "\n=" + math`\frac35` + "$$\nThen $S$.", // close ends a formula line
+		"Sum:\n$$" + math`\sum\frac{3}{5^n}` + "\n=" + math`\frac35` + "\n$$\nThen $S$.", // opener line holds the formula
+	]) {
+		assert.equal(repairMathForDisplay(source), framed);
+		assert.equal(repairMathForDisplay(framed), framed);
+	}
+	assert.equal(repairMathForDisplay("$$a\n=b$$\ntext\n$$\nc\n=d$$"), "$$\na\n=b\n$$\ntext\n$$\nc\n=d\n$$");
+	assert.equal(repairMathForDisplay("$$$a\n=b$$$"), "$$$\na\n=b\n$$$");
+});
+test("display framing leaves valid, unclosed, nested and literal layouts as written", () => {
+	for (const source of [
+		"$$\na\n=b\n$$",
+		"$$a$$ and text",
+		"$$a\n=b", // unclosed, e.g. still streaming
+		"$$a\n=b$", // partial close while streaming
+		"$$a\n\n=b$$", // a blank line ends the search
+		"$$a\n=b$$ and more", // prose after the close
+		"$$a\n=b\\$$", // escaped dollar
+		"- item\n  $$a\n  =b$$",
+		"> $$a\n> =b$$",
+		"```\n$$a\n=b$$\n```",
+		"`$$a`\n=b$$",
+	]) assert.equal(repairMathForDisplay(source), source);
+});
+
 test("over-escaped control spaces before units recover while genuine row breaks stay intact", () => {
 	const unitQuestion = math`某材料电导率 $\\sigma = 10^{6}\\ \\text{S/m}$（课件 p. 91 第一题的数值）。用它做一根长 $l = 2\\ \\text{m}$、横截面积 $A = 10^{-6}\\ \\text{m}^2$（$1\\ \\text{mm}^2$）的导线，电阻 $R$ 是多少？`;
 	const expectedQuestion = math`某材料电导率 $\sigma = 10^{6}\ \text{S/m}$（课件 p. 91 第一题的数值）。用它做一根长 $l = 2\ \text{m}$、横截面积 $A = 10^{-6}\ \text{m}^2$（$1\ \text{mm}^2$）的导线，电阻 $R$ 是多少？`;
