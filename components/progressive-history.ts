@@ -324,7 +324,7 @@ export function useHistoryViewport({
 			contentTop: scroller && anchor ? anchorContentTop(scroller, anchor) : 0,
 			readerInitiated,
 			button: button ?? null,
-			focusedButton: button?.ownerDocument.activeElement === button ? button : null,
+			focusedButton: button && button.ownerDocument.activeElement === button ? button : null,
 			column,
 			measureAfter: after,
 			measureBefore: before,
