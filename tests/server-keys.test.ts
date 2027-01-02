@@ -102,11 +102,24 @@ describe("boot fill-gap + precedence", () => {
 		}
 	});
 
-	it("external CLIs never receive the desktop API capability", () => {
-		const env = externalCliEnv({ ...process.env, PATH: "/usr/bin", LH_DESKTOP_SERVER: "1", LH_DESKTOP_API_SECRET: "d".repeat(64) });
+	it("external CLIs never receive the desktop API capability or Electron child-process flags", () => {
+		const env = externalCliEnv({
+			...process.env,
+			PATH: "/usr/bin",
+			LH_DESKTOP_SERVER: "1",
+			LH_DESKTOP_API_SECRET: "d".repeat(64),
+			ELECTRON_RUN_AS_NODE: "1",
+			CHROME_CRASHPAD_PIPE_NAME: "\\\\.\\pipe\\crashpad_test",
+			electron_run_as_node: "1",
+			GEMINI_API_KEY: "user-owned-gemini-key",
+		});
 		assert.equal(env.LH_DESKTOP_API_SECRET, undefined);
 		assert.equal(env.LH_DESKTOP_SERVER, undefined);
+		assert.equal(env.ELECTRON_RUN_AS_NODE, undefined);
+		assert.equal(env.CHROME_CRASHPAD_PIPE_NAME, undefined);
+		assert.equal(env.electron_run_as_node, undefined);
 		assert.equal(env.PATH, "/usr/bin", "ordinary launch env is kept");
+		assert.equal(env.GEMINI_API_KEY, "user-owned-gemini-key", "user-owned provider env is preserved");
 	});
 
 	it("unknown file var: fill-gapped into env, surfaced as a generic row", () => {
