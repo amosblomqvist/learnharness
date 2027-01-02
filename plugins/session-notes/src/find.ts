@@ -1,4 +1,4 @@
-import { StateEffect, StateField, type EditorState, type Range, type Text } from "@codemirror/state";
+import { EditorSelection, StateEffect, StateField, type EditorState, type Range, type Text } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 
 type Match = { from: number; to: number };
@@ -165,7 +165,7 @@ export function mountNoteFind(container: HTMLElement, view: EditorView) {
   };
   const reveal = () => {
     const active = activeNoteMatch(view.state);
-    if (active) view.dispatch({ effects: EditorView.scrollIntoView(active.from, { y: "nearest", yMargin: 12 }) });
+    if (active) view.dispatch({ effects: EditorView.scrollIntoView(EditorSelection.range(active.from, active.to), { y: "nearest", yMargin: 12 }) });
   };
   const query = () => {
     view.dispatch({ effects: setNoteFind.of(input.value) });

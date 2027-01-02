@@ -24,11 +24,12 @@
   font-size: var(--lh-prose-size);
   line-height: var(--lh-prose-leading);
 }
-.lh-session-notes .cm-editor .cm-content { padding: .75rem; caret-color: currentColor; }
-/* At the start of the note a scroll margin alone can't expose text under the
-   pill. This inset scrolls with the document; it doesn't shrink the viewport. */
-.lh-session-notes-editor:has(> .lh-notes-find[data-open=true]) .cm-editor .cm-content {
+/* At the start of the note a scroll margin alone can't uncover text under
+   the magnifier. Keep the same scrolling inset open or closed. */
+.lh-session-notes .cm-editor .cm-content {
+  padding: .75rem;
   padding-block-start: calc(var(--lh-notes-find-inset) + var(--lh-notes-find-size) + .75rem);
+  caret-color: currentColor;
 }
 .lh-session-notes .cm-line:not(:where([data-lh-md-list], [data-lh-md-quote], [data-lh-md-code])) { padding: 0; }
 .lh-session-notes .lh-notes-delimiter {

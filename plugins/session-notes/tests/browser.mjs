@@ -194,6 +194,32 @@ try {
   const checkTally = async value => page.waitForFunction((selector, text) => document.querySelector(selector)?.textContent === text, {}, tally, value);
 
   const findToggle = '.lh-notes-find-toggle';
+  // Fit the first heading snugly so its last glyph lies under the collapsed
+  // magnifier's horizontal footprint, independent of the platform font.
+  const closedGlyphHit = await page.$eval(heading, async (line, toggle) => {
+    const surface = line.closest('.lh-session-notes-editor');
+    const glyph = () => {
+      const title = surface.querySelector('[data-lh-md-heading="1"]');
+      const walker = document.createTreeWalker(title, NodeFilter.SHOW_TEXT);
+      let tail;
+      for (let node; (node = walker.nextNode());) if (node.textContent.trim()) tail = node;
+      const range = document.createRange();
+      range.setStart(tail, tail.length - 1); range.setEnd(tail, tail.length);
+      return { title, rect: range.getBoundingClientRect() };
+    };
+    const editor = surface.getBoundingClientRect(), button = surface.querySelector(toggle);
+    const closed = button.getBoundingClientRect();
+    surface.style.inlineSize = `${Math.ceil(glyph().rect.right - editor.left + editor.right - closed.right + closed.width / 2)}px`;
+    surface.querySelector('.cm-scroller').scrollTop = 0;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const { title, rect } = glyph();
+    const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+    const bounds = button.getBoundingClientRect();
+    return x > bounds.left && x < bounds.right && title.contains(document.elementFromPoint(x, y));
+  }, findToggle);
+  assert.ok(closedGlyphHit, "the collapsed magnifier does not cover the first row at a narrow width");
+  const restoreFindWidth = () => page.$eval(findToggle, button => button.closest('.lh-session-notes-editor').style.removeProperty('inline-size'));
+  await restoreFindWidth();
   const geometry = () => page.evaluate(selector => {
     const button = document.querySelector(selector);
     const shell = button.closest('.lh-notes-find');
@@ -264,7 +290,7 @@ try {
     const rect = mark.getBoundingClientRect();
     return rect.width > 0 && mark.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
   }, {}, currentHit);
-  await page.$eval(findToggle, button => button.closest('.lh-session-notes-editor').style.removeProperty('inline-size'));
+  await restoreFindWidth();
   await page.keyboard.press("Enter");
   await checkTally("2/2");
   await page.waitForFunction(selector => document.querySelector(selector)?.closest(".cm-line")?.textContent.includes("| Proof |"), {}, currentHit);
@@ -292,6 +318,7 @@ try {
   await focused(edit);
   assert.equal(await page.$('.lh-notes-find-field:not([hidden])'), null);
   await visible(table); await visible(math);
+  assert.equal(await page.evaluate(() => getSelection().toString()), ".", "Find navigation keeps the editing selection");
   await page.focus(composer);
   await chord("f");
   await focused('[aria-label="Find in session"]');
@@ -578,7 +605,8 @@ try {
   await chord("c", false, ["Copy"]);
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), parity, "rendered selection must copy exact source bytes");
 
-  const tall = `Before tall.\n\n\`\`\`text\n${Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the tall block`).join("\n")}\n\`\`\`\n\nAfter tall.`;
+  const wrappedHit = "This find result spans several visual rows when the Notes panel is narrow, although it is all one line in the Markdown source.";
+  const tall = `Before tall.\n\n\`\`\`text\n${Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the tall block${i === 29 ? `: ${wrappedHit}` : ""}`).join("\n")}\n\`\`\`\n\nAfter tall.`;
   await replaceNote(tall);
   await codeAndAnchor();
   await saved(practice, tall); await noError();
@@ -604,9 +632,38 @@ try {
     const pill = document.querySelector('.lh-notes-find[data-open=true]');
     return mark?.textContent === "Line 10 of the tall block" && mark.getBoundingClientRect().top >= pill.getBoundingClientRect().bottom;
   }, {}, currentHit);
+  await page.$eval(findToggle, button => { button.closest('.lh-session-notes-editor').style.inlineSize = '244px'; });
+  await page.$eval(notesFind, (input, value) => {
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }, wrappedHit);
+  await checkTally("1/1");
+  await page.waitForFunction((selector, value) => document.querySelector(selector)?.textContent === value, {}, currentHit, wrappedHit);
+  await settlePaint();
+  // Put the first fragment within the viewport and the final rows below it.
+  // Returning to this match must reveal the full range, not just its start.
+  await page.$eval(currentHit, mark => {
+    const scroller = mark.closest('.cm-scroller');
+    const first = mark.getClientRects()[0];
+    scroller.scrollTop += first.bottom - (scroller.getBoundingClientRect().bottom - 20);
+  });
+  await page.waitForFunction(selector => {
+    const mark = document.querySelector(selector);
+    if (!mark) return false;
+    const rows = [...mark.getClientRects()], viewport = mark.closest('.cm-scroller').getBoundingClientRect();
+    return rows.length >= 3 && rows[0].bottom <= viewport.bottom - 12 && rows.at(-1).bottom > viewport.bottom;
+  }, {}, currentHit);
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(selector => {
+    const mark = document.querySelector(selector);
+    if (!mark) return false;
+    const rows = [...mark.getClientRects()], viewport = mark.closest('.cm-scroller').getBoundingClientRect();
+    return rows.length >= 3 && rows[0].top >= viewport.top && rows.at(-1).bottom <= viewport.bottom;
+  }, {}, currentHit);
+  await restoreFindWidth();
   await page.keyboard.press("Escape");
   await focused(edit);
-  assert.equal(writes, beforeTallFind, "scrolling to an offscreen match never saves a note");
+  assert.equal(writes, beforeTallFind, "scrolling to a match never saves a note");
 
 
   rejectSaves = true;
