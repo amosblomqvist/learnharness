@@ -410,21 +410,35 @@ async function shoot(page, selector, file) {
 /** The live plan stays accessible while its historical snapshots are unmounted. */
 async function revealPlans(page) {
 	await page.waitForSelector("[data-testid=plan-chip]", { visible: true });
-	const count = () => page.$$eval("[data-testid=plan-block-full]", (blocks) => blocks.length);
-	assert.equal(await count(), 0, "the plan snapshots start outside the recent window");
-	const earlier = "[data-session-find-transcript] > button[data-session-find-exclude]";
+	const transcript = "[data-session-find-transcript]";
+	const plans = `${transcript} [data-testid=plan-block-full]`;
+	const units = `${transcript} [data-history-unit]`;
+	const count = () => page.$$eval(plans, (blocks) => blocks.length);
+	let shown = await count();
+	assert.equal(shown, 0, "the plan snapshots start outside the recent window");
+	const earlier = `${transcript} > button[data-history-load]`;
 	await page.waitForSelector(earlier, { visible: true });
 	await page.waitForFunction((sel) => {
 		const button = document.querySelector(sel);
 		return button && Object.keys(button).some((key) => key.startsWith("__reactFiber"));
 	}, {}, earlier);
-	while (await count() < FULL_PLANS) {
-		const first = await page.$(`${earlier} + *`);
-		assert.ok(first, "history must be loadable until both diagrams are mounted");
-		await page.$eval(earlier, (button) => button.click());
-		await page.waitForFunction((sel, row) => document.querySelector(sel)?.nextElementSibling !== row, {}, earlier, first);
-		await first.dispose();
+	while (shown < FULL_PLANS) {
+		const before = await page.$$eval(units, (rows) => [...new Set(rows.map((row) => row.getAttribute("data-history-unit")))]);
+		const button = await page.$(earlier);
+		assert.ok(button, "history must be loadable until both diagrams are mounted");
+		try {
+			assert.equal(await button.evaluate((el) => el.textContent.trim()), "Load earlier messages");
+			await button.evaluate((el) => el.click());
+			// The keyed anchor beside the control stays put while older entries mount.
+			await page.waitForFunction((unitSelector, previousUnits) =>
+				[...document.querySelectorAll(unitSelector)].some((row) => !previousUnits.includes(row.getAttribute("data-history-unit"))),
+			{}, units, before);
+		} finally {
+			await button.dispose();
+		}
+		shown = await count();
 	}
+	assert.equal(shown, FULL_PLANS, "both historical plan snapshots were revealed");
 }
 
 /** Load a chat and wait until its plans are final: React has hydrated the
@@ -472,8 +486,7 @@ async function main() {
 		page.on("response", (r) => { if (r.status() >= 400) consoleErrors.push(`${r.status()} ${r.url()}`); });
 		if (process.argv.includes("--invalidation-only")) {
 			await checkFontInvalidation(page, origin);
-			process.exitCode = failures.length ? 1 : 0;
-			return;
+			return failures.length ? 1 : 0;
 		}
 
 		// 1. Font × size matrix, live (no reload), on both chats.
@@ -545,11 +558,14 @@ async function main() {
 		fs.rmSync(home, { recursive: true, force: true });
 	}
 	console.log(`\n${failures.length ? `FAILED: ${failures.length} checks` : "All plan label checks passed"}. Evidence: ${out}`);
-	process.exitCode = failures.length ? 1 : 0;
+	return failures.length ? 1 : 0;
 }
 
-main().catch(async (error) => {
+// A pending teardown promise must not turn a failed or incomplete smoke green.
+process.exitCode = 1;
+main().then((exitCode) => {
+	process.exitCode = exitCode;
+}, async (error) => {
 	console.error(error);
 	await stopServer();
-	process.exitCode = 1;
 });
