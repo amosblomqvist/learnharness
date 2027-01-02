@@ -9,7 +9,8 @@
  *                        emission, abort-partial persistence)
  *   triggerExtraction  — the graph write channel: fires the extraction
  *                        pipeline (the sole graph writer) once a chat
- *                        crosses the token-budget threshold.
+ *                        crosses the token-budget threshold, or flushes
+ *                        the remainder once the lesson is finished.
  *
  * Logs are the minimal-observability baseline: one line per failure, tagged
  * [chat <id>] — structured logging lands behind these seams later.
@@ -22,6 +23,8 @@ import { newMessageId } from "../core/native-messages.ts";
 import { QUESTION_TOOLS } from "../core/pending.ts";
 import { planBlocksFor } from "../core/plan-blocks.ts";
 import { coverageOf } from "../core/coverage.ts";
+import { derivePlanStatusesLh } from "../core/contracts/plan.ts";
+import { readPluginQuestionMessageAnnotation } from "../core/plugin-questions.ts";
 import type { ChatRecord } from "../core/contracts/chat.ts";
 import type { ChatStore, ChatWriteOptions, CoverageLedger } from "../core/ports.ts";
 import type { ExtractionPipeline } from "../agent/subagents/extraction.ts";
@@ -116,6 +119,11 @@ export function persistTurn(
  * trigger-agnostic. Skipped under tests: scripted chats are fixtures, not
  * knowledge (the pipeline itself is tested directly with mock models).
  *
+ * LESSON END: a finished lesson (lessonFinished below) flushes whatever is
+ * still uncovered, even under the chunk budget. Without it, the closing
+ * exchange of a lesson sits below the budget and is never extracted
+ * unless the learner presses Extract by hand.
+ *
  * `coverage` is the ledger of the chat's RECORD KIND (session/record kinds,
  * stage A — the caller resolves it via server/record-kinds.ts
  * coverageLedgerFor; the trigger itself never knows which record).
@@ -133,7 +141,8 @@ export function triggerExtraction(
 		const record = deps.chatStore.getChat(chatId);
 		if (!record || canUseRecord?.(record) === false) return;
 		const covered = coverageOf(record.messages, deps.coverage.read(), chatId);
-		if (covered.uncoveredTokens < chunkTokens) return;
+		if (covered.uncoveredTokens <= 0) return;
+		if (covered.uncoveredTokens < chunkTokens && !lessonFinished(record)) return;
 		void extraction.runExtraction(chatId, canUseRecord, sessionSignal).catch((err) => {
 			// BYOK (owner, 2026-09-22) + key presence (provider-key interlude,
 			// 2026-09-25): an unconfigured OR keyless write channel SKIPS (the
@@ -152,4 +161,28 @@ export function triggerExtraction(
 	} catch (err) {
 		console.error(`[chat ${chatId}] extraction trigger failed:`, err);
 	}
+}
+
+/**
+ * The lesson-end signal for the extraction trigger, derived from the record
+ * (the plan never stores progress, contracts/plan.ts): the chat has a plan,
+ * every node of it has been reached by a tagged quiz call (current or
+ * visited, derivePlanStatusesLh), and the record's last assistant message
+ * poses no question. A teacher that has covered the whole map and replies
+ * without a quiz is wrapping the lesson up.
+ */
+export function lessonFinished(record: Pick<ChatRecord, "messages" | "tree">): boolean {
+	const tree = record.tree;
+	if (!tree || tree.nodes.length === 0) return false;
+	const statuses = derivePlanStatusesLh(tree, record.messages);
+	if (!tree.nodes.every((n) => statuses.current === n.id || statuses.visited.has(n.id))) return false;
+	const last = [...record.messages].reverse().find((m) => (m as { role?: string }).role === "assistant");
+	if (!last) return false;
+	const content = (last as { content?: unknown }).content;
+	if (!Array.isArray(content)) return true;
+	return !(content as Array<{ type?: string; name?: string }>).some((block, contentIndex) =>
+		block.type === "toolCall" &&
+		((QUESTION_TOOLS as readonly string[]).includes(block.name ?? "") ||
+			readPluginQuestionMessageAnnotation(last, contentIndex).status === "posed"),
+	);
 }
