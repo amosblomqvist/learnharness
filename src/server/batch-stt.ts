@@ -3,11 +3,13 @@ import {
 } from "../core/dictation.ts";
 import { normalizeBaseUrl, type DictationSettings } from "../core/settings.ts";
 import { resolveSettings } from "../core/settings-resolution.ts";
+import { tinyAsrPack } from "../core/tinyasr.ts";
 import { readSettings } from "../store/settings.ts";
 import { apiRequestRefusal } from "./desktop-access.ts";
 import { customSttKey } from "./custom-stt-key.ts";
 import { keyValue } from "./keys.ts";
-import { transcribeParakeet } from "./local-stt/http.ts";
+import type { LivePiece } from "../core/local-stt.ts";
+import { transcribeLive, transcribeLocally } from "./local-stt/http.ts";
 
 type Config = Required<DictationSettings>;
 const HEADER_LIMIT = 8192;
@@ -35,6 +37,18 @@ function recordingConfig(request: Request): Config | undefined {
 		if (typeof customModel !== "string" || customModel.length > 256 || customModel.trim() !== customModel) return;
 		return { engine, language, customBaseUrl, customModel, groqModel };
 	} catch { return; }
+}
+
+/** Undefined for an ordinary recording, null when the header is malformed. */
+function livePiece(request: Request): LivePiece | null | undefined {
+	const header = request.headers.get("x-dictation-live");
+	if (header === null) return undefined;
+	if (header.length > HEADER_LIMIT) return null;
+	try {
+		const { id, offset, last } = JSON.parse(header) as Record<string, unknown>;
+		if (typeof id !== "string" || !/^[\w-]{1,64}$/.test(id) || typeof offset !== "number" || !Number.isInteger(offset) || offset < 0 || offset > DICTATION_MAX_PCM_BYTES / 2 || typeof last !== "boolean") return null;
+		return { id, offset, last };
+	} catch { return null; }
 }
 
 function stillCurrent(config: Config): boolean {
@@ -136,13 +150,17 @@ function wav(pcm: Uint8Array<ArrayBuffer>): Blob {
 
 /** POST handler shared by the dynamic batch routes. Dependency injection is
  * limited to the transport and on-device inference for offline tests. */
-export async function batchTranscriptionPost(request: Request, engine: string, deps = { fetchFn: fetch, local: transcribeParakeet }): Promise<Response> {
+export async function batchTranscriptionPost(request: Request, engine: string,
+	deps: { fetchFn: typeof fetch; local: typeof transcribeLocally; live?: typeof transcribeLive } = { fetchFn: fetch, local: transcribeLocally }): Promise<Response> {
 	const refusal = apiRequestRefusal(request);
 	if (refusal) return failure(refusal, 403);
 	if (!isDictationEngineId(engine) || engine === "deepgram") return failure("Unknown batch dictation engine.", 404);
 	if (request.headers.get("content-type") !== "application/octet-stream") return failure("Expected PCM audio.", 415);
 	const config = recordingConfig(request);
 	if (!config || config.engine !== engine) return failure("Invalid recording settings.");
+	const live = livePiece(request);
+	if (live === null || (live && engine !== "tinyasr")) return failure("Invalid live recording.");
+	if (engine === "tinyasr" && !tinyAsrPack(config.language)) return failure("TinyASR does not support this language.");
 	if (!stillCurrent(config)) return stale();
 	if (engine === "custom" && (!config.customBaseUrl || !config.customModel)) return failure("Configure the custom transcription server and model in Settings first.", 503);
 
@@ -154,15 +172,16 @@ export async function batchTranscriptionPost(request: Request, engine: string, d
 		return error instanceof BodyLimitError ? failure("Recording exceeds the ten-minute limit.", 413) : failure("Could not read dictation audio.");
 	}
 	const announced = request.headers.get("content-length");
-	if (!pcm.byteLength || pcm.byteLength % 2 !== 0 || (announced !== null && Number(announced) !== pcm.byteLength)) return failure("Invalid PCM audio.");
+	if ((!pcm.byteLength && !live?.last) || pcm.byteLength % 2 !== 0 || (announced !== null && Number(announced) !== pcm.byteLength)) return failure("Invalid PCM audio.");
 	// Upload yields. Reconfirm the snapshot immediately before choosing
 	// routing/credentials; never process a clip under newly saved settings.
 	if (!stillCurrent(config)) return stale();
 	const signal = AbortSignal.any([request.signal, AbortSignal.timeout(300_000)]);
 	try {
 		signal.throwIfAborted();
-		if (engine === "parakeet") {
-			const text = await deps.local(pcm, signal);
+		if (live) return response(await (deps.live ?? transcribeLive)(pcm, signal, config.language, live));
+		if (engine === "parakeet" || engine === "tinyasr") {
+			const text = await deps.local(pcm, signal, engine === "tinyasr" ? config.language : undefined);
 			signal.throwIfAborted();
 			return response({ text });
 		}

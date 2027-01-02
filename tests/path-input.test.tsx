@@ -9,6 +9,7 @@ import {
 	insertCitation, insertFilePaths, normalizePathEdit, normalizePathInputValue, pathInputOffset, pathInputPoint, pathInputStaticRange, readPathInput,
 	readNativePathInputChips, readPathSelection, renderPathInput, replacePathSelection, restorePathSelection,
 } from "../components/path-input-dom.ts";
+import { joinDictation, liveDraft } from "../components/live-dictation.ts";
 import { quoteFilePath } from "../src/core/file-paths.ts";
 import { serializeCitation } from "../src/core/citations.ts";
 
@@ -203,6 +204,9 @@ async function fixture(initial: string, singleLine = false) {
 		root, doc, select, event, writes, selection,
 		get value() { return value; }, get keys() { return keys; },
 		async external(next: string) { await act(async () => { value = next; draw(); }); },
+		live: () => liveDraft((text) => { value = joinDictation(value, text); draw(); }),
+		undo: () => event("keydown", { key: "z", ctrlKey: true }),
+		redo: () => event("keydown", { key: "z", ctrlKey: true, shiftKey: true }),
 		async nativeText(next: string, inputType = "insertText") {
 			await event("beforeinput", { inputType, isComposing: false });
 			root.replaceChildren(doc.createTextNode(next));
@@ -616,6 +620,70 @@ test("unfocused dictation appends wait for focus, then place the caret at the en
 	assert.equal(f.value, "one two spoken");
 	await f.event("keydown", { key: "z", ctrlKey: true });
 	assert.equal(f.value, "one two  ");
+});
+
+test("a live recording is one undo step, however many times it rewrites itself", async () => {
+	const f = await fixture("first");
+	await f.nativeText("first!");
+	const live = f.live();
+	// Together in one batch, as when replies arrive faster than the screen updates.
+	await act(async () => { live.write("one", 0); live.write("one two", 0); live.write("One two. Three", 8); });
+	await act(async () => { live.write("One two. Three.", 15); });
+	assert.equal(f.value, "first! One two. Three.");
+	await f.undo();
+	assert.equal(f.value, "first!");
+	await f.redo();
+	assert.equal(f.value, "first! One two. Three.");
+	await f.undo(); await f.undo();
+	assert.equal(f.value, "first", "earlier typing is still there to undo");
+	const next = f.live();
+	await act(async () => { next.write("again", 5); });
+	await f.undo();
+	assert.equal(f.value, "first", "the next recording is its own step");
+});
+
+test("undo cannot bring back cancelled speech, and keeps what was typed before and during it", async () => {
+	const f = await fixture("first");
+	await f.nativeText("first!");
+	const live = f.live();
+	await act(async () => { live.write("never", 0); });
+	await act(async () => { live.write("never mind", 0); live.cancel(); });
+	assert.equal(f.value, "first!");
+	await f.undo();
+	assert.equal(f.value, "first");
+	await f.undo();
+	assert.equal(f.value, "first");
+
+	const typing = f.live();
+	await act(async () => { typing.write("wrong", 0); });
+	await f.nativeText("first wrong typed");
+	await act(async () => { typing.write("wrong again", 0); typing.cancel(); });
+	assert.equal(f.value, "first typed");
+	await f.undo();
+	assert.equal(f.value, "first");
+});
+
+test("undoing live text while the recording goes on leaves later words undoable too", async () => {
+	const f = await fixture("first");
+	const live = f.live();
+	await act(async () => { live.write("one.", 4); });
+	await f.undo();
+	assert.equal(f.value, "first");
+	await act(async () => { live.write("one. two", 4); });
+	assert.equal(f.value, "first two");
+	await f.undo();
+	assert.equal(f.value, "first");
+});
+
+test("a rewrite before the caret keeps the caret in the words being typed", async () => {
+	const f = await fixture("");
+	const live = f.live();
+	await act(async () => { live.write("at", 0); });
+	await f.nativeText("at typed here");
+	f.select("at typed".length);
+	await act(async () => { live.write("atom bomb", 0); });
+	assert.equal(f.value, "atom bomb typed here");
+	assert.deepEqual(readPathSelection(f.root), { anchor: "atom bomb typed".length, focus: "atom bomb typed".length });
 });
 
 test("first dictation into an empty field moves the caret only on the next keyboard focus", async () => {

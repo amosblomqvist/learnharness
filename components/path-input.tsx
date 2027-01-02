@@ -3,6 +3,7 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { FilePathChip } from "./file-path-chip";
+import { liveDraftWriting, type LiveDraft } from "./live-dictation";
 import { CitationChip } from "./citation-chip";
 import { actionForBinding, eventBinding, kbdEventForAction } from "@/src/core";
 import { cn } from "../lib/utils";
@@ -104,6 +105,8 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 		let mounted = true;
 		let currentChips: ChipHost[] = [];
 		const history = new PathInputHistory();
+		/** The live recording that is one undo step here, and the step's place. */
+		let dictated: { by: LiveDraft; depth: number } | null = null;
 
 		function remember() {
 			if (document.activeElement !== root) return;
@@ -345,12 +348,19 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 				// prefix update keeps its existing selection and undo behavior.
 				const trimmed = current.trimEnd();
 				const dictationAppend = !!next && (!current || (next.startsWith(`${trimmed} `) && next.length > trimmed.length + 1));
-				if (dictationAppend || (next && next.startsWith(current))) history.push(previous);
+				const live = liveDraftWriting();
+				const rewriting = !!live && dictated?.by === live && history.depth >= dictated.depth;
+				if (live?.cancelled) { if (rewriting) history.rewind(dictated!.depth, next); }
+				else if (rewriting) { /* already one step in the history */ }
+				else if (live) { history.push(previous); dictated = { by: live, depth: history.depth }; }
+				else if (dictationAppend || (next && next.startsWith(current))) history.push(previous);
 				else history.reset();
 				const focused = document.activeElement === root;
-				appendCaretOnFocus = dictationAppend && !focused;
+				appendCaretOnFocus = (dictationAppend || (rewriting && appendCaretOnFocus)) && !focused;
+				// A rewrite before the caret moves the text the learner is typing.
+				const moved = (at: number) => live && !next.startsWith(current.slice(0, at)) && next.endsWith(current.slice(at)) ? at + next.length - current.length : at;
 				const selection = saved.anchor === current.length && saved.focus === current.length
-					? { anchor: next.length, focus: next.length } : clampPathSelection(next, saved);
+					? { anchor: next.length, focus: next.length } : clampPathSelection(next, { anchor: moved(saved.anchor), focus: moved(saved.focus) });
 				current = next;
 				paint(selection, focused);
 			},

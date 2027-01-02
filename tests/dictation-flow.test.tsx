@@ -2,7 +2,8 @@ import React, { act } from "react";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { parseHTML } from "linkedom";
-import { finishDictation, useDictation, useDictationTarget, type Dictation } from "../components/dictation.tsx";
+import { finishDictation, useDictation, useDictationTarget, type Dictation, joinDictation, usePluginQuestionDictationTarget, type Dictated } from "../components/dictation.tsx";
+import { DICTATION_MAX_PCM_BYTES } from "../src/core/dictation.ts";
 import { notifySettingsSaved } from "../components/settings-signal.ts";
 import { useDictationLanguage } from "../components/dictation-preference.ts";
 import { isDictationActive, useDictationActive } from "../components/dictation-state.ts";
@@ -88,7 +89,9 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 		captures: 0,
 		stops: 0,
 		appends: [] as string[],
-		claimed: undefined as ((text: string) => void) | undefined,
+		claimed: undefined as ((text: Dictated) => void) | undefined,
+		pluginClaimed: undefined as ((text: string) => void) | undefined,
+		live: [] as (string | { text: string; settled: number; until: number } | { status: number })[],
 	};
 	let initialRead = delayedRead;
 	if (initialRead) void initialRead.then(() => { initialRead = undefined; });
@@ -106,10 +109,15 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 		IS_REACT_ACT_ENVIRONMENT: true,
 		fetch: async (url: string, init?: RequestInit) => {
 			if (url === "/api/stt/token") return state.token ? (await state.token).clone() : Response.json({ token: "test-token" });
-			if (url === "/api/stt/local") return Response.json({ model: { state: "ready" } });
+			if (url.startsWith("/api/stt/local")) return Response.json({ model: { state: "ready" } });
 			if (url === "/api/keys") return Response.json({ keys: [{ id: "OPENAI_API_KEY", present: true }, { id: "GROQ_API_KEY", present: true }] });
 			if (url.startsWith("/api/stt/transcribe/")) {
 				state.uploads.push({ url, init: init! });
+				if (state.live.length) {
+					const next = state.live.shift()!;
+					if (typeof next !== "string") return "status" in next ? Response.json({ message: "Fixture failure" }, next) : Response.json(next);
+					return Response.json({ text: next, settled: 0, until: 0 });
+				}
 				return state.batch.promise;
 			}
 			if (url === "/api/settings") {
@@ -140,8 +148,10 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 	let setting!: ReturnType<typeof useDictationLanguage>;
 	function Harness() {
 		const claimed = state.claimed;
-		useDictationTarget(React.useCallback((text: string) => claimed?.(text), [claimed]), !!claimed);
-		latest = useDictation({ append: (text) => state.appends.push(text) });
+		useDictationTarget(React.useCallback((text: Dictated) => claimed?.(text), [claimed]), !!claimed);
+		const pluginClaimed = state.pluginClaimed;
+		usePluginQuestionDictationTarget(React.useCallback((text: string) => pluginClaimed?.(text), [pluginClaimed]), !!pluginClaimed);
+		latest = useDictation({ append: (text) => state.appends.push(joinDictation("", text)) });
 		setting = useDictationLanguage();
 		state.active = useDictationActive();
 		return null;
@@ -200,6 +210,100 @@ for (const engine of ["parakeet", "custom", "openai", "groq"] as const) {
 		assert.equal(f.state.uploads.length, 1);
 	});
 }
+
+async function speak(count = 6000) {
+	await act(async () => { Worklet.current.audio(new Int16Array(count)); await new Promise(resolve => setTimeout(resolve, 0)); });
+}
+
+test("TinyASR writes while the learner speaks; Stop finishes the text, and Escape takes it back out", async () => {
+	const f = await fixture(); f.state.record.dictation = { engine: "tinyasr", language: "fa" };
+	let draft = "Mine.";
+	const box = () => draft;
+	f.state.claimed = text => { draft = joinDictation(draft, text); };
+	await f.mount();
+	f.state.live = ["hello", "hello there", "Hello there, all."];
+	await act(async () => { f.dictation.toggle(); });
+	await speak();
+	assert.equal(box(), "Mine. hello");
+	await speak();
+	assert.equal(box(), "Mine. hello there");
+	await act(async () => { await f.dictation.finish(); });
+	assert.equal(box(), "Mine. Hello there, all.");
+	assert.equal(f.dictation.phase, "idle");
+	assert.deepEqual(f.state.uploads.map(({ init }) => JSON.parse(new Headers(init.headers).get("x-dictation-live")!).last), [false, false, true]);
+
+	f.state.live = ["never mind"];
+	await act(async () => { f.dictation.toggle(); });
+	await speak();
+	assert.equal(box(), "Mine. Hello there, all. never mind");
+	await act(async () => { f.dictation.cancel(); });
+	assert.equal(box(), "Mine. Hello there, all.");
+});
+
+test("a live failure transcribes only what is not finished; if that fails too, finished sentences stay and guesses go", async () => {
+	for (const retry of ["ok", "fails"] as const) {
+		const f = await fixture(); f.state.record.dictation = { engine: "tinyasr", language: "fa" };
+		let draft = "Mine.";
+		const box = () => draft;
+		f.state.claimed = text => { draft = joinDictation(draft, text); };
+		await f.mount();
+		f.state.live = [{ text: "One two. Thre", settled: 8, until: 4000 }, { status: 409 }, retry === "ok" ? "Three four." : { status: 502 }];
+		await act(async () => { f.dictation.toggle(); });
+		await speak();
+		assert.equal(box(), "Mine. One two. Thre");
+		await speak();
+		assert.equal(f.dictation.phase, "recording", "the recording goes on");
+		await act(async () => { await f.dictation.finish().catch(() => {}); });
+		const last = f.state.uploads.at(-1)!.init;
+		assert.equal(new Headers(last.headers).has("x-dictation-live"), false);
+		assert.equal((last.body as Uint8Array).byteLength, f.state.uploads.slice(0, 2).reduce((sum, { init }) => sum + (init.body as Int16Array).byteLength, 0) + 2 - 8000, "from the end of the finished sentence, with the drained tail");
+		assert.equal(box(), retry === "ok" ? "Mine. One two. Three four." : "Mine. One two.");
+		assert.equal(f.dictation.error, retry === "ok" ? null : "Fixture failure");
+		await f.unmount(); restore?.();
+	}
+});
+
+test("live audio stops at the recording limit, and Stop twice sends one ending", async () => {
+	const f = await fixture(); f.state.record.dictation = { engine: "tinyasr", language: "fa" };
+	await f.mount();
+	f.state.live = Array.from({ length: 5 }, () => "ok");
+	await act(async () => { f.dictation.toggle(); });
+	const max = DICTATION_MAX_PCM_BYTES / 2;
+	await speak(max - 2000);
+	await act(async () => {
+		Worklet.current.audio(new Int16Array(4000)); Worklet.current.audio(new Int16Array(1024));
+		await Promise.all([f.dictation.finish(), f.dictation.finish()]);
+	});
+	const pieces = f.state.uploads.map(({ init }) => ({ samples: (init.body as Int16Array).length, ...JSON.parse(new Headers(init.headers).get("x-dictation-live")!) }));
+	assert.deepEqual(pieces.map(({ samples, offset, last }) => [samples, offset, last]), [[max - 2000, 0, false], [2000, max - 2000, true]]);
+	assert.equal(f.dictation.phase, "idle");
+});
+
+test("Stop before any sound asks the engine for nothing", async () => {
+	const f = await fixture(); f.state.record.dictation = { engine: "tinyasr", language: "fa" };
+	await f.mount();
+	await act(async () => { f.dictation.toggle(); });
+	Worklet.current.acknowledgeFlush = () => { Worklet.current.port.onmessage({ data: { type: "flushed" } }); };
+	await act(async () => { await f.dictation.finish(); });
+	assert.deepEqual([f.state.uploads.length, f.state.appends.length, f.dictation.phase], [0, 0, "idle"]);
+});
+
+test("side chats and plugin questions receive only the finished text, in one request", async () => {
+	for (const destination of ["side", "plugin"] as const) {
+		const f = await fixture(); f.state.record.dictation = { engine: "tinyasr", language: "fa" };
+		const received: string[] = [];
+		const append = (text: string) => { received.push(text); };
+		if (destination === "plugin") f.state.pluginClaimed = append;
+		await f.mount();
+		f.state.live = ["Hello."];
+		await act(async () => { f.dictation.toggleFor(destination === "side" ? { id: "side:one", append } : undefined as never); });
+		await speak();
+		assert.equal(f.state.uploads.length, 0);
+		await act(async () => { await (destination === "side" ? f.dictation.finishFor("side:one") : f.dictation.finish()); });
+		assert.deepEqual(received, ["Hello."]);
+		await f.unmount(); restore?.();
+	}
+});
 
 test("stop flushes the live source before stopping the mic and finishes after the drained tail", async () => {
 	const f = await fixture(); await f.mount();
@@ -436,10 +540,10 @@ test("closing side recording during microphone setup cannot leave a late live ca
 
 test("main recording retains its starting question field when later focus/claims change", async () => {
 	const f = await fixture(); const first: string[] = []; const later: string[] = [];
-	f.state.claimed = (text) => first.push(text); await f.mount();
+	f.state.claimed = (text) => first.push(joinDictation("", text)); await f.mount();
 	await act(async () => { f.dictation.toggle(); }); const socket = Socket.all[0]!;
 	await act(async () => { socket.open(); socket.final("Main reasoning"); });
-	f.state.claimed = (text) => later.push(text); await f.mount();
+	f.state.claimed = (text) => later.push(joinDictation("", text)); await f.mount();
 	await act(async () => { socket.end(); });
 	assert.deepEqual(first, ["Main reasoning"]); assert.deepEqual(later, []); assert.deepEqual(f.state.appends, []);
 });

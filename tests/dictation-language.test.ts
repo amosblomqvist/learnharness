@@ -74,7 +74,7 @@ describe("Batch language hint contract", () => {
 	});
 
 	it("resolving an engine switch never rewrites the persisted language alias", () => {
-		for (const engine of ["deepgram", "parakeet", "openai", "groq", "custom"] as const) {
+		for (const engine of ["deepgram", "parakeet", "tinyasr", "openai", "groq", "custom"] as const) {
 			const raw = { version: 1, dictation: { engine, language: "zh-HK" } };
 			const record = sanitizeUserSettings(raw);
 			assert.deepEqual(record, raw);

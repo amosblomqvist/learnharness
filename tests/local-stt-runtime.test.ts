@@ -122,6 +122,35 @@ test("timeout bounds a hung worker and removal waits for confirmed death", async
 	} finally { clearTimeout(hold); }
 });
 
+test("removing a model never loses a clip that another model is transcribing", async () => {
+	const { child, transcriber, clip } = fixture();
+	const spoken = transcriber.transcribe("persian", clip, signal());
+	await assert.rejects(transcriber.stop("english"), /another model/);
+	await assert.rejects(transcriber.stop(null), /another model/, "a download being cancelled has no directory");
+	assert.equal(child(0).killed, false);
+	child(0).answer("kept");
+	assert.equal(await spoken, "kept");
+	const removed = transcriber.stop("english");
+	child(0).close();
+	await removed;
+	assert.ok(child(0).killed, "an idle child closes its files before any removal");
+});
+
+test("a live reply must say how much of its text is final", async () => {
+	const live = { id: "a-1", offset: 0, last: false };
+	for (const [reply, valid] of [[{ settled: 2, until: 9 }, true], [{}, false], [{ settled: null, until: 9 }, false], [{ settled: 2 }, false]] as const) {
+		const { child, transcriber, clip } = fixture();
+		const pending = transcriber.live("m", clip, signal(), "fa", live);
+		await delay(0);
+		child(0).emit("message", { id: child(0).message!.id, text: "hi there", ...reply });
+		if (valid) assert.deepEqual(await pending, { text: "hi there", settled: 2, until: 9 });
+		else await assert.rejects(pending);
+		const stopping = transcriber.stop();
+		child(0).close();
+		await stopping;
+	}
+});
+
 test("spawn failure without exit still releases worker on close", async () => {
 	const { transcriber, child, clip } = fixture();
 	const first = transcriber.transcribe("model", clip, signal());

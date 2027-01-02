@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
 import { parseHTML } from "linkedom";
 import { FilePathDropZone } from "../components/file-path-drop-zone.tsx";
-import { useDictationTarget } from "../components/dictation.tsx";
+import { joinDictation, useDictationTarget } from "../components/dictation.tsx";
 import { PathInput } from "../components/path-input.tsx";
 import { readPathInput, restorePathSelection } from "../components/path-input-dom.ts";
 import { quoteFilePath } from "../src/core/file-paths.ts";
@@ -58,7 +58,7 @@ async function fixture({ desktop = true, claimed = true, onContentRoot }: {
 	const { createRoot } = await import("react-dom/client");
 	const root = createRoot(doc.getElementById("root")!);
 	function Harness() {
-		useDictationTarget((text) => appends.push(text), claimed);
+		useDictationTarget((text) => appends.push(joinDictation("", text)), claimed);
 		return <>
 			<aside data-testid="sidebar">Sidebar</aside>
 			<FilePathDropZone onContentRoot={onContentRoot}>

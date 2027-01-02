@@ -1,7 +1,7 @@
 /** Native inference lives in a disposable child, never in the server process. */
 import { fork, type ChildProcess, type ForkOptions } from "node:child_process";
 import path from "node:path";
-import { LOCAL_STT_MAX_BYTES } from "../../core/local-stt.ts";
+import { LOCAL_STT_MAX_BYTES, type LivePiece, type LiveText } from "../../core/local-stt.ts";
 
 export const LOCAL_STT_IDLE_MS = 5 * 60_000;
 const REQUEST_TIMEOUT_MS = 5 * 60_000;
@@ -17,12 +17,13 @@ export function transcriberEnv(env: Record<string, string | undefined>): NodeJS.
 	return out as NodeJS.ProcessEnv;
 }
 
-type Reply = { id?: number; text?: string; error?: string };
+type Reply = { id?: number; error?: string } & Partial<LiveText>;
+interface Clip { dir: string; pcm: Uint8Array; language?: string; live?: LivePiece }
 interface Worker {
 	proc: ChildProcess;
 	closed: Promise<void>;
 	stopping: boolean;
-	pending?: { id: number; resolve: (text: string) => void; reject: (error: Error) => void };
+	pending?: { id: number; live: boolean; resolve: (result: LiveText) => void; reject: (error: Error) => void };
 }
 
 export interface LocalTranscriberOptions {
@@ -52,6 +53,7 @@ export function createLocalTranscriber(options: LocalTranscriberOptions = {}) {
 	let nextId = 1;
 	let busy = false;
 	let operation: AbortController | null = null;
+	let using: string | null = null;
 	let stopping = false;
 	let idleTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -82,7 +84,8 @@ export function createLocalTranscriber(options: LocalTranscriberOptions = {}) {
 			if (current.stopping || !waiter || message?.id !== waiter.id) return;
 			current.pending = undefined;
 			if (typeof message.error === "string") waiter.reject(new Error(message.error.slice(0, 300)));
-			else if (typeof message.text === "string") waiter.resolve(message.text);
+			else if (typeof message.text === "string" && !waiter.live) waiter.resolve({ text: message.text, settled: message.text.length, until: 0 });
+			else if (typeof message.text === "string" && typeof message.settled === "number" && typeof message.until === "number") waiter.resolve({ text: message.text, settled: message.settled, until: message.until });
 			else waiter.reject(new Error("Invalid on-device transcription response"));
 		});
 		proc.on("error", () => terminate(current, new Error(LOCAL_STT_CRASHED)));
@@ -103,7 +106,7 @@ export function createLocalTranscriber(options: LocalTranscriberOptions = {}) {
 		return current;
 	}
 
-	async function run(dir: string, pcm: Uint8Array, signal: AbortSignal): Promise<string> {
+	async function run(clip: Clip, signal: AbortSignal): Promise<LiveText> {
 		if (worker?.stopping) await waitForClose(worker, signal);
 		signal.throwIfAborted();
 		if (stopping) throw new Error("On-device dictation is stopping");
@@ -112,10 +115,10 @@ export function createLocalTranscriber(options: LocalTranscriberOptions = {}) {
 		const abort = () => terminate(current, new Error("On-device transcription cancelled or timed out"));
 		signal.addEventListener("abort", abort, { once: true });
 		try {
-			return await new Promise<string>((resolve, reject) => {
-				current.pending = { id, resolve, reject };
+			return await new Promise<LiveText>((resolve, reject) => {
+				current.pending = { id, live: !!clip.live, resolve, reject };
 				try {
-					current.proc.send({ id, type: "transcribe", dir, pcm }, (error) => {
+					current.proc.send({ id, type: "transcribe", ...clip }, (error) => {
 						if (error && current.pending?.id === id) terminate(current, new Error(LOCAL_STT_CRASHED));
 					});
 				} catch {
@@ -127,31 +130,39 @@ export function createLocalTranscriber(options: LocalTranscriberOptions = {}) {
 		}
 	}
 
-	return {
-		/** Bounded admission: one clip in flight, no unbounded queue of PCM. */
-		async transcribe(dir: string, pcm: Uint8Array, signal: AbortSignal): Promise<string> {
-			signal.throwIfAborted();
-			if (pcm.byteLength > LOCAL_STT_MAX_BYTES || pcm.byteLength % 2) throw new Error("Invalid on-device audio size");
-			if (busy || stopping) throw new Error("On-device dictation is already busy");
-			if (!pcm.byteLength) return "";
-			busy = true;
-			clearIdle();
-			operation = new AbortController();
-			const deadline = AbortSignal.any([signal, operation.signal, AbortSignal.timeout(options.timeoutMs ?? REQUEST_TIMEOUT_MS)]);
-			try {
-				return await run(dir, pcm, deadline);
-			} finally {
-				busy = false;
-				operation = null;
-				if (worker && !worker.stopping) {
-					const current = worker;
-					idleTimer = setTimeout(() => terminate(current, new Error("On-device dictation idle")), options.idleMs ?? LOCAL_STT_IDLE_MS);
-					idleTimer.unref?.();
-				}
+	/** Bounded admission: one clip in flight, no unbounded queue of PCM. */
+	async function admit(clip: Clip, signal: AbortSignal): Promise<LiveText> {
+		signal.throwIfAborted();
+		if (clip.pcm.byteLength > LOCAL_STT_MAX_BYTES || clip.pcm.byteLength % 2) throw new Error("Invalid on-device audio size");
+		if (busy || stopping) throw new Error("On-device dictation is already busy");
+		if (!clip.pcm.byteLength && !clip.live) return { text: "", settled: 0, until: 0 };
+		busy = true;
+		clearIdle();
+		operation = new AbortController();
+		using = clip.dir;
+		const deadline = AbortSignal.any([signal, operation.signal, AbortSignal.timeout(options.timeoutMs ?? REQUEST_TIMEOUT_MS)]);
+		try {
+			return await run(clip, deadline);
+		} finally {
+			busy = false;
+			operation = null;
+			if (worker && !worker.stopping) {
+				const current = worker;
+				idleTimer = setTimeout(() => terminate(current, new Error("On-device dictation idle")), options.idleMs ?? LOCAL_STT_IDLE_MS);
+				idleTimer.unref?.();
 			}
-		},
-		/** Abort current inference and wait for the child's files to close. */
-		async stop(): Promise<void> {
+		}
+	}
+
+	return {
+		transcribe: async (dir: string, pcm: Uint8Array, signal: AbortSignal, language?: string): Promise<string> =>
+			(await admit({ dir, pcm, language }, signal)).text,
+		live: (dir: string, pcm: Uint8Array, signal: AbortSignal, language: string, live: LivePiece): Promise<LiveText> =>
+			admit({ dir, pcm, language, live }, signal),
+		/** Abort current inference and wait for the child's files to close. Given
+		 * the model being removed, refuse rather than lose another model's clip. */
+		async stop(removing?: string | null): Promise<void> {
+			if (removing !== undefined && operation && using !== removing) throw new Error("On-device dictation is using another model");
 			clearIdle();
 			stopping = true;
 			operation?.abort(new Error("On-device dictation stopped"));

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { joinDictation, useDictationTarget } from "@/components/dictation";
+import { joinDictation, useDictationTarget, type Dictated } from "@/components/dictation";
 import { composingQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
 import { PathInput } from "@/components/path-input";
 import { useOptionalInteractionLayers } from "./interaction-layers";
@@ -57,7 +57,7 @@ export function ReadingThinkingField({
 		onChange(next);
 	}, [onChange]);
 	useDictationTarget(
-		useCallback((text: string) => applyDraft(joinDictation(draftRef.current, text)), [applyDraft]),
+		useCallback((text: Dictated) => applyDraft(joinDictation(draftRef.current, text)), [applyDraft]),
 		claim,
 	);
 	return (

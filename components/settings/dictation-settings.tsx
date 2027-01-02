@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
-import { DICTATION_ENGINES, GROQ_DICTATION_MODELS, isDictationEngineId, isGroqDictationModel, normalizeBaseUrl, type LocalSttStatus } from "@/src/core";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { DICTATION_ENGINES, GROQ_DICTATION_MODELS, TINYASR_LANGUAGES, isDictationEngineId, isGroqDictationModel, normalizeBaseUrl, tinyAsrModelId, tinyAsrPack, type LocalSttStatus } from "@/src/core";
+import { DictationLanguageSetting } from "@/components/dictation-language";
 import { useDictationLanguage } from "@/components/dictation-preference";
 import { useDictationActive } from "@/components/dictation-state";
 import { SettingsMenuTrigger, SettingsRow } from "./controls";
@@ -87,7 +88,11 @@ const actionClass = "shrink-0 rounded-sm border border-border px-2 py-1 text-xs 
 const inputClass = "min-w-0 w-48 max-w-[65%] rounded-sm border border-border bg-background px-2 py-1 text-xs";
 function mb(bytes: number) { return `${Math.round(bytes / 1_000_000)} MB`; }
 
-export function ParakeetDictationSettings({ onReadyChange }: { onReadyChange?: (ready: boolean) => void } = {}) {
+type ReadyListener = { onReadyChange?: (ready: boolean) => void };
+
+/** Download, progress and removal of one on-device model. `query` names it
+ * in the local speech API; key the component by it. */
+function LocalModelSetting({ label, query = "", onReadyChange, children }: ReadyListener & { label: string; query?: string; children?: ReactNode }) {
 	const active = useDictationActive();
 	const [status, setStatus] = useState<LocalSttStatus | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -104,7 +109,7 @@ export function ParakeetDictationSettings({ onReadyChange }: { onReadyChange?: (
 			if (mutating.current) { timer = setTimeout(poll, 1000); return; }
 			const gen = generation.current;
 			try {
-				const response = await fetch("/api/stt/local");
+				const response = await fetch(`/api/stt/local${query}`);
 				if (!response.ok) throw new Error("Could not check speech model");
 				const next = await response.json() as LocalSttStatus;
 				if (!cancelled && gen === generation.current) { setStatus(next); setError(null); }
@@ -114,14 +119,14 @@ export function ParakeetDictationSettings({ onReadyChange }: { onReadyChange?: (
 		};
 		void poll();
 		return () => { mounted.current = false; cancelled = true; clearTimeout(timer); };
-	}, []);
+	}, [query]);
 	async function action(method: "POST" | "DELETE") {
 		if (mutating.current) return;
 		mutating.current = true;
 		const gen = ++generation.current;
 		setBusy(true); setError(null);
 		try {
-			const response = await fetch("/api/stt/local/model", { method });
+			const response = await fetch(`/api/stt/local/model${query}`, { method });
 			if (!response.ok) throw new Error("Could not change speech model");
 			const next = await response.json() as LocalSttStatus;
 			if (mounted.current && gen === generation.current) setStatus(next);
@@ -137,15 +142,36 @@ export function ParakeetDictationSettings({ onReadyChange }: { onReadyChange?: (
 	useEffect(() => { onReadyChange?.(ready); }, [onReadyChange, ready]);
 	useEffect(() => () => { onReadyChange?.(false); }, [onReadyChange]);
 	return <>
-		<SettingsRow label="Parakeet TDT 0.6B v3" hint={model?.state === "downloading" ? `Downloading ${mb(model.receivedBytes)} of ${mb(model.totalBytes)}…` : model?.state === "ready" ? `Ready · ${mb(model.totalBytes)}` : model ? `Download · ${mb(model.totalBytes)}` : "Checking model…"}>
+		<SettingsRow label={label} hint={model?.state === "downloading" ? `Downloading ${mb(model.receivedBytes)} of ${mb(model.totalBytes)}…` : model?.state === "ready" ? `Ready · ${mb(model.totalBytes)}` : model ? `Download · ${mb(model.totalBytes)}` : "Checking model…"}>
 			{model && <button type="button" disabled={active || busy} className={actionClass} onClick={() => void action(model.state === "missing" ? "POST" : "DELETE")}>
 				{model.state === "missing" ? "Download" : model.state === "downloading" ? "Cancel" : "Remove"}
 			</button>}
 		</SettingsRow>
 		{model?.state === "downloading" && <progress aria-label="Speech model download" className="h-1 w-full" max={model.totalBytes} value={model.receivedBytes} />}
-		<SettingsRow label="Dictation language" hint="25 European languages"><span className="text-xs text-muted-foreground">Automatic</span></SettingsRow>
+		{children}
 		<p className="text-[11px] text-muted-foreground/70">Audio is processed on the machine running LearnHarness, without a cloud transcription service.</p>
 		{(error || (model?.state === "missing" && model.error)) && <p role="alert" className="text-xs text-destructive">{error || (model?.state === "missing" && model.error)}</p>}
+	</>;
+}
+
+export function ParakeetDictationSettings({ onReadyChange }: ReadyListener) {
+	return <LocalModelSetting label="Parakeet TDT 0.6B v3" onReadyChange={onReadyChange}>
+		<SettingsRow label="Dictation language" hint="25 European languages"><span className="text-xs text-muted-foreground">Automatic</span></SettingsRow>
+	</LocalModelSetting>;
+}
+
+/** Nothing downloads until the learner picks a language and presses Download. */
+export function TinyAsrDictationSettings({ onReadyChange }: ReadyListener) {
+	const { language } = useDictationLanguage();
+	const pack = language && tinyAsrPack(language);
+	const query = pack && `?model=${tinyAsrModelId(pack)}`;
+	return <>
+		<DictationLanguageSetting />
+		{pack ? <LocalModelSetting key={query} query={query} onReadyChange={onReadyChange}
+			label={TINYASR_LANGUAGES.filter(({ code }) => pack.languages.includes(code)).map((item) => item.label).join(", ")}>
+			<p className="text-[11px] text-muted-foreground/70">TinyASR listens for the chosen language only. Speech in another language is left out.</p>
+		</LocalModelSetting>
+			: language && <p className="text-xs text-muted-foreground">Choose the language you speak to download its model.</p>}
 	</>;
 }
 

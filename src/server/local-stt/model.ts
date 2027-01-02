@@ -5,6 +5,7 @@ import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { LocalSttModelState } from "../../core/local-stt.ts";
+import { TINYASR_PACKS, tinyAsrModelId } from "../../core/tinyasr.ts";
 
 export interface LocalSttModelFile {
 	name: string;
@@ -17,6 +18,8 @@ export interface LocalSttModelSpec {
 	label: string;
 	repo: string;
 	revision: string;
+	/** Repository folder holding the files, when not its root. */
+	folder?: string;
 	files: readonly LocalSttModelFile[];
 }
 
@@ -34,8 +37,24 @@ export const PARAKEET_V3: LocalSttModelSpec = {
 	],
 };
 
+/** TinyASR by Telegram (Apache-2.0): one language pack plus Silero VAD (MIT). */
+export function tinyAsrSpec(id: string): LocalSttModelSpec | undefined {
+	const pack = TINYASR_PACKS.find((item) => tinyAsrModelId(item) === id);
+	return pack && {
+		id,
+		label: "TinyASR",
+		repo: "TelegramMessenger/TinyASR",
+		revision: "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239",
+		folder: "models",
+		files: [
+			{ name: `${pack.name}.tzf.gz`, size: pack.size, sha256: pack.sha256 },
+			{ name: "silero_vad.onnx.gz", size: 1_936_861, sha256: "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13" },
+		],
+	};
+}
+
 export function modelFileUrl(spec: LocalSttModelSpec, name: string): string {
-	return `https://huggingface.co/${spec.repo}/resolve/${spec.revision}/${encodeURIComponent(name)}`;
+	return `https://huggingface.co/${spec.repo}/resolve/${spec.revision}/${spec.folder ? `${spec.folder}/` : ""}${encodeURIComponent(name)}`;
 }
 
 export function modelBytes(spec: LocalSttModelSpec): number {

@@ -220,6 +220,48 @@ test("Parakeet receives unchanged PCM and ignores unrelated language/model setti
 	assert.deepEqual(await res.json(), { text: "language English<asr_text>offline text" });
 });
 
+test("TinyASR receives the recording's language, and a language changed since is refused", async () => {
+	const config = { ...defaults, engine: "tinyasr", language: "fa" } as const;
+	writeSettings({ version: 1, dictation: config });
+	const local = async (_audio: Uint8Array, _signal: AbortSignal, language?: string) => `heard ${language}`;
+	const res = await batchTranscriptionPost(recording(config), "tinyasr", { fetchFn: never, local });
+	assert.deepEqual(await res.json(), { text: "heard fa" });
+	writeSettings({ version: 1, dictation: { ...config, language: "en" } });
+	assert.equal((await batchTranscriptionPost(recording(config), "tinyasr", { fetchFn: never, local })).status, 409);
+});
+
+test("a live piece returns the text so far; only TinyASR takes one, and only its last may be empty", async () => {
+	const config = { ...defaults, engine: "tinyasr", language: "fa" } as const;
+	writeSettings({ version: 1, dictation: config });
+	const post = (live: string, options: { body?: Uint8Array<ArrayBuffer>; settings?: typeof defaults; engine?: string } = {}) => {
+		const request = recording(options.settings ?? config, options.body ? { body: options.body } : undefined);
+		const headers = new Headers(request.headers); headers.set("x-dictation-live", live);
+		return batchTranscriptionPost(new Request(request, { headers }), options.engine ?? "tinyasr", {
+			fetchFn: never, local: async () => assert.fail("not a whole recording"),
+			live: async (_audio, _signal, language, piece) => ({ text: `${language} ${piece.offset}`, settled: 2, until: 0 }),
+		});
+	};
+	const piece = { id: "a-1", offset: 5, last: false };
+	assert.deepEqual(await (await post(JSON.stringify(piece))).json(), { text: "fa 5", settled: 2, until: 0 });
+	const empty = new Uint8Array();
+	assert.equal((await post(JSON.stringify(piece), { body: empty })).status, 400);
+	assert.equal((await post(JSON.stringify({ ...piece, last: true }), { body: empty })).status, 200);
+	for (const bad of ["{", "null", "{}", JSON.stringify({ ...piece, id: "a b" }), JSON.stringify({ ...piece, offset: -1 }), JSON.stringify({ ...piece, last: 1 }),
+		JSON.stringify({ ...piece, offset: DICTATION_MAX_PCM_BYTES / 2 + 1 }), JSON.stringify({ ...piece, pad: "x".repeat(20_000) })]) assert.equal((await post(bad)).status, 400, bad);
+	writeSettings({ version: 1, dictation: { ...defaults, engine: "openai" } });
+	assert.equal((await post(JSON.stringify(piece), { settings: { ...defaults, engine: "openai" } as never, engine: "openai" })).status, 400);
+});
+
+test("a language TinyASR lacks is refused before its audio is read", async () => {
+	for (const language of ["multi", "ca"] as const) {
+		const config = { ...defaults, engine: "tinyasr", language } as const;
+		writeSettings({ version: 1, dictation: config });
+		const request = recording(config);
+		assert.equal((await batchTranscriptionPost(request, "tinyasr", deps())).status, 400);
+		assert.equal(request.bodyUsed, false);
+	}
+});
+
 test("reject mismatched engine, malformed settings, changed relevant config, and unsupported engine before transport", async () => {
 	assert.equal((await batchTranscriptionPost(recording(), "groq", deps())).status, 400);
 	assert.equal((await batchTranscriptionPost(recording(), "deepgram", deps())).status, 404);

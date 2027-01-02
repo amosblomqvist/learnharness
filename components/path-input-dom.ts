@@ -378,6 +378,14 @@ export class PathInputHistory {
 		this.redoStack = [];
 	}
 	reset() { this.undoStack = []; this.redoStack = []; }
+	get depth() { return this.undoStack.length; }
+	/** Drops every step after the first `depth`, and that one too if it is already `value`. */
+	rewind(depth: number, value: string) {
+		if (this.undoStack.length < depth) return;
+		this.undoStack.length = depth;
+		if (this.undoStack.at(-1)?.value === value) this.undoStack.pop();
+		this.redoStack = [];
+	}
 	undo(current: PathEditSnapshot): PathEditSnapshot | null {
 		const previous = this.undoStack.pop();
 		if (!previous) return null;

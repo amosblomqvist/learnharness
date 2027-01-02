@@ -96,6 +96,10 @@ extraResources:
     to: licenses/onnxruntime.txt
   - from: docs/licenses/onnxruntime-third-party.txt
     to: licenses/onnxruntime-third-party.txt
+  - from: docs/tinyasr-model.md
+    to: licenses/tinyasr-model.md
+  - from: docs/licenses/tinyasr.txt
+    to: licenses/tinyasr.txt
   # Copy from the PARENT dir (.next), not .next/standalone itself:
   # electron-builder hard-excludes a copy's root node_modules and the
   # default no-filter pattern is a literal path match (empirically both
