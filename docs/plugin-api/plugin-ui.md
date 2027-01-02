@@ -29,6 +29,8 @@
 - [PluginHighlightCodeResult](#pluginhighlightcoderesult)
 - [PluginInputProps](#plugininputprops)
 - [PluginKnowledgePickerProps](#pluginknowledgepickerprops)
+- [PluginMarkdownEditorHandle](#pluginmarkdowneditorhandle)
+- [PluginMarkdownEditorProps](#pluginmarkdowneditorprops)
 - [PluginMarkdownProps](#pluginmarkdownprops)
 - [PluginMenuItem](#pluginmenuitem)
 - [PluginMenuProps](#pluginmenuprops)
@@ -1155,6 +1157,60 @@ onChange: PluginUiCallback<readonly string[]>;
 disabled?: boolean;
 ```
 
+## PluginMarkdownEditorHandle
+
+Public SDK type, exported as `PluginMarkdownEditorHandle`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginMarkdownEditorHandle extends PluginFocusableWidgetHandle<PluginMarkdownEditorProps> {
+    scrollToEnd(): void;
+}
+```
+
+**Related types:** [PluginFocusableWidgetHandle](plugin-ui.md#pluginfocusablewidgethandle), [PluginMarkdownEditorProps](plugin-ui.md#pluginmarkdowneditorprops).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [scrollToEnd](#pluginmarkdowneditorhandle-scrolltoend)
+
+### PluginMarkdownEditorHandle scrollToEnd
+
+Scroll an editor with its own scrollbar to the end, without moving the
+caret or focus. Does nothing while hidden. Clicking, typing or scrolling in
+the editor first cancels it. Later text does not scroll.
+
+```ts
+scrollToEnd(): void;
+```
+
+**Returns:** `void`.
+
+## PluginMarkdownEditorProps
+
+Public SDK type, exported as `PluginMarkdownEditorProps`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginMarkdownEditorProps extends PluginTextFieldProps {
+    find?: string;
+}
+```
+
+**Related types:** [PluginTextFieldProps](plugin-ui.md#plugintextfieldprops).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [find](#pluginmarkdowneditorprops-find)
+
+### PluginMarkdownEditorProps find
+
+Turn on Find in this editor, with its button at the top right and
+Mod+F while the editor has focus. The text names it, for example
+"Find in notes". Off when omitted, and while `disabled`.
+
+```ts
+find?: string;
+```
+
 ## PluginMarkdownProps
 
 Public SDK type, exported as `PluginMarkdownProps`. Import with `import type`; the SDK has no runtime exports.
@@ -1833,6 +1889,7 @@ host renders and places it; it starts no model call and saves nothing.
 
 ```ts
 export interface PluginSideQuestionProps {
+    title?: string;
     messages: readonly PluginSideQuestionMessage[];
     answering?: boolean;
     partial?: string;
@@ -1840,6 +1897,7 @@ export interface PluginSideQuestionProps {
     draft: string;
     onDraftChange: PluginUiCallback<string>;
     onAsk: (question: string) => boolean | Promise<boolean>;
+    onRetry?: () => void | Promise<void>;
     onStop: () => void | Promise<void>;
     actions?: readonly {
         key: string;
@@ -1848,6 +1906,7 @@ export interface PluginSideQuestionProps {
         disabled?: boolean;
         onSelect: () => void | Promise<void>;
     }[];
+    readOnlyReason?: string;
     onClose?: () => void | Promise<void>;
 }
 ```
@@ -1856,6 +1915,7 @@ export interface PluginSideQuestionProps {
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
+- [title](#pluginsidequestionprops-title)
 - [messages](#pluginsidequestionprops-messages)
 - [answering](#pluginsidequestionprops-answering)
 - [partial](#pluginsidequestionprops-partial)
@@ -1863,9 +1923,19 @@ export interface PluginSideQuestionProps {
 - [draft](#pluginsidequestionprops-draft)
 - [onDraftChange](#pluginsidequestionprops-ondraftchange)
 - [onAsk](#pluginsidequestionprops-onask)
+- [onRetry](#pluginsidequestionprops-onretry)
 - [onStop](#pluginsidequestionprops-onstop)
 - [actions](#pluginsidequestionprops-actions)
+- [readOnlyReason](#pluginsidequestionprops-readonlyreason)
 - [onClose](#pluginsidequestionprops-onclose)
+
+### PluginSideQuestionProps title
+
+Names the window and its right-panel tab. Default "Side question".
+
+```ts
+title?: string;
+```
 
 ### PluginSideQuestionProps messages
 
@@ -1893,7 +1963,7 @@ partial?: string;
 
 ### PluginSideQuestionProps error
 
-Inline failure. The host offers Retry answer when a question has no reply.
+Inline failure.
 
 ```ts
 error?: string;
@@ -1913,7 +1983,8 @@ onDraftChange: PluginUiCallback<string>;
 
 ### PluginSideQuestionProps onAsk
 
-Send, or Retry answer with the last question. Resolve false to keep the draft.
+Send. Resolve once the question is accepted, or false to keep the draft.
+Until then, or until `answering`, another Send or Retry does nothing.
 
 ```ts
 onAsk: (question: string) => boolean | Promise<boolean>;
@@ -1924,6 +1995,16 @@ onAsk: (question: string) => boolean | Promise<boolean>;
 | `question` | `string` |
 
 **Returns:** `boolean \| Promise<boolean>`.
+
+### PluginSideQuestionProps onRetry
+
+Adds Retry answer while the last question has no reply.
+
+```ts
+onRetry?: () => void | Promise<void>;
+```
+
+**Returns:** `void \| Promise<void>`.
 
 ### PluginSideQuestionProps onStop
 
@@ -1946,6 +2027,15 @@ actions?: readonly {
     disabled?: boolean;
     onSelect: () => void | Promise<void>;
 }[];
+```
+
+### PluginSideQuestionProps readOnlyReason
+
+Shows this text instead of the input, dictation, Send and Retry answer.
+`actions` stay, and so does Stop while `answering`.
+
+```ts
+readOnlyReason?: string;
 ```
 
 ### PluginSideQuestionProps onClose
@@ -2397,6 +2487,7 @@ export interface PluginUi {
     mountCheckbox(container: HTMLElement, props: PluginCheckboxProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginCheckboxProps>;
     mountInput(container: HTMLElement, props: PluginInputProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginInputProps>;
     mountTextarea(container: HTMLElement, props: PluginTextareaProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginTextareaProps>;
+    mountMarkdownEditor(container: HTMLElement, props: PluginMarkdownEditorProps, options: PluginWidgetOptions): PluginMarkdownEditorHandle;
     mountDisclosure(container: HTMLElement, props: PluginDisclosureProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginDisclosureProps>;
     mountOptionList(container: HTMLElement, props: PluginOptionListProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginOptionListProps>;
     mountAnsweredOptions(container: HTMLElement, props: PluginAnsweredOptionsProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginAnsweredOptionsProps>;
@@ -2420,7 +2511,7 @@ export interface PluginUi {
 }
 ```
 
-**Related types:** [PluginAnsweredOptionsProps](plugin-ui.md#pluginansweredoptionsprops), [PluginBadgeProps](plugin-ui.md#pluginbadgeprops), [PluginButtonProps](plugin-ui.md#pluginbuttonprops), [PluginCheckboxProps](plugin-ui.md#plugincheckboxprops), [PluginComposerProps](plugin-ui.md#plugincomposerprops), [PluginConfidencePickerProps](plugin-ui.md#pluginconfidencepickerprops), [PluginConfidenceReadoutProps](plugin-ui.md#pluginconfidencereadoutprops), [PluginDialogProps](plugin-ui.md#plugindialogprops), [PluginDictationHandle](plugin-ui.md#plugindictationhandle), [PluginDictationProps](plugin-ui.md#plugindictationprops), [PluginDisclosureProps](plugin-ui.md#plugindisclosureprops), [PluginDockableWidgetOptions](plugin-ui.md#plugindockablewidgetoptions), [PluginFloatingWindowProps](plugin-ui.md#pluginfloatingwindowprops), [PluginFocusableWidgetHandle](plugin-ui.md#pluginfocusablewidgethandle), [PluginHighlightCodeProps](plugin-ui.md#pluginhighlightcodeprops), [PluginHighlightCodeResult](plugin-ui.md#pluginhighlightcoderesult), [PluginInputProps](plugin-ui.md#plugininputprops), [PluginKnowledgePickerProps](plugin-ui.md#pluginknowledgepickerprops), [PluginMarkdownProps](plugin-ui.md#pluginmarkdownprops), [PluginMenuProps](plugin-ui.md#pluginmenuprops), [PluginModelPickerProps](plugin-ui.md#pluginmodelpickerprops), [PluginOptionListProps](plugin-ui.md#pluginoptionlistprops), [PluginPopoverProps](plugin-ui.md#pluginpopoverprops), [PluginSelectProps](plugin-ui.md#pluginselectprops), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidePanelProps](plugin-ui.md#pluginsidepanelprops), [PluginSideQuestionProps](plugin-ui.md#pluginsidequestionprops), [PluginSliderProps](plugin-ui.md#pluginsliderprops), [PluginStandardComposerProps](plugin-ui.md#pluginstandardcomposerprops), [PluginSurfaceProps](plugin-ui.md#pluginsurfaceprops), [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget), [PluginTextareaProps](plugin-ui.md#plugintextareaprops), [PluginThinkingPickerProps](plugin-ui.md#pluginthinkingpickerprops), [PluginToggleProps](plugin-ui.md#plugintoggleprops), [PluginTreeProps](plugin-tree.md#plugintreeprops), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [PluginWidgetOptions](plugin-ui.md#pluginwidgetoptions), [PluginWorkerResultProps](plugin-ui.md#pluginworkerresultprops).
+**Related types:** [PluginAnsweredOptionsProps](plugin-ui.md#pluginansweredoptionsprops), [PluginBadgeProps](plugin-ui.md#pluginbadgeprops), [PluginButtonProps](plugin-ui.md#pluginbuttonprops), [PluginCheckboxProps](plugin-ui.md#plugincheckboxprops), [PluginComposerProps](plugin-ui.md#plugincomposerprops), [PluginConfidencePickerProps](plugin-ui.md#pluginconfidencepickerprops), [PluginConfidenceReadoutProps](plugin-ui.md#pluginconfidencereadoutprops), [PluginDialogProps](plugin-ui.md#plugindialogprops), [PluginDictationHandle](plugin-ui.md#plugindictationhandle), [PluginDictationProps](plugin-ui.md#plugindictationprops), [PluginDisclosureProps](plugin-ui.md#plugindisclosureprops), [PluginDockableWidgetOptions](plugin-ui.md#plugindockablewidgetoptions), [PluginFloatingWindowProps](plugin-ui.md#pluginfloatingwindowprops), [PluginFocusableWidgetHandle](plugin-ui.md#pluginfocusablewidgethandle), [PluginHighlightCodeProps](plugin-ui.md#pluginhighlightcodeprops), [PluginHighlightCodeResult](plugin-ui.md#pluginhighlightcoderesult), [PluginInputProps](plugin-ui.md#plugininputprops), [PluginKnowledgePickerProps](plugin-ui.md#pluginknowledgepickerprops), [PluginMarkdownEditorHandle](plugin-ui.md#pluginmarkdowneditorhandle), [PluginMarkdownEditorProps](plugin-ui.md#pluginmarkdowneditorprops), [PluginMarkdownProps](plugin-ui.md#pluginmarkdownprops), [PluginMenuProps](plugin-ui.md#pluginmenuprops), [PluginModelPickerProps](plugin-ui.md#pluginmodelpickerprops), [PluginOptionListProps](plugin-ui.md#pluginoptionlistprops), [PluginPopoverProps](plugin-ui.md#pluginpopoverprops), [PluginSelectProps](plugin-ui.md#pluginselectprops), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidePanelProps](plugin-ui.md#pluginsidepanelprops), [PluginSideQuestionProps](plugin-ui.md#pluginsidequestionprops), [PluginSliderProps](plugin-ui.md#pluginsliderprops), [PluginStandardComposerProps](plugin-ui.md#pluginstandardcomposerprops), [PluginSurfaceProps](plugin-ui.md#pluginsurfaceprops), [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget), [PluginTextareaProps](plugin-ui.md#plugintextareaprops), [PluginThinkingPickerProps](plugin-ui.md#pluginthinkingpickerprops), [PluginToggleProps](plugin-ui.md#plugintoggleprops), [PluginTreeProps](plugin-tree.md#plugintreeprops), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [PluginWidgetOptions](plugin-ui.md#pluginwidgetoptions), [PluginWorkerResultProps](plugin-ui.md#pluginworkerresultprops).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -2441,6 +2532,7 @@ export interface PluginUi {
 - [mountCheckbox](#pluginui-mountcheckbox)
 - [mountInput](#pluginui-mountinput)
 - [mountTextarea](#pluginui-mounttextarea)
+- [mountMarkdownEditor](#pluginui-mountmarkdowneditor)
 - [mountDisclosure](#pluginui-mountdisclosure)
 - [mountOptionList](#pluginui-mountoptionlist)
 - [mountAnsweredOptions](#pluginui-mountansweredoptions)
@@ -2742,6 +2834,31 @@ mountTextarea(container: HTMLElement, props: PluginTextareaProps, options: Plugi
 
 **Returns:** `PluginFocusableWidgetHandle<PluginTextareaProps>`.
 
+### PluginUi mountMarkdownEditor
+
+Mount the live Markdown editor: formatted while the learner types, with the
+Markdown itself shown at the caret. onChange runs only when the learner
+edits. The text stays as typed until an update passes `value`; that
+replaces it, without calling onChange. Line endings become LF in
+onChange's text. Tab and Shift+Tab indent. Escape closes Find if it is
+open, and otherwise leaves the editor; the next Escape closes the tab,
+dialog or window around it. The editor has no border and .75rem of
+padding, fills a container with a set height and otherwise grows with its
+text. It loads on first use; updates, focus() and scrollToEnd() made before
+then still apply.
+
+```ts
+mountMarkdownEditor(container: HTMLElement, props: PluginMarkdownEditorProps, options: PluginWidgetOptions): PluginMarkdownEditorHandle;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `props` | `PluginMarkdownEditorProps` |
+| `options` | `PluginWidgetOptions` |
+
+**Returns:** `PluginMarkdownEditorHandle`.
+
 ### PluginUi mountDisclosure
 
 Controlled inline disclosure. No modal layer or persisted expansion.
@@ -3029,9 +3146,15 @@ openFloatingWindow(target: PluginSurfaceTarget, props: PluginFloatingWindowProps
 
 ### PluginUi openSideQuestion
 
-Open the native Side question window from a visible control, at the top right
-of the current page below its controls. Opened from inside a surface, it stays in front of that surface and
-closes with the content that owns the control.
+Open the native Side question window from a visible control on the current
+page, at the top right below the page's controls. Opened from inside a
+surface or floating window, it stays in front of it. `anchor` is the
+control, or an element holding only that control: the window closes when
+it is removed, moved off the page or left without a control. Opening from
+a hidden or disabled control, or an element without one, does nothing.
+From a top-bar item it opens from **More plugin actions** too, and stays
+open when the item moves there or back, until the item is unregistered.
+Pass the plugin's own signal there: the item's ends at each move.
 
 ```ts
 openSideQuestion(anchor: HTMLElement, props: PluginSideQuestionProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginSideQuestionProps>;

@@ -52,7 +52,7 @@ import { CacheRetentionMenu, cacheRetentionLabel } from "./cache-retention-menu.
 import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { useSettingsSaved } from "@/components/settings-signal";
-import { defaultOrderLevel, populateLevel } from "@/components/thinking-default";
+import { defaultOrderLevel, displayedThinkingLevel, populateLevel, thinkingLabel } from "@/components/thinking-default";
 import { RefreshCw } from "lucide-react";
 import { CATALOG_REFRESH_MESSAGES, MODEL_CATALOG_LOAD_ERROR, refreshRemoteModelCatalog, useModelCatalog } from "@/components/model-catalog";
 import { Hint } from "@/components/ui/hint";
@@ -617,6 +617,7 @@ export function AgentSection({
 					const coord = override?.model ?? pin?.model;
 					const chosen = coord ? catalog?.find((m) => m.id === coord.id && m.provider === coord.provider) : undefined;
 					const levels = chosen ? chosen.supportedLevels : THINKING_LEVELS;
+					const effectiveLevel = displayedThinkingLevel(thinking || undefined, chosen) ?? (chosen ? defaultOrderLevel(levels) : undefined);
 					const thisMenuOpen = openMenu?.target === slot ? openMenu.kind : null;
 					return (
 						<SettingsRow
@@ -646,13 +647,13 @@ export function AgentSection({
 									// Legacy display (chunk 2 item 4): no stored level + a known
 									// model → the RESOLVED level (the ordering's first supported —
 									// what the engine build runs). Display-only until a pick writes.
-									value={thinking || (chosen ? defaultOrderLevel(levels) : "")}
+									value={effectiveLevel ? thinkingLabel(effectiveLevel, chosen) : ""}
 									emptyLabel="—"
 									ariaLabel={`${SLOT_META[slot].label} thinking`}
 									testid={`slot-thinking-${slot}`}
 									open={thisMenuOpen === "thinking"}
 									onClick={() => setOpenMenu(thisMenuOpen === "thinking" ? null : { target: slot, kind: "thinking" })}
-									widthClass="w-20"
+									widthClass="w-32"
 								/>
 								{advancedModels && <MenuTrigger
 									value={cacheRetentionLabel(override?.cacheRetention)}
@@ -715,9 +716,10 @@ export function AgentSection({
 									>
 										<ThinkingMenuList
 											levels={levels.map(String)}
+											model={chosen}
 											// The ✓ sits on the RESOLVED level for legacy unset records —
 											// the same one the trigger shows.
-											effectiveLevel={thinking || (chosen ? defaultOrderLevel(levels) : undefined)}
+											effectiveLevel={effectiveLevel}
 											onPick={(level) => {
 												onModelsChange(composeSlotModel(models, slot, provider, modelId, level));
 												setOpenMenu(null);

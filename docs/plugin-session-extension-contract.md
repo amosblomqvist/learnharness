@@ -291,8 +291,12 @@ A floating window uses the same page capture, lifetime, content, update and dism
 contract, but does not cover the page. Its nonblank title also appears in the host
 caption. The host chooses initial placement; the learner may drag and resize it.
 Its focused controls own their keys. Main covers and global modals stay in front.
-The exception is `openSideQuestion` from a control inside a cover: it stays in front of
-that cover without making it inactive, and later covers and global modals still win.
+The exception is `openSideQuestion` from a control inside a cover or floating window: it
+stays in front of that one without making it inactive, also after either is pinned and
+unpinned. Later covers and global modals still win, but unpinning a cover or side question
+brings it in front of covers opened in the meantime. An ordinary floating window opened from
+it while a cover is open stays behind that cover. It closes when its control is removed
+or moved off the page.
 
 `dockable` defaults to false and applies only at open time. The host offers Pin only
 when it can show the exact page's matching companion. Pin moves the live content

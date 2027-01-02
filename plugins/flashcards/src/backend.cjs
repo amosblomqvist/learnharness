@@ -19,25 +19,30 @@ const cardSchema = resultSchema.properties.propositions.items.properties.cards.i
 const workerTiming = model => model.provider === 'antigravity' ? { timeoutMs: 120000 } : { options: { timeoutMs: 120000, maxRetries: 0 } };
 const estimate = (input) => Math.ceil(Buffer.byteLength(instructions + JSON.stringify(resultSchema) + promptFor(input), 'utf8') / 3) + 256;
 const fingerprint = (input) => createHash('sha256').update(JSON.stringify(input)).digest('hex');
-const activeBatch = (s) => s.batches.findLast(b => ['running', 'cancelling'].includes(b.status));
+const isActiveBatch = b => ['running', 'cancelling'].includes(b.status);
+const activeBatch = s => s.batches.findLast(isActiveBatch);
 const memberships = (s, id) => s.decks.filter(d => d.propositionIds.includes(id)).map(d => d.id);
 const isLocal = p => p.origin === 'file' || p.origin === 'manual';
 const reviewConfiguration = s => fingerprint({ retention: s.retention, learningSteps: s.learningSteps, relearningSteps: s.relearningSteps, dayStart: s.dayStart, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
 const fail = (message) => { throw new Error(message); };
 function requiredText(value, label) { if (typeof value !== 'string' || !value.trim()) fail(`${label} must not be blank.`); return value; }
 function validateSettings(patch, old) {
-  const allowed = new Set(['retention', 'learningSteps', 'relearningSteps', 'dayStart', 'chunkBudget', 'modelOverride', 'thinkingOverride']);
+  const allowed = new Set(['retention', 'learningSteps', 'relearningSteps', 'dayStart', 'chunkBudget', 'modelOverride', 'thinkingOverride', 'sideModelOverride', 'sideThinkingOverride']);
   for (const key of Object.keys(patch)) if (!allowed.has(key)) fail(`Unsupported setting: ${key}`);
   const s = { ...old, ...patch };
-  if (s.thinkingOverride === null) delete s.thinkingOverride;
+  for (const key of ['thinkingOverride', 'sideModelOverride', 'sideThinkingOverride']) if (s[key] === null) delete s[key];
   if (!Number.isFinite(s.retention) || s.retention < .7 || s.retention > .99) fail('Desired retention must be between 70% and 99%.');
   for (const key of ['learningSteps', 'relearningSteps']) {
     if (!Array.isArray(s[key]) || !s[key].length || s[key].some((v, i, a) => !Number.isSafeInteger(v) || v < 1 || v >= 1440 || (i > 0 && v <= a[i - 1]))) fail('Use nonempty, increasing whole-minute steps shorter than one day.');
   }
   if (!Number.isInteger(s.dayStart) || s.dayStart < 0 || s.dayStart > 23) fail('Study-day start must be a whole hour from 0 to 23.');
   if (!Number.isSafeInteger(s.chunkBudget) || s.chunkBudget < 1) fail('Input budget must be a positive safe whole number.');
-  if (s.modelOverride !== null && (!s.modelOverride || typeof s.modelOverride.provider !== 'string' || typeof s.modelOverride.id !== 'string')) fail('Invalid model override.');
-  if (s.thinkingOverride !== undefined && !['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(s.thinkingOverride)) fail('Invalid thinking level.');
+  for (const model of [s.modelOverride, s.sideModelOverride ?? null]) {
+    if (model !== null && (!model || typeof model.provider !== 'string' || typeof model.id !== 'string')) fail('Invalid model override.');
+  }
+  for (const thinking of [s.thinkingOverride, s.sideThinkingOverride]) {
+    if (thinking !== undefined && !['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(thinking)) fail('Invalid thinking level.');
+  }
   return s;
 }
 function validateResult(result, context) {
@@ -106,7 +111,7 @@ function pack(graph, ids, state) {
 }
 
 function activate(ctx) {
-  if (!ctx.workers?.register || !ctx.agents?.register || !ctx.learning?.graph) fail('This app build does not provide the plugin capabilities required by Flashcards.');
+  if (!ctx.workers?.register || !ctx.learning?.graph) fail('This app build does not provide the plugin capabilities required by Flashcards.');
   const store = openStore(ctx.dataDirectory);
   const preflights = new Map(), tickets = new Map(), observers = new Map(), applicationErrors = new Map();
   let disposed = false, sourceCleanupError = null;
@@ -238,9 +243,12 @@ function activate(ctx) {
 
   async function resolveModel(settings) {
     const catalog = await ctx.inference.catalog(); alive();
-    const pin = settings.modelOverride ? { model: settings.modelOverride } : catalog.slots?.cheap;
-    if (!pin?.model) fail('Configure the cheap model slot or choose a Flashcards model override.');
-    return modelFrom(catalog, pin, settings.thinkingOverride);
+    return modelFromCheap(catalog, settings.modelOverride, settings.thinkingOverride, 'Configure the cheap model slot or choose a Flashcards model override.');
+  }
+  function modelFromCheap(catalog, modelOverride, thinkingOverride, missing) {
+    const pin = modelOverride ? { model: modelOverride } : catalog.slots?.cheap;
+    if (!pin?.model) fail(missing);
+    return modelFrom(catalog, pin, thinkingOverride);
   }
   function modelFrom(catalog, pin, thinkingOverride) {
     const entry = catalog.models.find(m => m.provider === pin.model.provider && m.id === pin.model.id);
@@ -501,6 +509,7 @@ function activate(ctx) {
   });
   register('cancel-generation', ({ batchId }) => {
     const b = store.get().batches.find(b => b.id === batchId) ?? fail('Batch not found.');
+    if (!isActiveBatch(b)) return view();
     change(s => { const current = s.batches.find(x => x.id === b.id); current.cancelRequested = true; current.status = 'cancelling'; for (const c of current.chunks) if (c.status === 'pending') c.status = 'cancelled'; finishBatch(s, current); }, 'batch-changed');
     for (const c of b.chunks) { const t = ctx.workers.list().find(t => t.requestId === c.requestId); if (t && !['succeeded', 'failed', 'cancelled', 'interrupted'].includes(t.status)) ctx.workers.cancel(t.id); }
     reconcile(); return view();
@@ -593,57 +602,102 @@ function activate(ctx) {
     });
     tickets.delete(ticketId); return { ok: true };
   });
-  // New sessions' default model, not the cheap slot that generates cards.
-  const sideQuestions = createSideQuestions({ agents: ctx.agents, cleanup: ctx.cleanup, resolveModel: async () => {
-    const catalog = await ctx.inference.catalog(); alive();
-    if (!catalog.defaults?.model) fail('Choose a default model for new sessions first.');
-    return modelFrom(catalog, catalog.defaults).spec;
-  } });
-  register('ask-side-question', ({ conversationId, propositionId, cueId, question, requestId }) => {
-    requiredText(question, 'Question'); requiredText(requestId, 'Request ID');
-    if (conversationId !== undefined) return sideQuestions.ask({ conversationId: requiredText(conversationId, 'Conversation ID'), question, requestId });
-    const p = prop(store.get(), propositionId), c = p.cues.find(c => c.id === cueId && !c.deleted) ?? fail('Card not found.');
-    return sideQuestions.ask({ card: { target: p.name, statement: p.statement, question: c.question, answer: c.answer }, question, requestId });
-  });
-  register('get-side-question', ({ conversationId }) => sideQuestions.get(requiredText(conversationId, 'Conversation ID')));
-  register('stop-side-question', ({ conversationId }) => { sideQuestions.stop(requiredText(conversationId, 'Conversation ID')); return { ok: true }; });
-  /** One generated card about the reviewed cue, or why there is none. */
-  async function cardFromSideQuestion(definitionId, promptFor, { conversationId, propositionId, cueId, requestId }) {
-    let task = ctx.workers.list().find(t => t.requestId === requestId);
-    if (!task) {
-      const { messages, answering } = sideQuestions.get(requiredText(conversationId, 'Conversation ID'));
-      if (answering || messages.at(-1)?.role !== 'assistant') fail('Wait for a reply before generating a flashcard from it.');
-      const model = (await resolveModel(store.get().settings)).spec;
-      const p = cueTarget(store.get(), propositionId), active = p.cues.filter(c => !c.deleted);
-      const reviewed = active.find(c => c.id === cueId) ?? fail('Card not found.');
-      const input = {
-        target: { name: p.name, statement: p.statement },
-        cards: [reviewed, ...active.filter(c => c !== reviewed)].map(({ question, answer }) => ({ question, answer })),
-        conversation: messages.map(({ role, text, stopped }) => ({ role: role === 'user' ? 'learner' : 'assistant', text, ...(stopped ? { stopped } : {}) })),
-      };
-      task = ctx.workers.start(definitionId, { requestId, input, prompt: promptFor(input), model, purpose: 'user', ...workerTiming(model) });
+  function sideLinks(s) {
+    if (s.sideConversations === undefined) return [];
+    if (!Array.isArray(s.sideConversations) || s.sideConversations.some(entry =>
+      !entry || ![entry.conversationId, entry.propositionId, entry.cueId].every(id => typeof id === 'string' && id))) {
+      fail('Invalid saved side question history. No side question data was changed.');
     }
-    await ctx.workers.wait(task.id, ctx.signal); alive();
-    const { status, result, error } = ctx.workers.get(task.id);
-    // A finished failure stays with this request; the next attempt needs a new one.
-    if (status !== 'succeeded') return { error: `No flashcard was generated (${error?.code || status}). Check Background agents for details.` };
-    return { card: result };
+    return s.sideConversations;
   }
-  // Accepted work finishes and saves even if the review closes meanwhile.
-  register('create-side-question-card', async input => {
-    const { propositionId } = input, requestId = requiredText(input.requestId, 'Request ID');
-    const prior = store.get().creationReceipts?.find(r => r.requestId === requestId);
-    if (prior) return { propositionId: prior.propositionId, cueId: prior.cueId };
-    const { card, error } = await cardFromSideQuestion('generate-side-question-card-v1', sideQuestionPromptFor, input);
-    if (error) return { error };
-    const created = createManualCard({ propositionId, ...card, requestId }, false);
-    return { propositionId: created.propositionId, cueId: created.cueId };
+  const sideQuestions = ctx.agents?.register && createSideQuestions({
+    agents: ctx.agents, cleanup: ctx.cleanup,
+    resolveModel: async () => {
+      const catalog = await ctx.inference.catalog(); alive();
+      const { sideModelOverride, sideThinkingOverride } = store.get().settings;
+      return modelFromCheap(catalog, sideModelOverride, sideThinkingOverride, 'Configure the cheap model slot or choose a Side conversation model in Flashcards settings.').spec;
+    },
+    link: entry => change(s => { s.sideConversations = sideLinks(s); s.sideConversations.push(entry); }),
   });
-  // Only a suggestion: the learner compares and edits it before save-cue.
-  register('rephrase-side-question-card', async input => {
-    requiredText(input.requestId, 'Request ID');
-    return cardFromSideQuestion('rephrase-side-question-card-v1', rephrasePromptFor, input);
-  });
+  if (sideQuestions) {
+    const linkedConversation = conversationId => {
+      requiredText(conversationId, 'Conversation ID');
+      if (!sideLinks(store.get()).some(entry => entry.conversationId === conversationId)) fail('Conversation not found.');
+      return conversationId;
+    };
+    register('open-side-question-history', ({ sessionId, conversationId }) => {
+      sideQuestions.openHistory(requiredText(sessionId, 'Side conversation session ID'), linkedConversation(conversationId));
+      return { ok: true };
+    });
+    register('ask-side-question', ({ sessionId, conversationId, propositionId, cueId, shown, question, requestId }) => {
+      requiredText(sessionId, 'Review session ID'); requiredText(question, 'Question'); requiredText(requestId, 'Request ID');
+      if (conversationId !== undefined) requiredText(conversationId, 'Conversation ID');
+      const readCard = () => {
+        const p = prop(store.get(), propositionId);
+        if (!p.cues.some(c => c.id === cueId && !c.deleted)) fail('Card not found.');
+        // Review and practice may be showing a snapshot from before a library edit.
+        return { target: p.name, statement: p.statement, question: requiredText(shown?.question, 'Card question'), answer: requiredText(shown?.answer, 'Card answer') };
+      };
+      return sideQuestions.ask({ sessionId, conversationId, propositionId, cueId, shown, question, requestId, readCard });
+    });
+    register('get-side-question', ({ sessionId, conversationId, requestId }) => sideQuestions.get(requiredText(sessionId, 'Review session ID'), conversationId, requestId));
+    register('stop-side-question', ({ sessionId, conversationId, requestId }) => {
+      sideQuestions.stop(requiredText(sessionId, 'Side conversation session ID'), requiredText(conversationId, 'Conversation ID'), requestId);
+      return { ok: true };
+    });
+    register('close-side-question', ({ sessionId }) => { sideQuestions.close(requiredText(sessionId, 'Review session ID')); return { ok: true }; });
+    register('renew-side-questions', ({ sessionIds }) => {
+      if (!Array.isArray(sessionIds) || sessionIds.some(id => typeof id !== 'string')) fail('Invalid review session IDs.');
+      sideQuestions.renew(sessionIds); return { ok: true };
+    });
+    register('list-side-question-history', () => {
+      const s = store.get();
+      return sideLinks(s).toReversed().flatMap(({ conversationId, propositionId, cueId }) => {
+        const entry = sideQuestions.historyEntry(conversationId);
+        const cardDeleted = !Object.hasOwn(s.propositions, propositionId) || !s.propositions[propositionId].cues.some(c => c.id === cueId);
+        return entry ? [{ ...entry, cardDeleted }] : [];
+      });
+    });
+    register('read-side-question-history', ({ conversationId }) => sideQuestions.readHistory(linkedConversation(conversationId)));
+    async function cardFromSideQuestion(definitionId, promptFor, { sessionId, conversationId, propositionId, cueId, requestId }) {
+      const link = sideLinks(store.get()).find(entry => entry.conversationId === conversationId);
+      if (!link || link.propositionId !== propositionId || link.cueId !== cueId) fail('This conversation belongs to a different card.');
+      let task = ctx.workers.list().find(t => t.requestId === requestId);
+      if (!task) {
+        const { messages, answering } = sideQuestions.get(requiredText(sessionId, 'Review session ID'), requiredText(conversationId, 'Conversation ID'));
+        if (answering || messages.at(-1)?.role !== 'assistant') fail('Wait for a reply before generating a flashcard from it.');
+        const model = (await resolveModel(store.get().settings)).spec;
+        const p = cueTarget(store.get(), propositionId), active = p.cues.filter(c => !c.deleted);
+        const reviewed = active.find(c => c.id === cueId) ?? fail('Card not found.');
+        const input = {
+          target: { name: p.name, statement: p.statement },
+          cards: [reviewed, ...active.filter(c => c !== reviewed)].map(({ question, answer }) => ({ question, answer })),
+          conversation: messages.map(({ role, text, stopped }) => ({ role: role === 'user' ? 'learner' : 'assistant', text, ...(stopped ? { stopped } : {}) })),
+        };
+        task = ctx.workers.start(definitionId, { requestId, input, prompt: promptFor(input), model, purpose: 'user', ...workerTiming(model) });
+      }
+      await ctx.workers.wait(task.id, ctx.signal); alive();
+      const { status, result, error } = ctx.workers.get(task.id);
+      // A finished failure stays with this request; the next attempt needs a new one.
+      if (status !== 'succeeded') return { error: `No flashcard was generated (${error?.code || status}). Check Background agents for details.` };
+      return { card: result };
+    }
+    // Accepted work finishes and saves even if the review closes meanwhile.
+    register('create-side-question-card', async input => {
+      const { propositionId } = input, requestId = requiredText(input.requestId, 'Request ID');
+      const prior = store.get().creationReceipts?.find(r => r.requestId === requestId);
+      if (prior) return { propositionId: prior.propositionId, cueId: prior.cueId };
+      const { card, error } = await cardFromSideQuestion('generate-side-question-card-v1', sideQuestionPromptFor, input);
+      if (error) return { error };
+      const created = createManualCard({ propositionId, ...card, requestId }, false);
+      return { propositionId: created.propositionId, cueId: created.cueId };
+    });
+    // Only a suggestion: the learner compares and edits it before save-cue.
+    register('rephrase-side-question-card', async input => {
+      requiredText(input.requestId, 'Request ID');
+      return cardFromSideQuestion('rephrase-side-question-card-v1', rephrasePromptFor, input);
+    });
+  }
   const cleanup = () => { disposed = true; for (const stop of observers.values()) stop(); observers.clear(); preflights.clear(); tickets.clear(); };
   ctx.cleanup(cleanup);
 }

@@ -17,7 +17,7 @@ import { Hint } from "@/components/ui/hint";
 import { ProviderSections } from "@/components/settings/keys-section";
 import { ChatGPTBackgroundAccess } from "@/components/settings/chatgpt-connection";
 import { NativeSubscriptionBackgroundAccess } from "@/components/settings/subscription-connections";
-import { defaultOrderLevel, populateLevel, THINKING_LABEL } from "@/components/thinking-default";
+import { defaultOrderLevel, displayedThinkingLevel, populateLevel, THINKING_LABEL, thinkingLabel } from "@/components/thinking-default";
 import { ThinkingMenuList } from "@/components/settings/model-menu";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 
@@ -232,8 +232,8 @@ function OpenSetupDialog({ onClose, onDone, returnFocusFallback }: SetupDialogPr
 						</p>
 						{SLOT_ORDER.map((slot) => {
 							const entry = picked[slot];
-							const level = levels[slot];
 							const metadata = catalog?.models.find((m) => m.id === entry?.id && m.provider === entry.provider);
+							const level = displayedThinkingLevel(levels[slot], metadata);
 							// Unavailable metadata cannot erase or clamp a saved preference.
 							const levelsForEntry = metadata?.supportedLevels ?? (entry ? Object.keys(THINKING_LABEL) : []);
 							const available = catalog?.models ?? (failed ? [] : undefined);
@@ -323,10 +323,10 @@ function OpenSetupDialog({ onClose, onDone, returnFocusFallback }: SetupDialogPr
 												aria-expanded={openMenu?.slot === slot && openMenu.kind === "thinking"}
 												disabled={!entry}
 												onClick={() => setOpenMenu(openMenu?.slot === slot && openMenu.kind === "thinking" ? null : { slot, kind: "thinking" })}
-												className="flex h-7 w-24 items-center gap-1 rounded-sm border border-border bg-background px-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 disabled:cursor-not-allowed disabled:opacity-40"
+												className="flex h-7 w-32 items-center gap-1 rounded-sm border border-border bg-background px-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 disabled:cursor-not-allowed disabled:opacity-40"
 											>
 												<span className="min-w-0 flex-1 truncate text-left">
-													{entry ? (level ? THINKING_LABEL[level] ?? level : "…") : "—"}
+													{entry ? (level ? thinkingLabel(level, metadata) : "…") : "—"}
 												</span>
 												<span aria-hidden className="text-muted-foreground">
 													▾
@@ -343,6 +343,7 @@ function OpenSetupDialog({ onClose, onDone, returnFocusFallback }: SetupDialogPr
 												>
 													<ThinkingMenuList
 														levels={levelsForEntry.map(String)}
+														model={metadata}
 														effectiveLevel={level}
 														onPick={(lv) => {
 															editedSlots.current.add(slot);

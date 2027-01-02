@@ -117,11 +117,12 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
         card.append(answer); footer.append(actions, error);
         if (count !== undefined) bottom.append(el("p", "fc-review-remaining", count));
         // A result may finish after this exact cue comes back, before reveal.
-        let shownAnswer;
+        let shownAnswer, retargetSideQuestion;
         const show = saved => {
           if (cs.aborted) return;
           Object.assign(ticket, saved);
           shownQuestion.update({ text: saved.question }); shownAnswer?.update({ text: saved.answer });
+          retargetSideQuestion?.(ticket);
         };
         updateCurrent = (ids, saved) => {
           if (cs.aborted || !sameCue(ticket, ids)) return;
@@ -133,7 +134,7 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
         };
         const reveal = text => {
           shownAnswer = markdown(answer, text, cs);
-          sideQuestions.mountAction(card, ticket, cs);
+          ticket.answer = text; retargetSideQuestion = sideQuestions.mountAction(card, ticket, cs);
           return show;
         };
         return { reveal, actions, error };
@@ -167,7 +168,7 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
         };
         revealButton = control(actions, "Reveal answer", () => revealAction?.(), cs, "Space", { variant: "outline" });
       }
-      const retry = (parent, cs) => button(parent, "Retry next card", nextReview, cs);
+      const retry = (parent, cs, action = nextReview) => button(parent, "Retry next card", action, cs);
       async function nextReview() {
         if (content.signal.aborted) return;
         const pending = reset();
@@ -195,7 +196,10 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
           const failed = cause => {
             if (cs.aborted) return;
             error.textContent = message(cause);
-            if (!retryButton) retryButton = retry(footer, cs);
+            if (!retryButton) retryButton = retry(footer, cs, () => {
+              if (ratingBusy || cs.aborted) return;
+              return nextReview();
+            });
           };
           revealAction = async () => {
             if (revealBusy || revealed || cs.aborted) return;
@@ -206,7 +210,7 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
               if (cs.aborted) return;
               revealed = true; error.textContent = "";
               title.textContent = ticket.propositionName; title.hidden = false;
-              const show = reveal(result.answer);
+              reveal(result.answer);
               focusOwned();
               revealButton.dispose(); actions.replaceChildren();
               const ratingButtons = [];
@@ -223,6 +227,7 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
                 focusOwned();
                 ratingBusy = true;
                 [...ratingButtons, editButton].forEach(handle => handle.update({ disabled: true }));
+                retryButton?.update({ disabled: true });
                 if (!requests.has(rating)) requests.set(rating, uuid());
                 let accepted = false;
                 try {
@@ -235,7 +240,10 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
                   return;
                 } finally {
                   ratingBusy = false;
-                  if (!cs.aborted && !accepted) [...ratingButtons, editButton].forEach(handle => handle.update({ disabled: false }));
+                  if (!cs.aborted && !accepted) {
+                    [...ratingButtons, editButton].forEach(handle => handle.update({ disabled: false }));
+                    retryButton?.update({ disabled: false });
+                  }
                 }
                 // Refresh is independent of whether this surface still exists.
                 try { void Promise.resolve(onRated?.()).catch(() => {}); } catch { /* A refresh cannot undo an accepted grade. */ }

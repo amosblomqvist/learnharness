@@ -96,8 +96,7 @@ A copied SDK by itself is not sufficient for typechecking without those prerequi
 `npm run sdk` is **checkout-only**: it invokes
 `../../scripts/build-plugin-types.mjs` from a LearnHarness source checkout with its
 dependencies. That host generator is not supplied in the downloaded kit; use the
-copy step above there. Flashcards is JavaScript and does not need its own
-`.sdk/`, but it bundles the Session Notes editor, so prepare `session-notes/` beside it first.
+copy step above there. Flashcards is JavaScript and does not need `.sdk/` at all.
 
 ### Build separately from installation and tests
 
@@ -237,8 +236,7 @@ feature safeguards, not a sandbox for arbitrary plugin JavaScript.
 Read the [README](../plugins/session-notes/README.md) for what stays editable and what
 is mounted as host Markdown. [`src/main.ts`](../plugins/session-notes/src/main.ts)
 connects the side panel, top-bar action and selection action.
-[`src/editor.ts`](../plugins/session-notes/src/editor.ts) keeps text and selection in
-CodeMirror, mounts rich Markdown widgets and applies host syntax ranges to source.
+The text itself is in the host's Markdown editor, `ctx.ui.mountMarkdownEditor`.
 [`src/documents.ts`](../plugins/session-notes/src/documents.ts) owns the draft and
 save lifecycle.
 
@@ -252,7 +250,7 @@ into 14 families. Start in [`src/gallery.ts`](../plugins/ui-showcase/src/gallery
 | Pickers | `mountModelPicker`, `mountThinkingPicker`, `mountKnowledgePicker` |
 | Writing | `mountComposer`, `mountDictation`, `mountStandardComposer` |
 | Controls/content | `mountButton`, `mountBadge`, `mountSettingsRows`, `mountMarkdown`, `mountTree`, `mountWorkerResult` |
-| Standalone controls | `mountToggle`, `mountSelect`, `mountSlider`, `mountSegmentedControl`, `mountCheckbox`, `mountInput`, `mountTextarea`, `mountDisclosure` |
+| Standalone controls | `mountToggle`, `mountSelect`, `mountSlider`, `mountSegmentedControl`, `mountCheckbox`, `mountInput`, `mountTextarea`, `mountMarkdownEditor`, `mountDisclosure` |
 | Options/confidence | `mountOptionList`, `mountAnsweredOptions`, `mountConfidencePicker`, `mountConfidenceReadout` |
 | Overlays | `openMenu`, `openDialog`, `openSurface` |
 
@@ -300,7 +298,7 @@ behavior.
 
 | Project | Plugin-only checks after prerequisite setup | Extra environment / boundary |
 | --- | --- | --- |
-| Flashcards | `npm run build` with `session-notes/` prepared beside it; `npm test` with its additional DOM-test prerequisite | `linkedom` is used by tests but not declared locally; the checkout supplies it. Native harness needs `puppeteer-core`, Chrome, Electron Node and a matching standalone host/digest. |
+| Flashcards | `npm run build`; `npm test` with its additional DOM-test prerequisite | `linkedom` is used by tests but not declared locally; the checkout supplies it. Native harness needs `puppeteer-core`, Chrome, Electron Node and a matching standalone host/digest. |
 | Coding questions | `npm run typecheck`, `npm test`, `npm run build`; `npm run test:browser` with Chrome | Unit tests launch real local Node processes. Browser host/Markdown are mocked. Native teaching harness needs a matching standalone host, Chrome and checkout macOS Electron; it is not a practice-turn check. |
 | Drawing Pad | `npm run typecheck`, `npm test`, `npm run build` | `test:browser` imports private checkout host components/assets and dependencies; the exported kit alone cannot run it. No `test:native` script. |
 | Rich code blocks | `npm run typecheck`, `npm test`, `npm run build`; `npm run test:browser` with Chrome | Browser fixture uses built bundles and real rendering libraries with a mocked host. No `test:native` script. |
