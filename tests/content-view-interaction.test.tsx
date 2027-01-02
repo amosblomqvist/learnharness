@@ -175,6 +175,37 @@ it("pans from a linked Plan node without following the click at the end of the d
 	assert.equal(popup(), null);
 });
 
+it("a linked Plan node tolerates pointer jitter: a wobbling press still follows the link", async () => {
+	const messages = [{ parts: [{ type: "tool-plan_init", state: "output-available",
+		output: { ok: true, tree: { nodes: [{ id: "a", title: "Alpha" }], edges: [], version: 1 } },
+	}] }];
+	const href = "#message-teaching";
+	let followed: string | undefined;
+	function LinkedPlan() {
+		const [open, setOpen] = useState(true);
+		return open && <PlanPopup messages={messages} onClose={() => setOpen(false)}
+			nodeLink={() => ({ href, label: "Go to teaching step" })}
+			onFollowNode={target => { followed = target; setOpen(false); }} />;
+	}
+	await mount(<LinkedPlan />);
+	const popup = () => document.querySelector('[data-testid="plan-popup"]');
+	const viewport = popup()!.querySelector('[data-plan-viewport]')!;
+	const node = viewport.querySelector("[data-testid=plan-node-a] rect")!;
+	Object.assign(viewport, { setPointerCapture() {} });
+	Object.assign(node.closest("a")!, { setPointerCapture() {} });
+	const fire = async (type: string, x: number, detail = 0) => {
+		const event = new dom.window.Event(type, { bubbles: true, cancelable: true });
+		Object.assign(event, { button: 0, pointerId: 1, clientX: x, clientY: 10, detail });
+		await act(async () => { node.dispatchEvent(event); });
+	};
+	await fire("pointerdown", 10);
+	await fire("pointermove", 11);
+	await fire("pointerup", 11);
+	await fire("click", 11, 1);
+	assert.equal(followed, href, "a 1px wobble is hand jitter, not a pan: the link still follows");
+	assert.equal(popup(), null);
+});
+
 it("a child popup owns one Escape; a refusing child consumes it without closing the content view", async () => {
 	let closes = 0, popupCloses = 0;
 	await mount(<PlanPopup messages={[]} onClose={() => { closes++; }} />);

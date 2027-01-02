@@ -645,6 +645,11 @@ export function SessionPlanPopup({ pageTarget, onDockChange, restored = false, .
 	return mount ? createPortal(<PlanPopup {...props} dock={mount.dock} onDockChange={onDockChange} />, mount.target) : null;
 }
 
+/** Pointer travel below this is hand jitter, not a pan: a press that wobbles
+ *  a pixel or two before release still activates a linked node instead of
+ *  being swallowed as a drag. */
+const DRAG_THRESHOLD_PX = 4;
+
 export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, dock, onDockChange }: PlanPopupProps & {
 	dock?: DockablePageWidget;
 	onDockChange?(docked: boolean): void;
@@ -773,7 +778,10 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, dock, onD
 		const d = dragRef.current;
 		if (!d || d.pointerId !== e.pointerId) return;
 		const dx = e.clientX - d.px, dy = e.clientY - d.py;
-		if (d.link && !d.moved && dx === 0 && dy === 0) return;
+		// A press that wobbles inside the threshold is still a click: real
+		// mouse presses move 1–2px before release, and treating that as a drag
+		// used to swallow every linked node's navigation.
+		if (!d.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
 		d.moved = true;
 		setView((v) => v.zoom <= fitZoom + 1e-9 ? v : { ...v, x: d.x + dx, y: d.y + dy });
 	};
