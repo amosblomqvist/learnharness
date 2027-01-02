@@ -20,6 +20,7 @@ import { StatsBar } from "@/components/stats-bar";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { Composer } from "@/components/composer";
 import { SessionStarter } from "@/components/start-session";
+import { useSavedDraft } from "@/components/saved-draft";
 import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
 import type { ChatKind, TurnUsage } from "@/src/core";
 import { MenuShell } from "@/components/menu-shell";
@@ -138,6 +139,15 @@ export function Home({
 	 * dictation flush lands via setState, invisible to a closure that
 	 * waited through `await finish()`. Kept current at every write. */
 	const topicRef = useRef("");
+	const restoreTopic = (value: string) => {
+		topicRef.current = value;
+		setTopic(value);
+	};
+	const saveTopic = useSavedDraft("home:composer", restoreTopic);
+	const applyTopic = (value: string) => {
+		restoreTopic(value);
+		saveTopic(value);
+	};
 	// First-run gate (model-slots wave, owner 2026-09-20): chats cannot
 	// start until the user has picked all three slots — no defaults for
 	// 33 providers. The dock shows the CTA while unconfigured; submitting
@@ -151,9 +161,7 @@ export function Home({
 		// Ref-first: the join reads the mirror so the send resuming after
 		// `await finish()` sees the dictated tail.
 		append: (t) => {
-			const v = joinDictation(topicRef.current, t);
-			topicRef.current = v;
-			setTopic(v);
+			applyTopic(joinDictation(topicRef.current, t));
 		},
 	});
 	const [busy, setBusy] = useState(false);
@@ -240,7 +248,8 @@ export function Home({
 	};
 	const begin = async (captureImages?: CaptureClipboardSubmission) => {
 		if (startingRef.current || recordPending || kinds.length === 0) return;
-		const t = topicRef.current.trim();
+		const submitted = topicRef.current;
+		const t = submitted.trim();
 		const files = captureImages?.().files ?? [];
 		if (!t && !files.length) return;
 		// Unconfigured: the send INTERCEPTS into the setup flow (the draft
@@ -283,6 +292,10 @@ export function Home({
 				...(onGraph && practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
 			}, fetch, JSON.stringify(catalog?.slots.strong), files, start.signal);
 			start.signal.throwIfAborted();
+			if (topicRef.current === submitted) {
+				restoreTopic("");
+				saveTopic("", submitted);
+			}
 			router.push(target);
 		} catch {
 			startingRef.current = null;
@@ -386,10 +399,7 @@ export function Home({
 						<Composer
 							inputRef={topicInputRef}
 							value={topic}
-							onChange={(value) => {
-								topicRef.current = value;
-								setTopic(value);
-							}}
+							onChange={applyTopic}
 							onSend={start}
 							onStop={() => {}}
 							busy={false}

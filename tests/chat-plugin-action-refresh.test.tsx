@@ -40,9 +40,9 @@ function fixtureFetch(record: { id: string; messages: LhMessage[]; pluginProblem
     const url = String(input);
     if (url === "/api/models") return Response.json({ providers: [], models: [], slots: {} });
     if (url === "/api/settings") return Response.json({});
-    if (url === "/api/chats/one") return Response.json(record);
-    if (url === "/api/chats/one/side-chats") return Response.json({ threads: [] });
-    if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [], turnInFlight: false });
+    if (url === `/api/chats/${record.id}`) return Response.json(record);
+    if (url === `/api/chats/${record.id}/side-chats`) return Response.json({ threads: [] });
+    if (url === `/api/jobs?chatId=${record.id}`) return Response.json({ jobs: [], turnInFlight: false });
     assert.fail(`Unexpected fixture request: ${url}`);
   };
 }
@@ -52,13 +52,15 @@ for (const thinking of [false, true]) for (const overflow of [false, true]) test
   let ownerRenders = 0, controller!: InteractionLayersController;
   // Count the actual component function without replacing its hooks or children.
   const TrackedChat = new Proxy(Chat, { apply(target, self, args) { ownerRenders++; return Reflect.apply(target, self, args); } });
-  const messages: LhMessage[] = [{
-    id: "question", role: "assistant", api: "openai-completions", provider: "fixture", model: "fixture", timestamp: 1,
+  const question = (id: string): LhMessage[] => [{
+    id, role: "assistant", api: "openai-completions", provider: "fixture", model: "fixture", timestamp: 1,
     stopReason: "toolUse", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-    content: [{ type: "text", text: "Unchanged synthetic lesson." }, { type: "toolCall", id: "pending", name: thinking ? "quiz" : "explain", arguments: thinking
+    content: [{ type: "text", text: "Unchanged synthetic lesson." }, { type: "toolCall", id: `pending-${id}`, name: thinking ? "quiz" : "explain", arguments: thinking
       ? { type: "predict", question: "Choose the result", options: [{ label: "One", value: "one" }, { label: "Two", value: "two" }], correctAnswer: "one", explanation: "Fixture" }
       : { question: "Explain the result", correctAnswer: "Fixture" } }],
   }];
+  const questionId = `${thinking ? "thinking" : "answer"}-${overflow ? "overflow" : "inline"}`;
+  let messages = question(questionId);
   function Session() {
     controller = useInteractionLayers();
     return <><KeyboardShortcuts /><TrackedChat chatId="one" title="Synthetic lesson" initialMessages={messages} /></>;
@@ -102,7 +104,14 @@ for (const thinking of [false, true]) for (const overflow of [false, true]) test
     await mounted.render(null);
     assert.equal(mounted.owner.manager.shortcutPageContext(), undefined, "departed Chat must release its shortcut reader");
     await mounted.render(<Session />);
-    assert.equal(editor().textContent, "", "re-entry must not retain the departed form's draft");
+    assert.equal(editor().textContent, "shortcut draft", "reopening the same question restores its draft");
+    const restored = mounted.owner.manager.shortcutPageContext();
+    assert.ok(restored?.surface === "session" && restored.view.input.type === "answer");
+    assert.equal(thinking ? restored.view.input.draft.thinking : restored.view.input.draft.text, "shortcut draft");
+    await mounted.render(null);
+    messages = question(`${questionId}-next`);
+    await mounted.render(<Session />);
+    assert.equal(editor().textContent, "", "a different question must start with an empty draft");
     const context = mounted.owner.manager.shortcutPageContext();
     assert.equal(context?.surface, "session");
     if (context?.surface === "session") { assert.equal(context.view.input.type, "answer"); if (context.view.input.type === "answer") assert.equal(thinking ? context.view.input.draft.thinking : context.view.input.draft.text, ""); }
@@ -893,11 +902,11 @@ for (const onQuestion of [false, true]) test(onQuestion ? "a built-in question c
 
 const savedReply: LhMessage[] = [{ ...fauxAssistantMessage("Saved."), id: "hello" }];
 /** Refuses every send after recording it, so no turn stream is needed. */
-function sendingFetch(posts: { type: string; text?: string }[]): typeof fetch {
+function sendingFetch(posts: { type: string; text?: string }[], chatId = "one"): typeof fetch {
   return async (url, init) => {
     if (String(url) === "/api/chat") { posts.push(JSON.parse(String(init?.body)).input); return Response.json({ error: "End fixture" }, { status: 400 }); }
     if (String(url) === "/api/models") return Response.json({ providers: [{ id: "fixture", keyPresent: true }], models: [], slots: {} });
-    return fixtureFetch({ id: "one", messages: savedReply })(url, init);
+    return fixtureFetch({ id: chatId, messages: savedReply })(url, init);
   };
 }
 function composerOf(fixture: Awaited<ReturnType<typeof mountPluginChrome>>) {
@@ -922,7 +931,7 @@ test("free Chat: a hook that has not opted in cannot change, stop, stall or enab
     for (const [id, run] of Object.entries(hooks)) ctx.registerSubmissionInterceptor({ id,
       hasPendingInput() { calls.push(`pending ${id}`); if (id === "throws") throw new Error("legacy predicate ran"); return true; },
       intercept() { calls.push(`prepare ${id}`); return run(); } });
-  } }, freeChat, { pathname: "/chat/one", prepareDom, fetch: sendingFetch(posts) });
+  } }, <Chat {...freeChat.props} chatId="free-skip-hook" />, { pathname: "/chat/free-skip-hook", prepareDom, fetch: sendingFetch(posts, "free-skip-hook") });
   try {
     const composer = composerOf(fixture);
     assert.equal(composer.send().disabled, true, "a skipped hook cannot make an empty box sendable");
