@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { watchPointerRelease } from "../src/editor.ts";
+import { watchPointerRelease } from "../components/markdown-editor/editor.ts";
 
 test("only the editor's drag or the held pointer's cancellation thaws Markdown without click scrolling", async () => {
   const doc = Object.assign(new EventTarget(), { defaultView: new EventTarget() });

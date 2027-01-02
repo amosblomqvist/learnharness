@@ -1,13 +1,16 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } from "@codemirror/commands";
-import { EditorSelection, EditorState, StateEffect, StateField, Text, Transaction, type Range } from "@codemirror/state";
-import { Decoration, EditorView, keymap, runScopeHandlers, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
-import type { PluginUi } from "learnharness-plugin-api";
-import { activeNoteMatch, mountNoteFind, noteFindExtensions, noteFindField } from "./find.ts";
+import { Compartment, EditorSelection, EditorState, StateEffect, StateField, Text, Transaction, type Range } from "@codemirror/state";
+import { Decoration, EditorView, keymap, placeholder as placeholderText, runScopeHandlers, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
+import type { PluginUi } from "../../src/core/plugin-ui.ts";
+import { parentThroughShadow, placeFocus } from "../focus-origin.ts";
+import { claimHeldKey } from "../held-keys.ts";
+import { composingQuestionKey } from "../plugin-question-keys.ts";
+import { activeMatch, mountFind, findExtensions, findField, setFind } from "./find.ts";
 import { codeHighlighting, type CodeSource } from "./highlighting.ts";
 import { projectMarkdown, type CaretText, type RenderSpan } from "./markdown.ts";
 
 type MarkdownUi = Pick<PluginUi, "mountMarkdown">;
-type EditorUi = MarkdownUi & Partial<Pick<PluginUi, "registerEditorTabHandler" | "highlightCode">>;
+type EditorUi = MarkdownUi & Pick<PluginUi, "highlightCode">;
 
 // CodeMirror can transfer a DOM node to an equal widget instance.
 const widgets = new WeakMap<HTMLElement, { span: RenderSpan; release: () => void }>();
@@ -21,7 +24,7 @@ class MarkdownWidget extends WidgetType {
   toDOM(view: EditorView): HTMLElement {
     const { block, source } = this.span;
     const slot = view.dom.ownerDocument.createElement(block ? "div" : "span");
-    slot.className = block ? "lh-notes-block" : "lh-notes-inline";
+    slot.className = block ? "lh-md-editor-block" : "lh-md-editor-inline";
     const widget = this.ui.mountMarkdown(slot, { text: source }, { signal: this.signal });
     const size = block ? new ResizeObserver(() => view.requestMeasure()) : null;
     const paint = block ? null : new MutationObserver(() => view.requestMeasure());
@@ -179,7 +182,7 @@ function caretInBlock(widget: Element, span: RenderSpan, event: MouseEvent): num
 
 const blockPointerSelection = EditorView.mouseSelectionStyle.of((view, start) => {
   if (start.button !== 0 || start.detail !== 1 || !(start.target instanceof Element)) return null;
-  const widget = start.target.closest(".lh-notes-block");
+  const widget = start.target.closest(".lh-md-editor-block");
   if (!widget) return null;
   const span = widget instanceof HTMLElement ? widgets.get(widget)?.span : undefined;
   if (!span) return null;
@@ -212,7 +215,7 @@ const blockPointerSelection = EditorView.mouseSelectionStyle.of((view, start) =>
 });
 
 function liveMarkdown(ui: EditorUi, signal: AbortSignal) {
-  const delimiter = Decoration.mark({ class: "lh-notes-delimiter" });
+  const delimiter = Decoration.mark({ class: "lh-md-editor-delimiter" });
   const hidden = Decoration.replace({});
   const textMark: Record<string, Decoration> = {
     strong: Decoration.mark({ tagName: "strong" }),
@@ -224,7 +227,7 @@ function liveMarkdown(ui: EditorUi, signal: AbortSignal) {
   function decorate(state: EditorState, { lines, spans }: Projection, focused: boolean) {
     const ranges: Range<Decoration>[] = [], atoms: Range<Decoration>[] = [];
     const caret = state.selection.main;
-    const hit = activeNoteMatch(state);
+    const hit = activeMatch(state);
     const finds = (from: number, to: number) => hit !== undefined && hit.from < to && from < hit.to;
     const at = (from: number, to: number) => focused && caret.empty && from <= caret.head && caret.head <= to;
     let revealedDiagram: number | undefined;
@@ -300,8 +303,8 @@ function liveMarkdown(ui: EditorUi, signal: AbortSignal) {
       const holding = transaction.effects.find(effect => effect.is(pointer))?.value ?? previous.holding;
       if (!transaction.docChanged) {
         if (holding) return { ...previous, focused, holding };
-        const before = activeNoteMatch(transaction.startState);
-        const after = activeNoteMatch(transaction.state);
+        const before = activeMatch(transaction.startState);
+        const after = activeMatch(transaction.state);
         if (!transaction.selection && focused === previous.focused && holding === previous.holding && before === after) return previous;
       }
       const projection = transaction.docChanged ? projectMarkdown(transaction.newDoc.toString()) : previous.projection;
@@ -311,9 +314,8 @@ function liveMarkdown(ui: EditorUi, signal: AbortSignal) {
     provide: field => [EditorView.decorations.from(field, value => value.decorations),
       EditorView.atomicRanges.of(view => view.state.field(field).atoms)],
   });
-  const highlight = typeof ui.highlightCode === "function" ? ui.highlightCode.bind(ui) : undefined;
   return [field, pointerGesture, blockPointerSelection, EditorView.focusChangeEffect.of((_, focused) => focus.of(focused)),
-    ...(highlight ? [syntaxMarks(highlight, signal, state => state.field(field))] : [])];
+    syntaxMarks(ui.highlightCode, signal, state => state.field(field))];
 }
 
 const syntaxReady = StateEffect.define<null>();
@@ -344,8 +346,8 @@ function syntaxMarks(highlight: PluginUi["highlightCode"], signal: AbortSignal,
 
     private paint() {
       const marks = this.blocks.flatMap(({ from, source }) => this.coloring.get(source).map(token => {
-        const style = [token.light && `--lh-notes-token-light:${token.light}`, token.dark && `--lh-notes-token-dark:${token.dark}`].filter(Boolean).join(";");
-        return Decoration.mark({ class: "lh-notes-token", attributes: { style } }).range(from + token.from, from + token.to);
+        const style = [token.light && `--lh-md-editor-token-light:${token.light}`, token.dark && `--lh-md-editor-token-dark:${token.dark}`].filter(Boolean).join(";");
+        return Decoration.mark({ class: "lh-md-editor-token", attributes: { style } }).range(from + token.from, from + token.to);
       }));
       this.decorations = Decoration.set(marks, true);
     }
@@ -360,16 +362,50 @@ function syntaxMarks(highlight: PluginUi["highlightCode"], signal: AbortSignal,
   }, { decorations: plugin => plugin.decorations });
 }
 
-export function mountEditor(container: HTMLElement, ui: EditorUi, text: string, signal: AbortSignal, onEdit: (text: string) => void) {
+export interface EditorSettings { label: string; placeholder?: string; disabled?: boolean; readOnly?: boolean; find?: string }
+export interface EditorOptions {
+  text: string;
+  settings: EditorSettings;
+  signal: AbortSignal;
+  /** Only edits by the learner, never setText(). */
+  onEdit(text: string): void;
+  registerTab(editor: HTMLElement, handle: (event: KeyboardEvent) => boolean): { dispose(): void } | undefined;
+}
+
+/** Leave the text, but stay in its panel, dialog or window so the next Escape
+ * closes that. Plain blur would hand the next Escape to the chat's turn. */
+export function leaveEditor(editor: HTMLElement): void {
+  for (let node = parentThroughShadow(editor); node; node = parentThroughShadow(node)) {
+    if (node.getAttribute("tabindex") === "-1") { placeFocus(node as HTMLElement); return; }
+  }
+  editor.blur();
+}
+
+export function mountEditor(container: HTMLElement, ui: EditorUi, { text, settings: initial, signal, onEdit, registerTab }: EditorOptions) {
+  let settings = initial;
   let external = false;
   let blurredSelection: EditorSelection | undefined;
-  let find: ReturnType<typeof mountNoteFind> | undefined;
-  const registerTab = typeof ui.registerEditorTabHandler === "function" ? ui.registerEditorTabHandler.bind(ui) : undefined;
+  let find: ReturnType<typeof mountFind> | undefined;
+  let tab: { dispose(): void } | undefined;
+  const lifetime = new AbortController();
+  const configurable = new Compartment();
+  const configuration = ({ label, placeholder, disabled, readOnly }: EditorSettings) => [
+    EditorView.contentAttributes.of({ class: "lh-prose", "aria-label": label, spellcheck: "true",
+      ...(disabled && { "aria-disabled": "true" }), ...(readOnly && { "aria-readonly": "true" }) }),
+    EditorView.editable.of(!disabled), EditorState.readOnly.of(!!(disabled || readOnly)),
+    ...(placeholder ? [placeholderText(placeholder)] : []),
+  ];
+  // A handler ends when its node is moved, so claim Tab again on each focus.
+  const claimTab = (view: EditorView) => {
+    tab?.dispose();
+    tab = view.hasFocus && !settings.disabled && !settings.readOnly
+      ? registerTab(view.contentDOM, event => runScopeHandlers(view, event, "editor")) : undefined;
+  };
   const doc = Text.of(text.split(/\r\n?|\n/));
   const view = new EditorView({ parent: container, state: EditorState.create({ doc, selection: { anchor: doc.length }, extensions: [
-    history(), keymap.of([...defaultKeymap, ...historyKeymap, ...(registerTab ? [indentWithTab] : [])]), EditorView.lineWrapping,
-    EditorView.contentAttributes.of({ class: "lh-prose", "aria-label": "Session notes", spellcheck: "true" }),
-    EditorView.domEventObservers({ focus() { blurredSelection = undefined; }, blur(event, view) {
+    history(), keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]), EditorView.lineWrapping,
+    configurable.of(configuration(settings)),
+    EditorView.domEventObservers({ focus(_event, view) { blurredSelection = undefined; claimTab(view); }, blur(event, view) {
       // CodeMirror's legacy clipboard fallback can focus a temporary input
       // inside the editor's slot without moving the user to another surface.
       if (event.relatedTarget instanceof Node && container.contains(event.relatedTarget)) return;
@@ -383,23 +419,35 @@ export function mountEditor(container: HTMLElement, ui: EditorUi, text: string, 
         }
         const { main } = view.state.selection;
         if (!main.empty) {
-          // Ordinary blur still leaves a caret. An explicit Open Notes action
-          // can resume the selection that was just in use before focus left.
+          // Ordinary blur still leaves a caret. focus() can resume the
+          // selection that was just in use before focus left.
           blurredSelection = view.state.selection;
           view.dispatch({ selection: EditorSelection.cursor(main.head), annotations: Transaction.addToHistory.of(false) });
         }
       });
     } }),
-    noteFindExtensions, liveMarkdown(ui, signal),
+    findExtensions, liveMarkdown(ui, signal),
     EditorView.updateListener.of(update => {
-      if (update.startState.field(noteFindField) !== update.state.field(noteFindField)) find?.refresh();
+      if (update.startState.field(findField) !== update.state.field(findField)) find?.refresh();
       if (!update.docChanged) return;
       blurredSelection = undefined;
       if (!external && !signal.aborted) onEdit(update.state.doc.toString());
     }),
   ] }) });
-  find = mountNoteFind(container, view);
-  const tab = registerTab?.(view.contentDOM, event => runScopeHandlers(view, event, "editor"), { signal });
+  if (settings.find) find = mountFind(container, view, settings.find);
+  // Before CodeMirror, whose own Escape only collapses a selection.
+  container.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented ||
+      composingQuestionKey(event) || view.composing) return;
+    const finding = find?.isOpen();
+    if (!finding && event.target !== view.contentDOM) return;
+    event.preventDefault();
+    event.stopPropagation();
+    // Holding the key must not go on to close what contains the editor.
+    claimHeldKey(event);
+    if (finding) find?.close();
+    else leaveEditor(view.contentDOM);
+  }, { capture: true, signal: lifetime.signal });
   const endScrollKey = {};
   return {
     scrollToEnd(takeIntent: () => boolean) {
@@ -416,7 +464,7 @@ export function mountEditor(container: HTMLElement, ui: EditorUi, text: string, 
       view.dispatch({ selection, annotations: Transaction.addToHistory.of(false) });
       view.focus();
     },
-    update(next: string) {
+    setText(next: string) {
       const before = view.state.doc.toString();
       const after = view.state.toText(next).toString();
       if (before === after) return;
@@ -430,6 +478,20 @@ export function mountEditor(container: HTMLElement, ui: EditorUi, text: string, 
         });
       } finally { external = false; }
     },
-    dispose() { find?.dispose(); tab?.dispose(); view.destroy(); },
+    configure(next: EditorSettings) {
+      const previous = settings;
+      settings = next;
+      if (previous.label !== next.label || previous.placeholder !== next.placeholder ||
+        !!previous.disabled !== !!next.disabled || !!previous.readOnly !== !!next.readOnly) {
+        view.dispatch({ effects: configurable.reconfigure(configuration(next)) });
+        claimTab(view);
+      }
+      if (previous.find !== next.find) {
+        find?.dispose();
+        view.dispatch({ effects: setFind.of("") });
+        find = next.find ? mountFind(container, view, next.find) : undefined;
+      }
+    },
+    dispose() { lifetime.abort(); find?.dispose(); tab?.dispose(); view.destroy(); },
   };
 }
