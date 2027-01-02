@@ -79,7 +79,7 @@ export function mountSideQuestionHistory({ ctx, container, signal, button }) {
     else open?.close();
   }, { signal });
   const offNotification = ctx.onNotification(event => {
-    if ((!event.pluginId || event.pluginId === ctx.manifest.id) && ['changed', 'side-question-archived'].includes(event.topic)) void refresh();
+    if ((!event.pluginId || event.pluginId === ctx.manifest.id) && event.topic === 'changed') void refresh();
   });
   const offResync = ctx.onResync(() => void refresh());
   signal.addEventListener('abort', () => { open?.close(); offNotification(); offResync(); }, { once: true });

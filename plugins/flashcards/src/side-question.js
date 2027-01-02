@@ -6,22 +6,40 @@ const message = error => error instanceof Error ? error.message : String(error);
 
 /** One card's side conversation. It owns everything about its questions, so a
  * window can close and open again at any moment, even while one is being sent. */
-function createConversation({ ctx, signal, card }) {
+function createConversation({ ctx, signal, card, keepAlive }) {
   const listeners = new Set();
   let sessionId, id = null, draft = '', draftRevision = 0, view = { messages: [], answering: false };
-  let request = null, sending = false, stopRequested = false, askError = '', loadError = '', refreshing = null, refreshAgain = false;
+  let request = null, submittedDraft = null, sending = false, stopRequested = false, askError = '', loadError = '', refreshing = null, refreshAgain = false;
   const changed = () => { for (const listener of listeners) listener(); };
   const halt = () => ctx.call('stop-side-question', { sessionId, conversationId: id });
   const close = () => ctx.call('close-side-question', { sessionId });
+  function clearAcceptedDraft() {
+    if (submittedDraft?.revision === draftRevision && draft.trim() === request.question) draft = '';
+    submittedDraft = null;
+    request = null;
+  }
   // Resolves only once the view is as new as this call.
   function refresh() {
-    if (!id || signal.aborted) return Promise.resolve();
+    if (!sessionId || signal.aborted) return Promise.resolve();
     if (refreshing) { refreshAgain = true; return refreshing; }
     const load = async () => {
       do {
         refreshAgain = false;
-        try { view = await ctx.call('get-side-question', { sessionId, conversationId: id }); loadError = ''; }
-        catch (cause) { loadError = message(cause); }
+        try {
+          const next = await ctx.call('get-side-question', {
+            sessionId, ...(id ? { conversationId: id } : {}), ...(request ? { requestId: request.requestId } : {}),
+          });
+          if (next) {
+            view = next;
+            if (request && next.acceptedRequestId === request.requestId) {
+              id = next.conversationId;
+              // A later resync can recover acceptance when the connection was
+              // still down during the original Send and its fallback read.
+              if (!sending) { clearAcceptedDraft(); askError = ''; }
+            }
+          }
+          loadError = '';
+        } catch (cause) { loadError = message(cause); }
         changed();
       } while (refreshAgain && !signal.aborted);
       refreshing = null;
@@ -39,22 +57,29 @@ function createConversation({ ctx, signal, card }) {
     if (signal.aborted || !question || sending || view.answering) return false;
     // The same text after a failed request is a retry, not a second question.
     if (request?.question !== question) request = { question, requestId: uuid() };
-    const sentRevision = draftRevision;
-    sessionId ??= uuid();
+    const submitted = request;
+    submittedDraft = fromDraft ? { revision: draftRevision } : null;
+    if (!sessionId) { sessionId = uuid(); keepAlive(); }
     sending = true; stopRequested = false; askError = ''; changed();
     try {
-      ({ conversationId: id } = await ctx.call('ask-side-question', {
-        sessionId, ...(id ? { conversationId: id } : { propositionId: card.propositionId, cueId: card.cueId, shown: { question: card.question, answer: card.answer } }), ...request,
-      }));
-      request = null;
+      try {
+        ({ conversationId: id } = await ctx.call('ask-side-question', {
+          sessionId, ...(id ? { conversationId: id } : { propositionId: card.propositionId, cueId: card.cueId, shown: { question: card.question, answer: card.answer } }), ...submitted,
+        }));
+      } catch (cause) {
+        // If the server accepted the input before transport failed, recover it
+        // without asking the learner to send again. Match the exact input ID.
+        await refresh();
+        if (view.acceptedRequestId !== submitted.requestId) { askError = message(cause); return false; }
+        id = view.conversationId;
+      }
       // The host window may be gone by now. Don't erase a newer draft, or one
       // that was never submitted when the learner used Retry answer instead.
-      if (fromDraft && sentRevision === draftRevision && draft.trim() === question) draft = '';
+      clearAcceptedDraft();
       if (!signal.aborted && stopRequested) await halt().catch(cause => { askError = message(cause); });
       await refresh();
       return true;
-    } catch (cause) { askError = message(cause); return false; }
-    finally {
+    } finally {
       // The request may have reached the backend after the close RPC, or the
       // acceptance response may have been lost. The session ID is still known.
       if (signal.aborted) await close().catch(() => {});
@@ -68,6 +93,7 @@ function createConversation({ ctx, signal, card }) {
   signal.addEventListener('abort', () => { if (sessionId) void close().catch(() => {}); }, { once: true });
   return {
     get started() { return !!id; },
+    get sessionId() { return sessionId; },
     subscribe(listener, until) { listeners.add(listener); until.addEventListener('abort', () => listeners.delete(listener), { once: true }); },
     refresh,
     props: () => ({
@@ -81,6 +107,14 @@ function createConversation({ ctx, signal, card }) {
  * review is open, including when the same cue comes back, and end with it. */
 export function createSideQuestions({ ctx, signal, button }) {
   const conversations = new Map();
+  let renewal;
+  const keepAlive = () => {
+    renewal ??= setInterval(() => {
+      const sessionIds = [...conversations.values()].map(conversation => conversation.sessionId).filter(Boolean);
+      void ctx.call('renew-side-questions', { sessionIds }).catch(() => {});
+    }, 60 * 1000);
+  };
+  signal.addEventListener('abort', () => clearInterval(renewal), { once: true });
 
   function openWindow(anchor, conversation, cardSignal) {
     const scope = new AbortController();
@@ -103,7 +137,7 @@ export function createSideQuestions({ ctx, signal, button }) {
       if (typeof ctx.ui?.openSideQuestion !== 'function') return;
       const key = JSON.stringify([card.propositionId, card.cueId, card.question, card.answer]);
       let conversation = conversations.get(key);
-      if (!conversation) conversations.set(key, conversation = createConversation({ ctx, signal, card }));
+      if (!conversation) conversations.set(key, conversation = createConversation({ ctx, signal, card, keepAlive }));
       const slot = document.createElement('div');
       slot.className = 'fc-side-action'; parent.append(slot);
       let started = conversation.started, opened = null;

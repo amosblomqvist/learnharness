@@ -587,8 +587,7 @@ function activate(ctx) {
       if (!catalog.defaults?.model) fail('Choose a default model for new sessions first.');
       return modelFrom(catalog, catalog.defaults).spec;
     },
-    link: entry => change(s => { s.sideConversations = sideLinks(s); s.sideConversations.push(entry); }, 'side-question-linked'),
-    archived: () => notify('side-question-archived'),
+    link: entry => change(s => { s.sideConversations = sideLinks(s); s.sideConversations.push(entry); }),
   });
   if (sideQuestions) {
     register('ask-side-question', ({ sessionId, conversationId, propositionId, cueId, shown, question, requestId }) => {
@@ -602,12 +601,16 @@ function activate(ctx) {
       };
       return sideQuestions.ask({ sessionId, conversationId, propositionId, cueId, shown, question, requestId, readCard });
     });
-    register('get-side-question', ({ sessionId, conversationId }) => sideQuestions.get(requiredText(sessionId, 'Review session ID'), requiredText(conversationId, 'Conversation ID')));
+    register('get-side-question', ({ sessionId, conversationId, requestId }) => sideQuestions.get(requiredText(sessionId, 'Review session ID'), conversationId, requestId));
     register('stop-side-question', ({ sessionId, conversationId }) => {
       sideQuestions.stop(requiredText(sessionId, 'Review session ID'), requiredText(conversationId, 'Conversation ID'));
       return { ok: true };
     });
     register('close-side-question', ({ sessionId }) => { sideQuestions.close(requiredText(sessionId, 'Review session ID')); return { ok: true }; });
+    register('renew-side-questions', ({ sessionIds }) => {
+      if (!Array.isArray(sessionIds) || sessionIds.some(id => typeof id !== 'string')) fail('Invalid review session IDs.');
+      sideQuestions.renew(sessionIds); return { ok: true };
+    });
     register('list-side-question-history', () => {
       const s = store.get();
       return sideLinks(s).toReversed().flatMap(({ conversationId, propositionId, cueId }) => {

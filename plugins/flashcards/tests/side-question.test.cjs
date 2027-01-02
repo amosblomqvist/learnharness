@@ -23,13 +23,13 @@ function agentService() {
     fail(id, error, text) { const r = record(id); delete r.partial; r.status = 'error'; r.error = error; r.messages.push({ role: 'assistant', content: text ? [{ type: 'text', text }] : [], stopReason: 'error' }); onChange(); },
     service: {
       register(d) { assert.equal(definitions.has(d.id), false); definitions.set(d.id, d); return () => definitions.delete(d.id); },
-      create(definitionId) { assert.ok(definitions.has(definitionId)); const r = { id: randomUUID(), definitionId, createdAt: new Date().toISOString(), status: 'idle', messages: [], requests: [] }; records.set(r.id, r); return structuredClone(r); },
+      create(definitionId) { assert.ok(definitions.has(definitionId)); const r = { id: randomUUID(), definitionId, createdAt: new Date().toISOString(), status: 'idle', messages: [], acceptedInputs: [] }; records.set(r.id, r); return structuredClone(r); },
       get: id => structuredClone(record(id)),
       async send(id, text, { requestId, purpose }) {
         const r = record(id); assert.equal(purpose, 'user');
-        if (r.requests.includes(requestId)) return;
+        if (r.acceptedInputs.includes(requestId)) return;
         if (r.status === 'running') throw new Error('Plugin agent session is busy');
-        r.requests.push(requestId); r.status = 'running'; delete r.error;
+        r.acceptedInputs.push(requestId); r.status = 'running'; delete r.error;
         r.messages.push({ role: 'user', content: text }); onChange();
       },
       abort(id) { const r = record(id); if (r.status !== 'running') return; r.status = 'interrupted'; r.error = 'Run cancelled'; delete r.partial; onChange(); },
@@ -221,7 +221,7 @@ test('a failed update clears once the reply loads again', async t => {
   assert.equal(h.error, ''); assert.deepEqual(h.rows, ['Why?', 'Because it is.']);
 });
 
-test('retrying a lost response reuses the accepted question', async t => {
+test('a later update recovers lost first acceptance without another Send and can Stop', async t => {
   const h = await setup(t);
   h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask');
   h.overrides['ask-side-question'] = async input => {
@@ -229,11 +229,17 @@ test('retrying a lost response reuses the accepted question', async t => {
     await h.call('ask-side-question', input);
     throw new Error('Connection lost');
   };
+  h.overrides['get-side-question'] = async () => { throw new Error('Connection lost'); };
   await h.ask('Why?');
   assert.equal(h.error, 'Connection lost'); assert.equal(h.panel.props.draft, 'Why?');
-  await h.ask('Why?');
-  assert.equal(h.agents.records.size, 1); assert.equal(h.conversation.messages.length, 1);
+  delete h.overrides['get-side-question']; h.agents.notify(); await flush();
+  assert.equal(h.error, ''); assert.equal(h.panel.props.draft, '');
+  assert.equal(h.panel.props.answering, true); assert.deepEqual(h.rows, ['Why?']);
+  await h.panel.props.onStop(); await flush();
+  assert.equal(h.conversation.status, 'interrupted');
   const [, accepted] = h.calls.find(([operation]) => operation === 'ask-side-question');
+  await h.call('ask-side-question', accepted);
+  assert.equal(h.agents.records.size, 1); assert.equal(h.conversation.messages.length, 1);
   await assert.rejects(h.call('ask-side-question', { ...accepted, propositionId: 'manual:2', cueId: 'c2' }), /different card/);
   await assert.rejects(h.call('ask-side-question', { ...accepted, question: 'Something else?' }), /different question/);
   assert.equal(h.agents.records.size, 1, 'a reused request cannot refer to a different card');
@@ -274,11 +280,33 @@ test('closing a review stops and archives its first question even if the accepta
     await h.call('ask-side-question', input);
     throw new Error('Connection lost');
   };
+  h.overrides['get-side-question'] = async () => { throw new Error('Connection lost'); };
   await h.ask('Why?'); assert.equal(h.conversation.status, 'running');
+  assert.equal(h.error, 'Connection lost');
   h.controller.dispose(); await flush();
   assert.equal(h.conversation.status, 'interrupted');
   const history = await h.call('list-side-question-history');
   assert.deepEqual(history.map(entry => entry.question), ['Why?']);
+});
+
+test('history remains readable if review cleanup is lost, and expired sessions cannot send', async t => {
+  const h = await setup(t);
+  h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask');
+  await h.ask('Why?');
+  const [, { sessionId }] = h.calls.find(([operation]) => operation === 'ask-side-question');
+  const { id: conversationId } = h.conversation;
+  h.overrides['close-side-question'] = async () => { throw new Error('Connection lost'); };
+  h.controller.dispose(); await flush();
+  assert.equal(h.conversation.status, 'running');
+  const [entry] = await h.call('list-side-question-history');
+  assert.equal(entry.conversationId, conversationId);
+  assert.deepEqual((await h.call('read-side-question-history', { conversationId })).messages, [{ role: 'user', text: 'Why?' }]);
+  const now = Date.now;
+  try {
+    Date.now = () => now() + 11 * 60 * 1000;
+    await assert.rejects(h.call('ask-side-question', { sessionId, conversationId, requestId: randomUUID(), question: 'More?' }), /not active/);
+    assert.equal(h.conversation.status, 'interrupted');
+  } finally { Date.now = now; }
 });
 
 test('archived history survives card deletion and backend restart, without a model or writable session', async t => {
@@ -287,7 +315,6 @@ test('archived history survives card deletion and backend restart, without a mod
   await h.ask('Why?'); h.agents.reply(h.conversation.id, 'Because.'); await flush();
   const conversationId = h.conversation.id, { createdAt } = h.conversation;
   const [, { sessionId }] = h.calls.find(([operation]) => operation === 'ask-side-question');
-  assert.deepEqual(await h.call('list-side-question-history'), [], 'active conversations belong to their review');
   h.controller.dispose(); await flush();
   assert.deepEqual(await h.call('list-side-question-history'), [{ conversationId, createdAt, target: 'Target 1', question: 'Why?', cardDeleted: false }]);
   await h.call('delete-cue', { propositionId: 'manual:1', cueId: 'c1', version: 0 });
@@ -295,9 +322,12 @@ test('archived history survives card deletion and backend restart, without a mod
   h.restartBackend();
   assert.equal(h.agents.definitions.size, 0);
   assert.deepEqual(await h.call('list-side-question-history'), [{ conversationId, createdAt, target: 'Target 1', question: 'Why?', cardDeleted: true }]);
+  // A managed agent snapshot may report that its definition is unavailable
+  // after reactivation; that matters for continuation, not a read-only view.
+  h.conversation.status = 'error'; h.conversation.error = 'Plugin agent definition unavailable';
   const archived = await h.call('read-side-question-history', { conversationId });
   assert.deepEqual(archived.messages, [{ role: 'user', text: 'Why?' }, { role: 'assistant', text: 'Because.' }]);
-  assert.equal(archived.answering, false);
+  assert.equal(archived.answering, false); assert.equal(archived.error, undefined);
   await assert.rejects(h.call('ask-side-question', { sessionId, conversationId, requestId: randomUUID(), question: 'More?' }), /not active/);
   assert.equal(h.agents.definitions.size, 0); assert.equal(h.conversation.messages.length, 2);
 });
