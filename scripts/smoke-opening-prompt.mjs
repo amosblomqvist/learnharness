@@ -270,7 +270,7 @@ try {
 	assert.ok(rejectedRsc.includes(deletePath));
 	const deleteId = deletePath.split("/").at(-1);
 	assert.deepEqual(JSON.parse(await stash(deleteId)), { text: "", attempted: true, imageCount: 1 });
-	await page.locator('a[aria-label="Home"]').click();
+	await page.locator('[data-lh-sidebar-top] a[href="/"]').click();
 	await page.waitForFunction(() => location.pathname === "/");
 	assert.ok(await stash(deleteId), "ordinary navigation must keep the handoff");
 	const row = `[data-session-id="${deleteId}"]`;
@@ -332,7 +332,7 @@ try {
 	checks.push("real sessionStorage quota: removal keeps the visible edit, preserves older recoverable text, and clears the image warning without replay");
 	mode = "accepted";
 
-	for (const [source, route, link] of [["/", "/chat/new", '[data-testid="new-session"]'], ["/chat/new", "/", 'a[aria-label="Home"]']]) {
+	for (const [source, route, link] of [["/", "/chat/new", '[data-testid="new-session"]'], ["/chat/new", "/", '[data-lh-sidebar-top] a[href="/"]']]) {
 		await open(source);
 		const posted = posts.length;
 		await page.evaluate(() => {

@@ -1,5 +1,5 @@
 import type { InteractionLayer, InteractionLayersController } from "./interaction-layers";
-import { panelIdentityKey, rightPanelLayouts, type PanelIdentity, type PanelIntent, type PanelLayout, type PanelLayoutStore, type PanelViewKey } from "./right-panel-layout";
+import { absorbPanels, panelIdentityKey, rightPanelLayouts, tidyPanels, type PanelIdentity, type PanelIntent, type PanelLayout, type PanelLayoutStore, type PanelViewKey } from "./right-panel-layout";
 
 export interface RightPanelEntry {
 	id: string;
@@ -15,7 +15,30 @@ export interface RightPanelEntry {
 	/** Stable layout identity, distinct from this live DOM entry's ID. */
 	identity?: PanelIdentity;
 }
-interface PanelSnapshot { entries: readonly RightPanelEntry[]; active: string | null; visible: boolean; preferredWidth?: number }
+/** One of the panels side by side, as shown now. When there isn't room for them
+ * all, the last ones are shown as part of the one before them. One whose tabs
+ * aren't here leaves its space to that one too, or to the next if it is first. */
+export interface RightPanelColumn {
+	readonly id: number;
+	readonly panels: readonly number[];
+	readonly entries: readonly RightPanelEntry[];
+	readonly active: string;
+	/** What it asks for. It gets less when there isn't room. */
+	readonly width: number;
+}
+/** The room there is, and how wide panels are until that is chosen. */
+export interface PanelFrame { readonly total: number; readonly chromeMinimum: number; readonly base: number; readonly first: number }
+interface PanelWidth { readonly id: number; readonly width: number }
+const sum = (items: readonly number[]) => items.reduce((all, item) => all + item, 0);
+interface PanelSnapshot {
+	/** Every tab, left to right. */
+	entries: readonly RightPanelEntry[];
+	columns: readonly RightPanelColumn[];
+	/** The shown tab of the panel used last. */
+	active: string | null;
+	visible: boolean;
+	preferredWidth?: number;
+}
 export interface PanelOpening {
 	readonly signal: AbortSignal;
 	readonly intent: PanelIntent;
@@ -24,7 +47,7 @@ export interface PanelOpening {
 	fail(): void;
 	dispose(): void;
 }
-const EMPTY: PanelSnapshot = { entries: [], active: null, visible: false };
+const EMPTY: PanelSnapshot = { entries: [], columns: [], active: null, visible: false };
 const regions = new WeakMap<HTMLElement, ReturnType<typeof createRightPanelState>>();
 export const NATIVE_SIDE_PANEL = "native-side-question";
 export const NATIVE_SIDE_PANEL_IDENTITY = [NATIVE_SIDE_PANEL] as const;
@@ -32,19 +55,29 @@ const entryKey = (entry: RightPanelEntry) => entry.identity ? panelIdentityKey(e
 const sameIdentity = (a: PanelIdentity, b: PanelIdentity) => panelIdentityKey(a) === panelIdentityKey(b);
 const emptyLayout: PanelLayout = { entries: [], recent: [], active: null, visible: false };
 const touch = (keys: readonly string[], key: string) => [...keys.filter(item => item !== key), key];
-function remember(layout: PanelLayout, intent: PanelIntent): PanelLayout {
+const NO_COLUMNS: ReadonlySet<number> = new Set();
+const inPanel = ({ panel: _, ...intent }: PanelIntent, panel: number | undefined): PanelIntent => panel ? { ...intent, panel } : intent;
+/** A new tab goes in `panel`. One already there stays in its own. */
+function remember(layout: PanelLayout, intent: PanelIntent, panel: number): PanelLayout {
 	const exists = layout.entries.some(entry => sameIdentity(entry.id, intent.id));
-	return { ...layout, entries: exists ? layout.entries.map(entry => sameIdentity(entry.id, intent.id) ? intent : entry) : [...layout.entries, intent],
+	return tidyPanels({ ...layout, entries: exists ? layout.entries.map(entry => sameIdentity(entry.id, intent.id) ? inPanel(intent, entry.panel) : entry) : [...layout.entries, inPanel(intent, panel)],
 		recent: [...layout.recent.filter(id => !sameIdentity(id, intent.id)), intent.id], active: intent.id, visible: true,
-		floating: layout.floating?.filter(entry => !sameIdentity(entry.id, intent.id)) };
+		floating: layout.floating?.filter(entry => !sameIdentity(entry.id, intent.id)) });
 }
-function forget(layout: PanelLayout, id: PanelIdentity): PanelLayout {
+/** `panels` are those shown together with the tab's own. */
+function forget(layout: PanelLayout, id: PanelIdentity, panels?: readonly number[]): PanelLayout {
 	const entries = layout.entries.filter(entry => !sameIdentity(entry.id, id));
-	const recent = layout.recent.filter(entry => !sameIdentity(entry, id));
-	return { ...layout, entries, recent, active: recent.at(-1) ?? null, visible: entries.length > 0 && layout.visible };
+	let recent = layout.recent.filter(entry => !sameIdentity(entry, id));
+	if (layout.active && sameIdentity(layout.active, id)) {
+		// The panel it was in stays the one used last while it has other tabs.
+		const panelOf = (id: PanelIdentity) => layout.entries.find(entry => sameIdentity(entry.id, id))?.panel ?? 0;
+		const near = panels ?? [panelOf(id)], next = recent.findLast(entry => near.includes(panelOf(entry)));
+		if (next) recent = [...recent.filter(entry => entry !== next), next];
+	}
+	return tidyPanels({ ...layout, entries, recent, active: recent.at(-1) ?? null, visible: entries.length > 0 && layout.visible });
 }
-function float(layout: PanelLayout, intent: PanelIntent): PanelLayout {
-	return { ...forget(layout, intent.id), floating: [...layout.floating?.filter(entry => !sameIdentity(entry.id, intent.id)) ?? [], intent] };
+function float(layout: PanelLayout, intent: PanelIntent, panels?: readonly number[]): PanelLayout {
+	return { ...forget(layout, intent.id, panels), floating: [...layout.floating?.filter(entry => !sameIdentity(entry.id, intent.id)) ?? [], inPanel(intent, undefined)] };
 }
 
 /** Private page-local registry. Live DOM and remembered opening intent have
@@ -62,8 +95,18 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 	let layoutStore: PanelLayoutStore | undefined;
 	let detachLayout: (() => void) | undefined;
 	let updatingLayout = false;
-	let preferredWidth: number | undefined;
-	let widthDirty = false;
+	/** Whether the saved widths were read, after which the ones here lead. */
+	let widthsRead = true;
+	/** Panels whose width changed since it was last saved. */
+	const dirtyWidths = new Set<number>();
+	/** The panel each tab is in, by its key. */
+	const placement = new Map<string, number>();
+	/** Panels left to right, with the widths chosen for them. */
+	let panelOrder: number[] = [];
+	const panelWidths = new Map<number, number>();
+	/** How many panels there is room for. */
+	let capacity = Infinity;
+	let frame: PanelFrame = { total: 0, chromeMinimum: 0, base: 352, first: 352 };
 	// Use of a live fallback is page-local authority, not a saved selection.
 	let usedEntry: string | null = null;
 	const attachedIntents = new Map<string, PanelIntent>();
@@ -107,14 +150,134 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		revealButton.toggleAttribute("inert", hidden);
 		if (hidden) revealButton.setAttribute("aria-hidden", "true"); else revealButton.removeAttribute("aria-hidden");
 	};
+	const panelOf = (entry: RightPanelEntry) => placement.get(entryKey(entry)) ?? 0;
+	const preferredWidth = () => panelWidths.get(0) ?? layoutStore?.legacyWidth;
+	const widthOf = (panel: number) => (panel ? panelWidths.get(panel) : preferredWidth()) ?? (panel ? frame.base : frame.first);
+	const setWidth = (panel: number, width: number) => { panelWidths.set(panel, width); dirtyWidths.add(panel); };
+	const columnsFor = (entries: readonly RightPanelEntry[], active: string | null): RightPanelColumn[] => {
+		const live = new Set(entries.map(panelOf)), groups = groupPanels([...new Set([...panelOrder, ...live])], live, capacity);
+		const widths = fitPanels(groups.map(panels => sum(panels.map(widthOf))), frame.chromeMinimum);
+		return groups.map((panels, index) => {
+			const shown = panels.flatMap(id => entries.filter(entry => panelOf(entry) === id));
+			return { id: panels.find(id => live.has(id))!, panels, entries: shown, active: shown.some(entry => entry.id === active) ? active! : activeFor(shown)!, width: widths[index]! };
+		});
+	};
+	const shownWidths = (wanted: readonly number[]) => frame.total ? panelColumnWidths(wanted, frame.total, frame.chromeMinimum) : wanted;
+	/** The widths after `change`, for panels `ids` of which `live` have tabs to show.
+	 * While there isn't room for what they ask, the change is made to what is
+	 * shown, and they ask for as much together as before. */
+	const reshape = (ids: readonly number[], live: ReadonlySet<number>, change: (panels: readonly PanelWidth[]) => readonly PanelWidth[], near: readonly number[] = []): PanelWidth[] => {
+		const { columns } = snapshot, groups = groupPanels(ids, live, capacity), wanted = columns.map(column => column.width);
+		const apply = (widths: readonly number[]) => {
+			const changed = new Map(change(columns.length ? shareWidths(columns.map(column => column.panels.map(id => ({ id, width: widthOf(id) }))), widths) : panelOrder.map(id => ({ id, width: widthOf(id) }))).map(panel => [panel.id, panel]));
+			const panels = (groups.length ? groups : [ids]).map(group => group.map(id => changed.get(id) ?? { id, width: widthOf(id) })), sums = panels.map(items => sum(items.map(item => item.width)));
+			return { panels, widths: groups.length ? fitPanels(sums, frame.chromeMinimum, groups.map(group => group.some(id => near.includes(id)))) : sums };
+		};
+		const asked = apply(wanted), seen = apply(shownWidths(wanted));
+		if (!groups.length || shownWidths(asked.widths).every((width, index) => Math.abs(width - seen.widths[index]!) < 0.01)) return shareWidths(asked.panels, asked.widths);
+		const min = panelMinimums(groups.length, frame.chromeMinimum), more = (sum(asked.widths) - sum(seen.widths)) / (sum(seen.widths) - sum(min));
+		return shareWidths(seen.panels, seen.widths.map((width, index) => width + (width - min[index]!) * more));
+	};
+	/** Sets widths by shown panel, and makes the others ask for what they got. */
+	const chooseWidths = (widths?: ReadonlyMap<number, number>) => {
+		for (const { id, panels, width } of snapshot.columns) {
+			for (const panel of shareWidths([panels.map(id => ({ id, width: widthOf(id) }))], [widths?.get(id) ?? width])) {
+				if (widths?.has(id) || Math.abs(panel.width - widthOf(panel.id)) > 0.01) setWidth(panel.id, panel.width);
+			}
+		}
+	};
+	/** Whether panels shown as `groups` take the same places as now. Then what
+	 * they are raised to for a minimum stays temporary. */
+	const samePlaces = (groups: readonly (readonly number[])[], width: (panel: number) => number) => groups.length === snapshot.columns.length
+		&& groups.every((panels, index) => Math.abs(sum(panels.map(width)) - sum(snapshot.columns[index]!.panels.map(widthOf))) < 0.01);
+	/** Before a change after which only `live` panels have tabs to show. */
+	const keepWidths = (live: ReadonlySet<number>) => {
+		const groups = groupPanels(panelOrder, live, capacity);
+		if (groups.length && !samePlaces(groups, widthOf)) chooseWidths();
+	};
+	/** The panels with tabs, also ones that aren't here yet or that this build doesn't know. */
+	const keptPanels = () => new Set([...placement.values(), ...layout.newerPanels ?? []]);
+	/** Closes the panels without tabs, and tells whether there were any. */
+	const settlePanels = () => {
+		const kept = keptPanels(), ids = panelOrder.filter(id => kept.has(id));
+		if (ids.length === panelOrder.length) return false;
+		if (ids.length) {
+			const live = new Set(snapshot.entries.flatMap(entry => placement.get(entryKey(entry)) ?? []));
+			const absorb = (panels: readonly PanelWidth[]) => absorbPanels(panels, id => kept.has(id));
+			const own = absorb(panelOrder.map(id => ({ id, width: widthOf(id) }))), widths = new Map(own.map(panel => [panel.id, panel.width]));
+			for (const { id, width } of samePlaces(groupPanels(ids, live, capacity), id => widths.get(id)!) ? own : reshape(ids, live, absorb)) setWidth(id, width);
+		} else if (panelOrder.length > 1 || panelOrder[0]) {
+			// The next panel to open is as wide as they were.
+			setWidth(0, sum(panelOrder.map(widthOf)));
+		}
+		panelOrder = ids;
+		return true;
+	};
+	/** The tab that has focus, or whose Close button has. */
+	const focusedTab = () => region.ownerDocument.activeElement?.closest<HTMLElement>("[data-right-panel-tab-slot]")?.dataset.rightPanelTabSlot;
+	const inOrder = (entries: readonly RightPanelEntry[]) => [...entries].sort((a, b) => order.indexOf(entryKey(a)) - order.indexOf(entryKey(b)));
+	/** The shown panels whose tabs, or which of them is shown, publishing this changes. */
+	const changedColumns = (entries: readonly RightPanelEntry[], active: string | null): ReadonlySet<number> => {
+		const next = columnsFor(inOrder(entries), active), tabs = (column: RightPanelColumn | undefined) => column && JSON.stringify([column.active, column.entries.map(entry => entry.id)]);
+		return new Set(snapshot.columns.filter(column => tabs(column) !== tabs(next.find(item => item.id === column.id))).map(column => column.id));
+	};
+	const columnOf = (id: string | null | undefined) => snapshot.columns.find(column => column.entries.some(entry => entry.id === id));
+	const isShown = (id: string) => snapshot.visible && columnOf(id)?.active === id;
+	const entryOf = (id: string | null | undefined) => snapshot.entries.find(entry => entry.id === id);
+	/** The panel an element of this region is in, else the one used last. */
+	const columnAt = (element: Element | null) => {
+		const id = region.contains(element) ? element?.closest<HTMLElement>("[data-right-panel-in]")?.dataset.rightPanelIn : undefined;
+		return snapshot.columns.find(column => String(column.id) === id) ?? columnOf(snapshot.active);
+	};
+	const panelsWith = (identity: PanelIdentity) => columnOf(snapshot.entries.find(entry => entry.identity && sameIdentity(entry.identity, identity))?.id)?.entries.map(panelOf);
+	/** The tab that showing `id` hides. */
+	const hiddenBy = (id: string | null) => { const shown = columnOf(id)?.active; return shown === id ? undefined : entryOf(shown); };
+	const placeNew = (key: string) => {
+		if (placement.has(key)) return;
+		const used = entryOf(snapshot.active);
+		placement.set(key, used ? panelOf(used) : panelOrder[0] ?? 0);
+	};
+	const syncPanels = () => {
+		for (const { id, panel = 0 } of layout.entries) placement.set(panelIdentityKey(id), panel);
+		const saved = layout.panels?.map(panel => panel.id) ?? (layout.entries.length || layout.newerPanels?.length ? [0] : []);
+		const live = new Set(snapshot.entries.map(panelOf)), kept = panelOrder.filter(id => saved.includes(id) || live.has(id));
+		panelOrder = String(kept.filter(id => saved.includes(id))) === String(saved) ? kept : [...saved, ...kept.filter(id => !saved.includes(id))];
+		if (widthsRead) return;
+		widthsRead = layoutStore?.ready ?? true;
+		for (const { id, width } of [...layout.panels ?? [], { id: 0, width: layout.width }]) if (width !== undefined && !dirtyWidths.has(id)) panelWidths.set(id, width);
+	};
+	/** The saved panels with the widths they have here. Tabs that aren't saved
+	 * leave the width of their panels to the others. */
+	const withWidths = (previous: PanelLayout, ids: readonly number[] = panelOrder, widths: ReadonlyMap<number, number> = panelWidths): PanelLayout => {
+		const saved = previous.panels?.map(panel => panel.id) ?? [0];
+		// Saved panels that weren't read yet stay as they are.
+		if ([...previous.entries.map(({ panel = 0 }) => panel), ...previous.newerPanels ?? []].some(id => !ids.includes(id))) ids = saved;
+		const width = widths.get(0) ?? previous.width;
+		return tidyPanels({ ...previous, ...(width !== undefined && { width }), panels: ids.map(id => {
+			const width = id ? widths.get(id) ?? previous.panels?.find(panel => panel.id === id)?.width : undefined;
+			return { id, ...(width !== undefined && { width }) };
+		}) });
+	};
+	/** The saved layout with its tabs ordered and placed as they are here. */
+	const arrange = (previous: PanelLayout): PanelLayout => {
+		const at = (entry: PanelIntent) => order.indexOf(panelIdentityKey(entry.id));
+		return withWidths({ ...previous, entries: previous.entries.map(entry => inPanel(entry, placement.get(panelIdentityKey(entry.id)) ?? entry.panel)).sort((a, b) => at(a) - at(b)) });
+	};
 	const publish = (entries: readonly RightPanelEntry[], active: string | null, visible = snapshot.visible, animate = false) => {
-		entries = [...entries].sort((a, b) => order.indexOf(entryKey(a)) - order.indexOf(entryKey(b)));
+		const columns = columnsFor(inOrder(entries), active);
+		entries = columns.flatMap(column => column.entries);
 		visible &&= entries.length > 0 && !narrow;
 		if (visible !== snapshot.visible) {
 			if (animate && entries.length && !narrow) beginMotion(); else finishMotion();
 		} else if (!entries.length) finishMotion();
 		for (const entry of entries) {
-			const hidden = entry.id !== active;
+			const column = columns.findIndex(item => item.entries.includes(entry));
+			const hidden = columns[column]!.active !== entry.id;
+			// Panels are grid columns, so a tab changes panel without its content
+			// moving in the DOM, which would reload a frame in it.
+			entry.root.style.gridColumn = String(column + 1);
+			entry.root.style.gridRow = "2";
+			entry.root.dataset.rightPanelIn = String(columns[column]!.id);
 			entry.root.id = `${region.id}-entry-${entry.id}`;
 			entry.root.setAttribute("role", "tabpanel");
 			entry.root.setAttribute("aria-labelledby", `${region.id}-tab-${entry.id}`);
@@ -124,7 +287,9 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			if (hidden) entry.root.setAttribute("aria-hidden", "true");
 			else entry.root.removeAttribute("aria-hidden");
 		}
-		snapshot = { entries, active, visible, preferredWidth };
+		const focused = region.ownerDocument.activeElement, tab = focusedTab();
+		const from = region.contains(focused) && focused!.closest("[data-right-panel-header]") ? columnAt(focused) : undefined, kept = from && captureRetirement(undefined);
+		snapshot = { entries, columns, active, visible, preferredWidth: preferredWidth() };
 		// Publish eligibility synchronously, before dependent widget/menu listeners.
 		region.toggleAttribute("data-right-panel-retained", entries.length > 0);
 		region.hidden = !visible;
@@ -132,16 +297,23 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		if (visible) region.removeAttribute("aria-hidden"); else region.setAttribute("aria-hidden", "true");
 		syncReveal();
 		for (const listener of listeners) listener();
+		if (!from || !kept || !visible) return;
+		// React replaces a tab that changes panel, and the Unpin of the tab shown
+		// there. The new tab gets the focus, or else the content does.
+		const now = columns.find(column => column.id === from.id);
+		if (tab ? columnOf(tab) && columnOf(tab) !== now : focused!.closest("[data-right-panel-native-pin], [data-right-panel-unpin]") && now?.active !== from.active) retire({ ...kept, moveFocus: true }, null, true, tab);
 	};
-	const anchoredToPanel = (layers: readonly InteractionLayer[], entry: RightPanelEntry | undefined, wholeRegion: boolean, includeHeader: boolean) => {
+	/** Whether an element is in the header of one of these panels. */
+	const inHeader = (element: Element | null, headers: ReadonlySet<number>) => region.contains(element) && headers.has(Number(element?.closest<HTMLElement>("[data-right-panel-header]")?.dataset.rightPanelIn));
+	const anchoredToPanel = (layers: readonly InteractionLayer[], entry: RightPanelEntry | undefined, wholeRegion = false, headers: ReadonlySet<number> = NO_COLUMNS) => {
 		const belongs = (layer: InteractionLayer, seen = new Set<InteractionLayer>()): boolean => {
 			// A whole-pane picker retains a panel origin just like an anchored
 			// popup. Retiring that origin closes the picker, not global dialogs.
 			const anchoredPicker = layer.kind === "view" && layer.rootRef.current?.hasAttribute("data-plugin-knowledge-picker-pane");
-			if ((!entry && !wholeRegion && !includeHeader) || (layer.kind !== "popup" && !anchoredPicker) || seen.has(layer)) return false;
+			if ((!entry && !wholeRegion && !headers.size) || (layer.kind !== "popup" && !anchoredPicker) || seen.has(layer)) return false;
 			seen.add(layer);
 			const anchor = layer.anchorRef?.current;
-			if (anchor && ((wholeRegion ? region : entry?.root)?.contains(anchor) || (includeHeader && region.contains(anchor) && anchor.closest("[data-right-panel-header]")))) return true;
+			if (anchor && ((wholeRegion ? region : entry?.root)?.contains(anchor) || inHeader(anchor, headers))) return true;
 			const owner = interaction.ownerOf(anchor ?? null) ?? (layer.ownerId ? interaction.getLayer(layer.ownerId) : undefined);
 			return !!owner && belongs(owner, seen);
 		};
@@ -149,12 +321,13 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 	};
 	// Capture ownership BEFORE publishing: a panel listener may dispose a
 	// portaled menu synchronously, and its nested anchors can disappear with it.
-	const captureRetirement = (entry: RightPanelEntry | undefined, { chromeChanges = false, wholeRegion = false, includeReveal = false, includeHeader = false, retireTabsExcept = undefined as string | null | undefined } = {}) => {
+	// `headers` are the panels whose header changes; the others keep their menus and focus.
+	const captureRetirement = (entry: RightPanelEntry | undefined, { chromeChanges = false, wholeRegion = false, includeReveal = false, headers = NO_COLUMNS, retireTabsExcept = undefined as string | null | undefined } = {}) => {
 		const layers = interaction.getSnapshot();
-		const anchoredLayers = anchoredToPanel(layers, entry, wholeRegion, includeHeader);
+		const anchoredLayers = anchoredToPanel(layers, entry, wholeRegion, headers);
 		const focused = region.ownerDocument.activeElement;
 		const focusedSlot = (focused as Element | null)?.closest?.<HTMLElement>("[data-right-panel-tab-slot]")?.dataset.rightPanelTabSlot;
-		const disappearingChrome = chromeChanges && region.contains(focused) && (!!focusedSlot && (retireTabsExcept !== undefined ? focusedSlot !== retireTabsExcept : focusedSlot === entry?.id) ||
+		const disappearingChrome = chromeChanges && inHeader(focused, headers) && (!!focusedSlot && (retireTabsExcept !== undefined ? focusedSlot !== retireTabsExcept : focusedSlot === entry?.id) ||
 			!!(focused as Element | null)?.closest?.("[data-right-panel-more]") || entry?.id === NATIVE_SIDE_PANEL && !!(focused as Element | null)?.closest?.("[data-right-panel-native-pin]") ||
 			!!entry?.unpin && !!(focused as Element | null)?.closest?.("[data-right-panel-unpin]"));
 		const moveFocus = disappearingChrome || (wholeRegion && region.contains(focused)) || (includeReveal && focused === revealButton && !!revealButton) ||
@@ -185,9 +358,9 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			const active = snapshot.entries.find(item => item.id === snapshot.active);
 			if (tabId && snapshot.visible && active?.id === tabId) {
 				const tab = doc.getElementById(`${region.id}-tab-${tabId}`);
-				if (!committed && !interaction.isElementEligible(tab)) {
-					// Overflow selection can reveal a previously hidden tab only
-					// in the next React commit. Keep the exact focus authority.
+				if (!committed && (!interaction.isElementEligible(tab) || !inHeader(tab, new Set([columnOf(tabId)!.id])))) {
+					// The next React commit reveals a tab from the overflow, or
+					// replaces one that changed panel. Keep the exact focus authority.
 					completeTabFocus = afterCommit; cancelPendingFocus = cancel; return;
 				}
 				if (focus(tab)) { cancel(); return; }
@@ -230,7 +403,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 	const saveSelection = (entry: RightPanelEntry) => {
 		if (entry.unpin && !entry.identity) return; // An ad hoc pin does not select or reveal a saved intent.
 		const intent = attachedIntents.get(entryKey(entry));
-		savedMutation(previous => intent ? remember(previous, intent) : { ...previous, visible: previous.entries.length > 0 });
+		savedMutation(previous => intent ? remember(previous, intent, panelOf(entry)) : { ...previous, visible: previous.entries.length > 0 });
 	};
 	const activeFor = (entries: readonly RightPanelEntry[]) => {
 		for (const key of [...recent].reverse()) {
@@ -240,13 +413,28 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		return entries.at(-1)?.id ?? null;
 	};
 	const trackUse = (event: Event) => {
-		if (!event.isTrusted || !currentPage() || !snapshot.visible || !snapshot.active || snapshot.active === usedEntry) return;
-		const entry = snapshot.entries.find(item => item.id === snapshot.active);
+		if (!event.isTrusted || !currentPage() || !snapshot.visible || !snapshot.active) return;
 		const target = event.target as Node | null;
-		if (!entry || !target || typeof target.nodeType !== "number") return;
+		if (!target || typeof target.nodeType !== "number") return;
+		// The panel the learner is in is where new tabs open and shortcuts act.
+		if (snapshot.columns.length > 1) {
+			const used = columnOf(snapshot.active);
+			const column = region.contains(target) ? columnAt(target as Element) : snapshot.columns.find(item => item !== used &&
+				anchoredToPanel(interaction.getSnapshot(), entryOf(item.active)).some(layer => layer.rootRef.current?.contains(target)));
+			if (column && column !== used) {
+				const entry = entryOf(column.active)!;
+				usedEntry = null;
+				recent = touch(recent, entryKey(entry));
+				saveSelection(entry);
+				publish(snapshot.entries, entry.id);
+			}
+		}
+		if (event.type === "focusin" || snapshot.active === usedEntry) return;
+		const entry = entryOf(snapshot.active);
+		if (!entry) return;
 		const slot = (target as Element).closest?.<HTMLElement>("[data-right-panel-tab-slot]");
 		if (entry.root.contains(target) || (region.contains(slot ?? null) && slot?.dataset.rightPanelTabSlot === entry.id) ||
-			anchoredToPanel(interaction.getSnapshot(), entry, false, false).some(layer => layer.rootRef.current?.contains(target))) usedEntry = entry.id;
+			anchoredToPanel(interaction.getSnapshot(), entry).some(layer => layer.rootRef.current?.contains(target))) usedEntry = entry.id;
 	};
 	const passiveActiveFor = (entries: readonly RightPanelEntry[]) => {
 		const next = activeFor(entries);
@@ -255,7 +443,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		// A delayed source still attaches below, but must not inert a live
 		// fallback that the learner has started using. Check actual ownership
 		// too, in case focus predates the event observer or a portal attached.
-		if (usedEntry === current.id || (snapshot.visible && captureRetirement(current, { includeHeader: true, chromeChanges: true, retireTabsExcept: next }).moveFocus)) {
+		if (usedEntry === current.id || (snapshot.visible && captureRetirement(current, { headers: changedColumns(entries, next), chromeChanges: true, retireTabsExcept: next }).moveFocus)) {
 			usedEntry = current.id;
 			return current.id;
 		}
@@ -288,11 +476,14 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		layout = layoutStore.get(layoutKey);
 		order = mergeKeys(order, layout.entries.map(entry => panelIdentityKey(entry.id)));
 		recent = mergeKeys(recent, layout.recent.map(panelIdentityKey));
-		if (!widthDirty) preferredWidth = layout.width ?? layoutStore.legacyWidth;
+		const known = new Set([...snapshot.entries.map(entryKey), ...layout.entries.map(entry => panelIdentityKey(entry.id))]);
+		for (const key of placement.keys()) if (!known.has(key)) placement.delete(key);
+		settlePanels();
+		syncPanels();
 		if (!snapshot.entries.some(entry => entry.unpin && !entry.identity) && (layout.entries.length || !snapshot.entries.some(entry => !entry.identity))) wantsVisible = layout.visible;
 		const active = passiveActiveFor(snapshot.entries);
 		const retirement = active !== snapshot.active || (snapshot.visible && !wantsVisible)
-			? captureRetirement(snapshot.entries.find(item => item.id === snapshot.active), { wholeRegion: !wantsVisible, includeHeader: true, chromeChanges: active !== snapshot.active, retireTabsExcept: active }) : undefined;
+			? captureRetirement(wantsVisible ? hiddenBy(active) : entryOf(snapshot.active), { wholeRegion: !wantsVisible, headers: changedColumns(snapshot.entries, active), chromeChanges: active !== snapshot.active, retireTabsExcept: active }) : undefined;
 		publish(snapshot.entries, active, wantsVisible);
 		if (retirement) retire(retirement, null, false);
 	};
@@ -304,7 +495,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		saveSelection(entry);
 		recent = touch(recent, entryKey(entry));
 		if (snapshot.active === id && (snapshot.visible || narrow)) return;
-		const retirement = captureRetirement(snapshot.entries.find(item => item.id === snapshot.active), { includeReveal: !snapshot.visible, includeHeader: true, chromeChanges: snapshot.active !== id, retireTabsExcept: id });
+		const retirement = captureRetirement(hiddenBy(id), { includeReveal: !snapshot.visible, headers: changedColumns(snapshot.entries, id), chromeChanges: snapshot.active !== id, retireTabsExcept: id });
 		publish(snapshot.entries, id, true, animate);
 		retire(retirement, null, true, focusTab ? id : undefined);
 	};
@@ -313,6 +504,8 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		const key = entryKey(entry);
 		if (!order.includes(key)) order.push(key);
 		if (!recent.includes(key)) recent.push(key);
+		placeNew(key);
+		if (!panelOrder.includes(placement.get(key)!)) panelOrder.push(placement.get(key)!);
 		if (explicit) {
 			usedEntry = null;
 			finishMotion(); wantsVisible = true; recent = touch(recent, key);
@@ -323,27 +516,30 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		}
 		const entries = [...snapshot.entries.filter(item => item.id !== entry.id), entry];
 		const active = explicit ? activeFor(entries) : passiveActiveFor(entries);
-		const retirement = active !== snapshot.active ? captureRetirement(snapshot.entries.find(item => item.id === snapshot.active), { chromeChanges: true, includeReveal: !snapshot.visible, includeHeader: true, retireTabsExcept: active }) : undefined;
+		const shown = active === entry.id ? columnsFor(inOrder(entries), active).find(column => column.active === active)!.entries
+			.find(item => item.id !== active && snapshot.columns.some(column => column.active === item.id)) : hiddenBy(active);
+		const retirement = active !== snapshot.active ? captureRetirement(shown, { chromeChanges: true, includeReveal: !snapshot.visible, headers: changedColumns(entries, active), retireTabsExcept: active }) : undefined;
 		publish(entries, active, wantsVisible);
 		// A move owns its own focus handoff. Retire the other tab's
 		// popups, but don't jump focus ahead of the moved content.
 		if (retirement) retire(retirement, null, explicit && !entry.unpin);
 	};
 	const rememberIntent = (intent: PanelIntent) => {
-		savedMutation(previous => remember(previous, intent));
 		const key = panelIdentityKey(intent.id);
+		placeNew(key);
 		if (!order.includes(key)) order.push(key);
+		savedMutation(previous => arrange(remember(previous, intent, placement.get(key)!)));
 		recent = touch(recent, key);
 		wantsVisible = true;
 	};
 	const flushWidth = () => {
-		if (!widthDirty || preferredWidth === undefined || !layoutKey || !layoutStore) return;
-		widthDirty = false;
-		const width = preferredWidth;
+		if (!dirtyWidths.size || !layoutKey || !layoutStore) return;
+		const ids = [...panelOrder], widths = new Map(panelWidths);
+		dirtyWidths.clear();
 		// Page cleanup may already have fired the exact signal: the final user
 		// drag still belongs to this key, never the successor's boundary.
 		updatingLayout = true;
-		try { layoutStore.update(layoutKey, previous => ({ ...previous, width })); layout = layoutStore.get(layoutKey); }
+		try { layoutStore.update(layoutKey, previous => withWidths(previous, ids, widths)); layout = layoutStore.get(layoutKey); }
 		finally { updatingLayout = false; }
 	};
 	const remove = (id: string, restoreFocus = true) => {
@@ -352,13 +548,18 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		if (usedEntry === id) usedEntry = null;
 		finishMotion();
 		const key = entryKey(entry);
+		if (currentPage()) keepWidths(new Set(snapshot.entries.filter(item => item !== entry).map(panelOf)));
 		attachedIntents.delete(key);
 		if (!entry.identity || !layout.entries.some(item => sameIdentity(item.id, entry.identity!))) {
-			recent = recent.filter(item => item !== key); order = order.filter(item => item !== key);
+			recent = recent.filter(item => item !== key); order = order.filter(item => item !== key); placement.delete(key);
+			if (currentPage()) { settlePanels(); flushWidth(); }
 		}
 		const remaining = snapshot.entries.filter(item => item.id !== id);
-		const active = snapshot.active === id ? activeFor(remaining) : snapshot.active;
-		const retirement = captureRetirement(entry, { chromeChanges: true, includeHeader: true, wholeRegion: snapshot.entries.length === 1, includeReveal: !snapshot.visible && snapshot.entries.length === 1,
+		// Its panel stays the one used last while it has other tabs.
+		const active = snapshot.active === id ? activeFor(columnOf(id)!.entries.filter(item => item.id !== id)) ?? activeFor(remaining) : snapshot.active;
+		const heir = remaining.find(item => item.id === active);
+		if (snapshot.active === id && heir && !recent.includes(key)) recent = touch(recent, entryKey(heir));
+		const retirement = captureRetirement(entry, { chromeChanges: true, headers: changedColumns(remaining, active), wholeRegion: snapshot.entries.length === 1, includeReveal: !snapshot.visible && snapshot.entries.length === 1,
 			retireTabsExcept: snapshot.active === id ? active : undefined });
 		if (!remaining.length && !layout.entries.length) wantsVisible = false;
 		publish(remaining, active, wantsVisible);
@@ -367,7 +568,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 	const forgetIntent = (identity: PanelIdentity, bothPlacements = false) => {
 		if (!currentPage()) return;
 		savedMutation(previous => {
-			const next = forget(previous, identity);
+			const next = forget(previous, identity, panelsWith(identity));
 			return bothPlacements ? { ...next, floating: next.floating?.filter(entry => !sameIdentity(entry.id, identity)) } : next;
 		});
 		const key = panelIdentityKey(identity), attempt = attempts.get(key);
@@ -378,6 +579,60 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		if (entry) remove(entry.id);
 		attempt?.controller.abort();
 		order = order.filter(item => item !== key); recent = recent.filter(item => item !== key);
+		if (placement.delete(key) && settlePanels()) { flushWidth(); publish(snapshot.entries, snapshot.active); }
+	};
+	/** Puts a tab in `panel`, before the tab `before` or last, and shows it. */
+	const move = (entry: RightPanelEntry, panel: number, before?: RightPanelEntry) => {
+		const key = entryKey(entry), next = order.filter(item => item !== key);
+		const last = next.findLastIndex(item => placement.get(item) === panel);
+		next.splice(before ? next.indexOf(entryKey(before)) : last < 0 ? next.length : last + 1, 0, key);
+		const target = snapshot.columns.find(column => column.panels.includes(panel)), hides = target && target.active !== entry.id ? entryOf(target.active) : undefined;
+		order = next;
+		placement.set(key, panel);
+		settlePanels();
+		finishMove(entry, hides);
+	};
+	/** Saves and shows where the tabs are now, with this one shown. */
+	const finishMove = (entry: RightPanelEntry, hides?: RightPanelEntry) => {
+		recent = touch(recent, entryKey(entry));
+		const retirement = captureRetirement(hides, { chromeChanges: true, headers: changedColumns(snapshot.entries, entry.id), retireTabsExcept: entry.id });
+		usedEntry = null;
+		savedMutation(arrange);
+		flushWidth();
+		saveSelection(entry);
+		publish(snapshot.entries, entry.id);
+		retire(retirement);
+	};
+	/** What giving a tab its own panel on that side of a shown one would do: open
+	 * it, nothing as the tab is already there, or need more room than there is.
+	 * Right of panels joined for lack of room, it would be joined to them too. */
+	const splitResult = (id: string, column: number, side: "left" | "right"): "opens" | "same" | "full" => {
+		const from = snapshot.columns.findIndex(item => item.entries.some(entry => entry.id === id)), to = snapshot.columns.findIndex(item => item.id === column);
+		if (from < 0 || to < 0) return "same";
+		const alone = snapshot.columns[from]!.entries.length === 1;
+		if (alone && (from === to || from === to + (side === "left" ? -1 : 1))) return "same";
+		if (side === "right" && new Set(snapshot.columns[to]!.entries.map(panelOf)).size > 1) return "full";
+		return snapshot.columns.length + (alone ? 0 : 1) <= capacity ? "opens" : "full";
+	};
+	/** The panels after such a split, left to right. The new one gets half of the
+	 * one split, and one that empties leaves its width to the one beside it. */
+	const splitPanels = (id: string, column: number, side: "left" | "right") => {
+		const entry = entryOf(id), target = snapshot.columns.find(item => item.id === column);
+		if (!entry || !target || splitResult(id, column, side) !== "opens") return;
+		const panel = 1 + Math.max(0, ...panelOrder, ...keptPanels()), beside = side === "left" ? target.panels[0]! : target.panels.at(-1)!;
+		const key = entryKey(entry), kept = new Set([panel, ...layout.newerPanels ?? [], ...[...placement].flatMap(([item, at]) => item === key ? [] : [at])]);
+		const insert = (items: readonly number[]) => items.flatMap(item => item !== beside ? [item] : side === "left" ? [panel, item] : [item, panel]);
+		const ids = insert(panelOrder).filter(id => kept.has(id)), live = new Set([panel, ...snapshot.entries.filter(item => item !== entry).map(panelOf)]);
+		const groups = groupPanels(ids, live, capacity), at = groups.findIndex(group => group.includes(panel));
+		const widths = reshape(ids, live, panels => {
+			const width = new Map(panels.map(item => [item.id, item.width])), half = sum(target.panels.map(id => width.get(id)!)) / 2;
+			width.set(panel, half);
+			// A panel whose tabs aren't here may now be shown with the new one.
+			const all = [panel, ...target.panels].filter(id => kept.has(id)), beside = all.filter(id => groups[at]!.includes(id));
+			for (const part of [beside, all.filter(id => !beside.includes(id))]) for (const { id, width: share } of shareWidths([part.map(id => ({ id, width: width.get(id)! }))], [half])) width.set(id, share);
+			return absorbPanels(insert(panels.map(item => item.id)).filter(id => kept.has(id) || !target.panels.includes(id)).map(id => ({ id, width: width.get(id)! })), id => kept.has(id));
+		}, [panel, ...target.panels]);
+		return { entry, panel, ids, widths };
 	};
 	return {
 		region,
@@ -392,8 +647,11 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			layoutKey = key; layoutStore = key ? rightPanelLayouts(region.ownerDocument) : undefined;
 			layout = key && layoutStore ? layoutStore.get(key) : emptyLayout;
 			order = layout.entries.map(entry => panelIdentityKey(entry.id)); recent = layout.recent.map(panelIdentityKey);
-			widthDirty = false;
-			preferredWidth = layout.width ?? layoutStore?.legacyWidth;
+			dirtyWidths.clear(); widthsRead = false;
+			panelWidths.clear(); panelOrder = [];
+			const live = new Set(snapshot.entries.map(entryKey));
+			for (const item of placement.keys()) if (!live.has(item)) placement.delete(item);
+			syncPanels();
 			wantsVisible = layout.visible;
 			publish(snapshot.entries, activeFor(snapshot.entries), wantsVisible);
 			detachLayout = layoutStore?.subscribe(syncSavedLayout);
@@ -401,10 +659,10 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			// interactions in panel-owned controls portaled outside the split.
 			// Scripted focus can emit trusted focusin; only actual current
 			// focus (checked at passive activation) is authority on its own.
-			const useEvents = ["pointerdown", "click", "keydown", "input", "change"];
+			const useEvents = ["pointerdown", "click", "keydown", "input", "change", "focusin"];
 			const doc = region.ownerDocument;
-			if (key) for (const type of useEvents) doc.addEventListener(type, trackUse, true);
-			const stopTracking = () => { if (key) for (const type of useEvents) doc.removeEventListener(type, trackUse, true); };
+			for (const type of useEvents) doc.addEventListener(type, trackUse, true);
+			const stopTracking = () => { for (const type of useEvents) doc.removeEventListener(type, trackUse, true); };
 			const expire = () => {
 				if (pageLifetime !== signal) return;
 				stopTracking(); usedEntry = null;
@@ -420,8 +678,10 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		getLayout: () => layout,
 		getPageLifetime: () => pageLifetime,
 		isLayoutReady: () => layoutStore?.ready ?? true,
-		setPreferredWidth(width: number, commit = true) {
-			preferredWidth = width; widthDirty = true;
+		/** Widths by shown panel, as far as they changed. Joined ones share theirs. */
+		setWidths(widths: ReadonlyMap<number, number>, commit = true) {
+			chooseWidths(widths);
+			for (const [id, width] of widths) if (!snapshot.columns.some(column => column.id === id)) setWidth(id, width);
 			if (commit) flushWidth();
 			publish(snapshot.entries, snapshot.active, snapshot.visible);
 		},
@@ -437,12 +697,12 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		 * a new selection or undoing a more recent explicit Hide. */
 		updateIntent(intent: PanelIntent) {
 			if (attachedIntents.has(panelIdentityKey(intent.id))) attachedIntents.set(panelIdentityKey(intent.id), intent);
-			savedMutation(previous => ({ ...previous, entries: previous.entries.map(entry => sameIdentity(entry.id, intent.id) ? intent : entry) }));
+			savedMutation(previous => ({ ...previous, entries: previous.entries.map(entry => sameIdentity(entry.id, intent.id) ? inPanel(intent, entry.panel) : entry) }));
 		},
 		forgetIntent,
 		/** Explicit placement: remember the floating opening and remove its pin
 		 * in the same store mutation. The adapter owns the live DOM move. */
-		rememberFloating(intent: PanelIntent) { savedMutation(previous => float(previous, intent)); },
+		rememberFloating(intent: PanelIntent) { savedMutation(previous => float(previous, intent, panelsWith(intent.id))); },
 		updateFloating(intent: PanelIntent) {
 			savedMutation(previous => ({ ...previous, floating: previous.floating?.map(entry => sameIdentity(entry.id, intent.id) ? intent : entry) }));
 		},
@@ -505,11 +765,61 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			select(id);
 			if (narrow) expandWindow?.();
 		},
+		isShown,
+		/** Moves a tab into a shown panel, before another of its tabs or last. */
+		moveTab(id: string, column: number, before: string | null) {
+			const entry = entryOf(id), target = snapshot.columns.find(item => item.id === column);
+			if (!entry || !target || before === id) return;
+			const next = target.entries.find(item => item.id === before);
+			const last = target.entries.findLast(item => item.id !== id);
+			const panel = next ? panelOf(next) : last ? panelOf(last) : panelOf(entry);
+			keepWidths(new Set([panel, ...snapshot.entries.filter(item => item !== entry).map(panelOf)]));
+			move(entry, panel, next);
+		},
+		splitResult,
+		/** Moves a tab into a new panel on that side of a shown one. */
+		splitTab(id: string, column: number, side: "left" | "right") {
+			const split = splitPanels(id, column, side);
+			if (!split) return;
+			panelOrder = split.ids;
+			for (const { id, width } of split.widths) setWidth(id, width);
+			move(split.entry, split.panel);
+		},
+		/** Switches the panel of a tab that is alone in it with a shown one, or with
+		 * the panel seen there if several are joined. Places keep their widths, so
+		 * no line between panels moves. */
+		switchPanels(id: string, column: number) {
+			const entry = entryOf(id), from = columnOf(id), to = snapshot.columns.find(item => item.id === column), other = entryOf(to?.active);
+			if (!entry || !other || from === to || from!.entries.length > 1) return;
+			const one = panelOf(entry), two = panelOf(other), width = widthOf(one);
+			panelOrder = panelOrder.map(panel => panel === one ? two : panel === two ? one : panel);
+			setWidth(one, widthOf(two)); setWidth(two, width);
+			finishMove(entry);
+		},
+		setFrame(next: PanelFrame) {
+			const changed = next.base !== frame.base || next.first !== frame.first || next.chromeMinimum !== frame.chromeMinimum;
+			frame = next;
+			this.setCapacity(panelCapacity(next.total, next.chromeMinimum));
+			if (changed && snapshot.entries.length) publish(snapshot.entries, snapshot.active);
+		},
+		/** Shows as many panels as fit, joining the others to the one before them. */
+		setCapacity(next: number) {
+			if (capacity === next) return;
+			capacity = next;
+			const columns = columnsFor(snapshot.entries, snapshot.active);
+			if (columns.length === snapshot.columns.length) return;
+			// Menus of the headers that change close, and popups of the tabs that
+			// become hidden. The tab used last stays shown.
+			const headers = changedColumns(snapshot.entries, snapshot.active), hidden = snapshot.columns.filter(column => !columns.some(item => item.active === column.active));
+			const retirements = [undefined, ...hidden.map(column => entryOf(column.active))].map(entry => captureRetirement(entry, { chromeChanges: true, headers }));
+			publish(snapshot.entries, snapshot.active);
+			for (const retirement of retirements) retire(retirement);
+		},
 		finishMotion,
 		completeTabFocus() { completeTabFocus?.(); },
 		/** A fit change can retire a focused tab or its anchored More menu. */
-		retireHeaderFocus() {
-			const retirement = captureRetirement(undefined, { chromeChanges: true, includeHeader: true, retireTabsExcept: null });
+		retireHeaderFocus(column: number) {
+			const retirement = captureRetirement(undefined, { chromeChanges: true, headers: new Set([column]), retireTabsExcept: null });
 			retire(retirement, null, true);
 		},
 		/** Desktop geometry may suppress presentation, without closing entries
@@ -544,7 +854,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			wantsVisible = true;
 			saveVisibility(true);
 			if (!snapshot.visible && !narrow) {
-				const retirement = captureRetirement(entry, { includeReveal: true, includeHeader: true });
+				const retirement = captureRetirement(entry, { includeReveal: true });
 				publish(snapshot.entries, entry.id, true, true);
 				retire(retirement);
 			}
@@ -552,20 +862,22 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		},
 		cycleTab(backwards: boolean) {
 			const current = region.ownerDocument.activeElement;
-			if (!region.contains(current) || !interaction.isElementEligible(current as HTMLElement) || snapshot.entries.length < 2) return;
-			const index = snapshot.entries.findIndex(entry => entry.id === snapshot.active);
-			const next = snapshot.entries[(index + (backwards ? -1 : 1) + snapshot.entries.length) % snapshot.entries.length]!;
+			const column = columnAt(current);
+			if (!region.contains(current) || !interaction.isElementEligible(current as HTMLElement) || !column || column.entries.length < 2) return;
+			const { entries } = column, index = entries.findIndex(entry => entry.id === column.active);
+			const next = entries[(index + (backwards ? -1 : 1) + entries.length) % entries.length]!;
 			const fromTab = (current as HTMLElement)?.hasAttribute("data-right-panel-tab");
 			select(next.id, fromTab);
 		},
 		hasTabFocus() {
 			if (!currentPage() || !snapshot.visible) return false;
 			const focused = region.ownerDocument.activeElement as HTMLElement | null;
-			const active = snapshot.entries.find(entry => entry.id === snapshot.active);
+			const active = entryOf(columnAt(focused)?.active);
 			return !!active && region.contains(focused) && interaction.isElementEligible(focused) &&
 				(active.root.contains(focused) || !!focused?.closest("[data-right-panel-tab-strip]"));
 		},
-		closeActive() { snapshot.entries.find(entry => entry.id === snapshot.active)?.close(); },
+		/** Closes the shown tab of the panel the element is in. */
+		closeActive(from: Element | null = region.ownerDocument.activeElement) { entryOf(columnAt(from)?.active)?.close(); },
 		add(entry: RightPanelEntry) { attach(entry, true); },
 		canPresentPin,
 		attachPin(entry: RightPanelEntry & { unpin(): void }, signal: AbortSignal, move: () => boolean, intent?: PanelIntent) {
@@ -581,8 +893,8 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			return true;
 		},
 		releasePin(id: string, identity?: PanelIdentity, floating?: PanelIntent) {
-			if (floating) savedMutation(previous => float(previous, floating));
-			else if (identity) savedMutation(previous => forget(previous, identity));
+			if (floating) savedMutation(previous => float(previous, floating, panelsWith(floating.id)));
+			else if (identity) savedMutation(previous => forget(previous, identity, panelsWith(identity)));
 			remove(id, false);
 		},
 		update(id: string, title: string) {
@@ -606,7 +918,7 @@ export function cycleRightPanelTabs(target: EventTarget | null, backwards: boole
 export function closeFocusedRightPanel(target: EventTarget | null): boolean {
 	const root = rightPanelOrigin(target);
 	if (!root) return false;
-	if (!root.hidden && !(target as Element).closest?.("[data-right-panel-entry][hidden]")) regions.get(root)?.closeActive();
+	if (!root.hidden && !(target as Element).closest?.("[data-right-panel-entry][hidden]")) regions.get(root)?.closeActive(target as Element);
 	return true;
 }
 
@@ -660,6 +972,57 @@ export function panelExpansionTarget(minimumFrame: number, outsideFrame: number,
 	// Native ceil may add up to two CSS pixels before the sidebar threshold.
 	if (sidebarRequested && target + 2 >= sidebarThreshold) target = Math.ceil(minimumFrame + Math.max(outsideFrame, sidebarWidth) + margin);
 	return target;
+}
+
+/** How many panels fit beside the main column. */
+export function panelCapacity(total: number, chromeMinimum = 0): number {
+	return Math.max(1, 1 + Math.floor((total - panelMinimumFrame(chromeMinimum)) / 240));
+}
+
+/** The last panel also has room for the window's own buttons. */
+export const panelMinimums = (count: number, chromeMinimum = 0): number[] =>
+	Array.from({ length: count }, (_, index) => index === count - 1 ? Math.max(240, chromeMinimum) : 240);
+
+/** The width of each panel, left to right. Without room for what they ask, each
+ * gives up the same share of what it has over its minimum. */
+export function panelColumnWidths(desired: readonly number[], total: number, chromeMinimum = 0): number[] {
+	if (desired.length < 2) return desired.map(width => panelWidth(width, total, chromeMinimum));
+	const min = panelMinimums(desired.length, chromeMinimum);
+	const wanted = desired.map((width, index) => Math.max(min[index]!, width));
+	const share = Math.min(1, Math.max(0, total - 320 - sum(min)) / Math.max(1, sum(wanted) - sum(min)));
+	return wanted.map((width, index) => min[index]! + (width - min[index]!) * share);
+}
+
+/** Which panels are shown together, left to right. */
+function groupPanels(ids: readonly number[], live: ReadonlySet<number>, capacity: number): number[][] {
+	const groups: number[][] = [];
+	let first: number[] = [];
+	for (const id of ids) {
+		if (live.has(id)) { groups.push([...first, id]); first = []; }
+		else (groups.at(-1) ?? first).push(id);
+	}
+	while (groups.length > Math.max(1, capacity)) { const last = groups.pop()!; groups.at(-1)!.push(...last); }
+	return groups;
+}
+
+/** Gives each group its width, shared as its panels share theirs now. */
+const shareWidths = (groups: readonly (readonly PanelWidth[])[], widths: readonly number[]): PanelWidth[] => groups.flatMap((panels, index) => {
+	const all = sum(panels.map(panel => panel.width));
+	return panels.map(panel => ({ ...panel, width: panel.width * widths[index]! / all }));
+});
+
+/** Raises panels to their minimum. The room comes from the ones `near` a split
+ * first, then from the others, and only what is still missing is added. */
+export function fitPanels(desired: readonly number[], chromeMinimum = 0, near: readonly boolean[] = []): number[] {
+	const min = panelMinimums(desired.length, chromeMinimum), widths = desired.map((width, index) => Math.max(width, min[index]!));
+	let missing = sum(widths) - sum(desired);
+	for (const isNear of [true, false]) {
+		const spare = widths.map((width, index) => !!near[index] === isNear ? width - min[index]! : 0), all = sum(spare), taken = Math.min(missing, all);
+		if (!(taken > 0)) continue;
+		spare.forEach((item, index) => { widths[index]! -= item * taken / all; });
+		missing -= taken;
+	}
+	return widths;
 }
 
 export function panelWidth(desired: number, total: number, chromeMinimum = 0): number {

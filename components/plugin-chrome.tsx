@@ -291,15 +291,17 @@ export function PluginTopBarActions({ context, captureContext, surfaceTarget }: 
 			onClose={() => { setMenuOpen(false); return "closed"; }} returnFocus
 			initialFocusSelector="[data-plugin-overflow-actions] button[data-plugin-action]"
 			className="w-64 rounded-xl border border-border bg-popover p-1 shadow-lg">
-			{excess.length > 0 && <div data-plugin-overflow-actions="" onKeyDown={event => {
-				if (interactions.isElementEligible(event.currentTarget)) walkOverflowActions(event);
-			}}>
-				{excess.map(item => <ActionButton key={item.key} item={item} context={context} captureContext={captureContext}
-					onRun={() => setMenuOpen(false)} className={OVERFLOW_ACTION} />)}
-			</div>}
-			{extraItems.map(item => <div key={item.key} className="flex flex-wrap items-center justify-between gap-x-2 px-2 py-1 text-xs text-muted-foreground">
-				<span>{item.label}</span><TopBarMount item={item} page={page} readContext={readContext} />
-			</div>)}
+			<div data-plugin-top-bar-more="">
+				{excess.length > 0 && <div data-plugin-overflow-actions="" onKeyDown={event => {
+					if (interactions.isElementEligible(event.currentTarget)) walkOverflowActions(event);
+				}}>
+					{excess.map(item => <ActionButton key={item.key} item={item} context={context} captureContext={captureContext}
+						onRun={() => setMenuOpen(false)} className={OVERFLOW_ACTION} />)}
+				</div>}
+				{extraItems.map(item => <div key={item.key} className="flex flex-wrap items-center justify-between gap-x-2 px-2 py-1 text-xs text-muted-foreground">
+					<span>{item.label}</span><TopBarMount item={item} page={page} readContext={readContext} />
+				</div>)}
+			</div>
 		</AnchoredPopover>}
 		{menuOpen && !mixed && excess.length > 0 && <MenuShell anchorRef={trigger} testid="plugin-top-bar-menu" onClose={(reason) => { setMenuOpen(false); if (reason === "escape") trigger.current?.focus(); return "closed"; }} preferredSide="down" align="right"
 			menuClass="lh-no-drag w-64 rounded-xl border border-border bg-popover p-1 shadow-lg">

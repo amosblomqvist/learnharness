@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { Loader2Icon, MicIcon, SquareIcon } from "lucide-react";
 import { useLiveRecording, type LiveRecording } from "@/components/dictation-state";
 import { closestThroughShadow, containsThroughShadow } from "@/components/focus-origin";
+import { panelOf } from "@/components/panel-focus";
 import { isInteractionElementVisible, useOptionalInteractionLayers, type InteractionLayersController } from "@/components/interaction-layers";
 import { Hint } from "@/components/ui/hint";
 
@@ -57,7 +58,7 @@ export function dialogSignStop(): (() => void) | null {
 /** A narrow column runs its contents on under the next one, or off the window.
  * A menu, popover or floating window over a button does not move it out. */
 function pushedOutOfColumn(button: HTMLElement): boolean {
-	const column = closestThroughShadow(button, "[data-lh-panel]");
+	const column = panelOf(button);
 	const page = button.ownerDocument;
 	if (!column || !page.elementFromPoint) return false;
 	const { left, top, width, height } = button.getBoundingClientRect();
