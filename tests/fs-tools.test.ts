@@ -6,7 +6,7 @@ import * as path from "node:path";
 import { describe, it } from "node:test";
 
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import { expandBraces, globToRegex, isSensitivePath, matchGlob, resolveSourcePath, walkFiles } from "../src/agent/tools/fs-shared.ts";
+import { capOutput, MAX_OUTPUT_BYTES, expandBraces, globToRegex, isSensitivePath, matchGlob, resolveSourcePath, walkFiles } from "../src/agent/tools/fs-shared.ts";
 import { findTool } from "../src/agent/tools/find.ts";
 import { grepTool } from "../src/agent/tools/grep.ts";
 import { lsTool } from "../src/agent/tools/ls.ts";
@@ -333,6 +333,19 @@ describe("find (pi port)", () => {
 	});
 });
 
+describe("capOutput", () => {
+	it("accepts exactly the UTF-8 budget including the empty line's separator", () => {
+		const last = "x" + "é".repeat((MAX_OUTPUT_BYTES - 2) / 2);
+		assert.deepEqual(capOutput([last, ""]), { content: last + "\n", truncated: false });
+		assert.deepEqual(capOutput([last, "", "more"]), { content: last + "\n", truncated: true });
+	});
+
+	it("keeps no partial output when the first line exceeds the budget", () => {
+		assert.deepEqual(capOutput(["x".repeat(MAX_OUTPUT_BYTES + 1), "short"]), { content: "", truncated: true });
+		assert.deepEqual(capOutput([]), { content: "", truncated: false });
+	});
+});
+
 describe("grep (pi port)", () => {
 	it("formats matches pi-style: rel:line: text", async () => {
 		// case-sensitive: the lowercase "eigenvector" hits main.ts but NOT
@@ -356,6 +369,51 @@ describe("grep (pi port)", () => {
 		assert.match(out, /notes\/linear\.txt:2: only scaling remains/, "the match line uses colons");
 		assert.match(out, /notes\/linear\.txt-1- Eigenvectors keep their direction/, "context before uses dashes");
 		assert.match(out, /notes\/linear\.txt-3- $/, "context after (empty line) uses dashes");
+	});
+
+	it("keeps overlapping contexts in match order after normalizing CRLF", async () => {
+		const file = path.join(FIXTURE, "grep-overlap.txt");
+		await fs.writeFile(file, "préface\r\ntopic A\r\ntopic B\r\ntail");
+		try {
+			const out = await runText(grepTool, { pattern: "topic", path: file, context: 1 });
+			assert.equal(out, [
+				"grep-overlap.txt-1- préface",
+				"grep-overlap.txt:2: topic A",
+				"grep-overlap.txt-3- topic B",
+				"grep-overlap.txt-2- topic A",
+				"grep-overlap.txt:3: topic B",
+				"grep-overlap.txt-4- tail",
+			].join("\n"));
+		} finally {
+			await fs.unlink(file);
+		}
+	});
+
+	it("caps a wide contextual result on whole Unicode lines and keeps the byte notice", async () => {
+		// 399 UTF-8 bytes per input line, below the per-line character cap;
+		// matching lines are intentionally repeated as the next hit's context.
+		const line = "x" + "é".repeat(199);
+		const file = path.join(FIXTURE, "grep-byte-cap.txt");
+		await fs.writeFile(file, Array(200).fill(line).join("\n"));
+		try {
+			const out = await runText(grepTool, { pattern: "x", path: file, context: 1 });
+			const notice = "\n\n[100 matches limit reached. 50.0KB limit reached]";
+			assert.ok(out.endsWith(notice));
+			const kept = out.slice(0, -notice.length).split("\n");
+			assert.equal(kept.length, 121);
+			assert.deepEqual(kept.slice(0, 5), [
+				`grep-byte-cap.txt:1: ${line}`,
+				`grep-byte-cap.txt-2- ${line}`,
+				`grep-byte-cap.txt-1- ${line}`,
+				`grep-byte-cap.txt:2: ${line}`,
+				`grep-byte-cap.txt-3- ${line}`,
+			]);
+			assert.equal(kept.at(-1), `grep-byte-cap.txt:41: ${line}`);
+			assert.ok(Buffer.byteLength(kept.join("\n"), "utf8") <= 51_200);
+			assert.ok(Buffer.byteLength(kept.join("\n") + "\n" + `grep-byte-cap.txt-42- ${line}`, "utf8") > 51_200);
+		} finally {
+			await fs.unlink(file);
+		}
 	});
 
 	it("glob filter restricts files", async () => {

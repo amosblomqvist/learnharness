@@ -224,15 +224,15 @@ export function formatSize(bytes: number): string {
 
 /** Cap output to MAX_OUTPUT_BYTES on whole lines, pi's truncateHead idiom. */
 export function capOutput(lines: string[]): { content: string; truncated: boolean } {
-	const out: string[] = [];
-	for (const line of lines) {
-		const candidate = [...out, line].join("\n");
-		if (Buffer.byteLength(candidate, "utf-8") > MAX_OUTPUT_BYTES) {
-			return { content: out.join("\n"), truncated: true };
+	let bytes = 0;
+	for (let i = 0; i < lines.length; i++) {
+		// The separator belongs to the candidate line, not the last kept one.
+		bytes += Buffer.byteLength(lines[i] ?? "", "utf-8") + (i > 0 ? 1 : 0);
+		if (bytes > MAX_OUTPUT_BYTES) {
+			return { content: lines.slice(0, i).join("\n"), truncated: true };
 		}
-		out.push(line);
 	}
-	return { content: out.join("\n"), truncated: false };
+	return { content: lines.join("\n"), truncated: false };
 }
 
 /** Expand top-level brace alternatives: '*.{ts,tsx}' → ['*.ts', '*.tsx'].
