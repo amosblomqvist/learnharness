@@ -21,7 +21,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { AUTH_FILE } from "../../config.ts";
 import type { AuthStore } from "../core/ports.ts";
-import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
+import { CUSTOM_PROVIDER, isClaudeSubscriptionToken } from "../core/auth-keys.ts";
 import { CUSTOM_AUTH_BINDING, parseCustomAuthBinding, type CustomAuthBinding } from "../core/custom-provider-auth.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 
@@ -94,11 +94,12 @@ function readMap(): Record<string, string> {
 }
 
 /** Presence only, on one strict read: malformed/unreadable storage is not
- * known absence. The forgiving env/admission read above stays unchanged. */
+ * known absence, and a Claude subscription token is not a usable key. The
+ * forgiving env/admission read above stays unchanged. */
 export function readStoredAuthPresence(ids: readonly string[]): boolean | null {
 	try {
 		const vars = stringVars(readStoredMap());
-		return ids.some(id => Object.hasOwn(vars, id));
+		return Object.entries(vars).some(([id, value]) => ids.includes(id) && !isClaudeSubscriptionToken(value));
 	} catch {
 		return null;
 	}

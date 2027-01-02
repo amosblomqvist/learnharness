@@ -105,7 +105,8 @@ export interface AuthProviderInfo {
  * wave: github-copilot (OAuth), amazon-bedrock (AWS creds), google-vertex
  * (ADC), azure (needs a base URL), the cloudflare
  * account-scoped pair. Anthropic keeps ANTHROPIC_API_KEY only — its
- * AUTH_TOKEN/OAUTH_TOKEN alternates stay env-only. openai-codex exposes
+ * AUTH_TOKEN/OAUTH_TOKEN alternates stay env-only, and Claude subscription
+ * tokens are refused in all three (isClaudeSubscriptionToken). openai-codex exposes
  * no env-key (naturally absent). Providers sharing one env var (moonshotai
  * / moonshotai-cn, opencode / opencode-go, xiaomi variants) each keep
  * their own row. Qwen Token Plan uses plan-specific keys, with the old
@@ -220,10 +221,25 @@ export function validateKeyShape(id: string, rawValue: string): KeyShapeResult {
 	}
 }
 
-/** The generic truncation guard for MODEL-PROVIDER keys (families vary —
- *  only paste hygiene applies; owner spec: trim, no whitespace, min 12). */
+/**
+ * Is this a Claude subscription OAuth token rather than an API key? Anthropic
+ * allows these only in Claude Code and its own apps, but pi-ai sends one
+ * directly while identifying as Claude Code. The match mirrors pi-ai's own
+ * isOAuthToken check, so nothing it would treat that way gets through.
+ * https://code.claude.com/docs/en/legal-and-compliance
+ */
+export function isClaudeSubscriptionToken(value: string): boolean {
+	return value.includes("sk-ant-oat");
+}
+
+/** The generic guard for MODEL-PROVIDER keys (families vary — paste hygiene
+ *  only; owner spec: trim, no whitespace, min 12), plus the refusal of Claude
+ *  subscription tokens, which pi-ai honors for several providers. */
 export function genericProviderKeyGuard(id: string, rawValue: string): KeyShapeResult {
 	const value = rawValue.trim();
+	if (isClaudeSubscriptionToken(value)) {
+		return { ok: false, error: "This is a Claude subscription token, not an API key. Anthropic doesn't allow other apps to use it directly. To use your Claude plan, turn on Claude Code in Settings → Providers." };
+	}
 	if (value.length >= 12 && !/\s/.test(value)) return { ok: true };
 	return { ok: false, error: `${id} must be at least 12 characters with no whitespace` };
 }
@@ -251,4 +267,7 @@ export interface AuthKeyStatus {
 	/** True when the file holds a value that the environment shadows — the
 	 *  settings page explains why a saved key is not the live one. */
 	shadowedByEnv: boolean;
+	/** Why the live value is never used, ready to render. Set only for a
+	 *  Claude subscription token held where an API key belongs. */
+	blockedReason?: string;
 }

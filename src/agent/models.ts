@@ -1,8 +1,10 @@
 import {
 	clampThinkingLevel,
 	createModels,
+	defaultProviderAuthContext,
 	getSupportedThinkingLevels,
 	type Api,
+	type AuthContext,
 	type CacheRetention,
 	type Model,
 	type Models,
@@ -15,6 +17,7 @@ import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import { lazyApi, lazyStream } from "@earendil-works/pi-ai/api/lazy";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { type ModelRole } from "../../config.ts";
+import { isClaudeSubscriptionToken } from "../core/auth-keys.ts";
 import { DEFAULT_THINKING_ORDER } from "../core/settings.ts";
 import packageMetadata from "../../package.json" with { type: "json" };
 import { capturePreparedBackgroundPayload } from "./background-capture.ts";
@@ -93,6 +96,20 @@ function withCatalogOverlay(provider: Provider): Provider {
 	};
 }
 
+/** Pi's ambient key lookup, minus Claude subscription tokens: a real key in
+ * another variable is used instead. process.env keeps the token, because the
+ * user's own `claude` may rely on it. */
+function authContextWithoutSubscriptionTokens(): AuthContext {
+	const ambient = defaultProviderAuthContext();
+	return {
+		...ambient,
+		env: async (name) => {
+			const value = await ambient.env(name);
+			return value !== undefined && isClaudeSubscriptionToken(value) ? undefined : value;
+		},
+	};
+}
+
 let collection: ReturnType<typeof createModels> | undefined;
 interface ProviderSource {
 	sync(models: MutableModels): void;
@@ -122,7 +139,7 @@ export function configureProviderSource(source: ProviderSource): void {
  *  keyPresent. */
 export function piModels() {
 	if (!collection) {
-		collection = createModels({ identity: APP_IDENTITY });
+		collection = createModels({ identity: APP_IDENTITY, authContext: authContextWithoutSubscriptionTokens() });
 		for (const provider of builtinProviders()) {
 			// Keep the native Bedrock implementation reachable by standalone tracing.
 			// Pi's default Node-only loader hides this import from bundlers. Only

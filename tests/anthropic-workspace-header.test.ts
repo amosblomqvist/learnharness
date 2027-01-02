@@ -138,17 +138,25 @@ describe("Anthropic workspace header (#789)", { concurrency: false }, () => {
 		});
 	});
 
-	for (const [name, token] of [["ANTHROPIC_AUTH_TOKEN", "dummy-bearer"], ["ANTHROPIC_OAUTH_TOKEN", "sk-ant-oat-fixture"]] as const) {
-		it(`leaves ${name} auth unchanged even when an API key is also configured`, async () => {
-			await isolated({ ...KEY, ...CONFIG, [name]: token }, async () => {
-				const request = await capturedRequest();
-				assertRequest(request);
-				assert.ok(request.headers.has("authorization"));
-				assert.ok(!request.headers.has("x-api-key"));
-				assert.equal(request.headers.get(WORKSPACE_HEADER), null);
-			});
+	it("leaves ANTHROPIC_AUTH_TOKEN auth unchanged even when an API key is also configured", async () => {
+		await isolated({ ...KEY, ...CONFIG, ANTHROPIC_AUTH_TOKEN: "dummy-bearer" }, async () => {
+			const request = await capturedRequest();
+			assertRequest(request);
+			assert.ok(request.headers.has("authorization"));
+			assert.ok(!request.headers.has("x-api-key"));
+			assert.equal(request.headers.get(WORKSPACE_HEADER), null);
 		});
-	}
+	});
+
+	it("skips a Claude subscription token and sends the API key with its workspace", async () => {
+		await isolated({ ...KEY, ...CONFIG, ANTHROPIC_OAUTH_TOKEN: "sk-ant-oat-fixture" }, async () => {
+			const request = await capturedRequest();
+			assertRequest(request);
+			assert.ok(!request.headers.has("authorization"));
+			assert.equal(request.headers.get("x-api-key"), KEY.ANTHROPIC_API_KEY);
+			assert.equal(request.headers.get(WORKSPACE_HEADER), CONFIG.ANTHROPIC_WORKSPACE_ID);
+		});
+	});
 
 	it("uses the workspace only at token exchange for workload identity federation", async () => {
 		const dir = await mkdtemp(join(tmpdir(), "lh-workspace-federation-"));

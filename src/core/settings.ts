@@ -170,16 +170,32 @@ export interface ProviderKeyMissing {
 const PROVIDER_KEY_MISSING_TAIL = "key is set — add one in Settings → Providers";
 /** The tail before the section was renamed; job records saved then still carry it. */
 const LEGACY_PROVIDER_KEY_MISSING_TAIL = "key is set — add one in Settings → Keys";
+/** The tail when the provider's only key is a Claude subscription token. */
+const SUBSCRIPTION_TOKEN_TAIL = "or turn on Claude Code in Settings → Providers.";
 const CLAUDE_CODE_UNAVAILABLE = "Claude Code is unavailable. Enable and set it up in Settings → Providers.";
 const ANTIGRAVITY_UNAVAILABLE = "Antigravity (ACP) is unavailable. Enable and set it up in Settings → Providers.";
-export function providerKeyMissing(provider: string, slots: ModelSlotName[]): ProviderKeyMissing {
+/** A Claude subscription token held where an API key belongs. An environment
+ * value overrides Settings, so its fix names the variable instead. */
+export interface BlockedSubscriptionToken {
+	envVar: string;
+	source: "env" | "file";
+}
+export function subscriptionTokenReason(label: string, { envVar, source }: BlockedSubscriptionToken): string {
+	const [holder, fix] = source === "env"
+		? [`${label} key in your environment`, `Set ${envVar} to an API key,`]
+		: [`saved ${label} key`, "Add an API key"];
+	return `The ${holder} is a Claude subscription token, which Anthropic doesn't allow other apps to use directly. ${fix} ${SUBSCRIPTION_TOKEN_TAIL}`;
+}
+export function providerKeyMissing(provider: string, slots: ModelSlotName[], blockedToken?: BlockedSubscriptionToken): ProviderKeyMissing {
 	const label = AUTH_PROVIDER_KEYS.find((p) => p.id === provider)?.label ?? provider;
 	return {
 		error: provider === CLAUDE_CODE_PROVIDER
 			? CLAUDE_CODE_UNAVAILABLE
 			: provider === ANTIGRAVITY_PROVIDER
 				? ANTIGRAVITY_UNAVAILABLE
-				: `No ${label} ${PROVIDER_KEY_MISSING_TAIL}`,
+				: blockedToken
+					? subscriptionTokenReason(label, blockedToken)
+					: `No ${label} ${PROVIDER_KEY_MISSING_TAIL}`,
 		code: PROVIDER_KEY_MISSING_CODE,
 		provider,
 		slots,
@@ -190,7 +206,7 @@ export function providerKeyMissing(provider: string, slots: ModelSlotName[]): Pr
  * scary-error) — the envelope's home module owns the string so the
  * writer and the matcher can never drift. */
 export function isProviderKeyRefusal(error: string | undefined): boolean {
-	return !!error && (error.endsWith(PROVIDER_KEY_MISSING_TAIL) || error.endsWith(LEGACY_PROVIDER_KEY_MISSING_TAIL) || error === CLAUDE_CODE_UNAVAILABLE || error === ANTIGRAVITY_UNAVAILABLE);
+	return !!error && (error.endsWith(PROVIDER_KEY_MISSING_TAIL) || error.endsWith(LEGACY_PROVIDER_KEY_MISSING_TAIL) || error.endsWith(SUBSCRIPTION_TOKEN_TAIL) || error === CLAUDE_CODE_UNAVAILABLE || error === ANTIGRAVITY_UNAVAILABLE);
 }
 /** The typed throw for in-process seams (extraction pipeline) — the
  * ProviderKeyMissing sibling of ModelsNotConfiguredError: callers catch

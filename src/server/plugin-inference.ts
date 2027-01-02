@@ -26,6 +26,8 @@ export interface PluginInferenceDeps {
 	catalog(): ModelCatalogResponse | Promise<ModelCatalogResponse>;
 	prepareModel?(provider: string): Promise<void> | undefined;
 	providerKeyPresent(provider: string): boolean | Promise<boolean>;
+	/** Explains a refused provider; absent means the plain missing-key text. */
+	providerKeyRefusal?: typeof providerKeyMissing;
 	engineForSpec(model: PluginModelSpec, background: boolean, lifecycle?: SubscriptionDispatchLifecycle, cacheRetention?: undefined, assertDispatch?: () => void, sessionSignal?: AbortSignal): PiEngine | Promise<PiEngine>;
 }
 export interface PluginInferenceAdapter {
@@ -93,7 +95,7 @@ export function createPluginInference(
 		check(signal);
 		if (injected) return Promise.resolve(injected);
 		return defaults ??= Promise.all([import("./model-catalog.ts"), import("../agent/models.ts"), import("./keys.ts")]).then(([catalog, models, keys]) => ({
-			catalog: catalog.modelCatalog, providerKeyPresent: keys.providerKeyPresent, engineForSpec: models.piEngineForSpec,
+			catalog: catalog.modelCatalog, providerKeyPresent: keys.providerKeyPresent, providerKeyRefusal: keys.providerKeyRefusal, engineForSpec: models.piEngineForSpec,
 			prepareModel: (provider) => provider === ANTIGRAVITY_PROVIDER ? catalog.refreshConnectionCatalog(provider) : undefined,
 		}));
 	};
@@ -108,7 +110,7 @@ export function createPluginInference(
 		const listing = await bounded(deps.catalog(), caller);
 		if (!listing.providers.some((p) => p.id === spec.provider)) throw new Error(`Unknown model provider: ${spec.provider}`);
 		if (!await bounded(deps.providerKeyPresent(spec.provider), caller)) {
-			const missing = providerKeyMissing(spec.provider, []);
+			const missing = (deps.providerKeyRefusal ?? providerKeyMissing)(spec.provider, []);
 			throw Object.assign(new Error(missing.error), missing);
 		}
 		if (!listing.models.some((m) => m.provider === spec.provider && m.id === spec.id)) throw new Error(`Selected model unavailable in host catalog: ${spec.provider}/${spec.id}`);
