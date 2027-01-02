@@ -210,7 +210,7 @@ it("the graph folder filter and its open panel become ineligible under a page su
 		async fetch(input) {
 			switch (String(input)) {
 				case "/api/graph": return Response.json(snapshot);
-				case "/api/graph/sources": return Response.json({ sources: [], organization: { version: 1, folders: [], placements: {} } });
+				case "/api/graph/sources?view=organization": return Response.json({ organization: { version: 1, folders: [], placements: {} } });
 				default: return new Response(null, { status: 503 });
 			}
 		},

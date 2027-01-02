@@ -128,7 +128,7 @@ it("opening and restoring defaults leave the layout still; a drag and a manual p
 				return Response.json({});
 			case "/api/graph/status": return Response.json({ runs: [] });
 			case "/api/graph/costs": return Response.json({ runs: [] });
-			case "/api/graph/sources": return Response.json({ sources: [], organization: { version: 1, folders: [], placements: {} } });
+			case "/api/graph/sources?view=organization": return Response.json({ organization: { version: 1, folders: [], placements: {} } });
 			default: throw new Error(`Unexpected fixture request: ${url}`);
 		}
 	});
