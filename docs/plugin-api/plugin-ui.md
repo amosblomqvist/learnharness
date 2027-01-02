@@ -1833,6 +1833,7 @@ host renders and places it; it starts no model call and saves nothing.
 
 ```ts
 export interface PluginSideQuestionProps {
+    title?: string;
     messages: readonly PluginSideQuestionMessage[];
     answering?: boolean;
     partial?: string;
@@ -1840,7 +1841,16 @@ export interface PluginSideQuestionProps {
     draft: string;
     onDraftChange: PluginUiCallback<string>;
     onAsk: (question: string) => boolean | Promise<boolean>;
+    onRetry?: () => void | Promise<void>;
     onStop: () => void | Promise<void>;
+    actions?: readonly {
+        key: string;
+        label: string;
+        title?: string;
+        disabled?: boolean;
+        onSelect: () => void | Promise<void>;
+    }[];
+    readOnlyReason?: string;
     onClose?: () => void | Promise<void>;
 }
 ```
@@ -1849,6 +1859,7 @@ export interface PluginSideQuestionProps {
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
+- [title](#pluginsidequestionprops-title)
 - [messages](#pluginsidequestionprops-messages)
 - [answering](#pluginsidequestionprops-answering)
 - [partial](#pluginsidequestionprops-partial)
@@ -1856,8 +1867,19 @@ export interface PluginSideQuestionProps {
 - [draft](#pluginsidequestionprops-draft)
 - [onDraftChange](#pluginsidequestionprops-ondraftchange)
 - [onAsk](#pluginsidequestionprops-onask)
+- [onRetry](#pluginsidequestionprops-onretry)
 - [onStop](#pluginsidequestionprops-onstop)
+- [actions](#pluginsidequestionprops-actions)
+- [readOnlyReason](#pluginsidequestionprops-readonlyreason)
 - [onClose](#pluginsidequestionprops-onclose)
+
+### PluginSideQuestionProps title
+
+Names the window and its right-panel tab. Default "Side question".
+
+```ts
+title?: string;
+```
 
 ### PluginSideQuestionProps messages
 
@@ -1885,7 +1907,7 @@ partial?: string;
 
 ### PluginSideQuestionProps error
 
-Inline failure. The host offers Retry answer when a question has no reply.
+Inline failure.
 
 ```ts
 error?: string;
@@ -1905,7 +1927,8 @@ onDraftChange: PluginUiCallback<string>;
 
 ### PluginSideQuestionProps onAsk
 
-Send, or Retry answer with the last question. Resolve false to keep the draft.
+Send. Resolve once the question is accepted, or false to keep the draft.
+Until then, or until `answering`, another Send or Retry does nothing.
 
 ```ts
 onAsk: (question: string) => boolean | Promise<boolean>;
@@ -1917,6 +1940,16 @@ onAsk: (question: string) => boolean | Promise<boolean>;
 
 **Returns:** `boolean \| Promise<boolean>`.
 
+### PluginSideQuestionProps onRetry
+
+Adds Retry answer while the last question has no reply.
+
+```ts
+onRetry?: () => void | Promise<void>;
+```
+
+**Returns:** `void \| Promise<void>`.
+
 ### PluginSideQuestionProps onStop
 
 ```ts
@@ -1924,6 +1957,30 @@ onStop: () => void | Promise<void>;
 ```
 
 **Returns:** `void \| Promise<void>`.
+
+### PluginSideQuestionProps actions
+
+Quiet buttons above the input, in order. Reusing a key keeps the button's
+focus when its action changes; a disabled button keeps it too.
+
+```ts
+actions?: readonly {
+    key: string;
+    label: string;
+    title?: string;
+    disabled?: boolean;
+    onSelect: () => void | Promise<void>;
+}[];
+```
+
+### PluginSideQuestionProps readOnlyReason
+
+Shows this text instead of the input, dictation, Send and Retry answer.
+`actions` stay, and so does Stop while `answering`.
+
+```ts
+readOnlyReason?: string;
+```
 
 ### PluginSideQuestionProps onClose
 
@@ -3006,9 +3063,15 @@ openFloatingWindow(target: PluginSurfaceTarget, props: PluginFloatingWindowProps
 
 ### PluginUi openSideQuestion
 
-Open the native Side question window from a visible control, at the top right
-of the current page below its controls. Opened from inside a surface, it stays in front of that surface and
-closes with the content that owns the control.
+Open the native Side question window from a visible control on the current
+page, at the top right below the page's controls. Opened from inside a
+surface or floating window, it stays in front of it. `anchor` is the
+control, or an element holding only that control: the window closes when
+it is removed, moved off the page or left without a control. Opening from
+a hidden or disabled control, or an element without one, does nothing.
+From a top-bar item it opens from **More plugin actions** too, and stays
+open when the item moves there or back, until the item is unregistered.
+Pass the plugin's own signal there: the item's ends at each move.
 
 ```ts
 openSideQuestion(anchor: HTMLElement, props: PluginSideQuestionProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginSideQuestionProps>;

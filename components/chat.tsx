@@ -576,7 +576,7 @@ export function Chat({
 			const kindAvailable = canStartModelWork();
 			const pluginQuestion = kindAvailable ? capturePluginQuestionDismissal(pluginDismissal.current.canonicalMessages) : null;
 			const side = sideThreadStateRef.current;
-			const sideRoot = (side?.mode === "panel" ? rightPanelRef.current : sessionFindScopeRef.current)?.querySelector<HTMLElement>('[data-testid="side-thread"]') ?? null;
+			const sideRoot = (side?.mode === "panel" ? rightPanelRef.current : sessionFindScopeRef.current)?.querySelector<HTMLElement>("[data-native-side-thread]") ?? null;
 			const target = escAbortTarget({
 				abortAsk: abortAskRef.current !== null,
 				sideThread: !!side && isShownOnPage(sideRoot, controller) &&
@@ -1267,7 +1267,7 @@ export function Chat({
 		const panel = findSurfaceBoundary(surfaceTarget)?.rightPanel;
 		if (!panel || panel.isShown(NATIVE_SIDE_PANEL) || !panel.getSnapshot().entries.some(entry => entry.id === NATIVE_SIDE_PANEL)) return false;
 		panel.select(NATIVE_SIDE_PANEL);
-		const input = panel.region.querySelector<HTMLElement>('[data-testid="side-thread-input"]');
+		const input = panel.region.querySelector<HTMLElement>('[data-native-side-thread] [data-testid="side-thread-input"]');
 		if (isInteractionScopeEligible(input, controller)) input?.focus({ preventScroll: true });
 		return true;
 	}, [surfaceTarget, controller]);
@@ -2999,6 +2999,7 @@ export function DockOverlay({
 	const viewportRef = useRef<HTMLDivElement>(null);
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const shellRef = useRef<HTMLDivElement>(null);
+	const statusRef = useRef<HTMLDivElement>(null);
 	const contentRef = useRef<HTMLDivElement>(null);
 	const mode = pluginQuestion ? `plugin-question:${pendingId}` : unreadablePlugin ? "unreadable-plugin-question" : pending
 		? `question:${pending.key}`
@@ -3184,7 +3185,7 @@ export function DockOverlay({
 		if (!widthMorphRef.current?.animating()) offer(blockH);
 	}, [offer]);
 	useDockHeight({
-		scrollRef, blockRef, viewportRef, bodyRef, shellRef, contentRef,
+		scrollRef, blockRef, viewportRef, bodyRef, shellRef, statusRef, contentRef,
 		// The two-column row replaces the question scroll area as the
 		// height-variable region: reconnect the observers when it swaps.
 		expanded, enabled: ownsDock, mode: `${mode}:${questionLayout?.kind ?? "default"}`, onScrollbarInset: reportScrollbarInset, onHeight: offerSettled,
@@ -3388,7 +3389,7 @@ export function DockOverlay({
 						/>
 					)}
 					<div ref={shellRef} data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
-						{preparationStatus}
+						{mode.startsWith("practice:") ? <div ref={statusRef} className="flow-root">{preparationStatus}</div> : preparationStatus}
 						{/* Include descendant margins (notably practice thinking's
 						    bottom margin) in the natural content measurement. */}
 						<div

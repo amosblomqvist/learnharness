@@ -369,8 +369,8 @@ async function sideWindow() {
 	const f = await fixture(), scope = new AbortController(), warmRequests = f.state.tokens;
 	const asked: string[] = [], changes: string[] = [], failures: unknown[] = [];
 	const finishBeforeClose: { current?: () => Promise<void> } = {};
-	const model = { draft: "", write: undefined as ((text: string) => Promise<void>) | undefined, reply: undefined as Promise<boolean> | undefined };
-	const render = () => f.render(<PluginSideQuestion anchor={document.body} docked={false} pin={null} startDrag={() => {}}
+	const model = { draft: "", readOnlyReason: undefined as string | undefined, write: undefined as ((text: string) => Promise<void>) | undefined, reply: undefined as Promise<boolean> | undefined };
+	const render = () => f.render(<PluginSideQuestion title="Side question" readOnlyReason={model.readOnlyReason} anchor={document.body} docked={false} pin={null} startDrag={() => {}}
 		signal={scope.signal} finishBeforeClose={finishBeforeClose} close={() => {}} report={err => failures.push(err)}
 		messages={[]} draft={model.draft} onDraftChange={text => { changes.push(text); return model.write?.(text); }}
 		onAsk={text => { asked.push(text); return model.reply ?? true; }} onStop={() => {}} />);
@@ -440,6 +440,17 @@ test("a side window's card signal discards buffered speech and retires a pending
 	assert.deepEqual(f.state.core, []);
 });
 
+test("a side window turning read-only ends its recording and never hands the shortcut to the main mic", async () => {
+	const f = await sideWindow();
+	f.field().focus();
+	await act(async () => f.mic().click());
+	assert.equal(isDictationActive(), true);
+	f.model.readOnlyReason = "This card was deleted."; await f.render();
+	assert.equal(isDictationActive(), false); assert.equal(f.state.stops, 1);
+	await f.event("toggle-dictation");
+	assert.equal(f.core.phase, "idle"); assert.equal(isDictationActive(), false);
+});
+
 test("opening more side questions preserves the warmed token without requesting microphone access", async () => {
 	const f = await sideWindow();
 	assert.ok(f.warmRequests > 0, "the native recorder already warmed its token");
@@ -447,6 +458,41 @@ test("opening more side questions preserves the warmed token without requesting 
 	await f.render();
 	assert.equal(f.state.tokens, f.warmRequests);
 	assert.equal(f.state.captures, 0);
+});
+
+test("a side question goes out once while the plugin decides, and a refusal keeps the draft", async () => {
+	const f = await sideWindow(), refused = deferred<boolean>();
+	f.model.draft = "Why?"; f.model.reply = refused.promise; await f.render();
+	await act(async () => { f.send().click(); f.send().click(); });
+	assert.deepEqual(f.asked, ["Why?"]);
+	await act(async () => refused.resolve(false));
+	assert.equal(f.field().value, "Why?"); assert.deepEqual(f.changes, []);
+	f.model.reply = undefined;
+	await act(async () => f.send().click());
+	assert.deepEqual(f.asked, ["Why?", "Why?"]); assert.deepEqual(f.changes, [""]);
+});
+
+test("accepting a question never clears a newer draft with the same text", async () => {
+	const f = await sideWindow(), accepted = deferred<boolean>();
+	f.model.draft = "Why?"; f.model.reply = accepted.promise; await f.render();
+	await act(async () => f.send().click());
+	f.model.draft = ""; await f.render();
+	f.model.draft = "Why?"; await f.render();
+	await act(async () => accepted.resolve(true));
+	assert.equal(f.field().value, "Why?"); assert.deepEqual(f.changes, []);
+});
+
+test("closing while dictating can wait for the last words to reach the draft", async () => {
+	const f = await sideWindow();
+	assert.equal(f.finishBeforeClose.current, undefined, "nothing to wait for");
+	await act(async () => f.mic().click());
+	const socket = Socket.all.at(-1)!;
+	await act(async () => { socket.open(); socket.final("last words"); });
+	let finished = false, finish!: Promise<void>;
+	await act(async () => { finish = f.finishBeforeClose.current!().then(() => { finished = true; }); });
+	assert.equal(finished, false);
+	await act(async () => { socket.end(); await finish; });
+	assert.deepEqual(f.changes, ["last words"]);
 });
 
 test("a side answer accepted after the window closes never calls its retired draft writer", async () => {

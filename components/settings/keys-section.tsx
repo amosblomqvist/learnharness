@@ -7,12 +7,15 @@ import {
 	CUSTOM_MODEL_DEFAULT_MAX_TOKENS,
 	CUSTOM_PROVIDER,
 	normalizeBaseUrl,
+	parseThinkingLevels,
+	THINKING_LEVELS,
 	type AuthKeyStatus,
 	type AuthProviderInfo,
 	type CustomModel,
 	type CustomModelOverride,
 	type DictationEngineId,
 } from "@/src/core";
+import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { Button } from "@/components/ui/button";
 import { SettingsGroup, ThinSelect } from "./controls.tsx";
 import { SubscriptionConnections } from "./subscription-connections.tsx";
@@ -402,13 +405,23 @@ interface PinDraft {
 	context: string;
 	maxTokens: string;
 	reasoning: "" | "on" | "off";
+	/** Empty = no pin. */
+	thinkingLevels: readonly ThinkingLevel[];
 }
 
 const pinDraft = (pin: CustomModelOverride | undefined): PinDraft => ({
 	context: pin?.context === undefined ? "" : String(pin.context),
 	maxTokens: pin?.maxTokens === undefined ? "" : String(pin.maxTokens),
 	reasoning: pin?.reasoning === undefined ? "" : pin.reasoning ? "on" : "off",
+	thinkingLevels: pin?.thinkingLevels ?? [],
 });
+
+/** The levels in effect without a pin. Off counts only when it sends "none". */
+function reportedLevels(model: CustomModel, reasoning: PinDraft["reasoning"]): ThinkingLevel[] {
+	if (!model.reasoning && reasoning !== "on") return [];
+	const levels = model.thinkingLevels ?? ["minimal", "low", "medium", "high"];
+	return model.canTurnOff ? ["off", ...levels] : [...levels];
+}
 
 /** One draft row per discovered model, seeded from the stored pins. */
 function draftsFor(
@@ -427,6 +440,7 @@ function pinsPayload(drafts: Record<string, PinDraft>): Record<string, CustomMod
 		if (d.context.trim()) pin.context = Number(d.context);
 		if (d.maxTokens.trim()) pin.maxTokens = Number(d.maxTokens);
 		if (d.reasoning !== "") pin.reasoning = d.reasoning === "on";
+		if (d.thinkingLevels.length) pin.thinkingLevels = [...d.thinkingLevels];
 		if (Object.keys(pin).length) Object.defineProperty(out, id, { value: pin, enumerable: true });
 	}
 	return out;
@@ -645,11 +659,14 @@ function CustomEndpointEditor({
 			</div>
 			{models.length > 0 && (
 				<div className="flex flex-col gap-1" data-testid="custom-pins">
-					<div className="flex max-h-56 flex-col gap-1 overflow-y-auto pr-1">
+					<div className="flex max-h-56 flex-col gap-2.5 overflow-y-auto pr-1">
 						{models.map((m) => {
 							const d = draftOf(m);
+							const pinned = d.thinkingLevels.length > 0;
+							const levels = pinned ? d.thinkingLevels : reportedLevels(m, d.reasoning);
 							return (
-								<div key={m.id} className="flex items-center gap-2" data-testid={pinTestid("custom-pin-row", m.id)}>
+								<div key={m.id} className="flex flex-col gap-1" data-testid={pinTestid("custom-pin-row", m.id)}>
+								<div className="flex items-center gap-2">
 									<span className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground" title={m.id}>
 										{m.id}
 										<span className="block text-[10px] text-muted-foreground">Context: {d.context.trim() ? "user pin" : m.context ? `reported ${m.context}` : `fallback ${CUSTOM_MODEL_DEFAULT_CONTEXT_WINDOW}`} · Output: {d.maxTokens.trim() ? "user pin" : m.maxTokens ? `reported ${m.maxTokens}` : `fallback ${CUSTOM_MODEL_DEFAULT_MAX_TOKENS}`}</span>
@@ -680,6 +697,24 @@ function CustomEndpointEditor({
 										ariaLabel={`${m.id} reasoning effort support`} testid={pinTestid("custom-pin-reasoning", m.id)} disabled={pinsBusy}
 										options={[{ value: "", label: "Reasoning effort: Use reported" }, { value: "on", label: "Reasoning effort: Supported" }, { value: "off", label: "Reasoning effort: Not supported" }]} />
 								</div>
+								{d.reasoning !== "off" && <div role="group" aria-label={`${m.id} effort levels`} className="flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground">
+									<span className="mr-1">Levels: {pinned ? "user pin" : m.thinkingLevels ? "reported" : "not reported"}</span>
+									{THINKING_LEVELS.map((level) => {
+										const on = levels.includes(level);
+										return (
+											<button key={level} type="button" aria-pressed={on} disabled={pinsBusy}
+												data-testid={pinTestid(`custom-pin-level-${level}`, m.id)}
+												onClick={() => setDraft(m, { thinkingLevels: parseThinkingLevels(on ? levels.filter((l) => l !== level) : [...levels, level]) })}
+												className={`rounded-sm border px-1.5 py-0.5 font-mono transition-colors hover:border-muted-foreground/50 ${on ? "border-muted-foreground/50 bg-muted text-foreground" : "border-border text-muted-foreground/60"}`}>
+												{level}
+											</button>
+										);
+									})}
+									{pinned && <button type="button" disabled={pinsBusy} data-testid={pinTestid("custom-pin-levels-reset", m.id)}
+										onClick={() => setDraft(m, { thinkingLevels: [] })}
+										className="ml-1 underline-offset-2 hover:text-foreground hover:underline">Use reported</button>}
+								</div>}
+								</div>
 							);
 						})}
 					</div>
@@ -703,7 +738,7 @@ function CustomEndpointEditor({
 			)}
 			<div className="flex flex-col gap-1 text-[11px] text-muted-foreground" data-testid="custom-help">
 				{models.length > 0 && <p data-testid="custom-budget-help">Budget pins do not resize backend context. Blank uses reported limits, then fallback (8192 context / 4096 output). Custom pricing is unknown.</p>}
-				<p data-testid="custom-reasoning-help">Reasoning support is a capability declaration. The effort picker’s Off may not disable a custom backend’s default thinking.</p>
+				<p data-testid="custom-reasoning-help">Pick only levels your server accepts. For standard OpenAI-compatible servers, pick off only if the server accepts “none”. Pi keeps known hosts’ own thinking controls. Off may not disable a custom backend’s default thinking.</p>
 			</div>
 			{(error || pinsError) && <button type="button" data-testid="custom-reload" onClick={() => void onReload()} className="text-left text-xs underline">Reload configuration</button>}
 			{error && (
