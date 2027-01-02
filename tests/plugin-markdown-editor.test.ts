@@ -120,15 +120,18 @@ test("an editor removed while loading never mounts, and a mounted one is dispose
 });
 
 test("Escape leaves the editor for the nearest panel or dialog, not the page", () => {
-	const { document } = parseHTML("<html><body><div id='panel' tabindex='-1'><div tabindex='0'><div id='editor' tabindex='0'></div></div></div><div id='loose' tabindex='0'></div></body></html>");
+	const { document } = parseHTML("<html><body><div id='panel' tabindex='-1'><div tabindex='0'><div class='lh-md-editor'><div class='cm-editor'><div class='cm-scroller' id='scroller' tabindex='-1'><div id='editor' class='cm-content'></div></div></div></div></div></div>" +
+		"<div class='lh-md-editor'><div class='cm-scroller' tabindex='-1'><div id='loose' class='cm-content'></div></div></div></body></html>");
 	const focused: string[] = [];
-	for (const id of ["panel", "editor", "loose"]) {
+	for (const id of ["panel", "scroller", "editor", "loose"]) {
 		const element = document.getElementById(id)! as HTMLElement;
 		element.focus = () => { focused.push(id); };
 		element.blur = () => { focused.push(`${id} blurred`); };
 	}
-	leaveEditor(document.getElementById("editor")! as HTMLElement);
-	leaveEditor(document.getElementById("loose")! as HTMLElement);
+	for (const id of ["editor", "loose"]) {
+		const editor = document.getElementById(id)! as HTMLElement;
+		leaveEditor(editor, editor.closest(".lh-md-editor")! as HTMLElement);
+	}
 	assert.deepEqual(focused, ["panel", "loose blurred"]);
 });
 

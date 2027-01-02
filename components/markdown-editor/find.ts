@@ -184,14 +184,19 @@ export function mountFind(container: HTMLElement, view: EditorView, label: strin
     input.focus({ preventScroll: true });
     input.select();
   };
-  const close = () => {
+  const hide = () => {
     show(false);
     view.dispatch({ effects: setFind.of("") });
-    view.focus();
+  };
+  const close = () => { hide(); view.focus(); };
+  // A disabled editor has no working Find. A read-only one does.
+  const enable = (enabled: boolean) => {
+    toggle.disabled = !enabled;
+    if (!enabled && !panel.hidden) hide();
   };
   const claim = (event: KeyboardEvent) => { event.preventDefault(); event.stopPropagation(); };
   const keydown = (event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || view.composing ||
+    if (toggle.disabled || event.defaultPrevented || event.isComposing || event.keyCode === 229 || view.composing ||
       event.target !== doc.activeElement || container.closest("[hidden], [inert], [aria-hidden=true]")) return;
     const modified = event.metaKey || event.ctrlKey;
     if (modified && !event.altKey && !event.shiftKey &&
@@ -217,5 +222,5 @@ export function mountFind(container: HTMLElement, view: EditorView, label: strin
   }
   container.addEventListener("keydown", keydown, options);
   refresh();
-  return { refresh, close, isOpen: () => !panel.hidden, dispose() { lifetime.abort(); shell.remove(); } };
+  return { refresh, close, enable, isOpen: () => !panel.hidden, dispose() { lifetime.abort(); shell.remove(); } };
 }

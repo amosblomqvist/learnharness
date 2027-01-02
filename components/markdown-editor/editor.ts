@@ -374,8 +374,9 @@ export interface EditorOptions {
 
 /** Leave the text, but stay in its panel, dialog or window so the next Escape
  * closes that. Plain blur would hand the next Escape to the chat's turn. */
-export function leaveEditor(editor: HTMLElement): void {
-  for (let node = parentThroughShadow(editor); node; node = parentThroughShadow(node)) {
+export function leaveEditor(editor: HTMLElement, container: HTMLElement): void {
+  // From outside the container: CodeMirror's own scroller is focusable too.
+  for (let node = parentThroughShadow(container); node; node = parentThroughShadow(node)) {
     if (node.getAttribute("tabindex") === "-1") { placeFocus(node as HTMLElement); return; }
   }
   editor.blur();
@@ -435,6 +436,7 @@ export function mountEditor(container: HTMLElement, ui: EditorUi, { text, settin
     }),
   ] }) });
   if (settings.find) find = mountFind(container, view, settings.find);
+  find?.enable(!settings.disabled);
   // Before CodeMirror, whose own Escape only collapses a selection.
   container.addEventListener("keydown", event => {
     if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented ||
@@ -446,7 +448,7 @@ export function mountEditor(container: HTMLElement, ui: EditorUi, { text, settin
     // Holding the key must not go on to close what contains the editor.
     claimHeldKey(event);
     if (finding) find?.close();
-    else leaveEditor(view.contentDOM);
+    else leaveEditor(view.contentDOM, container);
   }, { capture: true, signal: lifetime.signal });
   const endScrollKey = {};
   return {
@@ -491,6 +493,7 @@ export function mountEditor(container: HTMLElement, ui: EditorUi, { text, settin
         view.dispatch({ effects: setFind.of("") });
         find = next.find ? mountFind(container, view, next.find) : undefined;
       }
+      find?.enable(!next.disabled);
     },
     dispose() { lifetime.abort(); find?.dispose(); tab?.dispose(); view.destroy(); },
   };

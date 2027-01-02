@@ -85,7 +85,7 @@ export interface PluginTextareaProps extends PluginTextFieldProps { rows?: numbe
 export interface PluginMarkdownEditorProps extends PluginTextFieldProps {
 	/** Turn on Find in this editor, with its button at the top right and
 	 * Mod+F while the editor has focus. The text names it, for example
-	 * "Find in notes". Off when omitted. */
+	 * "Find in notes". Off when omitted, and while `disabled`. */
 	find?: string;
 }
 export interface PluginMarkdownEditorHandle extends PluginFocusableWidgetHandle<PluginMarkdownEditorProps> {

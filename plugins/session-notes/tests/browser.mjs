@@ -664,6 +664,16 @@ try {
   await page.keyboard.press("Escape");
   await focused(edit);
   assert.equal(writes, beforeTallFind, "scrolling to a match never saves a note");
+  // Escape leaves the text first, and closes the tab only on the next press.
+  await page.keyboard.press("Escape");
+  assert.ok(await page.evaluate(() => {
+    const surface = document.querySelector(".lh-md-editor"), at = document.activeElement;
+    return at !== document.body && at !== surface && at.contains(surface);
+  }), "the first Escape puts focus on the panel around the editor");
+  assert.ok(await page.$(edit), "the first Escape keeps the tab open");
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(selector => !document.querySelector(selector)?.checkVisibility(), {}, edit);
+  await openWithShortcut();
 
 
   rejectSaves = true;

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EditorState, Text } from "@codemirror/state";
-import { activeMatch, findField, findMatches, setFind, stepFind } from "../components/markdown-editor/find.ts";
+import { EditorState, Text, type TransactionSpec } from "@codemirror/state";
+import type { EditorView } from "@codemirror/view";
+import { parseHTML } from "linkedom";
+import { activeMatch, findField, findMatches, mountFind, setFind, stepFind } from "../components/markdown-editor/find.ts";
 
 test("literal Unicode matches use the original UTF-16 document offsets", () => {
   const lines = ["İ😀 café [a+b]", "CAfÉ 🙂 café [a+b]"];
@@ -41,4 +43,36 @@ test("edits and independent editors do not leave stale or shared results", () =>
   state = state.update({ effects: setFind.of("") }).state;
   assert.equal(state.field(findField).matches.length, 0);
   assert.equal(EditorState.create({ doc: "hit", extensions: findField }).field(findField).index, -1);
+});
+
+test("a disabled editor's Find closes and stays shut until it is enabled again", () => {
+  const { document, window } = parseHTML("<html><body><div id='editor'><div id='text'></div></div></body></html>");
+  const container = document.getElementById("editor")! as HTMLElement, text = document.getElementById("text")!;
+  Object.defineProperty(document, "activeElement", { get: () => text });
+  let refocused = 0;
+  const view = {
+    state: EditorState.create({ doc: "hit hit", extensions: findField }), composing: false,
+    dispatch(spec: TransactionSpec) { this.state = this.state.update(spec).state; }, focus() { refocused++; },
+  };
+  const find = mountFind(container, view as unknown as EditorView, "Find in notes");
+  const toggle = container.querySelector<HTMLButtonElement>(".lh-md-editor-find-toggle")!, input = container.querySelector("input")!;
+  Object.assign(input, { focus() {}, select() {} });
+  const findKey = () => {
+    const event = Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key: "f", ctrlKey: true });
+    text.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  assert.equal(findKey(), true);
+  assert.equal(find.isOpen(), true);
+  view.dispatch({ effects: setFind.of("hit") });
+  find.enable(false);
+  assert.equal(find.isOpen(), false);
+  assert.equal(toggle.disabled, true);
+  assert.equal(view.state.field(findField).query, "", "no highlights stay behind");
+  assert.equal(refocused, 0, "a disabled editor does not take focus");
+  assert.equal(findKey(), false, "the key is left for the chat's own Find");
+  assert.equal(find.isOpen(), false);
+  find.enable(true);
+  assert.equal(findKey(), true);
+  assert.equal(find.isOpen(), true);
 });
