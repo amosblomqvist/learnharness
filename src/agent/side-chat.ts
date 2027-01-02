@@ -207,11 +207,19 @@ export async function streamSideAnswer(opts: {
 			finally { opts.signal?.removeEventListener("abort", abort); }
 			if (opts.signal?.aborted || final?.stopReason === "aborted") return { text, usage, outcome: "aborted" };
 			if (!final || final.stopReason !== "stop") {
+				const hasText = text.trim().length > 0;
 				const errorMessage = final?.stopReason === "length"
-					? "Antigravity reached its output limit. The partial answer is saved."
+					? (hasText
+						? "Antigravity reached its output limit. The partial answer is saved."
+						: "Antigravity reached its output limit before producing a response.")
 					: final?.errorMessage ?? "The native task ended without a complete result.";
 				failure = new Error(errorMessage);
-				return { text, usage, outcome: "error", errorMessage };
+				return { text: final?.stopReason === "length" && !hasText ? "" : text, usage, outcome: "error", errorMessage };
+			}
+			if (!text.trim()) {
+				const errorMessage = "The model returned an empty response.";
+				failure = new Error(errorMessage);
+				return { text: "", usage, outcome: "error", errorMessage };
 			}
 			return { text, usage, outcome: "done", nativeAnswerAt };
 		}
@@ -230,7 +238,21 @@ export async function streamSideAnswer(opts: {
 				}
 			} else if (event.type === "done") {
 				capture?.reply(event.message);
-				return { text: textOf(event.message) || text, usage: event.message.usage, outcome: "done" };
+				const finalText = textOf(event.message) || text;
+				if (event.reason === "length" || event.message.stopReason === "length") {
+					const hasText = finalText.trim().length > 0;
+					const errorMessage = hasText
+						? "The model reached its output limit before finishing the response."
+						: "The model reached its output limit before producing a response.";
+					failure = new Error(errorMessage);
+					return { text: hasText ? finalText : "", usage: event.message.usage, outcome: "error", errorMessage };
+				}
+				if (!finalText.trim()) {
+					const errorMessage = "The model returned an empty response.";
+					failure = new Error(errorMessage);
+					return { text: "", usage: event.message.usage, outcome: "error", errorMessage };
+				}
+				return { text: finalText, usage: event.message.usage, outcome: "done" };
 			} else if (event.type === "error") {
 				capture?.reply(event.error);
 				failure = new Error(event.error.errorMessage ?? event.reason);
