@@ -193,8 +193,8 @@ describe("explicit plugin chrome", () => {
 		} finally { await f.close(); }
 	});
 
-	it("a side question opens from a top-bar item in the bar or More, and stays open when the item moves", async () => {
-		let unregister!: () => void, closes = 0;
+	for (const shadow of [false, true]) it(`a side question opens from a top-bar item${shadow ? "'s shadow root" : ""} in the bar or More, and stays open when the item moves`, async () => {
+		let unregister!: () => void, mounted: HTMLButtonElement | undefined, closes = 0;
 		function Page() {
 			const body = useRef<HTMLDivElement>(null);
 			const target = usePageSurfaceBoundary({ bodyRef: body, active: true, viewKey: "fixture" });
@@ -205,13 +205,16 @@ describe("explicit plugin chrome", () => {
 		const f = await mountPluginChrome({ activate(ctx) {
 			unregister = ctx.registerTopBarItem({ id: "ask", label: "Ask", width: 150, sessions: ["teaching"], mount(slot) {
 				const button = slot.ownerDocument.createElement("button");
-				button.dataset.ask = "";
+				mounted = button;
 				button.addEventListener("click", () => ctx.ui.openSideQuestion(button, { messages: [], draft: "", onDraftChange() {}, onAsk: () => true, onStop() {}, onClose: () => { closes++; } }, { signal: ctx.signal }));
-				slot.append(button);
+				if (!shadow) { slot.append(button); return; }
+				const host = slot.ownerDocument.createElement("div");
+				host.attachShadow({ mode: "open" }).append(button); slot.append(host);
 			} });
 		} }, <Page />);
 		try {
-			const ask = () => f.document.querySelector<HTMLButtonElement>("[data-ask]");
+			const ask = () => mounted?.isConnected ? mounted : null;
+			const popover = () => f.document.querySelector('[data-testid="plugin-top-bar-popover"]');
 			const more = () => f.document.querySelector<HTMLButtonElement>('[aria-label="More plugin actions"]');
 			const field = () => f.document.querySelector<HTMLElement>('[data-testid="side-thread-input"]');
 			const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 5)); });
@@ -222,8 +225,8 @@ describe("explicit plugin chrome", () => {
 			await act(async () => { field()!.dispatchEvent(Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape" })); }); await settle();
 			assert.equal(field(), null); assert.equal(closes, 1);
 
-			await f.resize(240); await f.click(more()!); await press();
-			assert.equal(ask(), null, "More closes"); assert.equal(f.document.activeElement, field(), "the window has focus");
+			await f.resize(240); await f.click(more()!); assert.ok(popover()?.contains(shadow ? (ask()!.getRootNode() as ShadowRoot).host : ask()), "the item is in More"); await press();
+			assert.equal(popover(), null, "More closes"); assert.equal(f.document.activeElement, field(), "the window has focus");
 			await act(async () => { field()!.dispatchEvent(Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape" })); }); await settle();
 			assert.equal(field(), null); assert.equal(closes, 2); assert.equal(f.document.activeElement, more(), "focus returns to the More button");
 

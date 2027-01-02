@@ -23,7 +23,7 @@ import { MenuShell } from "@/components/menu-shell";
 import { AnchoredPopover } from "./anchored-popover";
 import { anchorContentScope, bindPluginContentScope, topBarItemScope } from "./plugin-content-scope";
 import { registerEditorTabHandler } from "./plugin-editor-tab";
-import { containsThroughShadow } from "./focus-origin";
+import { closestThroughShadow, containsThroughShadow } from "./focus-origin";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { HostDialog } from "@/components/host-dialog";
 import { findCurrentSurfaceBoundary, requireSurfaceBoundary, type SurfaceBoundary } from "./plugin-surface-targets";
@@ -283,7 +283,7 @@ export function createPluginUiStore() {
 				const boundary = registered?.boundary ?? requireSurfaceBoundary(explicitOptions ? targetOrProps as PluginSurfaceTarget : findCurrentSurfaceBoundary(document)?.target);
 				const topBarItem = control && topBarItemScope(control);
 				// More is outside the page. Open from its trigger instead, and close it as an ordinary action does.
-				const more = topBarItem && !containsThroughShadow(boundary.frame, control!) ? boundary.controller.ownerOf(control!) : null;
+				const more = topBarItem ? boundary.controller.ownerOf(closestThroughShadow(control, "[data-plugin-top-bar-more]")) : null;
 				const anchor = more?.anchorRef?.current ?? control;
 				if (anchor && !containsThroughShadow(boundary.frame, anchor)) throw new Error("A side question must be opened from a control on the current page.");
 				const original = kind === "cover" || anchor ? boundary.stack!.querySelector<HTMLElement>("[data-session-surface-mounts]")! : boundary.body;
@@ -325,7 +325,7 @@ export function createPluginUiStore() {
 						// A plugin may remove or move the control without ending its mount.
 						const observer = new MutationObserver(() => {
 							// Moving a top-bar item to or from More, as pinning can, isn't the plugin removing it.
-							if (topBarItem?.mount.aborted) return;
+							if (topBarItem?.mount.aborted) { observer.disconnect(); return; }
 							if (!containsThroughShadow(boundary.frame, anchor) || (!anchor.matches(FOCUSABLE) && !anchor.querySelector(FOCUSABLE))) runtime.dispose();
 						});
 						for (const node of new Set([anchor.ownerDocument, anchor.getRootNode()])) observer.observe(node, { childList: true, subtree: true });

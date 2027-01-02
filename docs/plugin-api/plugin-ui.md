@@ -3071,6 +3071,7 @@ it is removed, moved off the page or left without a control. Opening from
 a hidden or disabled control, or an element without one, does nothing.
 From a top-bar item it opens from **More plugin actions** too, and stays
 open when the item moves there or back, until the item is unregistered.
+Pass the plugin's own signal there: the item's ends at each move.
 
 ```ts
 openSideQuestion(anchor: HTMLElement, props: PluginSideQuestionProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginSideQuestionProps>;
