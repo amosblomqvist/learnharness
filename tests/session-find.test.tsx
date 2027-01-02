@@ -72,6 +72,25 @@ describe("sessionFindRanges — the displayed-text DOM seam", () => {
 		assert.equal(first.toString().length, "chain rule".length);
 	});
 
+	it("matches phrases across inline math even when its layout child is blockified", () => {
+		const { document: doc, window: view } = parseHTML(`<div data-session-find-root class="lh-transcript-column">
+			<p style="display:block">let <span class="katex"><span class="katex-html" style="display:block">x</span></span> vary</p>
+			<p style="display:block">use <span class="lh-nobreak"><span class="lh-nobreak-flow" style="display:block">(<span class="katex"><span class="katex-html">y</span></span>),</span></span> then continue</p>
+			<p style="display:block">display <span class="katex-display"><span class="katex"><span class="katex-html" style="display:block">z</span></span></span> separately</p>
+		</div>`);
+		const previous = Object.getOwnPropertyDescriptor(view, "getComputedStyle");
+		Object.defineProperty(view, "getComputedStyle", { configurable: true, value: (element: HTMLElement) => element.style });
+		try {
+			const root = doc.querySelector<HTMLElement>("[data-session-find-root]")!;
+			for (const phrase of ["let x vary", "use (y), then", "z"]) assert.equal(sessionFindRanges(root, phrase).length, 1, phrase);
+			assert.equal(sessionFindRanges(root, "display z separately").length, 0, "display math remains a separate run");
+			assert.equal(sessionFindRanges(root, "vary use").length, 0, "paragraphs remain separate runs");
+		} finally {
+			if (previous) Object.defineProperty(view, "getComputedStyle", previous);
+			else Reflect.deleteProperty(view, "getComputedStyle");
+		}
+	});
+
 	it("searches only marked session roots — chrome, dialogs, and the composer stay out", () => {
 		mount(`<div data-session-find-root=""><p>needle in the session</p></div>
 			<div data-testid="chrome"><p>needle in chrome</p></div>
