@@ -10,7 +10,7 @@ const deferred = () => {
   return { promise, resolve, reject };
 };
 
-async function setup({ delayedMount = false } = {}) {
+async function setup({ delayedMount = false, sideQuestions = false } = {}) {
   const { document, window } = parseHTML('<html><body></body></html>');
   global.document = document;
   if (!global.crypto) global.crypto = webcrypto;
@@ -34,6 +34,7 @@ async function setup({ delayedMount = false } = {}) {
     },
     onNotification: () => () => {}, onResync: () => () => {},
     ui: {
+      ...(sideQuestions ? { openSideQuestion() { assert.fail('A simulated keydown does not click the button'); } } : {}),
       openSurface(props, { signal }) {
         assert.equal(arguments.length, 2, 'targetless public overload');
         assert.ok(['Flashcard review', 'Flashcard practice'].includes(props.title));
@@ -434,10 +435,11 @@ test('keyboard ratings are root-local, ignore outside ancestors and filter inter
 });
 
 test('the focused side-question icon keeps its own Space and leaves number ratings working', async () => {
-  const h = await setup();
+  const h = await setup({ sideQuestions: true });
   try {
     h.controller.open({}); await flush(); h.key(h.stage, ' '); await flush();
-    const icon = h.card.querySelector('[aria-label="Ask a side question"]'); icon.focus();
+    const icon = h.card.querySelector('[aria-label="Ask a side question"]');
+    assert.ok(icon); icon.focus();
     assert.equal(h.key(icon, ' ').defaultPrevented, false);
     assert.equal(h.calls.some(([operation]) => operation === 'rate-review'), false);
     h.key(icon, '2'); await flush();
