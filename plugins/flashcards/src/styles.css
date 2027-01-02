@@ -41,11 +41,7 @@
 .fc-root .fc-tree-rename { width: 100%; min-width: 5rem; height: 24px; border: 0; border-bottom: 1px solid var(--ring, #888); border-radius: 0; background: transparent; color: inherit; font: inherit; outline: none; padding: 0; }
 .fc-root .fc-tree-rename-error { color: var(--destructive, #dc5555); white-space: normal; overflow-wrap: anywhere; font-size: 11px; }
 .fc-root .fc-dashboard-slot { margin-top: 24px; }
-.fc-root .fc-side-history { margin-top: 24px; }
-.fc-root .fc-side-history summary { cursor: pointer; font-weight: 600; }
-.fc-root .fc-side-history ul { margin: 8px 0 0; padding: 0; list-style: none; }
-.fc-root .fc-side-history li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
-.fc-root .fc-side-history li button { height: auto; min-height: 2rem; white-space: normal; text-align: left; overflow-wrap: anywhere; }
+.fc-root .fc-side-history { margin-top: 24px; color: var(--muted-foreground, #888); }
 .fc-root .fc-dashboard-heading { font-size: 16px; font-weight: 600; margin: 0 0 16px; }
 .fc-root .fc-dashboard h3 { font-size: 13px; font-weight: 600; margin: 0 0 10px; }
 .fc-root .fc-state-bar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: var(--muted, #8882); }

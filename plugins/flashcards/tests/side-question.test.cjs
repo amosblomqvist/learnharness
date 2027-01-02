@@ -13,11 +13,11 @@ const flush = async () => { for (let i = 0; i < 6; i++) await new Promise(resolv
 
 // Same acceptance, partial and abort behavior as the host service, without a model.
 function agentService() {
-  const definitions = new Map(), records = new Map();
+  const definitions = new Map(), records = new Map(), dispatches = [];
   let onChange = () => {};
   const record = id => records.get(id) ?? assert.fail(`Unknown conversation ${id}`);
   return {
-    definitions, records, observe(fn) { onChange = fn; }, notify() { onChange(); },
+    definitions, records, dispatches, observe(fn) { onChange = fn; }, notify() { onChange(); },
     partial(id, text) { record(id).partial = { role: 'assistant', content: [{ type: 'text', text }] }; onChange(); },
     reply(id, text) { const r = record(id); delete r.partial; r.status = 'idle'; r.messages.push({ role: 'assistant', content: [{ type: 'text', text }] }); onChange(); },
     fail(id, error, text) { const r = record(id); delete r.partial; r.status = 'error'; r.error = error; r.messages.push({ role: 'assistant', content: text ? [{ type: 'text', text }] : [], stopReason: 'error' }); onChange(); },
@@ -29,6 +29,8 @@ function agentService() {
         const r = record(id); assert.equal(purpose, 'user');
         if (r.acceptedInputs.includes(requestId)) return;
         if (r.status === 'running') throw new Error('Plugin agent session is busy');
+        assert.ok(definitions.has(r.definitionId));
+        dispatches.push({ id, text, model: definitions.get(r.definitionId).model });
         r.acceptedInputs.push(requestId); r.status = 'running'; delete r.error;
         r.messages.push({ role: 'user', content: text }); onChange();
       },
@@ -108,17 +110,18 @@ async function setup(t) {
   return h;
 }
 
-test('the card offers a side question only after reveal and answers from the revealed card on the default session model', async t => {
+test('the card offers a side question only after reveal and uses the cheap slot on Send, not the generation override', async t => {
   const h = await setup(t);
   h.controller.open({}); await flush();
   assert.equal(h.find('Ask'), undefined);
   await h.click('Reveal answer'); await h.click('Ask');
   assert.ok(h.panel.anchor.closest('.fc-review-card'), 'the window opens from the icon on the card');
   assert.equal(h.agents.records.size, 0, 'opening the window makes no model call');
+  await h.call('save-settings', { modelOverride: { provider: 'mock', id: 'strong' }, thinkingOverride: 'high' });
   const before = h.disk();
   await h.ask('Why?');
   const definition = h.agents.definitions.get(h.conversation.definitionId);
-  assert.deepEqual(definition.model, { provider: 'mock', id: 'strong', thinkingLevel: 'high' });
+  assert.deepEqual(definition.model, { provider: 'mock', id: 'cheap' });
   assert.equal(definition.tools, undefined);
   const prompt = h.conversation.messages[0].content;
   for (const text of ['Target 1', 'Question 1?', 'Answer 1.']) assert.ok(prompt.includes(text));
@@ -204,10 +207,10 @@ test('Send stays blocked until an update already in flight shows the accepted fo
   assert.equal(h.panel.props.answering, true); assert.deepEqual(h.rows, ['Why?', 'Because it is.', 'And then?']);
 });
 
-test('a side question without a default session model asks for one', async t => {
-  const h = await setup(t); h.catalog.defaults = {};
+test('a side question without a cheap slot or side override asks for one', async t => {
+  const h = await setup(t); h.catalog.slots = {};
   h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask'); await h.ask('Why?');
-  assert.match(h.error, /Choose a default model/);
+  assert.match(h.error, /Configure the cheap model slot or choose a Side conversation model/);
 });
 
 test('a failed update clears once the reply loads again', async t => {
@@ -348,7 +351,7 @@ test('history remains readable if review cleanup is lost, and expired sessions c
   } finally { Date.now = now; }
 });
 
-test('archived history survives card deletion and backend restart, without a model or writable session', async t => {
+test('history can continue the same deleted card conversation after restart, but only on a fresh session and explicit Send', async t => {
   const h = await setup(t);
   h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask');
   await h.ask('Why?'); h.agents.reply(h.conversation.id, 'Because.'); await flush();
@@ -357,7 +360,7 @@ test('archived history survives card deletion and backend restart, without a mod
   h.controller.dispose(); await flush();
   assert.deepEqual(await h.call('list-side-question-history'), [{ conversationId, createdAt, target: 'Target 1', question: 'Why?', cardDeleted: false }]);
   await h.call('delete-cue', { propositionId: 'manual:1', cueId: 'c1', version: 0 });
-  h.catalog.defaults = {}; h.catalog.models = [];
+  const models = h.catalog.models; h.catalog.models = [];
   h.restartBackend();
   assert.equal(h.agents.definitions.size, 0);
   assert.deepEqual(await h.call('list-side-question-history'), [{ conversationId, createdAt, target: 'Target 1', question: 'Why?', cardDeleted: true }]);
@@ -368,7 +371,44 @@ test('archived history survives card deletion and backend restart, without a mod
   assert.deepEqual(archived.messages, [{ role: 'user', text: 'Why?' }, { role: 'assistant', text: 'Because.' }]);
   assert.equal(archived.answering, false); assert.equal(archived.error, undefined);
   await assert.rejects(h.call('ask-side-question', { sessionId, conversationId, requestId: randomUUID(), question: 'More?' }), /not active/);
-  assert.equal(h.agents.definitions.size, 0); assert.equal(h.conversation.messages.length, 2);
+  const archivedSession = { sessionId: randomUUID(), conversationId };
+  await assert.rejects(h.call('open-side-question-history', { ...archivedSession, conversationId: randomUUID() }), /not found/);
+  await h.call('open-side-question-history', archivedSession);
+  const reopened = await h.call('get-side-question', archivedSession);
+  assert.deepEqual(reopened.messages, archived.messages); assert.equal(reopened.error, undefined);
+  assert.equal(h.agents.definitions.size, 0); assert.equal(h.agents.dispatches.length, 1);
+  h.catalog.models = models;
+  await h.call('save-settings', { sideModelOverride: { provider: 'mock', id: 'strong' }, sideThinkingOverride: 'high' });
+  const before = h.disk();
+  const request = { ...archivedSession, requestId: randomUUID(), question: 'More?' };
+  assert.deepEqual(await h.call('ask-side-question', request), { conversationId });
+  await h.call('ask-side-question', request);
+  assert.deepEqual(h.agents.dispatches.at(-1), { id: conversationId, text: 'More?', model: { provider: 'mock', id: 'strong', thinkingLevel: 'high' } });
+  assert.equal(h.agents.dispatches.length, 2); assert.equal(h.agents.records.size, 1); assert.deepEqual(h.disk(), before);
+});
+
+test('history and the original review share replies without rebinding a running model or stopping each other on close', async t => {
+  const h = await setup(t);
+  h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask'); await h.ask('Why?');
+  const { id: conversationId, definitionId } = h.conversation;
+  const firstModel = h.agents.definitions.get(definitionId);
+  const h1 = { sessionId: randomUUID(), conversationId };
+  await h.call('open-side-question-history', h1);
+  await h.call('save-settings', { sideModelOverride: { provider: 'mock', id: 'strong' }, sideThinkingOverride: 'high' });
+  await assert.rejects(h.call('ask-side-question', { ...h1, requestId: randomUUID(), question: 'Too early?' }), /already being answered/);
+  assert.equal(h.agents.definitions.get(definitionId), firstModel);
+  await h.call('close-side-question', h1);
+  assert.equal(h.conversation.status, 'running');
+  h.agents.reply(conversationId, 'Because.'); await flush();
+  const h2 = { sessionId: randomUUID(), conversationId };
+  await h.call('open-side-question-history', h2);
+  await h.call('ask-side-question', { ...h2, requestId: randomUUID(), question: 'More?' }); await flush();
+  assert.deepEqual(h.agents.dispatches.at(-1).model, { provider: 'mock', id: 'strong', thinkingLevel: 'high' });
+  assert.equal(h.panel.props.answering, true, 'the still-open review follows the history reply');
+  h.controller.dispose(); await flush();
+  assert.equal(h.conversation.status, 'running', 'closing the review does not stop the history reply');
+  await h.call('close-side-question', h2);
+  assert.equal(h.conversation.status, 'interrupted', 'closing the originating session still stops its own reply');
 });
 
 test('practice offers the same side questions after reveal', async t => {

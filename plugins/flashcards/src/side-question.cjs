@@ -1,5 +1,5 @@
 'use strict';
-const { createHash } = require('node:crypto');
+const { randomUUID } = require('node:crypto');
 
 // Same brevity and correction rules as the app's own side questions
 // (src/agent/prompts/side-chat/00-base.md), for one revealed card.
@@ -31,48 +31,80 @@ const textOf = message => typeof message.content === 'string' ? message.content
   : message.content.filter(part => part.type === 'text').map(part => part.text).join('');
 
 function createSideQuestions({ agents, cleanup, resolveModel, link }) {
-  const definitions = new Set(), sessions = new Map(), stopped = new Map();
+  const definitions = new Map(), sessions = new Map(), stopped = new Map();
+  const admissions = new Set();
   let expiryTimer;
-  cleanup(() => { clearInterval(expiryTimer); sessions.clear(); });
+  cleanup(() => {
+    clearInterval(expiryTimer); sessions.clear();
+    for (const { unregister } of definitions.values()) unregister();
+    definitions.clear();
+  });
   const renew = session => { session.expires = Date.now() + leaseMs; };
+  function addSession(id, session) {
+    renew(session);
+    sessions.set(id, session);
+    expiryTimer ??= setInterval(expire, 60 * 1000).unref();
+    return session;
+  }
   function expire() {
     for (const [id, session] of sessions) if (session.expires <= Date.now()) {
       try { close(id); } catch { /* release ownership even if the host cannot stop the reply */ }
     }
   }
-  function definitionFor(model) {
-    const id = `side-question-${createHash('sha256').update(JSON.stringify(model)).digest('hex').slice(0, 24)}`;
-    if (!definitions.has(id)) {
-      cleanup(agents.register({ id, instructions, model, maxTurns: 1 }));
-      definitions.add(id);
+  function bindModel(id, model, conversationId) {
+    const key = JSON.stringify([model.provider, model.id, model.thinkingLevel]);
+    let binding = definitions.get(id);
+    if (binding && binding.key !== key) {
+      // Older records may share a definition ID. Never switch one by
+      // unregistering a definition while another reply under it is running.
+      for (const conversation of binding.conversations) {
+        if (agents.get(conversation).status === 'running') throw new Error('Wait for the current side answer before switching models.');
+      }
+      binding.unregister(); definitions.delete(id);
+      binding = undefined;
     }
-    return id;
+    if (!binding) {
+      binding = { key, unregister: agents.register({ id, instructions, model, maxTurns: 1 }), conversations: new Set() };
+      definitions.set(id, binding);
+    }
+    if (conversationId) binding.conversations.add(conversationId);
+    return binding;
   }
   async function accept(session, question, requestId) {
-    if (!session.id) {
+    const old = session.id && agents.get(session.id);
+    if (old?.acceptedInputs.includes(requestId)) return { conversationId: session.id };
+    const definitionId = session.definitionId ??= old?.definitionId ?? `side-question-${randomUUID()}`;
+    if (old?.status === 'running' || admissions.has(definitionId)) throw new Error('A question is already being answered.');
+    admissions.add(definitionId);
+    try {
       const model = await resolveModel();
-      if (session.closed) throw new Error('This review has ended.');
-      session.id = agents.create(definitionFor(model)).id;
-    }
-    if (!session.linked) {
-      // Make any accepted question discoverable across a restart. If the link
-      // cannot be saved, do not send; a retry reuses this empty agent record.
-      link({ conversationId: session.id, propositionId: session.propositionId, cueId: session.cueId });
-      session.linked = true;
-    }
-    const text = session.sent ? question : firstPrompt(session.card, question);
-    await agents.send(session.id, text, { requestId, purpose: 'user' });
-    session.sent = true;
-    return { conversationId: session.id };
+      if (session.closed) throw new Error('This side conversation has closed.');
+      const binding = bindModel(definitionId, model, session.id);
+      if (!session.id) {
+        session.id = agents.create(definitionId).id;
+        binding.conversations.add(session.id);
+      }
+      if (!session.linked) {
+        // Make an accepted question discoverable across restart. A failed
+        // link write leaves an empty record; a retry will reuse it.
+        link({ conversationId: session.id, propositionId: session.propositionId, cueId: session.cueId });
+        session.linked = true;
+      }
+      const text = session.sent ? question : firstPrompt(session.card, question);
+      session.lastSend = requestId;
+      await agents.send(session.id, text, { requestId, purpose: 'user' });
+      session.sent = true;
+      return { conversationId: session.id };
+    } finally { admissions.delete(definitionId); }
   }
   function readSession(sessionId, conversationId) {
     expire();
     const session = sessions.get(sessionId);
-    if (!session || (conversationId !== undefined && conversationId !== session.id)) throw new Error('This side conversation is not active. Start a new review to ask again.');
+    if (!session || (conversationId !== undefined && conversationId !== session.id)) throw new Error('This side conversation is not active. Reopen it from history or start a new review.');
     renew(session);
     return session;
   }
-  function transcript(snapshot, live) {
+  function transcript(snapshot, live, showError = live) {
     const messages = [], partials = stopped.get(snapshot.id) ?? [];
     const addStopped = index => { for (const p of partials) if (p.after === index) messages.push({ role: 'assistant', text: p.text, stopped: true }); };
     snapshot.messages.forEach((message, index) => {
@@ -90,13 +122,13 @@ function createSideQuestions({ agents, cleanup, resolveModel, link }) {
     // Reading settled history needs no agent definition or model. Runtime
     // admission errors on the record can be about resuming, not these messages.
     return { messages: shown, partial, answering,
-      ...(live && snapshot.status === 'error' ? { error: snapshot.error || 'The question could not be answered.' } : {}) };
+      ...(showError && snapshot.status === 'error' ? { error: snapshot.error || 'The question could not be answered.' } : {}) };
   }
   // The host drops an unfinished reply on abort; keep what was readable in
   // memory, without persisting another copy of the conversation.
-  function stop(id) {
+  function stop(id, requestId) {
     const snapshot = agents.get(id);
-    if (snapshot.status !== 'running') return;
+    if (snapshot.status !== 'running' || (requestId !== undefined && requestId !== snapshot.acceptedInputs.at(-1))) return;
     const text = snapshot.partial ? textOf(snapshot.partial) : '';
     agents.abort(id);
     if (text) stopped.set(id, [...(stopped.get(id) ?? []), { after: snapshot.messages.length, text }]);
@@ -107,20 +139,30 @@ function createSideQuestions({ agents, cleanup, resolveModel, link }) {
     session.closed = true;
     sessions.delete(sessionId);
     if (!sessions.size) { clearInterval(expiryTimer); expiryTimer = undefined; }
-    if (session.id) stop(session.id);
+    // A Library window and the original review can share the conversation.
+    // Closing either scope cancels only the latest reply it started.
+    if (session.id && session.lastSend) stop(session.id, session.lastSend);
   }
   return {
-    // A view replay or lost response reuses the same review-local session, not a
-    // second agent. Persisted IDs alone never grant permission to continue it.
+    openHistory(sessionId, conversationId) {
+      expire();
+      const existing = sessions.get(sessionId);
+      if (existing) {
+        if (!existing.history || existing.id !== conversationId) throw new Error('This session belongs to a different conversation.');
+        renew(existing);
+        return;
+      }
+      if (agents.get(conversationId).messages[0]?.role !== 'user') throw new Error('Conversation not found.');
+      addSession(sessionId, { id: conversationId, history: true, linked: true, sent: true, requests: new Map() });
+    },
+    // Replayed input reuses the session; opening the linked history explicitly
+    // is what grants it a fresh session after the original review has ended.
     ask({ sessionId, requestId, conversationId, propositionId, cueId, shown, question, readCard }) {
       expire();
       const key = JSON.stringify([propositionId, cueId, shown?.question, shown?.answer]);
       let session = sessions.get(sessionId);
       if (!session && conversationId === undefined) {
-        session = { key, propositionId, cueId, card: readCard(), requests: new Map() };
-        renew(session);
-        sessions.set(sessionId, session);
-        expiryTimer ??= setInterval(expire, 60 * 1000).unref();
+        session = addSession(sessionId, { key, propositionId, cueId, card: readCard(), requests: new Map() });
       }
       session = readSession(sessionId, conversationId);
       if (conversationId === undefined && session.key !== key) throw new Error('This conversation belongs to a different card.');
@@ -142,11 +184,12 @@ function createSideQuestions({ agents, cleanup, resolveModel, link }) {
       if (!session.linked) return null;
       const snapshot = agents.get(session.id);
       if (!snapshot.acceptedInputs.length) return null;
-      return { ...transcript(snapshot, true), conversationId: session.id,
+      // A reopened record can be readable before its next model is bound.
+      return { ...transcript(snapshot, true, !session.history || definitions.has(snapshot.definitionId)), conversationId: session.id,
         acceptedRequestId: snapshot.acceptedInputs.includes(requestId) ? requestId : null,
         runningRequestId: snapshot.status === 'running' ? snapshot.acceptedInputs.at(-1) : null };
     },
-    stop(sessionId, conversationId) { stop(readSession(sessionId, conversationId).id); },
+    stop(sessionId, conversationId, requestId) { stop(readSession(sessionId, conversationId).id, requestId); },
     close,
     renew(ids) {
       expire();

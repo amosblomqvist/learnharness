@@ -283,7 +283,7 @@ export function activate(ctx) {
     const dashboardSlot = el('div', 'fc-dashboard-slot');
     root.append(toolbar, fileStatus, error, batchArea, deckPanel, dashboardSlot); container.append(root);
     const dashboard = mountDashboard({ container: dashboardSlot, signal });
-    mountSideQuestionHistory({ ctx, container: root, signal, button });
+    mountSideQuestionHistory({ ctx, container: root, signal, button, dialog });
     tree = mountLibraryTree({ ctx, container: treeSlot, signal, button,
       onReview: scope => review.open(scope), onPreview: (p, cue, archive) => previewCue(p, cue, archive, signal),
       onEdit: (p, cue) => editCue(p, cue, signal), onDelete: (p, cue) => deleteCue(p, cue, signal),
@@ -358,15 +358,15 @@ export function activate(ctx) {
 
   function mountSettings(container, hostSignal) {
     const scope = lifetime(hostSignal, ctx.signal), signal = scope.signal;
-    const root = el('div', 'fc-root fc-settings'), error = el('p', 'fc-error'), fields = el('div'), modelArea = el('div', 'fc-model-settings');
-    error.setAttribute('role', 'alert'); root.append(fields, modelArea, error); container.append(root);
-    let initialized = false, rows, followRows, modelPicker, thinkingPicker, modelPickers, modelRow, thinkingRow, catalog = null;
-    let overrideDraft = false, modelBusy = false;
-    const followingCheap = settings => !overrideDraft && !settings.modelOverride && settings.thinkingOverride == null;
-    const showError = cause => { if (!signal.aborted) error.textContent = message(cause); };
-    const save = async patch => {
-      try { const state = await ctx.call('save-settings', patch); if (signal.aborted) return; error.textContent = ''; publish(state); rows?.update({ rows: settingsRows(snapshot.settings) }); updateModels(snapshot.settings); }
-      catch (cause) { showError(cause); throw cause; }
+    const root = el('div', 'fc-root fc-settings'), error = el('p', 'fc-error'), fields = el('div');
+    error.setAttribute('role', 'alert'); root.append(fields, error); container.append(root);
+    let rows, catalog = null;
+    const modelSettings = [];
+    const updateModels = settings => { for (const update of modelSettings) update(settings); };
+    const showError = (cause, target = error) => { if (!signal.aborted) target.textContent = message(cause); };
+    const save = async (patch, target = error) => {
+      try { const state = await ctx.call('save-settings', patch); if (signal.aborted) return; target.textContent = ''; publish(state); rows?.update({ rows: settingsRows(snapshot.settings) }); updateModels(snapshot.settings); }
+      catch (cause) { showError(cause, target); throw cause; }
     };
     const settingsRows = settings => {
       const row = (key, label, value, type, parse = value => value, extras = {}) => ({ key, label, value, type, ...extras, onChange: async value => { try { await save({ [key]: parse(value) }); } catch (cause) { showError(cause); throw cause; } } });
@@ -378,42 +378,50 @@ export function activate(ctx) {
         row('chunkBudget', 'Generation chunk budget (estimated tokens)', settings.chunkBudget, 'number', Number, { min: 1, step: 1 }),
       ];
     };
-    const changeModels = async patch => {
-      if (modelBusy || signal.aborted) return;
-      modelBusy = true; updateModels(snapshot.settings);
-      try { await save(patch); if (!signal.aborted) overrideDraft = false; }
-      finally { modelBusy = false; if (!signal.aborted) updateModels(snapshot.settings); }
-    };
-    const followCheapRow = settings => ({ key: 'followCheapSlot', label: 'Model', description: 'Follow cheap slot', type: 'toggle', value: followingCheap(settings), disabled: modelBusy,
-      onChange: async follow => {
-        if (modelBusy || signal.aborted) return;
-        if (follow) await changeModels({ modelOverride: null, thinkingOverride: null });
-        else if (catalog?.slots?.cheap?.model) await changeModels({ modelOverride: catalog.slots.cheap.model, thinkingOverride: catalog.slots.cheap.thinkingLevel ?? null });
-        else { overrideDraft = true; updateModels(snapshot.settings); }
-      },
-    });
-    const updateModels = settings => {
-      const following = followingCheap(settings), model = settings.modelOverride || catalog?.slots?.cheap?.model || undefined;
-      followRows?.update({ rows: [followCheapRow(settings)] });
-      if (modelPickers) modelPickers.hidden = following;
-      if (modelRow) modelRow.hidden = following;
-      if (thinkingRow) thinkingRow.hidden = following;
-      modelPicker?.update({ value: model, disabled: following || modelBusy });
-      thinkingPicker?.update({ model, value: settings.thinkingOverride ?? (settings.modelOverride ? undefined : catalog?.slots?.cheap?.thinkingLevel), disabled: following || modelBusy || !model });
-    };
+    function mountModelSettings(settings, { key, label, modelKey, thinkingKey }) {
+      const area = el('div', 'fc-model-settings'), followSlot = el('div', 'fc-follow-cheap-row'), modelError = el('p', 'fc-error');
+      const modelPickers = el('div', 'fc-model-overrides'), modelRow = el('div', 'fc-model-row'), thinkingRow = el('div', 'fc-thinking-row');
+      const modelSlot = el('div'), thinkingSlot = el('div');
+      modelError.setAttribute('role', 'alert');
+      modelRow.append(modelSlot); thinkingRow.append(thinkingSlot);
+      modelPickers.append(modelRow, thinkingRow); area.append(followSlot, modelPickers, modelError); root.insertBefore(area, error);
+      let overrideDraft = false, busy = false;
+      const followingCheap = settings => !overrideDraft && !settings[modelKey] && settings[thinkingKey] == null;
+      const changeModels = async patch => {
+        if (busy || signal.aborted) return;
+        busy = true; update(snapshot.settings);
+        try { await save(patch, modelError); if (!signal.aborted) overrideDraft = false; }
+        finally { busy = false; if (!signal.aborted) update(snapshot.settings); }
+      };
+      const followCheapRow = settings => ({ key, label, description: 'Follow cheap slot', type: 'toggle', value: followingCheap(settings), disabled: busy,
+        onChange: async follow => {
+          if (busy || signal.aborted) return;
+          const cheap = catalog?.slots?.cheap;
+          if (follow) await changeModels({ [modelKey]: null, [thinkingKey]: null });
+          else if (cheap?.model) await changeModels({ [modelKey]: cheap.model, [thinkingKey]: cheap.thinkingLevel ?? null });
+          else { overrideDraft = true; update(snapshot.settings); }
+        },
+      });
+      const followRows = widget(ctx.ui.mountSettingsRows(followSlot, { rows: [followCheapRow(settings)] }, { signal }), signal);
+      const modelPicker = widget(ctx.ui.mountModelPicker(modelSlot, { value: settings[modelKey] || undefined, onChange: async value => { try { await changeModels({ [modelKey]: value, [thinkingKey]: null }); } catch { /* Keep error visible. */ } } }, { signal }), signal);
+      const thinkingPicker = widget(ctx.ui.mountThinkingPicker(thinkingSlot, { model: settings[modelKey] || undefined, value: settings[thinkingKey] ?? undefined, onChange: async value => { try { await changeModels({ [thinkingKey]: value }); } catch { /* Keep error visible. */ } } }, { signal }), signal);
+      function update(settings) {
+        const cheap = catalog?.slots?.cheap, following = followingCheap(settings), model = settings[modelKey] || cheap?.model || undefined;
+        followRows.update({ rows: [followCheapRow(settings)] });
+        modelPickers.hidden = modelRow.hidden = thinkingRow.hidden = following;
+        modelPicker.update({ value: model, disabled: following || busy });
+        thinkingPicker.update({ model, value: settings[thinkingKey] ?? (settings[modelKey] ? undefined : cheap?.thinkingLevel), disabled: following || busy || !model });
+      }
+      return update;
+    }
     observe((state, loadError) => {
       if (signal.aborted) return; if (loadError) { showError(loadError); return; }
-      if (!initialized) {
-        initialized = true; rows = widget(ctx.ui.mountSettingsRows(fields, { rows: settingsRows(state.settings) }, { signal }), signal);
-        const followSlot = el('div', 'fc-follow-cheap-row');
-        modelPickers = el('div', 'fc-model-overrides');
-        modelRow = el('div', 'fc-model-row'); thinkingRow = el('div', 'fc-thinking-row');
-        const modelSlot = el('div'), thinkingSlot = el('div');
-        modelRow.append(modelSlot); thinkingRow.append(thinkingSlot);
-        modelPickers.append(modelRow, thinkingRow); modelArea.append(followSlot, modelPickers);
-        followRows = widget(ctx.ui.mountSettingsRows(followSlot, { rows: [followCheapRow(state.settings)] }, { signal }), signal);
-        modelPicker = widget(ctx.ui.mountModelPicker(modelSlot, { value: state.settings.modelOverride || undefined, onChange: async value => { try { await changeModels({ modelOverride: value, thinkingOverride: null }); } catch { /* Keep error visible. */ } } }, { signal }), signal);
-        thinkingPicker = widget(ctx.ui.mountThinkingPicker(thinkingSlot, { model: state.settings.modelOverride || undefined, value: state.settings.thinkingOverride ?? undefined, onChange: async value => { try { await changeModels({ thinkingOverride: value }); } catch { /* Keep error visible. */ } } }, { signal }), signal);
+      if (!rows) {
+        rows = widget(ctx.ui.mountSettingsRows(fields, { rows: settingsRows(state.settings) }, { signal }), signal);
+        modelSettings.push(
+          mountModelSettings(state.settings, { key: 'followCheapSlot', label: 'Card generation', modelKey: 'modelOverride', thinkingKey: 'thinkingOverride' }),
+          mountModelSettings(state.settings, { key: 'followSideCheapSlot', label: 'Side conversation', modelKey: 'sideModelOverride', thinkingKey: 'sideThinkingOverride' }),
+        );
         updateModels(state.settings);
         void ctx.call('get-catalog').then(value => { if (!signal.aborted) { catalog = value; updateModels(snapshot.settings); } }).catch(showError);
       } else { rows.update({ rows: settingsRows(state.settings) }); updateModels(state.settings); }

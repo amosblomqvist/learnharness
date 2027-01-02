@@ -1,86 +1,84 @@
-const el = (tag, text) => {
+import { openHistorySideQuestion } from './side-question.js';
+
+const el = (tag, className, text) => {
   const node = document.createElement(tag);
+  if (className) node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
 };
 const errorText = error => error instanceof Error ? error.message : String(error);
-const readOnlyReason = 'Past conversations are read-only. You can ask follow-ups during the review that started the conversation.';
+const title = 'Side question history';
 
-export function mountSideQuestionHistory({ ctx, container, signal, button }) {
+// The host hides the Library while the modal owns focus. Disposing the
+// dialog content can precede both unmounting the modal and unhiding the page.
+function afterDialogCloses(root, anchor, close, signal, next) {
+  const { body, defaultView } = root.ownerDocument;
+  const modal = root.closest('[role="dialog"]') ?? root;
+  const ancestors = [];
+  for (let node = anchor; node; node = node.parentElement ?? node.getRootNode().host) ancestors.push(node);
+  const observer = new defaultView.MutationObserver(finish);
+  let pending = true;
+  const cancel = () => {
+    pending = false;
+    observer.disconnect();
+    signal.removeEventListener('abort', cancel);
+  };
+  function finish() {
+    if (!pending || modal.isConnected || ancestors.some(node => node.matches('[aria-hidden="true"], [inert], [hidden]'))) return;
+    cancel();
+    if (!signal.aborted && anchor.isConnected) next();
+  }
+  observer.observe(body, { childList: true, subtree: true, attributeFilter: ['aria-hidden', 'inert', 'hidden'] });
+  for (const node of ancestors) if (node !== body) observer.observe(node, { attributeFilter: ['aria-hidden', 'inert', 'hidden'] });
+  signal.addEventListener('abort', cancel, { once: true });
+  close();
+  queueMicrotask(finish);
+}
+
+export function mountSideQuestionHistory({ ctx, container, signal, button, dialog }) {
   if (typeof ctx.ui?.openSideQuestion !== 'function') return;
-  const details = el('details'), list = el('ul'), status = el('p');
-  details.className = 'fc-side-history'; status.className = 'fc-muted';
-  status.setAttribute('role', 'status');
-  details.append(el('summary', 'Side question history'), status, list); container.append(details);
-  const rows = new Map();
-  let open = null, loading = false, refreshAgain = false;
-
-  function openConversation(anchor, id) {
-    if (signal.aborted || !details.hasAttribute('open') || open?.id === id) return;
-    open?.close();
-    const scope = new AbortController();
-    const close = () => { scope.abort(); if (open?.close === close) open = null; };
-    const handle = ctx.ui.openSideQuestion(anchor, {
-      title: 'Past side question', messages: [], draft: '', answering: false, readOnlyReason: 'Loading past conversation…',
-      onAsk: () => false, onDraftChange: () => {}, onStop: () => {}, onClose: close,
-    }, { signal: scope.signal, dockable: true });
-    open = { id, close };
-    void ctx.call('read-side-question-history', { conversationId: id }).then(view => {
-      if (!scope.signal.aborted) handle.update({ messages: view.messages, error: view.error, readOnlyReason });
-    }).catch(error => {
-      if (!scope.signal.aborted) handle.update({ error: errorText(error), readOnlyReason });
-    });
+  const footer = el('footer', 'fc-side-history');
+  container.append(footer);
+  let closeConversation;
+  function openConversation(id) {
+    closeConversation?.();
+    closeConversation = openHistorySideQuestion({ ctx, anchor: footer, id, signal });
   }
 
-  function render(entries) {
-    const ids = new Set(entries.map(entry => entry.conversationId));
-    for (const [id, row] of rows) if (!ids.has(id)) {
-      if (open?.id === id) open.close();
-      row.action.dispose(); row.item.remove(); rows.delete(id);
-    }
-    let next = list.firstElementChild;
-    for (const { conversationId: id, target, question, createdAt, cardDeleted } of entries) {
-      let row = rows.get(id);
-      if (!row) {
-        const item = el('li'), slot = el('span'), secondary = el('span');
-        item.append(slot, secondary);
-        secondary.className = 'fc-muted';
-        const label = question.replace(/\s+/g, ' ').trim();
-        const action = button(slot, label.length > 100 ? `${label.slice(0, 99)}…` : label,
-          () => openConversation(slot, id), signal, { variant: 'ghost' });
-        row = { item, secondary, action }; rows.set(id, row);
-      }
-      const date = createdAt ? new Date(createdAt).toLocaleDateString() : '';
-      row.secondary.textContent = [target, cardDeleted ? 'Card deleted' : '', date].filter(Boolean).join(' · ');
-      if (row.item !== next) list.insertBefore(row.item, next);
-      next = row.item.nextElementSibling;
-    }
-    status.textContent = entries.length ? '' : 'No past side questions yet.';
+  function openHistory() {
+    dialog(title, signal, ({ root, signal: dialogSignal, close }) => {
+      const status = el('p', 'fc-muted', 'Loading side question history…');
+      status.setAttribute('role', 'status');
+      const list = el('div');
+      root.append(status, list);
+      void ctx.call('list-side-question-history', {}).then(entries => {
+        if (dialogSignal.aborted) return;
+        if (!entries.length) { status.textContent = 'No past side questions yet.'; return; }
+        ctx.ui.mountTree(list, {
+          label: title, header: 'Question', columns: [{ key: 'date', header: 'Date', width: '7rem', align: 'right' }],
+          rows: entries.map(({ conversationId, target, question, createdAt, cardDeleted }) => ({
+            key: conversationId,
+            content(slot, rowSignal) {
+              const label = question.replace(/\s+/g, ' ').trim();
+              const open = el('button', 'fc-tree-label', label);
+              open.type = 'button'; open.title = label;
+              open.addEventListener('click', () => {
+                if (rowSignal.aborted || dialogSignal.aborted || signal.aborted) return;
+                afterDialogCloses(root, footer, close, signal, () => openConversation(conversationId));
+              }, { signal: rowSignal });
+              const name = el('div', 'fc-tree-name');
+              name.append(open, el('span', 'fc-tree-metadata', [target, cardDeleted ? 'Card deleted' : ''].filter(Boolean).join(' · ')));
+              slot.append(name);
+              return () => name.remove();
+            },
+            cells: { date: createdAt ? new Date(createdAt).toLocaleDateString() : '' },
+          })),
+        }, { signal: dialogSignal });
+        status.remove();
+      }).catch(error => {
+        if (!dialogSignal.aborted) status.textContent = errorText(error);
+      });
+    }, 'Done');
   }
-
-  async function refresh() {
-    if (!details.hasAttribute('open') || signal.aborted) return;
-    if (loading) { refreshAgain = true; return; }
-    loading = true;
-    if (!rows.size) status.textContent = 'Loading side question history…';
-    try {
-      do {
-        refreshAgain = false;
-        const entries = await ctx.call('list-side-question-history', {});
-        if (details.hasAttribute('open') && !signal.aborted) render(entries);
-      } while (refreshAgain && details.hasAttribute('open') && !signal.aborted);
-    } catch (error) {
-      if (details.hasAttribute('open') && !signal.aborted) status.textContent = errorText(error);
-    } finally { loading = false; }
-  }
-
-  details.addEventListener('toggle', () => {
-    if (details.hasAttribute('open')) void refresh();
-    else open?.close();
-  }, { signal });
-  const offNotification = ctx.onNotification(event => {
-    if ((!event.pluginId || event.pluginId === ctx.manifest.id) && event.topic === 'changed') void refresh();
-  });
-  const offResync = ctx.onResync(() => void refresh());
-  signal.addEventListener('abort', () => { open?.close(); offNotification(); offResync(); }, { once: true });
+  button(footer, title, openHistory, signal, { variant: 'ghost' });
 }
