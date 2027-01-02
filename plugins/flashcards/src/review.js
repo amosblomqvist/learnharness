@@ -40,7 +40,7 @@ function lifetime(...parents) {
   return controller;
 }
 
-export function createReviewController({ ctx, signal, button, markdown, onRated }) {
+export function createReviewController({ ctx, signal, button, markdown, editCard, onRated }) {
   const owner = lifetime(signal, ctx.signal);
   let active = null;
   const dispose = () => { owner.abort(); active?.close(); };
@@ -51,7 +51,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
     active?.close();
     if (owner.signal.aborted) return;
     const session = lifetime(owner.signal);
-    const sideQuestions = createSideQuestions({ ctx, signal: session.signal, button });
+    const sideQuestions = createSideQuestions({ ctx, signal: session.signal, button, editCard });
     // Progress belongs to the logical session, not a replayable presentation.
     let practiceIndex = 0;
     let handle, closed = false;
@@ -68,6 +68,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
       // Its lifetime is narrower than the logical review session.
       if (closed || session.signal.aborted || hostSignal.aborted) return;
       const content = lifetime(session.signal, hostSignal);
+      sideQuestions.mountPresentation(content.signal);
       const root = el("div", `fc-root fc-review-surface${practice ? " fc-practice-surface" : ""}`);
       root.tabIndex = -1;
       const stage = el("div", "fc-review-stage"), title = el("h2", "fc-review-title");

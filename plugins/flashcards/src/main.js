@@ -91,16 +91,17 @@ export function activate(ctx) {
     if (type !== 'textarea') input.type = type;
     input.value = String(value ?? ''); wrapper.append(el('span', 'fc-label', label), input); parent.append(wrapper); return input;
   }
-  function dialog(title, parentSignal, build, closeLabel = 'Cancel') {
+  function dialog(title, parentSignal, build, closeLabel = 'Cancel', onClosed) {
     let handle;
-    handle = ctx.ui.openDialog({ title, content: (container, hostSignal) => {
+    const close = () => { handle?.dispose(); onClosed?.(); };
+    handle = ctx.ui.openDialog({ title, onClose: onClosed, content: (container, hostSignal) => {
       const scope = lifetime(parentSignal, hostSignal, ctx.signal), root = el('div', 'fc-root fc-dialog');
       const error = el('p', 'fc-error'); error.setAttribute('role', 'alert');
       root.append(el('h2', 'fc-dialog-heading', title)); container.append(root);
       const actions = el('div', 'fc-actions');
       const run = action => async () => { try { await action(); } catch (cause) { if (!scope.signal.aborted) error.textContent = message(cause); } };
-      build({ root, actions, signal: scope.signal, run, close: () => handle?.dispose() });
-      root.append(error, actions); button(actions, closeLabel, () => handle?.dispose(), scope.signal, { variant: 'ghost' });
+      build({ root, actions, signal: scope.signal, run, close });
+      root.append(error, actions); button(actions, closeLabel, close, scope.signal, { variant: 'ghost' });
       return () => { scope.abort(); root.remove(); };
     } }, { signal: parentSignal });
     return widget(handle, parentSignal);
@@ -149,11 +150,19 @@ export function activate(ctx) {
       }), ds, { variant: 'default' });
     });
   }
-  function editCue(proposition, cue, signal) {
-    dialog('Edit cue', signal, ({ root, actions, signal: ds, run, close }) => {
+  function editCue(proposition, cue, signal, _onSaved, onClosed) {
+    return dialog('Edit cue', signal, ({ root, actions, signal: ds, run, close }) => {
       const { question, answer } = cueFields(root, cue);
       button(actions, 'Save', run(async () => { if (await mutate('save-cue', { propositionId: proposition.id, cueId: cue.id, question: question.value, answer: answer.value, version: proposition.version }, ds)) close(); }), ds, { variant: 'default' });
-    });
+    }, 'Cancel', onClosed);
+  }
+  async function editCueById({ propositionId, cueId }, signal, onSaved, onClosed, canOpen = () => true) {
+    const state = await ctx.call('get-state');
+    if (signal.aborted || !canOpen()) return;
+    publish(state);
+    const proposition = snapshot?.propositions.find(p => p.id === propositionId), cue = proposition?.cues.find(c => c.id === cueId && !c.deleted);
+    if (!cue) throw new Error('This flashcard no longer exists.');
+    return editCue(proposition, cue, signal, onSaved, onClosed);
   }
   function deleteContents(scope, signal) {
     const state = snapshot;
@@ -233,7 +242,7 @@ export function activate(ctx) {
     error.setAttribute('role', 'alert');
     const showError = text => { if (!signal.aborted) error.textContent = text; };
     const guarded = action => async () => { try { await action(); } catch (cause) { showError(message(cause)); } };
-    const review = createReviewController({ ctx, signal, button, markdown, onRated: () => { void refresh(); } });
+    const review = createReviewController({ ctx, signal, button, markdown, editCard: editCueById, onRated: () => { void refresh(); } });
     const practice = scope => review.openPractice(buildPracticeCards(snapshot, scope));
     const pickerSlot = el('div', 'fc-picker'), fileInput = el('input'), fileStatus = el('p', 'fc-muted fc-file-status');
     const canConvertFiles = typeof ctx.documents?.toMarkdown === 'function';
