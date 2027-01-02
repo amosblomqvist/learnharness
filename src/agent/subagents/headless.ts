@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import { createRequire } from "node:module";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import * as zlib from "node:zlib";
 import type { PDFPageProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { openPdfBytes, WORKER_PDF_PAGE_SYMBOL, type WorkerPdfPageHandle } from "./pdf-ops";
 import { svgImageSource } from "../../../lib/svg-image-source";
@@ -378,12 +379,27 @@ export async function runDemoOnPage(page: import("puppeteer-core").Page, html: s
 	const failedRequests: string[] = [];
 	let probeResult: unknown;
 	let probed = false;
+	let failedEarly = false;
+	let wakeSettle: (() => void) | undefined;
+	const triggerFailFast = () => {
+		failedEarly = true;
+		wakeSettle?.();
+	};
 
 	const onConsole = (msg: import("puppeteer-core").ConsoleMessage) => {
-		if (msg.type() === "error") consoleErrors.push(msg.text());
+		if (msg.type() === "error") {
+			consoleErrors.push(msg.text());
+			triggerFailFast();
+		}
 	};
-	const onError = (err: unknown) => pageErrors.push(err instanceof Error ? err.message : String(err));
-	const onFailed = (req: import("puppeteer-core").HTTPRequest) => failedRequests.push(`${req.url()} (${req.failure()?.errorText ?? "failed"})`);
+	const onError = (err: unknown) => {
+		pageErrors.push(err instanceof Error ? err.message : String(err));
+		triggerFailFast();
+	};
+	const onFailed = (req: import("puppeteer-core").HTTPRequest) => {
+		failedRequests.push(`${req.url()} (${req.failure()?.errorText ?? "failed"})`);
+		triggerFailFast();
+	};
 	page.on("console", onConsole);
 	page.on("pageerror", onError);
 	page.on("requestfailed", onFailed);
@@ -391,7 +407,17 @@ export async function runDemoOnPage(page: import("puppeteer-core").Page, html: s
 		let cleanup: (() => Promise<void>) | undefined;
 		try {
 			cleanup = await loadIsolatedPage(page, html);
-			await new Promise((resolve) => setTimeout(resolve, settleMs));
+			if (!failedEarly && settleMs > 0) {
+				await new Promise<void>((resolve) => {
+					const done = () => {
+						clearTimeout(timer);
+						wakeSettle = undefined;
+						resolve();
+					};
+					const timer = setTimeout(done, settleMs);
+					wakeSettle = done;
+				});
+			}
 			if (opts.probe) {
 				try {
 					probeResult = await page.evaluate(opts.probe);
@@ -487,18 +513,8 @@ function chunk(type: string, data: Buffer): Buffer {
 	out.writeUInt32BE(data.length, 0);
 	out.write(type, 4, "ascii");
 	data.copy(out, 8);
-	out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)), 8 + data.length);
+	out.writeUInt32BE(zlib.crc32(out.subarray(4, 8 + data.length)), 8 + data.length);
 	return out;
-}
-
-/** CRC-32 (PNG's polynomial, table-less) for chunk checksums. */
-function crc32(buf: Buffer): number {
-	let c = ~0;
-	for (const byte of buf) {
-		c ^= byte;
-		for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
-	}
-	return ~c >>> 0;
 }
 
 async function renderSvg(svg: string, opts: RenderSvgOptions = {}): Promise<Buffer> {
@@ -507,13 +523,17 @@ async function renderSvg(svg: string, opts: RenderSvgOptions = {}): Promise<Buff
 	// Native errors propagate to the existing visual-maker revision/failure
 	// handling, never executable browser markup or a system Chrome fallback.
 	const { width } = svgViewport(svg, opts);
-	const { Resvg } = await import("@resvg/resvg-js");
-	const resvg = new Resvg(opts.nativeOnly ? svg : svgImageSource(svg), {
+	const input = opts.nativeOnly ? svg : svgImageSource(svg);
+	const mod = (await import("@resvg/resvg-js")) as typeof import("@resvg/resvg-js") & {
+		default?: typeof import("@resvg/resvg-js");
+	};
+	const renderAsync = (mod.default ?? mod).renderAsync;
+	const rendered = await renderAsync(input, {
 		fitTo: { mode: "width", value: width },
 		font: { loadSystemFonts: true },
 		background: "#ffffff",
 	});
-	return providerSafePng(resvg.render().asPng());
+	return providerSafePng(rendered.asPng());
 }
 
 // ─── PDF page rasterization (pdfjs paints, Skia hosts) ─────────────────

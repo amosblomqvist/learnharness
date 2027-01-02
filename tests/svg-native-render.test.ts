@@ -5,7 +5,7 @@ import { describe, it, type TestContext } from "node:test";
 import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import puppeteer from "puppeteer-core";
-import { Resvg } from "@resvg/resvg-js";
+import resvg from "@resvg/resvg-js";
 import * as photon from "@silvia-odwyer/photon-node";
 import { realHeadless } from "../src/agent/subagents/headless.ts";
 
@@ -77,7 +77,7 @@ describe("native renderSvg (resvg only)", () => {
 	it("propagates a native renderer failure without browser/Chrome recovery", async (t) => {
 		forbidBrowser(t);
 		const error = new Error("owned native renderer failure");
-		t.mock.method(Resvg.prototype, "render", () => { throw error; });
+		t.mock.method(resvg, "renderAsync", async () => { throw error; });
 		await assert.rejects(realHeadless.renderSvg(RED), value => value === error);
 	});
 	it("renders an attribute-sized SVG at its intrinsic size", async () => {
