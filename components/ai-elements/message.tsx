@@ -36,7 +36,7 @@ import {
   type StreamdownProps,
 } from "streamdown";
 import { mdComponents } from "@/components/md-blocks";
-import { repairMathForDisplay, transformMathDelimiters } from "@/src/core";
+import { escapeMathPipesForTables, repairMathForDisplay, transformMathDelimiters } from "@/src/core";
 import { rehypeGluePunctuation } from "@/components/md-nobreak";
 import { gapBlanksHandlers } from "@/components/md-gap-blanks";
 
@@ -408,7 +408,7 @@ export const MessageResponse = memo(
     // legacy spans are left for a later render when their closer arrives.
     const content =
       typeof children === "string"
-        ? transformMathDelimiters(children)
+        ? escapeMathPipesForTables(transformMathDelimiters(children))
         : children;
 
     return (
@@ -442,7 +442,7 @@ MessageResponse.displayName = "MessageResponse";
 export function ToolContentResponse({ children, ...props }: MessageResponseProps) {
   return (
     <MessageResponse {...props}>
-      {typeof children === "string" ? repairMathForDisplay(children) : children}
+      {typeof children === "string" ? escapeMathPipesForTables(repairMathForDisplay(children)) : children}
     </MessageResponse>
   );
 }
