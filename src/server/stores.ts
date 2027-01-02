@@ -10,6 +10,7 @@ import { chatStore } from "../store/chats.ts";
 import { graphStore } from "../store/graph.ts";
 import { graphCoverage } from "../store/coverage.ts";
 import { sourceOrganizationStore } from "../store/source-organization.ts";
+import { refresherResponseStore } from "../store/refreshers.ts";
 import { jobStore } from "../store/jobs.ts";
 import { settingsStore } from "../store/settings.ts";
 import { themeStore } from "../store/themes.ts";
@@ -25,6 +26,7 @@ export const stores = {
 	 *  record kinds bring their own — see server/record-kinds.ts. */
 	coverage: graphCoverage,
 	sourceOrganizationStore,
+	refresherResponseStore,
 	jobStore,
 	settingsStore,
 	themeStore,

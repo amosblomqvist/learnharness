@@ -30,6 +30,8 @@ Use the thinking fields to explain your reasoning, uncertainty, or reaction—no
 
 Choose **Practice** for problems rather than a lesson. Start from selected graph material or describe material directly. Submit your thinking as you work; the model's committed solution is revealed when the problem concludes. Use **Next problem** when ready to continue.
 
+About a week after you learned something, the home page may offer a **refresher**: a practice session of up to three short problems, mixed across lessons. Ideas that build on each other share a problem. This also works within a session you keep continuing. **Start** opens it, **Later** hides it until another day, and **Don’t offer again** ends refreshers for what the named lessons have taught so far. Solve an idea without hints and it returns after about 4 weeks, then about 3 months, and is then finished. After a small hint it returns in a week. After a miss it returns in three days and starts over. After a refresher you get no new offer for three days, and only the two most central ideas a lesson taught on a day are offered. Offers need ideas in your knowledge graph. Turn them off under **Settings → General → Refreshers**.
+
 Sessions are saved locally, including earlier messages when context is compacted. The [keyboard guide](keyboard.md) covers submission, focus, question controls, and cancellation.
 
 To file a session without dragging, right-click it in the sidebar and choose **Move to folder…**. This option appears when you have at least one folder. Search for a folder by name or choose one from the list. Choose **Top level** to move the session out of all folders. This changes where the session is listed, not its contents.

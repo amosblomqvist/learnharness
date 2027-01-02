@@ -117,6 +117,11 @@ export const GRAPH_FORMAT_FILE = path.join(/* turbopackIgnore: true */ PATHS.gra
  */
 export const SETTINGS_FILE = path.join(/* turbopackIgnore: true */ DATA_ROOT, "settings.json");
 
+/** The learner's responses to refresher offers (append-only JSONL; shape:
+ *  src/core/refreshers.ts). Not part of the graph family: it holds no
+ *  knowledge or mastery, only started / later / stopped. */
+export const REFRESHER_RESPONSES_FILE = path.join(/* turbopackIgnore: true */ DATA_ROOT, "refreshers.jsonl");
+
 /**
  * User prompt-override files (settings-storage wave, 2026-09-19): the
  * per-segment system-prompt overrides mirroring the SOURCE layout

@@ -48,7 +48,7 @@ import {
 	type UserSettings,
 } from "@/src/core";
 import { useAppearance } from "./appearance.tsx";
-import { SettingsSection } from "./controls.tsx";
+import { SettingsRow, SettingsSection, Toggle } from "./controls.tsx";
 import { UpdateSettings } from "./update-settings.tsx";
 import { AgentSection, composePromptSwitch } from "./agent-section.tsx";
 import type { ModelsSettings } from "@/src/core";
@@ -510,6 +510,13 @@ export function SettingsDialogBody({
 									title="General"
 									testid="section-general"
 								>
+									<SettingsRow label="Refreshers" hint="Offer a few short problems on earlier ideas on the home page" testid="row-refreshers">
+										<Toggle
+											checked={record.general?.refreshers ?? true}
+											label="refreshers"
+											onChange={(on) => void write("general", { ...record.general, refreshers: on })}
+										/>
+									</SettingsRow>
 									<UpdateSettings
 										autoUpdate={record.general?.autoUpdate ?? true}
 										onAutoUpdateChange={(on) =>

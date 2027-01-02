@@ -1,8 +1,10 @@
 import { clearOpeningPrompt, OPENING_PROMPT_FAILURE, stashOpeningPrompt } from "./opening-prompt";
 import { ClipboardImageDraft } from "./clipboard-images";
 
-interface SessionCreation {
+export interface SessionCreation {
 	title: string;
+	/** The learner's opening message when it is not the title itself. */
+	prompt?: string;
 	/** practice, or a plugin session kind's full id (stage C). */
 	kind?: "practice" | `${string}:${string}`;
 	graphContext?: { propositions: readonly { id: string; name: string; statement: string }[] };
@@ -15,7 +17,7 @@ interface SessionCreation {
 export class SessionStarter {
 	private created?: { identity: string; id: string };
 
-	async start(body: SessionCreation, fetchLike: typeof fetch, settingsIdentity?: string, files: readonly File[] = [], signal?: AbortSignal): Promise<string> {
+	async start({ prompt, ...body }: SessionCreation, fetchLike: typeof fetch, settingsIdentity?: string, files: readonly File[] = [], signal?: AbortSignal): Promise<string> {
 		signal?.throwIfAborted();
 		const identity = JSON.stringify([body, settingsIdentity]);
 		if (this.created?.identity !== identity) {
@@ -39,7 +41,7 @@ export class SessionStarter {
 		// destination owns this opening snapshot across the client navigation.
 		const imageDraft = files.length ? new ClipboardImageDraft() : undefined;
 		imageDraft?.add(files);
-		if (!stashOpeningPrompt(this.created.id, body.title, false, imageDraft)) throw new Error(OPENING_PROMPT_FAILURE);
+		if (!stashOpeningPrompt(this.created.id, prompt ?? body.title, false, imageDraft)) throw new Error(OPENING_PROMPT_FAILURE);
 		return `/chat/${this.created.id}`;
 	}
 }

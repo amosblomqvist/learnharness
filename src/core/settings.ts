@@ -360,6 +360,10 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 export interface GeneralSettings {
 	/** Automatic startup/24h update checks (default ON). Manual checks bypass this. */
 	autoUpdate?: boolean;
+	/** Offer short practice on earlier ideas on the home
+	 *  (core/refreshers.ts). Off = no offers; sessions and graph are
+	 *  untouched. Default on. */
+	refreshers?: boolean;
 }
 
 /** One app-wide dictation preference, shared by every composer. */
@@ -628,7 +632,7 @@ export interface FactorySettings {
 export const FACTORY_SETTINGS: FactorySettings = {
 	version: CURRENT_SETTINGS_VERSION,
 	agent: { workerRequestConcurrency: 8 },
-	general: { autoUpdate: true },
+	general: { autoUpdate: true, refreshers: true },
 	dictation: { engine: "deepgram", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo" },
 	appearance: {
 		theme: "default",
@@ -682,6 +686,8 @@ function sanitizeGeneral(raw: Record<string, unknown>): GeneralSettings {
 	const out: GeneralSettings = {};
 	const autoUpdate = boolOrDrop(raw.autoUpdate);
 	if (autoUpdate !== undefined) out.autoUpdate = autoUpdate;
+	const refreshers = boolOrDrop(raw.refreshers);
+	if (refreshers !== undefined) out.refreshers = refreshers;
 	return out;
 }
 

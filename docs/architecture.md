@@ -184,6 +184,8 @@ Deleting sources removes their graph contributions while preserving knowledge su
 
 Prober/practice graph tools require both graph and graph-tool switches; the teacher has no graph-reader registry. Explicit graph selections at session creation are a separate context path, not automatic semantic top-K injection.
 
+[Refreshers](../src/core/refreshers.ts) read the graph without writing to it. `GET /api/refresher` derives due ideas on every read from node provenance, the time of the teaching message each idea is anchored to, and the outcomes saved in practice sessions, so no schedule is stored. A continued session therefore does not hold back what it taught earlier; ideas without an anchor use the session’s last activity. Ideas that share a saved argument are joined into one problem. The intervals live in one `RefresherPolicy`. Starting an offer creates an ordinary practice session with the ideas as graph context; only the learner’s responses are saved, each with the policy ID, lessons, ideas and practice session. The home names lessons, never the ideas to recall. Reading lapsed or hidden offers has no side effects. `general.refreshers` turns offers off; with extraction off, ideas already in the graph can still be offered.
+
 Extraction is the construction writer, not the only mutation: source/session/node deletion, simplification, and position commits also write graph files. Deleting a proposition removes chains using it; preserving graph on session deletion retains provenance while removing extraction bookkeeping.
 
 ## Storage and notifications
@@ -195,6 +197,7 @@ Extraction is the construction writer, not the only mutation: source/session/nod
 | Conversations, plans, usage, image snapshots, side questions | `chats/*.json` (native writes v2; new bound plugin chats v3) |
 | Worker computation and delivery obligations | `jobs/*.json` |
 | Propositions, chains, checkpoints, coverage | `graph/{nodes,chains,sessions,coverage}.jsonl` |
+| Refresher responses (started, later, stopped) | `refreshers.jsonl` |
 | Sources, organization, positions, render preferences | JSON maps under `graph/` |
 | Preferences and prompt overrides | `settings.json`, `prompts/` |
 | Core plugin writable records | `core-plugin-data/<id>/` |
