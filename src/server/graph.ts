@@ -1,17 +1,111 @@
 import * as fs from "node:fs";
 import { LEDGER_FILES, POSITIONS_FILE } from "../../config.ts";
-import type { GraphSnapshot } from "../core/contracts.ts";
+import type { Cluster, GraphChain, GraphNode, GraphSnapshot } from "../core/contracts.ts";
 import type { GraphCostSummary } from "../core/cost-summary.ts";
 import { graphCostSummary } from "../core/cost-summary.ts";
-import { graphSnapshot } from "../core/graph.ts";
-import { birthSessionPartition } from "../core/session-clusters.ts";
+import { MIN_CLUSTER_SIZE } from "../core/clusters.ts";
+import { deriveView, getGraph, graphSnapshot, type DerivedGraph } from "../core/graph.ts";
+import { attachImpToCommunities, birthSessionPartition } from "../core/session-clusters.ts";
+import { sourceFileLabel } from "../core/source-label.ts";
 import {
 	deleteNodeTraces,
 	type NodeDeletionStats,
 } from "../core/graph-deletion.ts";
 import { extractionStatuses } from "../agent/subagents/extraction.ts";
+import { chatStore as defaultChatStore, getChatTitleSync, getChatTitlesAsync, listChatExtractions, listChatExtractionsAsync } from "../store/chats.ts";
+import { graphStore as defaultGraphStore, readGraphLedgerRefs, readPositionsRef, readSourceMapRef } from "../store/graph.ts";
+import { readSourceOrganizationRef, sourceOrganizationStore as defaultSourceOrgStore } from "../store/source-organization.ts";
+import { warmLayoutWorker } from "../core/layout-worker.ts";
 import { stores } from "./stores.ts";
 import { callCost } from "./pricing.ts";
+
+interface CachedDerivedParts {
+	nodesRef: readonly GraphNode[];
+	chainsRef: readonly GraphChain[];
+	graph: DerivedGraph;
+	view: ReturnType<typeof deriveView>;
+	nodeChats: Map<string, Set<string>>;
+	sourceIds: Set<string>;
+	communities: ReturnType<typeof birthSessionPartition>;
+	filteredCommunities: Array<{ id: string; members: string[] }>;
+}
+
+const derivedHost = globalThis as typeof globalThis & { __lhDerivedGraphParts?: CachedDerivedParts };
+
+export function getCachedDerivedGraphParts(): CachedDerivedParts {
+	const { nodes: nodesRef, chains: chainsRef } = readGraphLedgerRefs();
+	const prev = derivedHost.__lhDerivedGraphParts;
+	if (prev && prev.nodesRef === nodesRef && prev.chainsRef === chainsRef) return prev;
+	const graph = getGraph({ readNodes: () => nodesRef as GraphNode[], readChains: () => chainsRef as GraphChain[] });
+	const view = deriveView(graph);
+	const nodeChats = new Map<string, Set<string>>();
+	const sourceIds = new Set<string>();
+	for (const node of view.nodes) {
+		for (const pt of node.provenance) {
+			let chats = nodeChats.get(node.id);
+			if (!chats) {
+				chats = new Set();
+				nodeChats.set(node.id, chats);
+			}
+			chats.add(pt.chatId);
+			sourceIds.add(pt.chatId);
+		}
+	}
+	const communities = birthSessionPartition(graph.nodes);
+	const filteredCommunities = communities
+		.filter((c) => c.members.length >= MIN_CLUSTER_SIZE)
+		.map((c) => ({ id: c.id, members: [...c.members] }));
+	attachImpToCommunities(filteredCommunities, graph.nodes, graph.chains);
+	const next: CachedDerivedParts = { nodesRef, chainsRef, graph, view, nodeChats, sourceIds, communities, filteredCommunities };
+	derivedHost.__lhDerivedGraphParts = next;
+	return next;
+}
+
+function assembleGraphSnapshot(
+	parts: CachedDerivedParts,
+	chatTitles: ReadonlyMap<string, string>,
+	sourcePaths: ReadonlyMap<string, string>,
+	sourceNames: Readonly<Record<string, string>>,
+	positions: Record<string, { x: number; y: number }>,
+): GraphSnapshot {
+	const sessions: Record<string, string> = {};
+	const fileSources: Record<string, string> = {};
+	for (const id of parts.sourceIds) {
+		const title = chatTitles.get(id);
+		if (title !== undefined) {
+			sessions[id] = title;
+			continue;
+		}
+		const filePath = sourcePaths.get(id);
+		if (filePath !== undefined) fileSources[id] = filePath;
+	}
+	const nodeSessions: Record<string, string[]> = {};
+	for (const [nodeId, chats] of parts.nodeChats) {
+		const ids = [...chats].filter((id) => sessions[id] !== undefined || fileSources[id] !== undefined);
+		if (ids.length > 0) nodeSessions[nodeId] = ids;
+	}
+	const clusters: Cluster[] = parts.filteredCommunities.map((community) => {
+		const file = fileSources[community.id];
+		return {
+			id: community.id,
+			label: sessions[community.id] ?? (file === undefined ? null : sourceNames[community.id] ?? sourceFileLabel(file)),
+			members: community.members,
+		};
+	});
+	return {
+		nodes: parts.view.nodes,
+		propositions: parts.graph.nodes,
+		edges: parts.view.edges,
+		logicalEdges: parts.view.logicalEdges,
+		impLinks: parts.view.impLinks,
+		chains: parts.graph.chains,
+		sessions,
+		fileSources,
+		nodeSessions,
+		clusters,
+		...(Object.keys(positions).length > 0 ? { positions } : {}),
+	};
+}
 
 /**
  * Server-side graph entry for the home view (GET /api/graph). A PURE READ:
@@ -22,7 +116,84 @@ import { callCost } from "./pricing.ts";
 export function graphView(): GraphSnapshot {
 	const organization = stores.sourceOrganizationStore.read();
 	const names = Object.fromEntries(Object.entries(organization.placements).flatMap(([id, p]) => p.name === undefined ? [] : [[id, p.name]]));
-	return graphSnapshot(stores, names);
+	if (stores.graphStore !== defaultGraphStore || stores.chatStore !== defaultChatStore) {
+		return graphSnapshot(stores, names);
+	}
+	const parts = getCachedDerivedGraphParts();
+	const sourcePaths = new Map(stores.graphStore.readSources().map((s) => [s.id, s.filePath]));
+	const chatTitles = new Map<string, string>();
+	for (const id of parts.sourceIds) {
+		const title = getChatTitleSync(id);
+		if (title !== null) chatTitles.set(id, title);
+	}
+	return assembleGraphSnapshot(parts, chatTitles, sourcePaths, names, stores.graphStore.readPositions());
+}
+
+interface CachedGraphJson {
+	parts: CachedDerivedParts;
+	positionsRef: Readonly<Record<string, { x: number; y: number }>>;
+	sourcesRef: Readonly<Record<string, import("../core/contracts.ts").NotesSource>>;
+	orgRef: ReturnType<typeof readSourceOrganizationRef>;
+	chatTitles: Map<string, string>;
+	bytes: Uint8Array<ArrayBuffer>;
+}
+
+const graphJsonHost = globalThis as typeof globalThis & { __lhGraphViewJsonCache?: CachedGraphJson };
+
+function sameTitleMap(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean {
+	if (a.size !== b.size) return false;
+	for (const [k, v] of a) if (b.get(k) !== v) return false;
+	return true;
+}
+
+/** Async non-blocking graph view for GET /api/graph (parallel chat stat checks). */
+export async function graphViewAsync(): Promise<GraphSnapshot> {
+	const organization = stores.sourceOrganizationStore.read();
+	const names = Object.fromEntries(Object.entries(organization.placements).flatMap(([id, p]) => p.name === undefined ? [] : [[id, p.name]]));
+	if (stores.graphStore !== defaultGraphStore || stores.chatStore !== defaultChatStore) {
+		return graphSnapshot(stores, names);
+	}
+	const parts = getCachedDerivedGraphParts();
+	const sourcePaths = new Map(Object.values(readSourceMapRef()).map((s) => [s.id, s.filePath]));
+	const chatTitles = parts.sourceIds.size > 0 ? await getChatTitlesAsync(parts.sourceIds) : new Map<string, string>();
+	return assembleGraphSnapshot(parts, chatTitles, sourcePaths, names, readPositionsRef() as Record<string, { x: number; y: number }>);
+}
+
+/** Pre-serialized UTF-8 JSON bytes for GET /api/graph. Avoids re-stringifying
+ *  large graph snapshots when every stat-validated input reference is unchanged. */
+export async function graphViewJsonAsync(): Promise<Uint8Array<ArrayBuffer>> {
+	// Pre-warm the background layout worker off the critical path so the first
+	// drag-commit settle doesn't pay worker boot latency.
+	setImmediate(() => warmLayoutWorker());
+	if (
+		stores.graphStore !== defaultGraphStore ||
+		stores.chatStore !== defaultChatStore ||
+		stores.sourceOrganizationStore !== defaultSourceOrgStore
+	) {
+		return new TextEncoder().encode(JSON.stringify(await graphViewAsync()));
+	}
+	const orgRef = readSourceOrganizationRef();
+	const parts = getCachedDerivedGraphParts();
+	const sourcesRef = readSourceMapRef();
+	const positionsRef = readPositionsRef();
+	const chatTitles = parts.sourceIds.size > 0 ? await getChatTitlesAsync(parts.sourceIds) : new Map<string, string>();
+	const prev = graphJsonHost.__lhGraphViewJsonCache;
+	if (
+		prev &&
+		prev.parts === parts &&
+		prev.positionsRef === positionsRef &&
+		prev.sourcesRef === sourcesRef &&
+		prev.orgRef === orgRef &&
+		sameTitleMap(prev.chatTitles, chatTitles)
+	) {
+		return prev.bytes;
+	}
+	const names = Object.fromEntries(Object.entries(orgRef.placements).flatMap(([id, p]) => p.name === undefined ? [] : [[id, p.name]]));
+	const sourcePaths = new Map(Object.values(sourcesRef).map((s) => [s.id, s.filePath]));
+	const snapshot = assembleGraphSnapshot(parts, chatTitles, sourcePaths, names, positionsRef as Record<string, { x: number; y: number }>);
+	const bytes = new TextEncoder().encode(JSON.stringify(snapshot));
+	graphJsonHost.__lhGraphViewJsonCache = { parts, positionsRef, sourcesRef, orgRef, chatTitles, bytes };
+	return bytes;
 }
 
 /** The graph view's cost surface (GET /api/graph/costs — the 2026-09 cost
@@ -32,20 +203,49 @@ export function graphView(): GraphSnapshot {
  *  dollars are inferred by the pure core fold (core/cost-summary.ts +
  *  prices.ts) — nothing here stores or caches money. */
 export function graphCosts(): GraphCostSummary {
-	const chats = stores.chatStore
-		.listChats()
-		.flatMap((summary) => {
-			const record = stores.chatStore.getChat(summary.id);
-			return record?.extractions?.length
-				? [{ title: record.title ?? summary.id, extractions: record.extractions }]
-				: [];
-		});
+	const chats = stores.chatStore === defaultChatStore
+		? listChatExtractions()
+		: stores.chatStore
+			.listChats()
+			.flatMap((summary) => {
+				const record = stores.chatStore.getChat(summary.id);
+				return record?.extractions?.length
+					? [{ title: record.title ?? summary.id, extractions: record.extractions }]
+					: [];
+			});
 	const sources = stores.graphStore
 		.readSources()
 		.filter((s) => s.extractions?.length)
 		.map((s) => ({ filePath: s.filePath, extractions: s.extractions! }));
 	return graphCostSummary({ chats, sources }, callCost);
 }
+
+/** Async non-blocking cost summary for GET /api/graph/costs. */
+export async function graphCostsAsync(): Promise<GraphCostSummary> {
+	const chats = stores.chatStore === defaultChatStore
+		? await listChatExtractionsAsync()
+		: stores.chatStore
+			.listChats()
+			.flatMap((summary) => {
+				const record = stores.chatStore.getChat(summary.id);
+				return record?.extractions?.length
+					? [{ title: record.title ?? summary.id, extractions: record.extractions }]
+					: [];
+			});
+	const sources = stores.graphStore
+		.readSources()
+		.filter((s) => s.extractions?.length)
+		.map((s) => ({ filePath: s.filePath, extractions: s.extractions! }));
+	return graphCostSummary({ chats, sources }, callCost);
+}
+
+const REVISION_FILES = [
+	LEDGER_FILES.nodes,
+	LEDGER_FILES.chains,
+	LEDGER_FILES.sessions,
+	LEDGER_FILES.coverage,
+	POSITIONS_FILE,
+] as const;
 
 /** The graph's version stamp (session-deletion wave 6): the max mtime
  * across every graph data file — ledgers, positions. Moves on ANY
@@ -56,19 +256,24 @@ export function graphCosts(): GraphCostSummary {
  *  must refetch — the "graph changed underneath me" signal. */
 export function graphRevision(): number {
 	let revision = 0;
-	for (const file of [
-		LEDGER_FILES.nodes,
-		LEDGER_FILES.chains,
-		LEDGER_FILES.sessions,
-		LEDGER_FILES.coverage,
-		POSITIONS_FILE,
-	]) {
+	for (const file of REVISION_FILES) {
 		try {
 			revision = Math.max(revision, fs.statSync(file).mtimeMs);
 		} catch {
 			/* absent — nothing has ever written it */
 		}
 	}
+	return revision;
+}
+
+export async function graphRevisionAsync(): Promise<number> {
+	const mtimes = await Promise.all(
+		REVISION_FILES.map((file) =>
+			fs.promises.stat(file).then((s) => s.mtimeMs, () => 0),
+		),
+	);
+	let revision = 0;
+	for (const m of mtimes) if (m > revision) revision = m;
 	return revision;
 }
 

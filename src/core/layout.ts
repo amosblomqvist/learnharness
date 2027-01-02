@@ -26,7 +26,6 @@
 import {
 	forceSimulation,
 	forceLink,
-	forceManyBody,
 	forceX,
 	forceY,
 	type Simulation,
@@ -35,6 +34,320 @@ import {
 } from "d3-force";
 import type { GraphEdge, GraphNode, Position } from "./contracts.ts";
 import { seededRandom } from "./question-core.ts";
+
+/** Flat typed-array Barnes-Hut charge force matching d3-force's forceManyBody
+ *  math (strength * alpha / l, theta2 = 0.81, distanceMin2 = 1, deterministic
+ *  jiggle using d3's seeded random) without per-tick quadtree heap allocation. */
+function createFastManyBodyForce(chargeStrength: number) {
+	let nodes: LayoutNode[] = [];
+	let random: () => number = Math.random;
+	let px = new Float64Array(0);
+	let py = new Float64Array(0);
+	let qNext = new Int32Array(0);
+	let capacity = 0;
+	let qChild = new Int32Array(0);
+	let qX = new Float64Array(0);
+	let qY = new Float64Array(0);
+	let qVal = new Float64Array(0);
+	let qBody = new Int32Array(0);
+	let stackNode = new Int32Array(256);
+	let stackW = new Float64Array(256);
+
+	const ensureNodeBuffers = (n: number): void => {
+		if (px.length < n) {
+			px = new Float64Array(n);
+			py = new Float64Array(n);
+			qNext = new Int32Array(n);
+		}
+		const minCap = Math.max(256, n * 8);
+		if (capacity < minCap) {
+			capacity = minCap;
+			qChild = new Int32Array(capacity * 4);
+			qX = new Float64Array(capacity);
+			qY = new Float64Array(capacity);
+			qVal = new Float64Array(capacity);
+			qBody = new Int32Array(capacity);
+		}
+	};
+
+	const growQuadtree = (): void => {
+		const nextCap = capacity * 2;
+		const nextChild = new Int32Array(nextCap * 4);
+		nextChild.set(qChild);
+		const nextX = new Float64Array(nextCap);
+		nextX.set(qX);
+		const nextY = new Float64Array(nextCap);
+		nextY.set(qY);
+		const nextVal = new Float64Array(nextCap);
+		nextVal.set(qVal);
+		const nextBody = new Int32Array(nextCap);
+		nextBody.set(qBody);
+		capacity = nextCap;
+		qChild = nextChild;
+		qX = nextX;
+		qY = nextY;
+		qVal = nextVal;
+		qBody = nextBody;
+	};
+
+	const ensureStack = (needed: number): void => {
+		if (stackNode.length >= needed) return;
+		const nextLen = stackNode.length * 2;
+		const nextNode = new Int32Array(nextLen);
+		nextNode.set(stackNode);
+		const nextW = new Float64Array(nextLen);
+		nextW.set(stackW);
+		stackNode = nextNode;
+		stackW = nextW;
+	};
+
+	const THETA2 = 0.81;
+	const MAX_DEPTH = 30;
+
+	const force = (alpha: number): void => {
+		const n = nodes.length;
+		if (n <= 1 || chargeStrength === 0) return;
+		const sa = chargeStrength * alpha;
+
+		if (n <= 256) {
+			for (let i = 0; i < n; i++) {
+				const ni = nodes[i]!;
+				const xi = ni.x ?? 0;
+				const yi = ni.y ?? 0;
+				let vxi = ni.vx ?? 0;
+				let vyi = ni.vy ?? 0;
+				for (let j = i + 1; j < n; j++) {
+					const nj = nodes[j]!;
+					let dx = (nj.x ?? 0) - xi;
+					let dy = (nj.y ?? 0) - yi;
+					let l = dx * dx + dy * dy;
+					if (l < 1) {
+						if (dx === 0) {
+							dx = (random() - 0.5) * 1e-6;
+							l += dx * dx;
+						}
+						if (dy === 0) {
+							dy = (random() - 0.5) * 1e-6;
+							l += dy * dy;
+						}
+						l = Math.sqrt(l);
+					}
+					const w = sa / l;
+					const fx = dx * w;
+					const fy = dy * w;
+					vxi += fx;
+					vyi += fy;
+					nj.vx = (nj.vx ?? 0) - fx;
+					nj.vy = (nj.vy ?? 0) - fy;
+				}
+				ni.vx = vxi;
+				ni.vy = vyi;
+			}
+			return;
+		}
+
+		ensureNodeBuffers(n);
+		let x0 = Infinity;
+		let y0 = Infinity;
+		let x1 = -Infinity;
+		let y1 = -Infinity;
+		for (let i = 0; i < n; i++) {
+			const node = nodes[i]!;
+			const xi = node.x ?? 0;
+			const yi = node.y ?? 0;
+			px[i] = xi;
+			py[i] = yi;
+			if (xi < x0) x0 = xi;
+			if (xi > x1) x1 = xi;
+			if (yi < y0) y0 = yi;
+			if (yi > y1) y1 = yi;
+		}
+		let size = Math.max(x1 - x0, y1 - y0);
+		if (size < 1) size = 1;
+		size *= 1.001;
+
+		let count = 1;
+		qBody[0] = -2;
+		for (let i = 0; i < n; i++) {
+			const xi = px[i]!;
+			const yi = py[i]!;
+			qNext[i] = -1;
+			let cur = 0;
+			let cx0 = x0;
+			let cy0 = y0;
+			let w = size;
+			let depth = 0;
+			for (;;) {
+				const b = qBody[cur]!;
+				if (b === -2) {
+					qBody[cur] = i;
+					qX[cur] = xi;
+					qY[cur] = yi;
+					qVal[cur] = chargeStrength;
+					break;
+				}
+				if (b >= 0) {
+					if ((qX[cur] === xi && qY[cur] === yi) || depth >= MAX_DEPTH) {
+						qNext[i] = qNext[b]!;
+						qNext[b] = i;
+						qVal[cur] = qVal[cur]! + chargeStrength;
+						break;
+					}
+					if (count + 4 >= capacity) growQuadtree();
+					const oldB = b;
+					const oldX = qX[cur]!;
+					const oldY = qY[cur]!;
+					const oldVal = qVal[cur]!;
+					qBody[cur] = -1;
+					const base = cur * 4;
+					qChild[base] = -1;
+					qChild[base + 1] = -1;
+					qChild[base + 2] = -1;
+					qChild[base + 3] = -1;
+					const hw = w * 0.5;
+					const mx = cx0 + hw;
+					const my = cy0 + hw;
+					const oldQuad = (oldX >= mx ? 1 : 0) | (oldY >= my ? 2 : 0);
+					const child = count++;
+					qChild[base + oldQuad] = child;
+					qBody[child] = oldB;
+					qX[child] = oldX;
+					qY[child] = oldY;
+					qVal[child] = oldVal;
+				}
+				const hw = w * 0.5;
+				const mx = cx0 + hw;
+				const my = cy0 + hw;
+				const quad = (xi >= mx ? 1 : 0) | (yi >= my ? 2 : 0);
+				const base = cur * 4;
+				let child = qChild[base + quad]!;
+				if (child === -1) {
+					if (count + 4 >= capacity) growQuadtree();
+					child = count++;
+					qChild[base + quad] = child;
+					qBody[child] = i;
+					qX[child] = xi;
+					qY[child] = yi;
+					qVal[child] = chargeStrength;
+					break;
+				}
+				cur = child;
+				if (quad & 1) cx0 = mx;
+				if (quad & 2) cy0 = my;
+				w = hw;
+				depth++;
+			}
+		}
+
+		// Accumulate bottom-up (reverse allocation order is guaranteed post-order).
+		for (let k = count - 1; k >= 0; k--) {
+			if (qBody[k] !== -1) continue;
+			let s = 0;
+			let wt = 0;
+			let sx = 0;
+			let sy = 0;
+			const base = k * 4;
+			for (let q = 0; q < 4; q++) {
+				const ch = qChild[base + q]!;
+				if (ch !== -1) {
+					const v = qVal[ch]!;
+					const c = v < 0 ? -v : v;
+					s += v;
+					wt += c;
+					sx += c * qX[ch]!;
+					sy += c * qY[ch]!;
+				}
+			}
+			qVal[k] = s;
+			if (wt > 0) {
+				qX[k] = sx / wt;
+				qY[k] = sy / wt;
+			}
+		}
+
+		for (let i = 0; i < n; i++) {
+			const node = nodes[i]!;
+			const xi = px[i]!;
+			const yi = py[i]!;
+			let vxi = node.vx ?? 0;
+			let vyi = node.vy ?? 0;
+			let sp = 1;
+			stackNode[0] = 0;
+			stackW[0] = size;
+			while (sp > 0) {
+				const k = stackNode[--sp]!;
+				const w = stackW[sp]!;
+				let dx = qX[k]! - xi;
+				let dy = qY[k]! - yi;
+				let l = dx * dx + dy * dy;
+				const b = qBody[k]!;
+				if (b === -1) {
+					if (w * w < THETA2 * l) {
+						if (dx === 0) {
+							dx = (random() - 0.5) * 1e-6;
+							l += dx * dx;
+						}
+						if (dy === 0) {
+							dy = (random() - 0.5) * 1e-6;
+							l += dy * dy;
+						}
+						if (l < 1) l = Math.sqrt(l);
+						const f = (qVal[k]! * alpha) / l;
+						vxi += dx * f;
+						vyi += dy * f;
+					} else {
+						ensureStack(sp + 4);
+						const hw = w * 0.5;
+						const base = k * 4;
+						const c0 = qChild[base]!;
+						if (c0 !== -1) { stackNode[sp] = c0; stackW[sp] = hw; sp++; }
+						const c1 = qChild[base + 1]!;
+						if (c1 !== -1) { stackNode[sp] = c1; stackW[sp] = hw; sp++; }
+						const c2 = qChild[base + 2]!;
+						if (c2 !== -1) { stackNode[sp] = c2; stackW[sp] = hw; sp++; }
+						const c3 = qChild[base + 3]!;
+						if (c3 !== -1) { stackNode[sp] = c3; stackW[sp] = hw; sp++; }
+					}
+				} else if (b !== i || qNext[b] !== -1) {
+					let totalVal = qVal[k]!;
+					if (b === i) {
+						totalVal -= chargeStrength;
+					} else if (qNext[b] !== -1) {
+						for (let cur = qNext[b]!; cur !== -1; cur = qNext[cur]!) {
+							if (cur === i) {
+								totalVal -= chargeStrength;
+								break;
+							}
+						}
+					}
+					if (totalVal !== 0) {
+						if (dx === 0) {
+							dx = (random() - 0.5) * 1e-6;
+							l += dx * dx;
+						}
+						if (dy === 0) {
+							dy = (random() - 0.5) * 1e-6;
+							l += dy * dy;
+						}
+						if (l < 1) l = Math.sqrt(l);
+						const f = (totalVal * alpha) / l;
+						vxi += dx * f;
+						vyi += dy * f;
+					}
+				}
+			}
+			node.vx = vxi;
+			node.vy = vyi;
+		}
+	};
+
+	force.initialize = (_nodes: LayoutNode[], _random?: () => number): void => {
+		nodes = _nodes;
+		if (_random) random = _random;
+	};
+
+	return force;
+}
 
 /** A node the d3 simulation mutates (x/y/vx/vy; fx/fy = pinned). */
 export interface LayoutNode extends SimulationNodeDatum {
@@ -294,7 +607,7 @@ export function createGraphSimulation(
 						Math.min(degree.get((l.source as LayoutNode).id) ?? 1, degree.get((l.target as LayoutNode).id) ?? 1),
 				),
 		)
-		.force("charge", forceManyBody<LayoutNode>().strength(options.chargeStrength ?? CHARGE_STRENGTH))
+		.force("charge", createFastManyBodyForce(options.chargeStrength ?? CHARGE_STRENGTH))
 		.alphaDecay(options.alphaDecay ?? 0.0228)
 		.velocityDecay(options.velocityDecay ?? 0.4)
 		.stop();
@@ -534,18 +847,18 @@ export interface IncrementalLayoutOptions {
 	impLinks?: ReadonlyArray<ImpLink>;
 }
 
-/**
- * One incremental settle. `nodes`/`edges` describe the CURRENT graph;
- * `previous` is the positions ledger (empty on the very first settle —
- * then this degrades to a seeded-scatter bootstrap). Returns positions
- * for EVERY node in `nodes`.
- */
-export function incrementalLayout(
+interface PreparedLayout {
+	ticks: number;
+	simNodes: LayoutNode[];
+	step: () => void;
+}
+
+function prepareIncrementalLayout(
 	nodes: ReadonlyArray<Pick<GraphNode, "id">>,
 	edges: ReadonlyArray<LayoutEdge>,
 	previous: ReadonlyMap<string, Position>,
 	options: IncrementalLayoutOptions = {},
-): Map<string, Position> {
+): PreparedLayout {
 	const ticks = options.ticks ?? 300;
 	const retention = options.anchorRetention ?? ANCHOR_RETENTION;
 
@@ -699,29 +1012,34 @@ export function incrementalLayout(
 	const dMode = options.depthAnchor?.mode ?? "off";
 	const dCenter = options.depthAnchor?.center ?? { x: cx, y: cy };
 	const byId = new Map(simNodes.map((n) => [n.id, n]));
-	for (let i = 0; i < ticks; i++) {
+	// Pre-resolve anchored nodes once before the tick loop.
+	const anchoredPairs: Array<{ node: LayoutNode; ax: number; ay: number }> = [];
+	if (hasCore && retention < 1) {
+		for (const [id, a] of anchors) {
+			const n = byId.get(id);
+			if (n) anchoredPairs.push({ node: n, ax: a.x, ay: a.y });
+		}
+	}
+
+	const step = (): void => {
 		sim.tick();
 		// Anchor re-blend (position space, alpha-independent — see the
 		// ANCHOR_RETENTION note). Pinned nodes (fx/fy) are left to d3.
-		// DEPTH-MODE PROJECTION: the re-blend preserves the user's
-		// arrangement in the FREE dimension only — x in vertical mode, the
-		// angle in radial mode — because the depth force owns the
-		// constrained dimension (a node's level/ring is meaning, not
-		// memory). Off-mode: full 2D blend as before.
-		if (hasCore && retention < 1) {
-			for (const [id, a] of anchors) {
-				const n = byId.get(id);
-				if (!n || n.fx != null || n.fy != null) continue;
+		if (anchoredPairs.length > 0) {
+			for (let j = 0; j < anchoredPairs.length; j++) {
+				const pair = anchoredPairs[j]!;
+				const n = pair.node;
+				if (n.fx != null || n.fy != null) continue;
 				const x = n.x ?? 0;
 				const y = n.y ?? 0;
 				if (dMode === "vertical") {
-					n.x = a.x + (x - a.x) * retention;
+					n.x = pair.ax + (x - pair.ax) * retention;
 				} else if (dMode === "radial") {
 					const rx = x - dCenter.x;
 					const ry = y - dCenter.y;
 					const r = Math.hypot(rx, ry);
-					const ax = a.x - dCenter.x;
-					const ay = a.y - dCenter.y;
+					const ax = pair.ax - dCenter.x;
+					const ay = pair.ay - dCenter.y;
 					const ar = Math.hypot(ax, ay);
 					if (r > 1e-9 && ar > 1e-9) {
 						const theta = Math.atan2(ry, rx);
@@ -731,14 +1049,62 @@ export function incrementalLayout(
 						n.y = dCenter.y + r * Math.sin(blended);
 					}
 				} else {
-					n.x = a.x + (x - a.x) * retention;
-					n.y = a.y + (y - a.y) * retention;
+					n.x = pair.ax + (x - pair.ax) * retention;
+					n.y = pair.ay + (y - pair.ay) * retention;
 				}
 			}
 		}
-	}
+	};
 
+	return { ticks, simNodes, step };
+}
+
+function collectPositions(simNodes: readonly LayoutNode[]): Map<string, Position> {
 	const out = new Map<string, Position>();
 	for (const n of simNodes) out.set(n.id, { x: n.x ?? 0, y: n.y ?? 0 });
 	return out;
+}
+
+/**
+ * One incremental settle. `nodes`/`edges` describe the CURRENT graph;
+ * `previous` is the positions ledger (empty on the very first settle —
+ * then this degrades to a seeded-scatter bootstrap). Returns positions
+ * for EVERY node in `nodes`.
+ */
+export function incrementalLayout(
+	nodes: ReadonlyArray<Pick<GraphNode, "id">>,
+	edges: ReadonlyArray<LayoutEdge>,
+	previous: ReadonlyMap<string, Position>,
+	options: IncrementalLayoutOptions = {},
+): Map<string, Position> {
+	const prepared = prepareIncrementalLayout(nodes, edges, previous, options);
+	for (let i = 0; i < prepared.ticks; i++) prepared.step();
+	return collectPositions(prepared.simNodes);
+}
+
+const yieldEventLoop = (): Promise<void> =>
+	typeof setImmediate === "function"
+		? new Promise((resolve) => setImmediate(resolve))
+		: new Promise((resolve) => setTimeout(resolve, 0));
+
+/** Non-blocking incremental settle: computes the exact same layout as
+ *  incrementalLayout() while yielding to the event loop every ~3ms so
+ *  concurrent HTTP requests never stall. */
+export async function incrementalLayoutAsync(
+	nodes: ReadonlyArray<Pick<GraphNode, "id">>,
+	edges: ReadonlyArray<LayoutEdge>,
+	previous: ReadonlyMap<string, Position>,
+	options: IncrementalLayoutOptions & { sliceBudgetMs?: number } = {},
+): Promise<Map<string, Position>> {
+	const prepared = prepareIncrementalLayout(nodes, edges, previous, options);
+	const budgetMs = options.sliceBudgetMs ?? 3;
+	let sliceStart = performance.now();
+	for (let i = 0; i < prepared.ticks; i++) {
+		prepared.step();
+		if (i + 1 < prepared.ticks && performance.now() - sliceStart >= budgetMs) {
+			await yieldEventLoop();
+			sliceStart = performance.now();
+		}
+	}
+	return collectPositions(prepared.simNodes);
 }

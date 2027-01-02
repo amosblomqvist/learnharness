@@ -28,6 +28,14 @@ import type { SettingsStore } from "../core/ports.ts";
 import { isDictationEngineId } from "../core/dictation.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 import { parseFileAccessSettings, type FileAccessSettingsResult } from "../core/file-access.ts";
+import { getGlobalMap, stampMatches, statFileSync, type FileStamp } from "./stat-cache.ts";
+
+interface CachedSettingsFile {
+	stamp: FileStamp;
+	snapshot: { settings: UserSettings | null; dictationRoutingValid: boolean };
+	fileAccess: FileAccessSettingsResult;
+}
+const settingsCache = getGlobalMap<CachedSettingsFile>(Symbol.for("lh.cache.settings"));
 
 const FILE_ACCESS_ERROR = "File-access configuration cannot be read reliably. Learner-file access is blocked. Repair File access in Settings → Agent → Tools.";
 
@@ -70,16 +78,82 @@ function settingsAreAbsent(): boolean {
 	}
 }
 
-export function readFileAccessSettings(): FileAccessSettingsResult {
+function readSettingsFileUncached(): { snapshot: { settings: UserSettings | null; dictationRoutingValid: boolean }; fileAccess: FileAccessSettingsResult } {
 	let raw: string;
-	try { raw = fs.readFileSync(SETTINGS_FILE, "utf-8"); }
-	catch (error) {
-		return (error as NodeJS.ErrnoException).code === "ENOENT" && settingsAreAbsent()
-			? { ok: true, settings: { restricted: false, folders: [] } }
-			: { ok: false, error: FILE_ACCESS_ERROR };
+	try {
+		raw = fs.readFileSync(SETTINGS_FILE, "utf-8");
+	} catch (error) {
+		const absent = (error as NodeJS.ErrnoException).code === "ENOENT" && settingsAreAbsent();
+		return {
+			snapshot: { settings: null, dictationRoutingValid: absent },
+			fileAccess: absent
+				? { ok: true, settings: { restricted: false, folders: [] } }
+				: { ok: false, error: FILE_ACCESS_ERROR },
+		};
 	}
-	try { return fileAccessFromRecord(JSON.parse(raw)); }
-	catch { return { ok: false, error: FILE_ACCESS_ERROR }; }
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		return {
+			snapshot: { settings: null, dictationRoutingValid: false },
+			fileAccess: { ok: false, error: FILE_ACCESS_ERROR },
+		};
+	}
+	const fileAccess = fileAccessFromRecord(parsed);
+	const record = sanitizeUserSettings(parsed);
+	if (!record) {
+		return {
+			snapshot: { settings: null, dictationRoutingValid: false },
+			fileAccess,
+		};
+	}
+	if (!fileAccess.ok) {
+		// Unrelated section writes carry this safe placeholder, not a dropped
+		// malformed policy that would silently restore unrestricted reads.
+		record.agent = { ...record.agent, fileAccess: { restricted: true, folders: [] } };
+	}
+	// Version chain (empty today): a future v2 migration slots in here —
+	// `if (record.version > CURRENT_SETTINGS_VERSION) …`. Unknown NEWER
+	// versions pass through untouched (the sanitizer preserved unknowns).
+	return {
+		snapshot: { settings: record, dictationRoutingValid: dictationRoutingValid(parsed) },
+		fileAccess,
+	};
+}
+
+function readSettingsEntryCached(): CachedSettingsFile | null {
+	const live = statFileSync(SETTINGS_FILE);
+	if (!live) {
+		settingsCache.delete(SETTINGS_FILE);
+		return null;
+	}
+	const cached = settingsCache.get(SETTINGS_FILE);
+	if (cached && stampMatches(cached.stamp, live)) return cached;
+	const fresh = readSettingsFileUncached();
+	const entry: CachedSettingsFile = {
+		stamp: live,
+		snapshot: fresh.snapshot,
+		fileAccess: fresh.fileAccess,
+	};
+	settingsCache.set(SETTINGS_FILE, entry);
+	return entry;
+}
+
+function readSettingsFileCached(): { snapshot: { settings: UserSettings | null; dictationRoutingValid: boolean }; fileAccess: FileAccessSettingsResult } {
+	const entry = readSettingsEntryCached();
+	if (!entry) return readSettingsFileUncached();
+	return {
+		snapshot: {
+			settings: entry.snapshot.settings ? structuredClone(entry.snapshot.settings) : null,
+			dictationRoutingValid: entry.snapshot.dictationRoutingValid,
+		},
+		fileAccess: structuredClone(entry.fileAccess),
+	};
+}
+
+export function readFileAccessSettings(): FileAccessSettingsResult {
+	return readSettingsFileCached().fileAccess;
 }
 
 /** Validate the unsanitized routing choice: a genuinely absent engine is
@@ -97,29 +171,7 @@ function dictationRoutingValid(raw: unknown): boolean {
 /** One disk snapshot. Keep the ordinary settings API's sanitized defaults,
  * but report whether the raw engine choice can safely determine audio routing. */
 export function readSettingsSnapshot(): { settings: UserSettings | null; dictationRoutingValid: boolean } {
-	let raw: string;
-	try {
-		raw = fs.readFileSync(SETTINGS_FILE, "utf-8");
-	} catch (error) {
-		return { settings: null, dictationRoutingValid: (error as NodeJS.ErrnoException).code === "ENOENT" && settingsAreAbsent() };
-	}
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(raw);
-	} catch {
-		return { settings: null, dictationRoutingValid: false };
-	}
-	const record = sanitizeUserSettings(parsed);
-	if (!record) return { settings: null, dictationRoutingValid: false };
-	if (!fileAccessFromRecord(parsed).ok) {
-		// Unrelated section writes carry this safe placeholder, not a dropped
-		// malformed policy that would silently restore unrestricted reads.
-		record.agent = { ...record.agent, fileAccess: { restricted: true, folders: [] } };
-	}
-	// Version chain (empty today): a future v2 migration slots in here —
-	// `if (record.version > CURRENT_SETTINGS_VERSION) …`. Unknown NEWER
-	// versions pass through untouched (the sanitizer preserved unknowns).
-	return { settings: record, dictationRoutingValid: dictationRoutingValid(parsed) };
+	return readSettingsFileCached().snapshot;
 }
 
 /** The persisted record, retaining its historical null/default semantics. */
@@ -142,7 +194,7 @@ export function observeSettingsCommits(observer: SettingsCommitObserver): () => 
 export function writeSettings(raw: unknown): UserSettings {
 	const settings = sanitizeUserSettings(raw);
 	if (!settings) throw new Error("settings record must be a JSON object");
-	if (!readFileAccessSettings().ok && settings.agent?.fileAccess === undefined) {
+	if (!readSettingsFileUncached().fileAccess.ok && settings.agent?.fileAccess === undefined) {
 		// A whole-file corruption cannot be carried by readSettings (null).
 		// Saving another preference repairs it into a BLOCKED policy unless
 		// the write explicitly supplies a valid file-access preference.
@@ -150,6 +202,7 @@ export function writeSettings(raw: unknown): UserSettings {
 	}
 	fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true });
 	writeFileAtomicSync(SETTINGS_FILE, JSON.stringify(settings, null, "\t"), { allowInPlaceFallback: true });
+	settingsCache.delete(SETTINGS_FILE);
 	for (const observer of commitObservers) {
 		try { observer(settings); } catch { /* Do not misreport an already-committed write. */ }
 	}

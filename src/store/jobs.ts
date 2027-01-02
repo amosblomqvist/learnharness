@@ -17,13 +17,64 @@ import type { JobStore } from "../core/ports.ts";
 import type { CreateJobInit, JobPatch } from "../core/ports.ts";
 import type { JobRecord } from "../core/contracts.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
+import { getGlobalMap, stampMatches, statFileAsync, statFileSync, type FileStamp } from "./stat-cache.ts";
 
 /** Background jobs (data/jobs). Not in config.ts PATHS (orchestrator-owned). */
 const JOBS_DIR = path.join(/* turbopackIgnore: true */ PATHS.data, "jobs");
 
+interface CachedJob {
+	stamp: FileStamp;
+	record: JobRecord;
+}
+
+const jobCache = getGlobalMap<CachedJob>(Symbol.for("lh.cache.jobs"));
+
 function jobFile(id: string): string {
 	if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error(`Invalid job id: ${id}`);
 	return path.join(/* turbopackIgnore: true */ JOBS_DIR, `${id}.json`);
+}
+
+function readJobRawSync(file: string, nowMs: number = Date.now()): JobRecord | null {
+	const live = statFileSync(file);
+	if (!live) {
+		jobCache.delete(file);
+		return null;
+	}
+	const cached = jobCache.get(file);
+	if (cached && stampMatches(cached.stamp, live, nowMs)) return cached.record;
+	try {
+		const record = JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ file, "utf-8")) as JobRecord;
+		jobCache.set(file, { stamp: live, record });
+		return record;
+	} catch {
+		jobCache.delete(file);
+		return null;
+	}
+}
+
+async function readJobRawAsync(file: string, nowMs: number): Promise<JobRecord | null> {
+	const live = await statFileAsync(file);
+	if (!live) {
+		jobCache.delete(file);
+		return null;
+	}
+	const cached = jobCache.get(file);
+	if (cached && stampMatches(cached.stamp, live, nowMs)) return cached.record;
+	try {
+		const record = JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ file, "utf-8")) as JobRecord;
+		jobCache.set(file, { stamp: live, record });
+		return record;
+	} catch {
+		jobCache.delete(file);
+		return null;
+	}
+}
+
+function pruneDeletedJobCache(liveFiles: Set<string>): void {
+	const prefix = `${JOBS_DIR}${path.sep}`;
+	for (const key of jobCache.keys()) {
+		if (key.startsWith(prefix) && !liveFiles.has(key)) jobCache.delete(key);
+	}
 }
 
 /** Use the shared retry/cleanup law, but never truncate a plugin-linked job.
@@ -32,10 +83,12 @@ function jobFile(id: string): string {
  * cannot grant plugin-kind jobs permission to fall back in place. */
 function writeJob(record: JobRecord): void {
 	const strict = record.kind === "plugin" || record.plugin !== undefined;
-	writeFileAtomicSync(jobFile(record.id), JSON.stringify(record, null, "\t"), {
+	const file = jobFile(record.id);
+	writeFileAtomicSync(file, JSON.stringify(record, null, "\t"), {
 		allowInPlaceFallback: !strict,
 		...(strict ? { mode: 0o600 } : {}),
 	});
+	jobCache.delete(file);
 	if (strict && process.platform !== "win32") {
 		const directory = fs.openSync(JOBS_DIR, "r");
 		try { fs.fsyncSync(directory); } finally { fs.closeSync(directory); }
@@ -68,7 +121,8 @@ function createJob(init: CreateJobInit): JobRecord {
 
 function getJob(id: string): JobRecord | null {
 	try {
-		return JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ jobFile(id), "utf-8")) as JobRecord;
+		const record = readJobRawSync(jobFile(id));
+		return record ? structuredClone(record) : null;
 	} catch {
 		return null;
 	}
@@ -89,23 +143,77 @@ function updateJob(id: string, patch: JobPatch): JobRecord | null {
 	return next;
 }
 
-function readJobFiles(): JobRecord[] {
-	fs.mkdirSync(JOBS_DIR, { recursive: true });
-	return fs
-		.readdirSync(/* turbopackIgnore: true */ JOBS_DIR)
-		.filter((f) => f.endsWith(".json"))
-		.map((f) => getJob(f.slice(0, -5)))
-		.filter((job): job is JobRecord => job !== null);
-}
-
 function newestFirst(a: JobRecord, b: JobRecord): number {
 	return b.updatedAt.localeCompare(a.updatedAt);
+}
+
+function readAllJobsRawSync(): JobRecord[] {
+	const names = fs.readdirSync(/* turbopackIgnore: true */ JOBS_DIR);
+	const nowMs = Date.now();
+	const liveFiles = new Set<string>();
+	const out: JobRecord[] = [];
+	for (const name of names) {
+		if (!name.endsWith(".json")) continue;
+		const id = name.slice(0, -5);
+		if (!/^[A-Za-z0-9_-]+$/.test(id)) continue;
+		const file = path.join(/* turbopackIgnore: true */ JOBS_DIR, name);
+		liveFiles.add(file);
+		const job = readJobRawSync(file, nowMs);
+		if (job) out.push(job);
+	}
+	pruneDeletedJobCache(liveFiles);
+	return out;
+}
+
+async function readAllJobsRawAsync(): Promise<JobRecord[]> {
+	try {
+		const names = await fs.promises.readdir(/* turbopackIgnore: true */ JOBS_DIR);
+		const nowMs = Date.now();
+		const files: string[] = [];
+		const liveFiles = new Set<string>();
+		for (const name of names) {
+			if (!name.endsWith(".json")) continue;
+			const id = name.slice(0, -5);
+			if (!/^[A-Za-z0-9_-]+$/.test(id)) continue;
+			const file = path.join(/* turbopackIgnore: true */ JOBS_DIR, name);
+			liveFiles.add(file);
+			files.push(file);
+		}
+		const records = await Promise.all(files.map((file) => readJobRawAsync(file, nowMs)));
+		pruneDeletedJobCache(liveFiles);
+		const out: JobRecord[] = [];
+		for (const job of records) if (job) out.push(job);
+		return out;
+	} catch {
+		return [];
+	}
+}
+
+/** Async stat-validated scan of all jobs in data/jobs/. Runs stats/reads
+ *  concurrently across libuv's threadpool without blocking the event loop. */
+export async function listAllJobsAsync(): Promise<JobRecord[]> {
+	const raw = await readAllJobsRawAsync();
+	return raw.map((job) => structuredClone(job));
+}
+
+/** Async stat-validated scan returning only jobs matching predicate (clones
+ *  only matched records — avoids cloning hundreds of terminal jobs). */
+export async function listMatchingJobsAsync(predicate: (job: Readonly<JobRecord>) => boolean): Promise<JobRecord[]> {
+	const raw = await readAllJobsRawAsync();
+	const out: JobRecord[] = [];
+	for (const job of raw) {
+		if (predicate(job)) out.push(structuredClone(job));
+	}
+	return out;
 }
 
 /** All jobs for a chat, newest activity first. */
 function listJobs(chatId: string): JobRecord[] {
 	try {
-		return readJobFiles().filter((job) => job.chatId === chatId).sort(newestFirst);
+		return readAllJobsRawSync()
+			.filter((job) => job.chatId === chatId)
+			.map((job) => structuredClone(job))
+			.sort(newestFirst);
 	} catch {
 		return [];
 	}
@@ -117,11 +225,12 @@ function listJobsByChat(chatIds: readonly string[]): Map<string, JobRecord[]> {
 	if (!chatIds.length) return grouped;
 	const included = new Set(chatIds);
 	try {
-		for (const job of readJobFiles()) {
+		for (const job of readAllJobsRawSync()) {
 			if (!included.has(job.chatId)) continue;
-			const jobs = grouped.get(job.chatId);
-			if (jobs) jobs.push(job);
-			else grouped.set(job.chatId, [job]);
+			const copy = structuredClone(job);
+			const jobs = grouped.get(copy.chatId);
+			if (jobs) jobs.push(copy);
+			else grouped.set(copy.chatId, [copy]);
 		}
 	} catch {
 		return new Map();
@@ -150,8 +259,10 @@ function deleteJobsForChat(chatId: string): number {
 	let removed = 0;
 	for (const job of listJobs(chatId)) {
 		try {
-			fs.unlinkSync(jobFile(job.id));
-			removeLeftoverTemps(jobFile(job.id));
+			const file = jobFile(job.id);
+			fs.unlinkSync(file);
+			jobCache.delete(file);
+			removeLeftoverTemps(file);
 			removed++;
 		} catch {
 			/* already gone — the count is best-effort truth */

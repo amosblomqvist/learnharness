@@ -40,11 +40,17 @@ export function installCustomProviderSource(readAuth = customAuthState): void {
 		isCustom: (id) => id === CUSTOM_PROVIDER.id,
 		sync(models) {
 			const cp = readSettings()?.customProvider;
+			if (!customProviderUsable(cp)) {
+				if (fingerprint === "absent") return;
+				models.deleteProvider(CUSTOM_PROVIDER.id);
+				fingerprint = "absent";
+				return;
+			}
 			// Validate the durable nonce/URL/mode before resolving ANY credential.
 			// Keyless reads only the nonsecret marker, never a file/env key.
-			const auth = readAuth(cp?.authMode === "apiKey", cp);
+			const auth = readAuth(cp.authMode === "apiKey", cp);
 			const key = auth.key;
-			const ready = customProviderUsable(cp) && auth.readable && customBindingMatches(cp, auth.binding) && (cp.authMode === "keyless" || customKeyAuthorized(cp, auth));
+			const ready = auth.readable && customBindingMatches(cp, auth.binding) && (cp.authMode === "keyless" || customKeyAuthorized(cp, auth));
 			const next = JSON.stringify([cp, auth]); // Private in-memory fingerprint, never a public revision.
 			if (next === fingerprint) return;
 			if (ready) models.setProvider(buildOpenAiCompatibleProvider({ ...cp, baseUrl: cp.baseUrl, models: cp.models ?? [], apiKey: key }));

@@ -41,7 +41,7 @@ export type Stores = typeof stores;
  * no caching layer (stale toggles after a settings PUT would be worse).
  */
 export function effectiveSettings(): EffectiveSettings {
-	return resolveSettings(settingsStore.readSettings());
+	return resolveSettings(stores.settingsStore.readSettings());
 }
 
 // Runtime policy is supplied at the composition root, never imported by agents.

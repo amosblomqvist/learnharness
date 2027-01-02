@@ -19,7 +19,7 @@ import { LEDGER_FILES } from "../../config.ts";
 import type { CoverageEntry } from "../core/contracts.ts";
 import type { CoverageLedger } from "../core/ports.ts";
 import { assertGraphFormat, ensureGraphFormat } from "./graph-format.ts";
-import { appendJsonlLine, readJsonlLines, writeJsonlAtomic } from "./jsonl.ts";
+import { appendJsonlLine, readJsonlLinesCached, writeJsonlAtomic } from "./jsonl.ts";
 
 /** Family hooks: the graph ledger runs the format guards; others run none. */
 export interface CoverageLedgerGuards {
@@ -35,11 +35,19 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 export const isCoverageEntry = (v: unknown): v is CoverageEntry =>
 	isRecord(v) && typeof v.chatId === "string" && typeof v.fp === "string" && typeof v.tokens === "number" && typeof v.foldedAt === "string";
 
+const validCoverageCache = new WeakMap<readonly unknown[], readonly CoverageEntry[]>();
+
 export function createCoverageLedger(file: string, guards: CoverageLedgerGuards = {}): CoverageLedger {
 	return {
 		read(): CoverageEntry[] {
 			guards.beforeRead?.();
-			return readJsonlLines(file).filter(isCoverageEntry);
+			const raw = readJsonlLinesCached(file);
+			let valid = validCoverageCache.get(raw);
+			if (!valid) {
+				valid = raw.filter(isCoverageEntry);
+				validCoverageCache.set(raw, valid);
+			}
+			return [...valid];
 		},
 		append(entry: CoverageEntry): void {
 			guards.beforeAppend?.();

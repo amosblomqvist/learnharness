@@ -73,6 +73,7 @@ import { hasUnresolvedQuestion, endsInDismissal, endsInQuestionRecovery, newUser
 import { prepareSubmissionImages, submissionImagePolicyKey } from "./submission-images.ts";
 import { fireJobAbort, isJobLive, jobAbortAuthority, type JobDeliveryAuthority } from "../agent/subagents/aborts.ts";
 import { stores, effectiveSettings } from "./stores.ts";
+import { jobStore as defaultJobStore, listMatchingJobsAsync } from "../store/jobs.ts";
 import { resolveConversationSpec } from "../core/settings-resolution.ts";
 import { connectionBackgroundAllowed, isSubscriptionProvider, onSubscriptionChange } from "../agent/subscription-connections.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
@@ -871,6 +872,48 @@ function mayNeedRecovery(job: JobRecord): boolean {
  * pending delivery are restored independently; old terminal records without
  * delivery metadata are never inferred to owe a delivery.
  */
+function sweepJobCandidate(s: WakeState, chatId: string, candidate: JobRecord): void {
+	if (!mayNeedRecovery(candidate)) return;
+	// The scan finds candidates; prior work in this sweep may have changed them.
+	const job = stores.jobStore.getJob(candidate.id);
+	if (!job || job.id !== candidate.id || job.chatId !== chatId || !mayNeedRecovery(job)) return;
+	if (isJobLive(job.id)) return; // never re-run beside live computation
+	const saved = stores.chatStore.getChat(job.chatId);
+	if (!saved) return;
+	if (isTurnRunning(job.chatId)) return;
+	const recovered = normalizeLegacyResult(job);
+	if (recovered.delivery?.status === "pending") {
+		restorePendingDeliveries(job.chatId);
+		void pump(job.chatId);
+	} else if (job.status === "running" && !job.result) {
+		if (job.kind === "plugin") {
+			// Canonical task reads only; never respawn plugin tools/code.
+			if (s.recoverPlugin) void s.recoverPlugin(job).catch((error: unknown) => {
+				if (stores.jobStore.getJob(job.id)?.status !== "running") return;
+				const failure = `Plugin job recovery failed: ${String(error)}`;
+				stores.jobStore.updateJob(job.id, { status: "error", error: failure, activity: "recovery failed", delivery: { kind: "failure", status: "pending" } });
+				void deliverJobResult(buildJobFailureSteer(job, failure));
+			});
+			return;
+		}
+		// The sub-agent loop itself died with the process: re-spawn.
+		if (!s.respawn) return;
+		if (!isNativeSessionKind(saved.kind)) {
+			void recoverBoundJob(s, job, saved).catch((err) => console.error(`[job ${job.id}] recovery admission failed:`, err));
+			return;
+		}
+		stores.jobStore.updateJob(job.id, { activity: "recovering: re-running" });
+		s.respawn(job.id);
+	}
+}
+
+function jobsByChatFallback(chatIds: readonly string[]): Map<string, JobRecord[]> {
+	if (stores.jobStore.listJobsByChat) return stores.jobStore.listJobsByChat(chatIds);
+	const grouped = new Map<string, JobRecord[]>();
+	for (const chatId of chatIds) grouped.set(chatId, stores.jobStore.listJobs(chatId));
+	return grouped;
+}
+
 /** Re-run a job's sub-agent loop — exposed for the sweep's tests (the
  *  /api/jobs poll is its only production caller, disabled under NODE_ENV=test). */
 export function recoverStaleJobs(): void {
@@ -880,41 +923,44 @@ export function recoverStaleJobs(): void {
 	s.lastSweepAt = now;
 	try {
 		const chats = stores.chatStore.listChats();
-		const jobsByChat = stores.jobStore.listJobsByChat(chats.map((chat) => chat.id));
+		const jobsByChat = jobsByChatFallback(chats.map((chat) => chat.id));
 		for (const chat of chats) {
 			for (const candidate of jobsByChat.get(chat.id) ?? []) {
-				if (!mayNeedRecovery(candidate)) continue;
-				// The scan finds candidates; prior work in this sweep may have changed them.
-				const job = stores.jobStore.getJob(candidate.id);
-				if (!job || job.id !== candidate.id || job.chatId !== chat.id || !mayNeedRecovery(job)) continue;
-				if (isJobLive(job.id)) continue; // never re-run beside live computation
-				const saved = stores.chatStore.getChat(job.chatId);
-				if (!saved) continue;
-				if (isTurnRunning(job.chatId)) continue;
-				const recovered = normalizeLegacyResult(job);
-				if (recovered.delivery?.status === "pending") {
-					restorePendingDeliveries(job.chatId);
-					void pump(job.chatId);
-				} else if (job.status === "running" && !job.result) {
-					if (job.kind === "plugin") {
-						// Canonical task reads only; never respawn plugin tools/code.
-						if (s.recoverPlugin) void s.recoverPlugin(job).catch((error: unknown) => {
-							if (stores.jobStore.getJob(job.id)?.status !== "running") return;
-							const failure = `Plugin job recovery failed: ${String(error)}`;
-							stores.jobStore.updateJob(job.id, { status: "error", error: failure, activity: "recovery failed", delivery: { kind: "failure", status: "pending" } });
-							void deliverJobResult(buildJobFailureSteer(job, failure));
-						});
-						continue;
-					}
-					// The sub-agent loop itself died with the process: re-spawn.
-					if (!s.respawn) continue;
-					if (!isNativeSessionKind(saved.kind)) {
-						void recoverBoundJob(s, job, saved).catch((err) => console.error(`[job ${job.id}] recovery admission failed:`, err));
-						continue;
-					}
-					stores.jobStore.updateJob(job.id, { activity: "recovering: re-running" });
-					s.respawn(job.id);
-				}
+				sweepJobCandidate(s, chat.id, candidate);
+			}
+		}
+	} catch (err) {
+		console.error("[jobs] stale-job recovery sweep failed:", err);
+	}
+}
+
+/** Async non-blocking sweep for HTTP routes (parallel stat/read across jobs). */
+export async function recoverStaleJobsAsync(): Promise<void> {
+	const s = state();
+	const now = Date.now();
+	if (now - s.lastSweepAt < SWEEP_THROTTLE_MS) return;
+	s.lastSweepAt = now;
+	try {
+		if (stores.jobStore === defaultJobStore) {
+			const candidates = await listMatchingJobsAsync(mayNeedRecovery);
+			if (candidates.length === 0) return;
+			const grouped = new Map<string, JobRecord[]>();
+			for (const candidate of candidates) {
+				const list = grouped.get(candidate.chatId);
+				if (list) list.push(candidate);
+				else grouped.set(candidate.chatId, [candidate]);
+			}
+			for (const [chatId, jobs] of grouped) {
+				jobs.sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
+				for (const candidate of jobs) sweepJobCandidate(s, chatId, candidate);
+			}
+			return;
+		}
+		const chats = stores.chatStore.listChats();
+		const jobsByChat = jobsByChatFallback(chats.map((chat) => chat.id));
+		for (const chat of chats) {
+			for (const candidate of jobsByChat.get(chat.id) ?? []) {
+				sweepJobCandidate(s, chat.id, candidate);
 			}
 		}
 	} catch (err) {
