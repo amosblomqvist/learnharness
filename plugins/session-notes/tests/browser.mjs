@@ -57,7 +57,7 @@ try {
   const escapedProse = escapeCases.map(([, markdown]) => markdown).join("\n\n");
   const nativeProse = escapeCases.map(([, markdown, source = markdown]) => source).join("\n\n");
   const labeledLink = "Link start [visible **bold** label](https://example.test/private) link end.";
-  for (const [id, kind] of [["chat_notes_teach", "teach"], ["chat_notes_practice", "practice"]]) {
+  for (const [id, kind] of [["chat_notes_teach", "teach"], ["chat_notes_practice", "practice"], ["chat_notes_latest", "teach"]]) {
     fs.writeFileSync(path.join(data, "chats", `${id}.json`), JSON.stringify({ version: 1, id, kind, title: `Notes ${kind}`, createdAt: at, updatedAt: at, tree: { nodes: [], edges: [], version: 1 }, messages: [
       { id: "u", role: "user", content: "Synthetic lesson", timestamp: 1 },
       { id: "a", role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, stopReason: "stop", timestamp: 2, content: [{ type: "text", text: [richPassage, passage, details, nativeProse, labeledLink, footnote].join("\n\n") }] },
@@ -163,12 +163,17 @@ try {
   assert.equal(fs.existsSync(notesData), false, "a disabled Core plugin does not create learner data");
   fs.mkdirSync(notesData, { recursive: true });
   fs.writeFileSync(teach, source);
+  fs.writeFileSync(path.join(notesData, "chat_notes_latest.md"), [
+    ...Array.from({ length: 180 }, (_, i) => `Note ${i + 1}: ${"An earlier observation. ".repeat(4)}`), "Newest saved note.",
+  ].join("\n\n"));
   await page.evaluate(async () => {
     const response = await fetch("/api/plugins/session-notes", {
       method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: true }),
     });
     if (!response.ok) throw new Error(await response.text());
   });
+  await checkOpeningPosition();
+  const writesBeforeOpening = writes;
   await goto("teach");
   const iconButton = await visible(`button[data-plugin-action="session-notes/open-notes"]${action}`);
   const { __iconNode } = await import(pathToFileURL(path.join(root, "node_modules/lucide-react/dist/esm/icons/notebook-pen.mjs")).href);
@@ -186,7 +191,7 @@ try {
   assert.equal(await page.evaluate(() => getSelection().toString()), ".", "the button returns to the existing selection");
   await openWithShortcut();
   assert.equal(await page.evaluate(() => getSelection().toString()), ".", "the shortcut does not reset a mounted editor's selection");
-  assert.equal(writes, 0, "opening and focusing do not save");
+  assert.equal(writes, writesBeforeOpening, "opening and focusing do not save");
   // Find belongs to the mounted note, not the underlying lesson, and never saves.
   const notesFind = '.lh-notes-find input';
   const tally = '.lh-notes-find-count';
@@ -325,7 +330,7 @@ try {
   assert.equal(await page.$('.lh-notes-find-field:not([hidden])'), null, "chat Find stays independent even with Notes mounted");
   await page.keyboard.press("Escape");
   await focused(composer);
-  assert.equal(writes, 0, "searching and changing focus does not save notes");
+  assert.equal(writes, writesBeforeOpening, "searching and changing focus does not save notes");
   await openWithShortcut();
 
   await page.waitForFunction(selector => [...document.querySelectorAll(`${selector} .lh-notes-token`)].some(node => node.textContent === "const"), {}, code);
@@ -461,14 +466,7 @@ try {
     afterReviewedPassages += `\n\n${expected}`;
     await saved(teach, afterReviewedPassages);
   }
-  await page.evaluate(async passage => {
-    const para = [...document.querySelectorAll('p')].find(p => p.textContent === passage);
-    para.scrollIntoView({ block: "center", behavior: "instant" });
-    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    const range = document.createRange(); range.selectNodeContents(para);
-    const selected = getSelection(); selected.removeAllRanges(); selected.addRange(range);
-    para.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
-  }, passage);
+  await selectTutorPassage();
   const addToNotes = await visible(addAction);
   assert.deepEqual(await addToNotes.evaluate(svgPaths), notebookPen, "Add to Notes uses the same icon");
   await addToNotes.click();
@@ -531,11 +529,13 @@ try {
   const readBeforeTyping = pauseNextRead();
   await click(action);
   const typingRead = await readBeforeTyping;
-  await page.focus(composer); // No pointer input; typing must cancel on its own.
-  await page.keyboard.type("x"); await page.keyboard.press("Backspace");
+  await page.focus(composer);
+  await page.keyboard.sendCharacter("x"); // Insert text without a pointer event or keydown.
+  await page.waitForFunction(selector => document.querySelector(selector)?.textContent === "x", {}, composer);
   await typingRead.continue();
   await visible(edit); await settlePaint();
-  assert.equal(await page.$eval(composer, node => document.activeElement === node), true, "a late read does not steal focus after the user types elsewhere");
+  assert.equal(await page.$eval(composer, node => document.activeElement === node), true, "a late read does not steal focus after input without a keydown");
+  await page.keyboard.press("Backspace");
 
   await click(close);
   const readBeforeSwitch = pauseNextRead();
@@ -718,6 +718,78 @@ try {
   assert.equal(fs.existsSync(path.join(data, "plugins/session-notes")), false, "Core Notes does not copy or store code/data in a Community folder");
   console.log(`Session Notes: disabled Core discovery and activation, actual right panel (${Math.round(initial.width)}px; block gaps ${initial.topGap}/${initial.leftGap}/${initial.rightGap}px), Open Notes focus/default shortcut including empty and delayed reads, host rendering and source caret offsets, tall-block anchoring, drag/clipboard/undo/IME/Tab, spacing, early save and native dirty warning, error-only recovery, panel close/session switch, closed append and restoration.`);
 
+  function selectTutorPassage() {
+    return page.evaluate(async passage => {
+      const para = [...document.querySelectorAll('p')].find(p => p.textContent === passage);
+      para.scrollIntoView({ block: "center", behavior: "instant" });
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const range = document.createRange(); range.selectNodeContents(para);
+      const selected = getSelection(); selected.removeAllRanges(); selected.addRange(range);
+      para.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    }, passage);
+  }
+
+  async function checkOpeningPosition() {
+    await goto("latest");
+    const delayed = pauseNextRead();
+    await click(action);
+    const pending = await delayed;
+    // The editor is created by the read, not by opening the empty slot.
+    await click(composer); await pending.continue();
+    await visible(edit); await atLatest();
+    assert.equal(await page.$eval(composer, node => document.activeElement === node), true);
+
+    const scrollUp = () => page.$eval(edit, node => { node.closest(".cm-scroller").scrollTop = 100; });
+    const stillUp = () => page.$eval(edit, node => node.closest(".cm-scroller").scrollTop < 200);
+    await scrollUp(); await settlePaint();
+    assert.ok(await stillUp(), "reading older notes is not a request to follow the end");
+    await click('[aria-label="Hide right panel"]');
+    // Wait until the reveal button has finished moving into the click target.
+    await page.waitForSelector('[data-right-panel][hidden]:not([data-right-panel-motion])');
+    await click('[aria-label="Show right panel"]');
+    await page.waitForSelector('[data-right-panel]:not([hidden]):not([data-right-panel-motion])');
+    await atLatest();
+    assert.equal(await page.$eval(edit, node => document.activeElement === node), false, "showing a retained panel does not focus Notes");
+    await scrollUp(); await click(action); await focused(edit); await atLatest();
+    await scrollUp(); await click(close); await click(action); await focused(edit); await atLatest();
+    await scrollUp(); await goto("latest"); await visible(edit); await atLatest();
+    assert.equal(await page.$eval(edit, node => document.activeElement === node), false, "restoring a panel does not focus Notes");
+    assert.equal(writes, 0, "opening or revealing a note never writes it");
+
+    const file = path.join(notesData, "chat_notes_latest.md");
+    const before = fs.readFileSync(file, "utf8");
+    await scrollUp(); await selectTutorPassage();
+    await click('[data-testid="selection-toolbar"] button[aria-label="Add to Notes"]');
+    await saved(file, before + "\n\n" + passage); await settlePaint();
+    assert.ok(await stillUp(), "appending and saving must not pull the reader to the end");
+
+    // Explicit recovery replaces the editor without hiding or reopening the panel.
+    const last = "Newest line from the other window.";
+    const external = before + "\n\n" + last;
+    fs.writeFileSync(file, external);
+    await replaceNote("Conflicting local draft");
+    await notice("This note changed outside this editor.");
+    const writesBeforeReload = writes;
+    await pressButton("Load saved note");
+    await pressButton("Replace draft with saved note");
+    await noError(); await visible(edit);
+    assert.equal(await page.$eval(edit, node => document.activeElement === node), false);
+    assert.equal(writes, writesBeforeReload, "loading a saved revision does not write it");
+    assert.equal(fs.readFileSync(file, "utf8"), external);
+    await click(close);
+
+    async function atLatest() {
+      await page.waitForFunction((selector, last) => {
+        const node = document.querySelector(selector);
+        const box = node?.closest(".cm-scroller");
+        const line = node?.querySelector(".cm-line:last-child");
+        if (!box || line?.textContent !== last) return false;
+        const bounds = box.getBoundingClientRect(), tail = line.getBoundingClientRect();
+        return box.scrollHeight > box.clientHeight + 500 && box.scrollHeight - box.clientHeight - box.scrollTop <= 2 &&
+          tail.top >= bounds.top && tail.bottom <= bounds.bottom + 1;
+      }, {}, edit, "Newest saved note.");
+    }
+  }
   async function replaceNote(text) {
     await page.focus(edit); await chord("a");
     await page.evaluate(text => navigator.clipboard.writeText(text), text);

@@ -365,10 +365,20 @@ export function mountEditor(container: HTMLElement, ui: EditorUi, text: string, 
   ] }) });
   find = mountNoteFind(container, view);
   const tab = registerTab?.(view.contentDOM, event => runScopeHandlers(view, event, "editor"), { signal });
+  const endScrollKey = {};
   return {
+    scrollToEnd(takeIntent: () => boolean) {
+      view.requestMeasure({
+        key: endScrollKey,
+        read: () => undefined,
+        // CodeMirror can redraw the virtualized content before this phase.
+        // Clamp to the current extent without moving the caret or ancestors.
+        write() { if (takeIntent()) view.scrollDOM.scrollTop = Number.MAX_SAFE_INTEGER; },
+      });
+    },
     focus() {
       const selection = blurredSelection ?? view.state.selection;
-      view.dispatch({ selection, effects: EditorView.scrollIntoView(selection.main.head), annotations: Transaction.addToHistory.of(false) });
+      view.dispatch({ selection, annotations: Transaction.addToHistory.of(false) });
       view.focus();
     },
     update(next: string) {
