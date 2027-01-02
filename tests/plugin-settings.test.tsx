@@ -259,7 +259,8 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 			assert.equal(document.activeElement, document.querySelector(popular));
 			input.focus();
 		});
-		assert.ok(document.querySelector(credit)?.classList.contains("mt-auto"));
+		assert.ok(document.querySelector(credit) && !document.querySelector(credit)!.closest('[data-testid="community-plugin-list"]'), "the credit stays put while the list scrolls");
+		assert.equal(document.querySelector(credit)!.textContent, "Seeded from RA!DEN's awesome list. Thanks to the plugin authors.");
 		const byDownload = ["Popular", "Synthetic", "One download", "ZZ Backend", "ZZ Backend", "Alpha unknown", "ZZZ Managed"];
 		assert.equal(sortTrigger().firstElementChild?.textContent, "Most downloaded");
 		assert.deepEqual(cardOrder(), byDownload);
@@ -376,6 +377,7 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.ok(document.querySelector(`${detail} time[datetime="2026-10-01T00:00:00Z"]`));
 		assert.equal(document.querySelector(card)?.getAttribute("aria-current"), "true");
 		assert.ok(document.querySelector(search), "search remains available with details open");
+		assert.equal(document.querySelector(credit)?.textContent, "Seeded from RA!DEN's awesome list.", "the narrow column drops the thanks");
 		const reported = assertDownloadCount(document.querySelector(detail)!, 1234);
 		assert.equal(reported.labelNode.hasAttribute("id"), false, "the details label is standalone, unlike the card description");
 		assert.equal(reported.labelNode.hasAttribute("aria-hidden"), false, "the standalone details label is exposed directly");
