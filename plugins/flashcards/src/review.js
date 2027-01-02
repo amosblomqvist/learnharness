@@ -1,5 +1,6 @@
 // Page-bound review, using only the public plugin UI and RPC contracts.
 import { uuid } from './uuid.js';
+import { createSideQuestions } from './side-question.js';
 const ratings = ["Again", "Hard", "Good", "Easy"];
 const ratingOptions = label => {
   const color = `var(--fc-rating-${label.toLowerCase()})`;
@@ -50,6 +51,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
     active?.close();
     if (owner.signal.aborted) return;
     const session = lifetime(owner.signal);
+    const sideQuestions = createSideQuestions({ ctx, signal: session.signal, button });
     // Progress belongs to the logical session, not a replayable presentation.
     let practiceIndex = 0;
     let handle, closed = false;
@@ -133,6 +135,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
             focusOwned(); practiceIndex++; nextPractice();
           };
           control(actions, "Next", () => advanceAction?.(), cs, "Space", { variant: "outline" });
+          sideQuestions.mountAction(card, cue, cs);
         };
         revealButton = control(actions, "Reveal answer", () => revealAction?.(), cs, "Space", { variant: "outline" });
       }
@@ -203,6 +206,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
                 if (!cs.aborted) await nextReview();
               };
               ratings.forEach((label, index) => ratingButtons.push(control(actions, `${label} · ${interval(result.intervals[index + 1])}`, () => rateAction?.(index + 1), cs, String(index + 1), ratingOptions(label))));
+              sideQuestions.mountAction(card, { ...ticket, answer: result.answer }, cs);
             } catch (cause) { failed(cause); }
             finally {
               revealBusy = false;
@@ -223,13 +227,15 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
         const target = event.target;
         if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || target?.closest?.("input,textarea,select,a,[contenteditable]:not([contenteditable=false])")) return;
         const space = event.code === "Space" || event.key === " ";
+        // The side-question icon is an ordinary button, also in a scheduled review.
+        if (space && target?.closest?.(".fc-side-action")) return;
         // No Space chord may activate our scheduled rating controls, including
         // modified or repeated events. Editors and IME retain their own keys.
         if (!practice && revealed && space && target?.closest?.(".fc-rating")) { event.preventDefault(); return; }
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         // Unmodified scheduled Space reveals only, never rates.
         if (!practice && revealed && space) { event.preventDefault(); return; }
-        if (event.repeat || target?.closest?.("button")) return;
+        if (event.repeat || (target?.closest?.("button") && !target.closest(".fc-side-action"))) return;
         if (space) {
           event.preventDefault();
           if (!revealed) void revealAction?.();

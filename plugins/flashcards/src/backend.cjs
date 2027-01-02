@@ -4,6 +4,7 @@ const path = require('node:path');
 const { openStore } = require('./store.cjs');
 const scheduler = require('./scheduler.cjs');
 const { statistics } = require('./statistics.cjs');
+const { createSideQuestions } = require('./side-question.cjs');
 const fileGeneration = require('./file-generation.cjs');
 
 const { graphInstructions: instructions, graphPromptFor: promptFor } = require('./generation-prompts.cjs');
@@ -23,18 +24,22 @@ const reviewConfiguration = s => fingerprint({ retention: s.retention, learningS
 const fail = (message) => { throw new Error(message); };
 function requiredText(value, label) { if (typeof value !== 'string' || !value.trim()) fail(`${label} must not be blank.`); return value; }
 function validateSettings(patch, old) {
-  const allowed = new Set(['retention', 'learningSteps', 'relearningSteps', 'dayStart', 'chunkBudget', 'modelOverride', 'thinkingOverride']);
+  const allowed = new Set(['retention', 'learningSteps', 'relearningSteps', 'dayStart', 'chunkBudget', 'modelOverride', 'thinkingOverride', 'sideModelOverride', 'sideThinkingOverride']);
   for (const key of Object.keys(patch)) if (!allowed.has(key)) fail(`Unsupported setting: ${key}`);
   const s = { ...old, ...patch };
-  if (s.thinkingOverride === null) delete s.thinkingOverride;
+  for (const key of ['thinkingOverride', 'sideModelOverride', 'sideThinkingOverride']) if (s[key] === null) delete s[key];
   if (!Number.isFinite(s.retention) || s.retention < .7 || s.retention > .99) fail('Desired retention must be between 70% and 99%.');
   for (const key of ['learningSteps', 'relearningSteps']) {
     if (!Array.isArray(s[key]) || !s[key].length || s[key].some((v, i, a) => !Number.isSafeInteger(v) || v < 1 || v >= 1440 || (i > 0 && v <= a[i - 1]))) fail('Use nonempty, increasing whole-minute steps shorter than one day.');
   }
   if (!Number.isInteger(s.dayStart) || s.dayStart < 0 || s.dayStart > 23) fail('Study-day start must be a whole hour from 0 to 23.');
   if (!Number.isSafeInteger(s.chunkBudget) || s.chunkBudget < 1) fail('Input budget must be a positive safe whole number.');
-  if (s.modelOverride !== null && (!s.modelOverride || typeof s.modelOverride.provider !== 'string' || typeof s.modelOverride.id !== 'string')) fail('Invalid model override.');
-  if (s.thinkingOverride !== undefined && !['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(s.thinkingOverride)) fail('Invalid thinking level.');
+  for (const model of [s.modelOverride, s.sideModelOverride ?? null]) {
+    if (model !== null && (!model || typeof model.provider !== 'string' || typeof model.id !== 'string')) fail('Invalid model override.');
+  }
+  for (const thinking of [s.thinkingOverride, s.sideThinkingOverride]) {
+    if (thinking !== undefined && !['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(thinking)) fail('Invalid thinking level.');
+  }
   return s;
 }
 function validateResult(result, context) {
@@ -226,11 +231,17 @@ function activate(ctx) {
 
   async function resolveModel(settings) {
     const catalog = await ctx.inference.catalog(); alive();
-    const pin = settings.modelOverride ? { model: settings.modelOverride } : catalog.slots?.cheap;
-    if (!pin?.model) fail('Configure the cheap model slot or choose a Flashcards model override.');
+    return modelFromCheap(catalog, settings.modelOverride, settings.thinkingOverride, 'Configure the cheap model slot or choose a Flashcards model override.');
+  }
+  function modelFromCheap(catalog, modelOverride, thinkingOverride, missing) {
+    const pin = modelOverride ? { model: modelOverride } : catalog.slots?.cheap;
+    if (!pin?.model) fail(missing);
+    return modelFrom(catalog, pin, thinkingOverride);
+  }
+  function modelFrom(catalog, pin, thinkingOverride) {
     const entry = catalog.models.find(m => m.provider === pin.model.provider && m.id === pin.model.id);
     if (!entry) fail('The selected model is unavailable. Choose a configured model.');
-    const thinkingLevel = settings.thinkingOverride ?? pin.thinkingLevel;
+    const thinkingLevel = thinkingOverride ?? pin.thinkingLevel;
     if (thinkingLevel && !entry.supportedLevels.includes(thinkingLevel)) fail('The selected thinking level is not supported by this model.');
     return { spec: { ...pin.model, ...(thinkingLevel ? { thinkingLevel } : {}) }, entry };
   }
@@ -567,6 +578,64 @@ function activate(ctx) {
     });
     tickets.delete(ticketId); return { ok: true };
   });
+  function sideLinks(s) {
+    if (s.sideConversations === undefined) return [];
+    if (!Array.isArray(s.sideConversations) || s.sideConversations.some(entry =>
+      !entry || ![entry.conversationId, entry.propositionId, entry.cueId].every(id => typeof id === 'string' && id))) {
+      fail('Invalid saved side question history. No side question data was changed.');
+    }
+    return s.sideConversations;
+  }
+  const sideQuestions = ctx.agents?.register && createSideQuestions({
+    agents: ctx.agents, cleanup: ctx.cleanup,
+    resolveModel: async () => {
+      const catalog = await ctx.inference.catalog(); alive();
+      const { sideModelOverride, sideThinkingOverride } = store.get().settings;
+      return modelFromCheap(catalog, sideModelOverride, sideThinkingOverride, 'Configure the cheap model slot or choose a Side conversation model in Flashcards settings.').spec;
+    },
+    link: entry => change(s => { s.sideConversations = sideLinks(s); s.sideConversations.push(entry); }),
+  });
+  if (sideQuestions) {
+    const linkedConversation = conversationId => {
+      requiredText(conversationId, 'Conversation ID');
+      if (!sideLinks(store.get()).some(entry => entry.conversationId === conversationId)) fail('Conversation not found.');
+      return conversationId;
+    };
+    register('open-side-question-history', ({ sessionId, conversationId }) => {
+      sideQuestions.openHistory(requiredText(sessionId, 'Side conversation session ID'), linkedConversation(conversationId));
+      return { ok: true };
+    });
+    register('ask-side-question', ({ sessionId, conversationId, propositionId, cueId, shown, question, requestId }) => {
+      requiredText(sessionId, 'Review session ID'); requiredText(question, 'Question'); requiredText(requestId, 'Request ID');
+      if (conversationId !== undefined) requiredText(conversationId, 'Conversation ID');
+      const readCard = () => {
+        const p = prop(store.get(), propositionId);
+        if (!p.cues.some(c => c.id === cueId && !c.deleted)) fail('Card not found.');
+        // Review and practice may be showing a snapshot from before a library edit.
+        return { target: p.name, statement: p.statement, question: requiredText(shown?.question, 'Card question'), answer: requiredText(shown?.answer, 'Card answer') };
+      };
+      return sideQuestions.ask({ sessionId, conversationId, propositionId, cueId, shown, question, requestId, readCard });
+    });
+    register('get-side-question', ({ sessionId, conversationId, requestId }) => sideQuestions.get(requiredText(sessionId, 'Review session ID'), conversationId, requestId));
+    register('stop-side-question', ({ sessionId, conversationId, requestId }) => {
+      sideQuestions.stop(requiredText(sessionId, 'Side conversation session ID'), requiredText(conversationId, 'Conversation ID'), requestId);
+      return { ok: true };
+    });
+    register('close-side-question', ({ sessionId }) => { sideQuestions.close(requiredText(sessionId, 'Review session ID')); return { ok: true }; });
+    register('renew-side-questions', ({ sessionIds }) => {
+      if (!Array.isArray(sessionIds) || sessionIds.some(id => typeof id !== 'string')) fail('Invalid review session IDs.');
+      sideQuestions.renew(sessionIds); return { ok: true };
+    });
+    register('list-side-question-history', () => {
+      const s = store.get();
+      return sideLinks(s).toReversed().flatMap(({ conversationId, propositionId, cueId }) => {
+        const entry = sideQuestions.historyEntry(conversationId);
+        const cardDeleted = !Object.hasOwn(s.propositions, propositionId) || !s.propositions[propositionId].cues.some(c => c.id === cueId);
+        return entry ? [{ ...entry, cardDeleted }] : [];
+      });
+    });
+    register('read-side-question-history', ({ conversationId }) => sideQuestions.readHistory(linkedConversation(conversationId)));
+  }
   const cleanup = () => { disposed = true; for (const stop of observers.values()) stop(); observers.clear(); preflights.clear(); tickets.clear(); };
   ctx.cleanup(cleanup);
 }

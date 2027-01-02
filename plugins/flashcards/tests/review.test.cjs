@@ -10,7 +10,7 @@ const deferred = () => {
   return { promise, resolve, reject };
 };
 
-async function setup({ delayedMount = false } = {}) {
+async function setup({ delayedMount = false, sideQuestions = false } = {}) {
   const { document, window } = parseHTML('<html><body></body></html>');
   global.document = document;
   if (!global.crypto) global.crypto = webcrypto;
@@ -32,7 +32,9 @@ async function setup({ delayedMount = false } = {}) {
       if (operation === 'rate-review') return { ok: true };
       throw new Error(`Unexpected operation ${operation}`);
     },
+    onNotification: () => () => {}, onResync: () => () => {},
     ui: {
+      ...(sideQuestions ? { openSideQuestion() { assert.fail('A simulated keydown does not click the button'); } } : {}),
       openSurface(props, { signal }) {
         assert.equal(arguments.length, 2, 'targetless public overload');
         assert.ok(['Flashcard review', 'Flashcard practice'].includes(props.title));
@@ -71,7 +73,8 @@ async function setup({ delayedMount = false } = {}) {
   };
   function handle(kind, parent, text, signal, options) {
     const node = document.createElement(kind === 'button' ? 'button' : 'div');
-    node.textContent = text; parent.append(node);
+    // Like the host, an icon-only button shows no text.
+    if (options?.iconOnly) node.setAttribute('aria-label', text); else node.textContent = text; parent.append(node);
     let disposed = false;
     const item = { kind, node, signal, options, update(props) { if ('disabled' in props) node.disabled = props.disabled; }, dispose() { if (disposed) return; disposed = true; node.remove(); }, get disposed() { return disposed; } };
     handles.push(item); signal.addEventListener('abort', () => item.dispose(), { once: true });
@@ -301,7 +304,7 @@ test('host surface opens synchronously; question and answer use scoped host Mark
     assert.deepEqual(controls.map(control => control.querySelector('.fc-shortcut').textContent), ['1', '2', '3', '4']);
     assert.ok(controls.every(control => !control.querySelector('button .fc-shortcut')));
     assert.equal(h.footer.textContent.includes('Space'), false, 'scheduled ratings have no Space binding');
-    assert.equal(h.card.querySelector('button,h2,.fc-shortcut,.fc-review-remaining,.fc-error'), null);
+    assert.equal(h.card.querySelector('button:not([aria-label="Ask a side question"]),h2,.fc-shortcut,.fc-review-remaining,.fc-error'), null);
     assert.equal(h.handles.find(item => item.node.textContent === 'Reveal answer').disposed, true);
     const question = h.handles.find(item => item.kind === 'markdown');
     h.click('Good · 10m'); await flush();
@@ -431,13 +434,26 @@ test('keyboard ratings are root-local, ignore outside ancestors and filter inter
   } finally { h.dispose(); }
 });
 
+test('the focused side-question icon keeps its own Space and leaves number ratings working', async () => {
+  const h = await setup({ sideQuestions: true });
+  try {
+    h.controller.open({}); await flush(); h.key(h.stage, ' '); await flush();
+    const icon = h.card.querySelector('[aria-label="Ask a side question"]');
+    assert.ok(icon); icon.focus();
+    assert.equal(h.key(icon, ' ').defaultPrevented, false);
+    assert.equal(h.calls.some(([operation]) => operation === 'rate-review'), false);
+    h.key(icon, '2'); await flush();
+    assert.equal(h.calls.find(([operation]) => operation === 'rate-review')[1].rating, 2);
+  } finally { h.dispose(); }
+});
+
 test('scheduled revealed Space suppresses root and focused rating-button activation, including repeat, but preserves Enter and clicks', async () => {
   const h = await setup();
   try {
     h.controller.open({}); await flush();
     h.key(h.stage, ' '); await flush();
     assert.equal(h.card.textContent, 'QUESTION **markdown**SECRET ANSWER');
-    const ratingButtons = [...h.footer.querySelectorAll('button')];
+    const ratingButtons = [...h.footer.querySelectorAll('.fc-rating button')];
     assert.equal(ratingButtons.length, 4);
     for (const target of [h.root, h.title, ...ratingButtons]) {
       target.focus();
@@ -619,7 +635,7 @@ test('practice visits snapshot cues once in order, reveals before Next, counts o
       assert.equal(h.card.textContent, cue.question + cue.answer);
       assert.deepEqual([...h.footer.querySelectorAll('button')].map(node => node.textContent), ['Next']);
       assert.equal(h.footer.querySelector('.fc-rating .fc-shortcut').textContent, 'Space');
-      assert.equal(h.handles.findLast(item => item.kind === 'button').options.variant, 'outline');
+      assert.equal(h.handles.findLast(item => item.node.textContent === 'Next').options.variant, 'outline');
       assert.equal(h.root.textContent.includes('Space rates Good'), false);
       assert.equal(h.root.querySelector('.fc-practice-note'), note);
       h.click('Next');
@@ -736,16 +752,16 @@ test('overlapping practice presentations cannot reveal consumed cues or advance 
     h.controller.openPractice(practiceCards());
     const surface = h.surface, extra = h.document.createElement('div'); h.document.body.append(extra);
     const firstHost = new AbortController(), firstCleanup = surface.props.content(extra, firstHost.signal);
-    extra.querySelector('button').click(); // Both presentations reveal cue 1.
+    extra.querySelector('.fc-review-footer button').click(); // Both presentations reveal cue 1.
     h.click('Reveal answer'); h.click('Next');
     assert.equal(h.card.textContent, 'PRACTICE Q2');
-    extra.querySelector('button').click(); // Stale Next from cue 1 must not skip cue 2.
+    extra.querySelector('.fc-review-footer button').click(); // Stale Next from cue 1 must not skip cue 2.
     firstCleanup?.(); surface.unmountContent(); surface.mount();
     assert.equal(h.card.textContent, 'PRACTICE Q2');
     const secondHost = new AbortController(), secondCleanup = surface.props.content(extra, secondHost.signal);
     h.click('Reveal answer'); h.click('Next');
     assert.equal(h.card.textContent, 'PRACTICE Q3');
-    extra.querySelector('button').click(); // Unrevealed stale cue 2 must stay unrevealed.
+    extra.querySelector('.fc-review-footer button').click(); // Unrevealed stale cue 2 must stay unrevealed.
     assert.equal(extra.querySelector('.fc-answer').textContent, '');
     hiddenTitle(extra.querySelector('.fc-review-title'));
     secondCleanup?.(); firstCleanup?.(); surface.unmountContent(); surface.mount();
