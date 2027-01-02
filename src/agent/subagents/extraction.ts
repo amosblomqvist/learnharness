@@ -27,7 +27,7 @@ import type {
 	ExtractionStageUsage,
 	SessionFindings,
 } from "../../core/contracts.ts";
-import { getGraph, mergeFindings, type DerivedGraph, type EmissionStats, type GraphWriteDeps } from "../../core/graph.ts";
+import { getGraph, getPropositionGraph, mergeFindings, type DerivedGraph, type EmissionStats, type GraphWriteDeps } from "../../core/graph.ts";
 import type { GraphStore } from "../../core/ports.ts";
 import { emit } from "../../core/events.ts";
 import { settleGraphLayout } from "../../core/layout-settle.ts";
@@ -1209,7 +1209,8 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		const assertDispatch = dispatch?.assertDispatch;
 		const signal = runningExtractions.get(jobKey)?.controller.signal;
 		signal?.throwIfAborted(); // an abort during the extract→audit gap ends here
-		const graph = getGraph(graphStore);
+		assertDispatch?.();
+		const graph = getPropositionGraph(graphStore);
 		console.info(
 			`[extraction ${jobKey}] auditor starting (${findings.propositions.length} propositions, ` +
 				`${graph.nodes.length} graph nodes)`,
@@ -1223,7 +1224,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		// IDENTITY-only and never sees the passages, so anchors are useless
 		// to it — they add cognitive load, not signal.
 		assertDispatch?.();
-		const review = prepareAuditorReview({ chatStore, graphStore }, findings.propositions, assertDispatch);
+		const review = prepareAuditorReview({ chatStore, graphStore }, findings.propositions, assertDispatch, graph);
 		const auditResult = await runAuditor(
 			stageEngine("auditor", deps.auditor, dispatch),
 			sourceId,
