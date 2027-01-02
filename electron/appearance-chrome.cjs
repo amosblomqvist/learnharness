@@ -71,7 +71,22 @@ function readActiveWorkspaceDataDir(baseDataDir) {
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return baseDataDir;
 		if (parsed.activeId === "default") return baseDataDir;
 		const listed = Array.isArray(parsed.workspaces) && parsed.workspaces.some((entry) => entry?.id === parsed.activeId);
-		return listed ? workspaceDataDir(baseDataDir, parsed.activeId) ?? baseDataDir : baseDataDir;
+		if (!listed) return baseDataDir;
+		const target = workspaceDataDir(baseDataDir, parsed.activeId);
+		if (!target) return baseDataDir;
+		const workspacesRoot = path.resolve(baseDataDir, "workspaces");
+		try {
+			if (fs.lstatSync(workspacesRoot).isSymbolicLink()) return baseDataDir;
+		} catch (err) {
+			if (err && err.code !== "ENOENT") return baseDataDir;
+		}
+		try {
+			const stat = fs.lstatSync(target);
+			if (!stat.isDirectory() || stat.isSymbolicLink()) return baseDataDir;
+		} catch (err) {
+			if (err && err.code !== "ENOENT") return baseDataDir;
+		}
+		return target;
 	} catch { return baseDataDir; }
 }
 

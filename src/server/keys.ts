@@ -114,7 +114,7 @@ function fileAuthVars(): Record<string, string> {
 function fillGapFromFile(fileVars: Record<string, string>): void {
 	const record = boot();
 	for (const [name, value] of Object.entries(fileVars)) {
-		if (!isManagedName(name)) continue;
+		if (!isManagedName(name, fileVars)) continue;
 		if (process.env[name] === undefined) {
 			process.env[name] = value;
 			record.fillGap.add(name);
@@ -170,8 +170,8 @@ function recordFillGapClear(): void {
 
 /** Is this env-var name one the keys system manages (curated, provider,
  *  or held in the file)? */
-function isManagedName(name: string): boolean {
-	return name !== CUSTOM_AUTH_BINDING && (isWritableAuthKey(name) || name in authStore.authVars());
+function isManagedName(name: string, fileVars?: Record<string, string>): boolean {
+	return name !== CUSTOM_AUTH_BINDING && (isWritableAuthKey(name) || name in (fileVars ?? authStore.authVars()));
 }
 
 /**

@@ -12,7 +12,7 @@
  */
 
 import { useEffect, useId, useRef, useState } from "react";
-import { ArchiveIcon, CheckIcon, KeyRoundIcon, LayersIcon, PlusIcon, RotateCcwIcon, Trash2Icon } from "lucide-react";
+import { ArchiveIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, KeyRoundIcon, LayersIcon, PlusIcon, RotateCcwIcon, Trash2Icon } from "lucide-react";
 import type { ArchivedWorkspaceRecord, CreateWorkspaceMode, WorkspaceAuthMode, WorkspaceSummary } from "@/src/core";
 import { HostDialog } from "@/components/host-dialog";
 import { InteractionLayersProvider, useOptionalInteractionLayers } from "@/components/interaction-layers";
@@ -43,6 +43,15 @@ function authBadgeLabel(authMode: WorkspaceAuthMode): string {
 
 function countsLabel(w: WorkspaceSummary): string {
 	return `${w.sessionCount} sessions · ${w.nodeCount} nodes`;
+}
+
+function formatArchivedDate(iso: string): string {
+	const date = new Date(iso);
+	if (Number.isNaN(date.getTime())) return iso;
+	const yyyy = date.getFullYear();
+	const mm = String(date.getMonth() + 1).padStart(2, "0");
+	const dd = String(date.getDate()).padStart(2, "0");
+	return `${yyyy}-${mm}-${dd}`;
 }
 
 /** The context a switcher surface consumes, with safe defaults when a test
@@ -139,13 +148,16 @@ function WorkspaceSwitcherInner({ state: override }: WorkspaceSwitcherProps) {
 					setBusyReasons([]);
 					setMenuOpen((v) => !v);
 				}}
-				className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+				className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 			>
-				<LayersIcon className="size-3 shrink-0" aria-hidden="true" />
+				<LayersIcon className="size-3.5 shrink-0" aria-hidden="true" />
 				<span className="min-w-0 flex-1 truncate">{activeName}</span>
 				{active?.authMode === "isolated" && (
 					<KeyRoundIcon className="size-3 shrink-0" aria-label="Isolated keys" />
 				)}
+				{menuOpen
+					? <ChevronUpIcon className="size-3 shrink-0" aria-hidden="true" />
+					: <ChevronDownIcon className="size-3 shrink-0" aria-hidden="true" />}
 			</button>
 			{menuOpen && (
 				<MenuShell
@@ -185,7 +197,7 @@ function WorkspaceSwitcherInner({ state: override }: WorkspaceSwitcherProps) {
 					))}
 					{(busyError || busyReasons.length > 0) && (
 						<div role="alert" data-testid="workspace-switcher-busy" className="mx-1 my-1 rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-destructive">
-							{busyError}
+							<div>{busyReasons.length > 0 ? "Finish or stop active work before switching:" : busyError}</div>
 							{busyReasons.map((reason) => (
 								<div key={reason}>{reason}</div>
 							))}
@@ -415,7 +427,7 @@ function WorkspaceManagerModalInner(props: WorkspaceManagerModalProps) {
 		setDeleteConfirm("");
 	};
 
-	const filtered = state.workspaces.filter((w) => fuzzyWorkspaceMatch(query, `${w.name} ${w.id}`));
+	const filtered = state.workspaces.filter((w) => fuzzyWorkspaceMatch(query, w.name) || fuzzyWorkspaceMatch(query, w.id));
 
 	return (
 		<HostDialog
@@ -469,7 +481,7 @@ function WorkspaceManagerModalInner(props: WorkspaceManagerModalProps) {
 						data-testid={busyReasons.length > 0 ? "workspace-busy-alert" : "workspace-action-error"}
 						className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
 					>
-						{bannerError}
+						<div>{busyReasons.length > 0 ? "Finish or stop active work before continuing:" : bannerError}</div>
 						{busyReasons.length > 0 && (
 							<ul className="mt-1 list-disc pl-5">
 								{busyReasons.map((reason) => (
@@ -481,10 +493,18 @@ function WorkspaceManagerModalInner(props: WorkspaceManagerModalProps) {
 				)}
 
 				{view === "create" ? (
-					<div className="flex flex-col gap-4" data-testid="workspace-create-panel">
+					<form
+						className="flex flex-col gap-4"
+						data-testid="workspace-create-panel"
+						onSubmit={(e) => {
+							e.preventDefault();
+							void doCreate(true);
+						}}
+					>
 						<div>
 							<label htmlFor="workspace-create-name" className="mb-1 block text-sm text-card-foreground">Name</label>
 							<Input
+								autoFocus
 								type="text"
 								id="workspace-create-name"
 								data-testid="workspace-create-name"
@@ -539,7 +559,7 @@ function WorkspaceManagerModalInner(props: WorkspaceManagerModalProps) {
 									))}
 								</select>
 								<p className="mt-1 text-xs text-muted-foreground">
-									fileAccess folder permissions and credentials are never copied — the new workspace
+									Folder access permissions and credentials are never copied — the new workspace
 									never inherits folder trust or credential bindings.
 								</p>
 							</div>
@@ -575,7 +595,7 @@ function WorkspaceManagerModalInner(props: WorkspaceManagerModalProps) {
 						</fieldset>
 
 						<div className="flex items-center gap-2">
-							<Button type="button" size="sm" data-testid="workspace-create-switch-submit" onClick={() => void doCreate(true)}>
+							<Button type="submit" size="sm" data-testid="workspace-create-switch-submit">
 								Create &amp; switch
 							</Button>
 							<Button type="button" variant="outline" size="sm" data-testid="workspace-create-submit" onClick={() => void doCreate(false)}>
@@ -585,7 +605,7 @@ function WorkspaceManagerModalInner(props: WorkspaceManagerModalProps) {
 								Back to workspaces
 							</Button>
 						</div>
-					</div>
+					</form>
 				) : (
 					<>
 						{state.loading && state.workspaces.length === 0 ? (
@@ -657,6 +677,7 @@ function WorkspaceManagerModalInner(props: WorkspaceManagerModalProps) {
 											{renamingId === w.id && (
 												<div className="mt-2 flex items-center gap-1.5">
 													<Input
+														autoFocus
 														type="text"
 														data-testid="workspace-rename-input"
 														value={renameDraft}
@@ -665,7 +686,10 @@ function WorkspaceManagerModalInner(props: WorkspaceManagerModalProps) {
 														className="h-8 flex-1 text-sm"
 														onKeyDown={(e) => {
 															if (e.key === "Enter") void doRename(w);
-															if (e.key === "Escape") setRenamingId(null);
+															if (e.key === "Escape") {
+																e.stopPropagation();
+																setRenamingId(null);
+															}
 														}}
 													/>
 													<Button type="button" size="sm" data-testid="workspace-rename-save" onClick={() => void doRename(w)}>Save</Button>
@@ -698,7 +722,7 @@ function WorkspaceManagerModalInner(props: WorkspaceManagerModalProps) {
 									<div key={a.archiveId} data-testid={`workspace-archived-row-${a.archiveId}`} className="rounded-lg border border-border/60 px-3 py-2.5">
 										<div className="flex flex-wrap items-center gap-2">
 											<span className="min-w-0 truncate text-sm font-medium text-foreground">{a.name}</span>
-											<span className="text-xs text-muted-foreground">Archived {a.archivedAt}</span>
+											<span className="text-xs text-muted-foreground">Archived {formatArchivedDate(a.archivedAt)}</span>
 										</div>
 										<div className="mt-2 flex flex-wrap items-center gap-1.5">
 											<Button type="button" variant="outline" size="sm" data-testid={`workspace-restore-${a.archiveId}`} onClick={() => void doRestore(a.archiveId)}>

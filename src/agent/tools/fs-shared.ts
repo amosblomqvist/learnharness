@@ -127,6 +127,32 @@ function isCredentialTemp(absolute: string, directory: string, authBasename: str
 		(name.toLowerCase().startsWith(prefix.toLowerCase()) && ATOMIC_TEMP_UUID.test(name.slice(prefix.length)));
 }
 
+/** True when `absolute` targets an isolated workspace's auth file,
+ *  subscription credential file, atomic temp file, or plugin credential
+ *  anywhere under `<base>/workspaces/<slug>/` or `<base>/workspaces/_archived/<id>/`. */
+function isOtherWorkspaceCredential(absolute: string, baseDataDir: string): boolean {
+	const file = comparisonPath(absolute);
+	const rel = path.relative(comparisonPath(baseDataDir), file);
+	if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return false;
+	const parts = rel.split(path.sep);
+	if (parts[0]?.toLowerCase() !== "workspaces") return false;
+	let wsDepth = 2;
+	if (parts[1]?.toLowerCase() === "_archived") wsDepth = 3;
+	if (parts.length <= wsDepth) return false;
+	const rest = parts.slice(wsDepth);
+	const fileName = rest[rest.length - 1]!.toLowerCase();
+	if (rest.length === 1) {
+		if (fileName === "auth.json") return true;
+		if (SUBSCRIPTION_FILES.some((name) => name.toLowerCase() === fileName)) return true;
+		return CREDENTIAL_TEMP.test(fileName) ||
+			(fileName.startsWith("auth.json.tmp-") && ATOMIC_TEMP_UUID.test(fileName.slice("auth.json.tmp-".length)));
+	}
+	if (!PLUGIN_CREDENTIAL.test(rest[rest.length - 1]!)) return false;
+	const dirParts = rest.slice(0, -1).map((p) => p.toLowerCase());
+	return (dirParts.length === 2 && dirParts[0] === "core-plugin-data") ||
+		(dirParts.length === 3 && (dirParts[0] === "plugins" || dirParts[0] === "plugin-data") && dirParts[2] === "data");
+}
+
 /** String-only check, also usable with synthetic home/credential locations.
  *  The runtime guard below additionally resolves both sources and protected roots.
  *  Only credentials are app-private denials: learning data remains readable. */
@@ -136,7 +162,8 @@ export function isSensitivePath(absolute: string, home: string = os.homedir(), a
 		SENSITIVE_HOME_PATHS.some((p) => isWithin(file, path.join(home, p), true)) ||
 		credentialFiles(authFile).some((p) => isWithin(file, p)) ||
 		isCredentialTemp(file, path.dirname(authFile), path.basename(comparisonPath(authFile))) ||
-		pluginCredentialDataDirs().some((dataDir) => isPluginCredential(file, dataDir));
+		pluginCredentialDataDirs().some((dataDir) => isPluginCredential(file, dataDir)) ||
+		isOtherWorkspaceCredential(file, getBaseDataDir());
 }
 
 /** An unrelated inaccessible/broken protected root must not break ordinary
@@ -190,8 +217,10 @@ function sourcePathCheck(home = os.homedir()): (absolute: string) => boolean {
 		dir: protectedRealPath(path.dirname(authFile)),
 		base: path.basename(comparisonPath(authFile)),
 	}));
+	const baseRealDir = protectedRealPath(getBaseDataDir());
 	const dataDirs = pluginCredentialDataDirs().map(protectedRealPath);
 	return (absolute) => isSensitivePath(absolute, home) || dataDirs.some((dataDir) => isPluginCredential(absolute, dataDir)) ||
+		isOtherWorkspaceCredential(absolute, baseRealDir) ||
 		homeRoots.some((p) => isWithin(absolute, p, true)) ||
 		files.some((p) => isWithin(absolute, p)) || credentialDirs.some(({ dir, base }) => isCredentialTemp(absolute, dir, base));
 }

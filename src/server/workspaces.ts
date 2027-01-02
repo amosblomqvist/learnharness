@@ -96,28 +96,38 @@ export class WorkspaceBusyError extends WorkspaceError {
 
 // ─── paths ──────────────────────────────────────────────────────────────────
 
+// Pure string join so Turbopack's path.join/path.resolve tracer never matches
+// runtime "workspaces/" paths against repo-root app/api/workspaces/.
+function runtimePath(...parts: string[]): string {
+	const sep = path.sep;
+	return parts
+		.filter((part) => part.length > 0)
+		.map((part, idx) => (idx === 0 ? part.replace(/[\\/]+$/, "") : part.replace(/^[\\/]+|[\\/]+$/g, "")))
+		.join(sep);
+}
+
 function registryFile(): string {
-	return path.join(/* turbopackIgnore: true */ getBaseDataDir(), WORKSPACES_REGISTRY_FILE);
+	return runtimePath(getBaseDataDir(), WORKSPACES_REGISTRY_FILE);
 }
 
 function workspacesRoot(): string {
-	return path.join(/* turbopackIgnore: true */ getBaseDataDir(), WORKSPACES_DIR_NAME);
+	return runtimePath(getBaseDataDir(), WORKSPACES_DIR_NAME);
 }
 
 function archivedRoot(): string {
-	return path.join(/* turbopackIgnore: true */ workspacesRoot(), ARCHIVED_DIR_NAME);
+	return runtimePath(workspacesRoot(), ARCHIVED_DIR_NAME);
 }
 
 /** Where a workspace's data lives: default IS the base root. */
 function workspaceDir(id: string): string {
 	return id === DEFAULT_WORKSPACE_ID
 		? getBaseDataDir()
-		: path.join(/* turbopackIgnore: true */ workspacesRoot(), id);
+		: runtimePath(workspacesRoot(), id);
 }
 
 function authFileFor(record: WorkspaceRecord): string {
 	return record.authMode === "isolated"
-		? path.join(/* turbopackIgnore: true */ workspaceDir(record.id), "auth.json")
+		? runtimePath(workspaceDir(record.id), "auth.json")
 		: getBaseAuthFile();
 }
 
@@ -138,13 +148,16 @@ function prettifyId(id: string): string {
 }
 
 /** Validate + normalize a parsed registry file. Returns null when the
- *  shape is not a registry at all (the caller then self-heals from disk). */
+ *  shape is not a registry at all or contains invalid/unsafe ids (the
+ *  caller then self-heals from disk). */
 function normalizeRegistry(parsed: unknown): WorkspacesRegistry | null {
 	if (!isRecord(parsed) || parsed.version !== 1 || !Array.isArray(parsed.workspaces)) return null;
 	const seen = new Set<string>();
 	const workspaces: WorkspaceRecord[] = [];
 	for (const entry of parsed.workspaces) {
 		if (!isRecord(entry) || typeof entry.id !== "string" || typeof entry.name !== "string") return null;
+		const validId = entry.id === DEFAULT_WORKSPACE_ID || (WORKSPACE_ID_PATTERN.test(entry.id) && entry.id !== ARCHIVED_DIR_NAME);
+		if (!validId) return null;
 		if (seen.has(entry.id)) continue;
 		seen.add(entry.id);
 		workspaces.push({
@@ -171,7 +184,7 @@ function healRegistry(): WorkspacesRegistry {
 	}
 	for (const name of names) {
 		if (name === ARCHIVED_DIR_NAME || !WORKSPACE_ID_PATTERN.test(name)) continue;
-		const dir = path.join(/* turbopackIgnore: true */ root, name);
+		const dir = runtimePath(root, name);
 		let stat: fs.Stats;
 		try {
 			stat = fs.lstatSync(/* turbopackIgnore: true */ dir);
@@ -185,7 +198,7 @@ function healRegistry(): WorkspacesRegistry {
 			createdAt: stat.mtime.toISOString(),
 			// An own auth.json marks an isolated workspace; without one the
 			// workspace resolves auth through the shared base file.
-			authMode: fs.existsSync(path.join(/* turbopackIgnore: true */ dir, "auth.json")) ? "isolated" : "shared",
+			authMode: fs.existsSync(/* turbopackIgnore: true */ runtimePath(dir, "auth.json")) ? "isolated" : "shared",
 		});
 	}
 	const registry: WorkspacesRegistry = { version: 1, activeId: DEFAULT_WORKSPACE_ID, workspaces: recovered };
@@ -244,10 +257,35 @@ function ensureInitialized(): void {
 
 // ─── busy-guard ─────────────────────────────────────────────────────────────
 
+const SWITCH_LOCK_KEY = "__lhWorkspaceSwitchInFlight" as const;
+
+function switchLockHost(): { [SWITCH_LOCK_KEY]?: boolean } {
+	return globalThis as typeof globalThis & { [SWITCH_LOCK_KEY]?: boolean };
+}
+
+function isSwitchInFlight(): boolean {
+	return switchLockHost()[SWITCH_LOCK_KEY] === true;
+}
+
+/** Reject symlinked `workspaces/` or `workspaces/_archived/` directories. */
+function assertRealDirectory(dir: string, label: string, allowMissing = false): void {
+	let stat: fs.Stats;
+	try {
+		stat = fs.lstatSync(/* turbopackIgnore: true */ dir);
+	} catch (error) {
+		if (allowMissing && (error as NodeJS.ErrnoException).code === "ENOENT") return;
+		throw new WorkspaceError(400, `Invalid ${label} directory.`);
+	}
+	if (!stat.isDirectory() || stat.isSymbolicLink()) {
+		throw new WorkspaceError(400, `Invalid ${label} directory.`);
+	}
+}
+
 /** Why a switch/archive must wait, one human-readable reason per active
  *  singleton family. Empty = quiescent. */
 export function getBusyReasons(): string[] {
 	const reasons: string[] = [];
+	if (isSwitchInFlight()) reasons.push("A workspace switch is already in progress");
 	if (activeTurnCount() > 0 || runningTurnCount() > 0) reasons.push("A conversation turn is running");
 	if (hasActiveWakeWork() || activeJobAbortCount() > 0) reasons.push("A background job is running");
 	if (hasActiveExtractions()) reasons.push("An extraction is running");
@@ -266,18 +304,46 @@ function assertNotBusy(): void {
 
 function countSessions(dataDir: string): number {
 	try {
-		return fs.readdirSync(/* turbopackIgnore: true */ path.join(/* turbopackIgnore: true */ dataDir, "chats"))
+		return fs.readdirSync(/* turbopackIgnore: true */ runtimePath(dataDir, "chats"))
 			.filter((name) => name.endsWith(".json")).length;
 	} catch {
 		return 0;
 	}
 }
 
+const nodeCountCache = new Map<string, { mtimeMs: number; size: number; count: number }>();
+
 function countNodes(dataDir: string): number {
+	const file = runtimePath(dataDir, "graph", "nodes.jsonl");
 	try {
-		const text = fs.readFileSync(path.join(/* turbopackIgnore: true */ dataDir, "graph", "nodes.jsonl"), "utf-8");
-		return text.split("\n").filter((line) => line.trim().length > 0).length;
+		const stat = fs.statSync(/* turbopackIgnore: true */ file);
+		const cached = nodeCountCache.get(file);
+		if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached.count;
+		const fd = fs.openSync(/* turbopackIgnore: true */ file, "r");
+		let count = 0;
+		let lineHasContent = false;
+		const buf = Buffer.allocUnsafe(64 * 1024);
+		try {
+			for (;;) {
+				const bytesRead = fs.readSync(fd, buf, 0, buf.length, null);
+				if (bytesRead === 0) break;
+				for (let i = 0; i < bytesRead; i++) {
+					const b = buf[i]!;
+					if (b === 10) {
+						if (lineHasContent) { count++; lineHasContent = false; }
+					} else if (b !== 13 && b !== 32 && b !== 9) {
+						lineHasContent = true;
+					}
+				}
+			}
+			if (lineHasContent) count++;
+		} finally {
+			fs.closeSync(fd);
+		}
+		nodeCountCache.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, count });
+		return count;
 	} catch {
+		nodeCountCache.delete(file);
 		return 0;
 	}
 }
@@ -308,7 +374,7 @@ function listArchived(): ArchivedWorkspaceRecord[] {
 	}
 	const archived: ArchivedWorkspaceRecord[] = [];
 	for (const name of names) {
-		const dir = path.join(/* turbopackIgnore: true */ root, name);
+		const dir = runtimePath(root, name);
 		let stat: fs.Stats;
 		try {
 			stat = fs.lstatSync(/* turbopackIgnore: true */ dir);
@@ -318,7 +384,7 @@ function listArchived(): ArchivedWorkspaceRecord[] {
 		if (!stat.isDirectory() || stat.isSymbolicLink()) continue;
 		let meta: Record<string, unknown> = {};
 		try {
-			const parsed: unknown = JSON.parse(fs.readFileSync(path.join(/* turbopackIgnore: true */ dir, ARCHIVE_META_FILE), "utf-8"));
+			const parsed: unknown = JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ runtimePath(dir, ARCHIVE_META_FILE), "utf-8"));
 			if (isRecord(parsed)) meta = parsed;
 		} catch { /* fall back to the directory name below */ }
 		const id = typeof meta.id === "string" ? meta.id : deriveIdFromArchiveId(name);
@@ -353,7 +419,7 @@ export function listWorkspaces(): {
 // ─── create ─────────────────────────────────────────────────────────────────
 
 function copyDirectoryIfPresent(source: string, target: string): void {
-	if (!fs.existsSync(source)) return;
+	if (!fs.existsSync(/* turbopackIgnore: true */ source)) return;
 	fs.mkdirSync(path.dirname(target), { recursive: true });
 	fs.cpSync(/* turbopackIgnore: true */ source, target, { recursive: true });
 }
@@ -363,7 +429,7 @@ function copyDirectoryIfPresent(source: string, target: string): void {
  *  grants, no credential bindings). A missing/corrupt source settings
  *  file simply means the new workspace starts from factory defaults. */
 function copySanitizedSettings(sourceDir: string, targetDir: string): void {
-	const source = path.join(/* turbopackIgnore: true */ sourceDir, "settings.json");
+	const source = runtimePath(sourceDir, "settings.json");
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ source, "utf-8"));
@@ -373,7 +439,7 @@ function copySanitizedSettings(sourceDir: string, targetDir: string): void {
 	if (!isRecord(parsed)) return;
 	const sanitized = sanitizeSettingsForWorkspaceCopy(parsed);
 	fs.mkdirSync(targetDir, { recursive: true });
-	writeFileAtomicSync(path.join(/* turbopackIgnore: true */ targetDir, "settings.json"), `${JSON.stringify(sanitized, null, "\t")}\n`);
+	writeFileAtomicSync(runtimePath(targetDir, "settings.json"), `${JSON.stringify(sanitized, null, "\t")}\n`);
 }
 
 /** Community plugin DATA of the source workspace, copied into the new
@@ -383,7 +449,7 @@ function copySanitizedSettings(sourceDir: string, targetDir: string): void {
 function copyCommunityPluginData(sourceId: string, sourceDir: string, targetDir: string): void {
 	const sourceRoot = sourceId === DEFAULT_WORKSPACE_ID
 		? getSharedPluginsDir()
-		: path.join(/* turbopackIgnore: true */ sourceDir, "plugin-data");
+		: runtimePath(sourceDir, "plugin-data");
 	let names: string[];
 	try {
 		names = fs.readdirSync(/* turbopackIgnore: true */ sourceRoot);
@@ -392,8 +458,8 @@ function copyCommunityPluginData(sourceId: string, sourceDir: string, targetDir:
 	}
 	for (const name of names) {
 		copyDirectoryIfPresent(
-			path.join(/* turbopackIgnore: true */ sourceRoot, name, "data"),
-			path.join(/* turbopackIgnore: true */ targetDir, "plugin-data", name, "data"),
+			runtimePath(sourceRoot, name, "data"),
+			runtimePath(targetDir, "plugin-data", name, "data"),
 		);
 	}
 }
@@ -420,18 +486,20 @@ export function createWorkspace(input: CreateWorkspaceInput): WorkspaceSummary {
 	}
 	const registry = loadRegistry();
 	if (registry.workspaces.some((w) => w.name.toLowerCase() === validated.name.toLowerCase())) {
-		throw new WorkspaceError(400, `A workspace named "${validated.name}" already exists.`);
+		throw new WorkspaceError(409, `A workspace named "${validated.name}" already exists.`);
 	}
 	const sourceId = input.sourceId ?? registry.activeId;
 	const source = registry.workspaces.find((w) => w.id === sourceId);
 	if (mode !== "fresh" && !source) throw new WorkspaceError(404, `Unknown source workspace: ${sourceId}`);
 
-	let id = slugifyWorkspaceName(validated.name, registry.workspaces.map((w) => w.id));
+	const takenIds = new Set(registry.workspaces.map((w) => w.id));
+	let id = slugifyWorkspaceName(validated.name, takenIds);
 	// An orphaned directory (registry healed past it, or a failed earlier
-	// create) must never be silently reused — pick the next free slug.
-	for (let n = 2; fs.existsSync(workspaceDir(id)); n++) {
-		const suffix = `-${n}`;
-		id = `${id.replace(/-\d+$/, "").slice(0, 32 - suffix.length).replace(/-+$/, "")}${suffix}`;
+	// create) must never be silently reused — pick the next free slug that
+	// is neither registered nor present on disk.
+	while (fs.existsSync(/* turbopackIgnore: true */ workspaceDir(id)) || takenIds.has(id)) {
+		takenIds.add(id);
+		id = slugifyWorkspaceName(validated.name, takenIds);
 	}
 
 	const record: WorkspaceRecord = { id, name: validated.name, createdAt: new Date().toISOString(), authMode };
@@ -441,19 +509,19 @@ export function createWorkspace(input: CreateWorkspaceInput): WorkspaceSummary {
 		fs.mkdirSync(targetDir, { recursive: true });
 		if (mode === "copy-settings" || mode === "clone") {
 			copySanitizedSettings(sourceDir, targetDir);
-			copyDirectoryIfPresent(path.join(/* turbopackIgnore: true */ sourceDir, "themes"), path.join(/* turbopackIgnore: true */ targetDir, "themes"));
+			copyDirectoryIfPresent(runtimePath(sourceDir, "themes"), runtimePath(targetDir, "themes"));
 		}
 		if (mode === "clone") {
 			for (const dir of ["chats", "graph", "prompts"]) {
-				copyDirectoryIfPresent(path.join(/* turbopackIgnore: true */ sourceDir, dir), path.join(/* turbopackIgnore: true */ targetDir, dir));
+				copyDirectoryIfPresent(runtimePath(sourceDir, dir), runtimePath(targetDir, dir));
 			}
-			const stateSource = path.join(/* turbopackIgnore: true */ sourceDir, "plugins-state.json");
-			if (fs.existsSync(stateSource)) {
-				fs.copyFileSync(stateSource, path.join(/* turbopackIgnore: true */ targetDir, "plugins-state.json"));
+			const stateSource = runtimePath(sourceDir, "plugins-state.json");
+			if (fs.existsSync(/* turbopackIgnore: true */ stateSource)) {
+				fs.copyFileSync(/* turbopackIgnore: true */ stateSource, runtimePath(targetDir, "plugins-state.json"));
 			}
 			copyDirectoryIfPresent(
-				path.join(/* turbopackIgnore: true */ sourceDir, "core-plugin-data"),
-				path.join(/* turbopackIgnore: true */ targetDir, "core-plugin-data"),
+				runtimePath(sourceDir, "core-plugin-data"),
+				runtimePath(targetDir, "core-plugin-data"),
 			);
 			copyCommunityPluginData(source!.id, sourceDir, targetDir);
 			// NEVER copied, by construction: auth.json and any subscription
@@ -477,46 +545,53 @@ export async function switchWorkspace(id: string): Promise<{
 	archived: ArchivedWorkspaceRecord[];
 }> {
 	ensureInitialized();
+	if (isSwitchInFlight()) throw new WorkspaceBusyError(["A workspace switch is already in progress"]);
 	const registry = loadRegistry();
 	const record = registry.workspaces.find((w) => w.id === id);
 	if (!record) throw new WorkspaceError(404, `Unknown workspace: ${id}`);
 	if (id === getActiveWorkspaceId()) return listWorkspaces();
 	assertNotBusy();
 
-	// Teardown of the old workspace's singletons, in dependency order:
-	// plugins first (their services may hold turns/jobs of their own),
-	// then the process-wide registries that name old-workspace chats.
-	await disposePluginsRuntime();
-	await closeAllLiveAcpSessions();
-	resetWebSubscriptions();
-	resetRemoteModelCatalog();
-	resetWakePipeline();
-	clearAllJobAborts();
-	clearAllTurnFailures();
-	resetTurnLiveness();
-	clearAllExtractionErrors();
-	clearAllParkedDismissals();
-	clearAllChatDeletionReservations();
-
-	persistRegistry({ ...registry, activeId: id });
-	const epoch = setActiveWorkspaceRuntime({
-		activeId: record.id,
-		dataDir: workspaceDir(record.id),
-		authFile: authFileFor(record),
-		bumpEpoch: true,
-	});
-	reloadAuthEnv();
-	syncCustomProvider();
-	initializeModelCatalog();
+	const lock = switchLockHost();
+	lock[SWITCH_LOCK_KEY] = true;
 	try {
-		await reinitializePluginsRuntime();
-	} catch (error) {
-		// Non-fatal, the instrumentation precedent: the workspace switch
-		// itself succeeded; plugin management will report the failure.
-		console.error("[workspaces] plugin re-initialization failed after workspace switch:", error);
+		// Teardown of the old workspace's singletons, in dependency order:
+		// plugins first (their services may hold turns/jobs of their own),
+		// then the process-wide registries that name old-workspace chats.
+		await disposePluginsRuntime();
+		await closeAllLiveAcpSessions();
+		resetWebSubscriptions();
+		resetRemoteModelCatalog();
+		resetWakePipeline();
+		clearAllJobAborts();
+		clearAllTurnFailures();
+		resetTurnLiveness();
+		clearAllExtractionErrors();
+		clearAllParkedDismissals();
+		clearAllChatDeletionReservations();
+
+		persistRegistry({ ...registry, activeId: id });
+		const epoch = setActiveWorkspaceRuntime({
+			activeId: record.id,
+			dataDir: workspaceDir(record.id),
+			authFile: authFileFor(record),
+			bumpEpoch: true,
+		});
+		reloadAuthEnv();
+		syncCustomProvider();
+		initializeModelCatalog();
+		try {
+			await reinitializePluginsRuntime();
+		} catch (error) {
+			// Non-fatal, the instrumentation precedent: the workspace switch
+			// itself succeeded; plugin management will report the failure.
+			console.error("[workspaces] plugin re-initialization failed after workspace switch:", error);
+		}
+		emit("workspace-changed", { workspaceId: record.id, workspaceName: record.name, epoch });
+		return listWorkspaces();
+	} finally {
+		delete lock[SWITCH_LOCK_KEY];
 	}
-	emit("workspace-changed", { workspaceId: record.id, workspaceName: record.name, epoch });
-	return listWorkspaces();
 }
 
 // ─── update ─────────────────────────────────────────────────────────────────
@@ -539,7 +614,7 @@ export function updateWorkspace(id: string, input: UpdateWorkspaceInput): Worksp
 		const validated = validateWorkspaceName(input.name);
 		if (!validated.ok) throw new WorkspaceError(400, validated.error);
 		if (registry.workspaces.some((w) => w.id !== id && w.name.toLowerCase() === validated.name.toLowerCase())) {
-			throw new WorkspaceError(400, `A workspace named "${validated.name}" already exists.`);
+			throw new WorkspaceError(409, `A workspace named "${validated.name}" already exists.`);
 		}
 		name = validated.name;
 	}
@@ -570,7 +645,10 @@ export function updateWorkspace(id: string, input: UpdateWorkspaceInput): Worksp
 		});
 		reloadAuthEnv();
 		resetWebSubscriptions();
+		resetRemoteModelCatalog();
 		syncCustomProvider();
+		initializeModelCatalog();
+		emit("subscriptions-changed", {});
 	}
 	return summarize(updated, isActive ? id : registry.activeId);
 }
@@ -587,8 +665,8 @@ function archivedDirFor(archiveId: string): string {
 	) {
 		throw new WorkspaceError(400, "Invalid archived workspace id.");
 	}
-	const root = path.resolve(/* turbopackIgnore: true */ archivedRoot());
-	const candidate = path.resolve(/* turbopackIgnore: true */ root, archiveId);
+	const root = archivedRoot();
+	const candidate = runtimePath(root, archiveId);
 	if (path.dirname(candidate) !== root) throw new WorkspaceError(400, "Invalid archived workspace id.");
 	return candidate;
 }
@@ -608,9 +686,12 @@ export function archiveWorkspace(id: string): ArchivedWorkspaceRecord {
 	}
 	assertNotBusy();
 
+	assertRealDirectory(workspacesRoot(), "workspaces", true);
+	assertRealDirectory(archivedRoot(), "archived workspaces", true);
 	const archivedAt = new Date().toISOString();
-	let archiveId = `${id}-${archiveTimestamp()}`;
-	for (let n = 2; fs.existsSync(archivedDirFor(archiveId)); n++) archiveId = `${id}-${archiveTimestamp()}-${n}`;
+	const ts = archiveTimestamp();
+	let archiveId = `${id}-${ts}`;
+	for (let n = 2; fs.existsSync(/* turbopackIgnore: true */ archivedDirFor(archiveId)); n++) archiveId = `${id}-${ts}-${n}`;
 	const archived: ArchivedWorkspaceRecord = {
 		archiveId,
 		id: record.id,
@@ -632,20 +713,22 @@ export function archiveWorkspace(id: string): ArchivedWorkspaceRecord {
 	const sourceDir = workspaceDir(id);
 	const targetDir = archivedDirFor(archiveId);
 	fs.mkdirSync(archivedRoot(), { recursive: true });
-	if (fs.existsSync(sourceDir)) {
-		fs.writeFileSync(path.join(/* turbopackIgnore: true */ sourceDir, ARCHIVE_META_FILE), `${JSON.stringify(archived, null, "\t")}\n`, "utf-8");
-		fs.renameSync(sourceDir, targetDir);
+	if (fs.existsSync(/* turbopackIgnore: true */ sourceDir)) {
+		fs.writeFileSync(/* turbopackIgnore: true */ runtimePath(sourceDir, ARCHIVE_META_FILE), `${JSON.stringify(archived, null, "\t")}\n`, "utf-8");
+		fs.renameSync(/* turbopackIgnore: true */ sourceDir, targetDir);
 	} else {
 		// Registry-only ghost (its folder is already gone): the archive
 		// record is still materialized so restore/delete stay uniform.
 		fs.mkdirSync(targetDir, { recursive: true });
-		fs.writeFileSync(path.join(/* turbopackIgnore: true */ targetDir, ARCHIVE_META_FILE), `${JSON.stringify(archived, null, "\t")}\n`, "utf-8");
+		fs.writeFileSync(/* turbopackIgnore: true */ runtimePath(targetDir, ARCHIVE_META_FILE), `${JSON.stringify(archived, null, "\t")}\n`, "utf-8");
 	}
 	return archived;
 }
 
 export function restoreWorkspace(archiveId: string): WorkspaceSummary {
 	ensureInitialized();
+	assertRealDirectory(workspacesRoot(), "workspaces", true);
+	assertRealDirectory(archivedRoot(), "archived workspaces", true);
 	const sourceDir = archivedDirFor(archiveId);
 	let stat: fs.Stats;
 	try {
@@ -657,7 +740,7 @@ export function restoreWorkspace(archiveId: string): WorkspaceSummary {
 
 	let meta: Record<string, unknown> = {};
 	try {
-		const parsed: unknown = JSON.parse(fs.readFileSync(path.join(/* turbopackIgnore: true */ sourceDir, ARCHIVE_META_FILE), "utf-8"));
+		const parsed: unknown = JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ runtimePath(sourceDir, ARCHIVE_META_FILE), "utf-8"));
 		if (isRecord(parsed)) meta = parsed;
 	} catch { /* derive from the archive id below */ }
 	const id = typeof meta.id === "string" ? meta.id : deriveIdFromArchiveId(path.basename(sourceDir));
@@ -669,10 +752,10 @@ export function restoreWorkspace(archiveId: string): WorkspaceSummary {
 		throw new WorkspaceError(409, `A workspace with id "${id}" already exists.`);
 	}
 	const targetDir = workspaceDir(id);
-	if (fs.existsSync(targetDir)) throw new WorkspaceError(409, `The workspace folder for "${id}" already exists.`);
+	if (fs.existsSync(/* turbopackIgnore: true */ targetDir)) throw new WorkspaceError(409, `The workspace folder for "${id}" already exists.`);
 
 	fs.mkdirSync(workspacesRoot(), { recursive: true });
-	fs.renameSync(sourceDir, targetDir);
+	fs.renameSync(/* turbopackIgnore: true */ sourceDir, targetDir);
 
 	const record: WorkspaceRecord = {
 		id,
@@ -680,7 +763,7 @@ export function restoreWorkspace(archiveId: string): WorkspaceSummary {
 		createdAt: typeof meta.createdAt === "string" ? meta.createdAt
 			: typeof meta.archivedAt === "string" ? meta.archivedAt : new Date().toISOString(),
 		authMode: meta.authMode === "isolated" || meta.authMode === "shared" ? meta.authMode
-			: fs.existsSync(path.join(/* turbopackIgnore: true */ targetDir, "auth.json")) ? "isolated" : "shared",
+			: fs.existsSync(/* turbopackIgnore: true */ runtimePath(targetDir, "auth.json")) ? "isolated" : "shared",
 	};
 	persistRegistry({ ...registry, workspaces: [...registry.workspaces, record] });
 	return summarize(record, registry.activeId);
@@ -688,6 +771,8 @@ export function restoreWorkspace(archiveId: string): WorkspaceSummary {
 
 export function permanentlyDeleteArchivedWorkspace(archiveId: string): { archiveId: string } {
 	ensureInitialized();
+	assertRealDirectory(workspacesRoot(), "workspaces", true);
+	assertRealDirectory(archivedRoot(), "archived workspaces", true);
 	const dir = archivedDirFor(archiveId);
 	let stat: fs.Stats;
 	try {

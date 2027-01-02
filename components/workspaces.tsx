@@ -194,8 +194,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 			epochRef.current = event.epoch;
 			setEpoch(event.epoch);
 		}
-		void syncElectronWorkspace(event.workspaceId);
-		navigateHome();
+		void (async () => {
+			await syncElectronWorkspace(event.workspaceId);
+			navigateHome();
+		})();
 	});
 
 	const openModal = useCallback((initialTab: WorkspaceManagerTab = "workspaces") => {

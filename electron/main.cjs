@@ -842,6 +842,19 @@ async function main() {
 		const workspaceId = payload?.workspaceId;
 		const nextDataDir = workspaceDataDir(baseDataDir, workspaceId);
 		if (!nextDataDir) throw new Error("Invalid workspace id.");
+		if (workspaceId !== "default" && typeof fs.lstatSync === "function") {
+			try {
+				if (fs.lstatSync(path.join(baseDataDir, "workspaces")).isSymbolicLink()) throw new Error("Invalid workspace directory.");
+			} catch (err) {
+				if (err?.code !== "ENOENT") throw err;
+			}
+			try {
+				const stat = fs.lstatSync(nextDataDir);
+				if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("Invalid workspace directory.");
+			} catch (err) {
+				if (err?.code !== "ENOENT") throw err;
+			}
+		}
 		activeDataDir = nextDataDir;
 		appearance = readAppearance(activeDataDir);
 		nativeTheme.themeSource = themeSourceFor(appearance.mode);

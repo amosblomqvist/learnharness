@@ -169,7 +169,7 @@ describe("workspaces: create modes", () => {
 	it("rejects duplicate names case-insensitively and invalid modes", () => {
 		assert.throws(
 			() => ws.createWorkspace({ name: "alpha", mode: "fresh" }),
-			(e: unknown) => e instanceof ws.WorkspaceError && e.status === 400,
+			(e: unknown) => e instanceof ws.WorkspaceError && e.status === 409,
 		);
 		assert.throws(
 			() => ws.createWorkspace({ name: "Delta", mode: "bogus" as never }),
@@ -421,5 +421,113 @@ describe("workspaces: corrupt/missing registry self-healing", () => {
 		assert.ok(afterMissing.workspaces.some((w) => w.id === "healme"), "missing registry heals the same way");
 		assert.equal(fs.existsSync(registryPath), true, "registry rewritten");
 		assert.equal(config.getActiveWorkspaceId(), "default");
+	});
+
+	it("rejects invalid/traversal ids in workspaces.json and heals from disk", () => {
+		const prev = fs.readFileSync(registryPath, "utf-8");
+		try {
+			fs.writeFileSync(
+				registryPath,
+				JSON.stringify({
+					version: 1,
+					activeId: "../evil",
+					workspaces: [
+						{ id: "default", name: "Default", createdAt: new Date().toISOString(), authMode: "shared" },
+						{ id: "../evil", name: "Evil", createdAt: new Date().toISOString(), authMode: "shared" },
+						{ id: "_archived", name: "Archived", createdAt: new Date().toISOString(), authMode: "shared" },
+					],
+				}),
+			);
+			const healed = ws.listWorkspaces();
+			assert.equal(healed.activeId, "default");
+			assert.equal(healed.workspaces.some((w) => w.id === "../evil"), false);
+			assert.equal(healed.workspaces.some((w) => w.id === "_archived"), false);
+		} finally {
+			fs.writeFileSync(registryPath, prev);
+		}
+	});
+});
+
+describe("workspaces: security, concurrency, and slug collision hardening", () => {
+	it("denies reads of inactive and archived isolated workspaces' credentials in isSensitivePath", async () => {
+		const { isSensitivePath } = await import("../src/agent/tools/fs-shared.ts");
+		assert.equal(isSensitivePath(path.join(TMP, "workspaces", "other", "auth.json")), true);
+		assert.equal(isSensitivePath(path.join(TMP, "workspaces", "other", "chatgpt-credentials.json")), true);
+		assert.equal(isSensitivePath(path.join(TMP, "workspaces", "other", "plugin-data", "p1", "data", "credentials.json")), true);
+		assert.equal(isSensitivePath(path.join(TMP, "workspaces", "other", "core-plugin-data", "c1", "credentials.json")), true);
+		assert.equal(isSensitivePath(path.join(TMP, "workspaces", "_archived", "other-123", "auth.json")), true);
+		assert.equal(isSensitivePath(path.join(TMP, "workspaces", "_archived", "other-123", "plugin-data", "p1", "data", "credentials.json")), true);
+		// Learning data in another workspace remains readable.
+		assert.equal(isSensitivePath(path.join(TMP, "workspaces", "other", "chats", "c1.json")), false);
+	});
+
+	it("returns 409 for duplicate workspace names and skips both disk and registered slug collisions", () => {
+		const created = ws.createWorkspace({ name: "Collide", mode: "fresh" });
+		assert.throws(
+			() => ws.createWorkspace({ name: "collide", mode: "fresh" }),
+			(e: unknown) => e instanceof ws.WorkspaceError && e.status === 409,
+		);
+		// Seed orphaned collide-2 on disk and registered collide-3 in registry.
+		fs.mkdirSync(wsDir("collide-2"), { recursive: true });
+		const reg = readJson(registryPath) as { version: 1; activeId: string; workspaces: { id: string; name: string; createdAt: string; authMode: string }[] };
+		reg.workspaces.push({ id: "collide-3", name: "Collide Three", createdAt: new Date().toISOString(), authMode: "shared" });
+		fs.writeFileSync(registryPath, JSON.stringify(reg, null, "\t"));
+
+		const fourth = ws.createWorkspace({ name: "Collide!", mode: "fresh" });
+		assert.equal(fourth.id, "collide-4", "must skip both disk collide-2 and registered collide-3");
+
+		// Clean up.
+		fs.rmSync(wsDir("collide-2"), { recursive: true, force: true });
+		const a1 = ws.archiveWorkspace(created.id);
+		const a2 = ws.archiveWorkspace("collide-3");
+		const a3 = ws.archiveWorkspace(fourth.id);
+		for (const a of [a1, a2, a3]) ws.permanentlyDeleteArchivedWorkspace(a.archiveId);
+	});
+
+	it("refuses concurrent switchWorkspace calls while a switch is in flight", async () => {
+		const target = ws.createWorkspace({ name: "SwitchLock", mode: "fresh" });
+		const g = globalThis as typeof globalThis & { __lhWorkspaceSwitchInFlight?: boolean };
+		g.__lhWorkspaceSwitchInFlight = true;
+		try {
+			assert.ok(ws.getBusyReasons().includes("A workspace switch is already in progress"));
+			await assert.rejects(
+				() => ws.switchWorkspace(target.id),
+				(e: unknown) => e instanceof ws.WorkspaceBusyError && e.status === 409,
+			);
+		} finally {
+			delete g.__lhWorkspaceSwitchInFlight;
+			const a = ws.archiveWorkspace(target.id);
+			ws.permanentlyDeleteArchivedWorkspace(a.archiveId);
+		}
+	});
+
+	it("refuses archive/restore/permanent-delete when _archived is a symlink", () => {
+		const target = ws.createWorkspace({ name: "SymCheck", mode: "fresh" });
+		const outside = fs.mkdtempSync(path.join(os.tmpdir(), "lh-ws-outside-"));
+		const archivedPath = path.join(TMP, "workspaces", "_archived");
+		const hadArchived = fs.existsSync(archivedPath);
+		const backup = `${archivedPath}.bak`;
+		if (hadArchived) fs.renameSync(archivedPath, backup);
+		fs.symlinkSync(outside, archivedPath);
+		try {
+			assert.throws(
+				() => ws.archiveWorkspace(target.id),
+				(e: unknown) => e instanceof ws.WorkspaceError && e.status === 400,
+			);
+			assert.throws(
+				() => ws.restoreWorkspace("fake-archive"),
+				(e: unknown) => e instanceof ws.WorkspaceError && e.status === 400,
+			);
+			assert.throws(
+				() => ws.permanentlyDeleteArchivedWorkspace("fake-archive"),
+				(e: unknown) => e instanceof ws.WorkspaceError && e.status === 400,
+			);
+		} finally {
+			fs.unlinkSync(archivedPath);
+			if (hadArchived) fs.renameSync(backup, archivedPath);
+			fs.rmSync(outside, { recursive: true, force: true });
+			const a = ws.archiveWorkspace(target.id);
+			ws.permanentlyDeleteArchivedWorkspace(a.archiveId);
+		}
 	});
 });

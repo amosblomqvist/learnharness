@@ -367,7 +367,7 @@ describe("workspace switcher + modal", () => {
 		const source = mustTest("workspace-create-source") as HTMLSelectElement;
 		assert.ok(Array.from(source.options).some((o) => o.textContent === "Alpha"));
 		assert.ok(panel.textContent?.includes("credentials are never copied"), panel.textContent);
-		assert.ok(panel.textContent?.includes("fileAccess"), panel.textContent);
+		assert.ok(panel.textContent?.includes("Folder access permissions"), panel.textContent);
 		await typeInto(source, "alpha");
 		await typeInto(mustTest("workspace-create-name") as HTMLInputElement, "Delta");
 		await click(mustTest("workspace-create-auth-isolated"));
@@ -386,7 +386,12 @@ describe("workspace switcher + modal", () => {
 		await clickTest("workspace-collapsed-button");
 		await clickTest("workspace-new-button");
 		await typeInto(mustTest("workspace-create-name") as HTMLInputElement, "Echo");
-		await clickTest("workspace-create-switch-submit");
+		const panel = mustTest("workspace-create-panel");
+		assert.equal(mustTest("workspace-create-switch-submit").getAttribute("type"), "submit");
+		await act(async () => {
+			panel.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+		});
+		await flushAct();
 		assert.ok(requests.some((r) => r.method === "POST" && r.url === "/api/workspaces/switch" && r.body?.["id"] === "echo"));
 		assert.deepEqual(assigned, ["/"]);
 		assert.deepEqual(electronSyncs, [{ workspaceId: "echo" }]);
@@ -482,6 +487,32 @@ describe("workspace switcher + modal", () => {
 		});
 		await flushAct();
 		assert.deepEqual(assigned, ["/"]);
+	});
+
+	it("does not match across name and id boundary in fuzzy search, and Escape cancels inline rename without closing the modal", async () => {
+		resetDb();
+		await renderApp();
+		await clickTest("workspace-collapsed-button");
+		await typeInto(mustTest("workspace-search") as HTMLInputElement, "la");
+		assert.equal(Boolean(byTest("workspace-row-default")), false, "must not match l in Default + a in default");
+		assert.equal(Boolean(byTest("workspace-row-alpha")), true);
+		await typeInto(mustTest("workspace-search") as HTMLInputElement, "");
+
+		await clickTest("workspace-rename-alpha");
+		const renameInput = mustTest("workspace-rename-input") as HTMLInputElement;
+		const win = dom.window as unknown as { getSelection?: () => unknown };
+		const prevGetSelection = win.getSelection;
+		win.getSelection = () => ({ anchorNode: null, focusNode: null, anchorOffset: 0, focusOffset: 0, rangeCount: 0, getRangeAt: () => null });
+		try {
+			await act(async () => {
+				renameInput.dispatchEvent(Object.assign(new dom.window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape" }));
+			});
+		} finally {
+			win.getSelection = prevGetSelection;
+		}
+		await flushAct();
+		assert.equal(Boolean(byTest("workspace-rename-input")), false, "rename input closed");
+		assert.equal(Boolean(byTest("workspace-manager-modal")), true, "modal stays open");
 	});
 
 	it("the modal opens without an InteractionLayersProvider ancestor (production layout path)", async () => {
