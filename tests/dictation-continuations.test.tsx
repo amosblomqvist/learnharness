@@ -131,6 +131,18 @@ test("DraftShell aborts pending send on provider failure and allows an explicit 
 	} finally { await f.close(); }
 });
 
+test("DraftShell keeps words typed during a recording", async () => {
+	function Draft() { const [text, setText] = useState("before"); return <DraftShell busy={false} text={text} onChange={setText} onSend={() => {}} />; }
+	const f = await fixture("/chat/new", <Draft />);
+	try {
+		await f.dictate();
+		await type("before, typed");
+		await f.click(document.querySelector<HTMLElement>('[data-testid="dictation-toggle"]')!);
+		await f.settle(Response.json({ text: "spoken." }));
+		assert.equal(field().textContent, "before, typed spoken.");
+	} finally { await f.close(); }
+});
+
 test("DraftShell retains salvaged speech without implicitly sending an incomplete recording", async () => {
 	const sent: string[] = [];
 	function Draft() { const [text, setText] = useState("typed topic"); return <DraftShell busy={false} text={text} onChange={setText} onSend={() => { sent.push(text); }} />; }

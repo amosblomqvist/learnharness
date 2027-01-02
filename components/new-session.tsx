@@ -148,8 +148,15 @@ export function DraftShell({
 		Array.from(document.querySelectorAll<HTMLElement>('[data-testid="composer"] [data-file-path-input]')),
 		[]);
 	useFieldCycle(cycleComposer);
+	// Ref-first, as on home: a recording keeps the append it started with, so
+	// the join must read the draft as it is when the words arrive.
+	const textRef = useRef(text);
+	textRef.current = text;
 	const dictation = useDictation({
-		append: (t) => onChange(joinDictation(text, t)),
+		append: (t) => {
+			textRef.current = joinDictation(textRef.current, t);
+			onChange(textRef.current);
+		},
 	});
 	// A LIVE dictation keeps the composer sendable ("nothing gets lost"
 	// round, owner 2026-10-01): the spoken text is deferred in the run's
