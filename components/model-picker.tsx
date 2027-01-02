@@ -97,7 +97,7 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 				});
 		}
 		fetch("/api/settings")
-			.then((r) => r.json() as Promise<{ settings: { models?: ModelsSettings } | null }>)
+			.then((r) => { if (!r.ok) throw new Error(`settings read failed: ${r.status}`); return r.json() as Promise<{ settings: { models?: ModelsSettings } | null }>; })
 			.then((body) => setModels(body.settings?.models ?? null))
 			.catch(() => { /* Keep the last confirmed settings, if any. */ });
 	}, [chatId]);
