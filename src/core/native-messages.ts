@@ -629,32 +629,48 @@ export function modelSolutionForConclude(
 export function problemInputForConclude(
 	messages: readonly LhMessage[],
 	conclude: string | PluginSubmissionOccurrence,
-): { statement?: unknown; mode?: unknown; target?: unknown; modelSolution?: unknown; practiceTarget?: PracticeTargetAnnotation | null } | undefined {
-	let mi = messages.findIndex(m => m.role === "assistant" && (typeof conclude === "string"
-		? m.content.some(block => block.type === "toolCall" && block.id === conclude)
-		: m.id === conclude.messageId));
-	const owner = messages[mi];
-	if (owner?.role !== "assistant") return undefined;
-	const concludeIndex = typeof conclude === "string"
-		? owner.content.findIndex(block => block.type === "toolCall" && block.id === conclude) : conclude.contentIndex;
-	const call = owner.content[concludeIndex];
-	if (typeof conclude !== "string" && (call?.type !== "toolCall" || call.id !== conclude.toolCallId || call.name !== conclude.toolName || call.name !== PRACTICE_CONCLUDE_TOOL)) return undefined;
-	const selected = selectedPracticeHistoryOf(messages);
+) {
+	if (typeof conclude !== "string") return practiceConclusionInputReader(messages, selectedPracticeHistoryOf(messages))(conclude);
+	// Legacy callers with only a call ID keep the original first-call semantics.
+	for (const [mi, owner] of messages.entries()) {
+		if (owner.role !== "assistant") continue;
+		const bi = owner.content.findIndex(block => block.type === "toolCall" && block.id === conclude);
+		if (bi >= 0) return inputBeforeConclude(messages, mi, bi, selectedPracticeHistoryOf(messages), () => cleanToolCallIds(messages));
+	}
+	return undefined;
+}
+
+/** One projection shares its settled ACKs and exact owner locations. Never
+ * reuse an interpretation of a selected/plugin pose across projections. */
+export function practiceConclusionInputReader(messages: readonly LhMessage[], selected: ReturnType<typeof selectedPracticeHistoryOf>) {
+	const owners = new Map<string, number>();
+	for (const [i, message] of messages.entries()) {
+		if (message.role === "assistant" && !owners.has(message.id)) owners.set(message.id, i);
+	}
+	let clean: ReadonlySet<string> | undefined;
+	return (conclude: PluginSubmissionOccurrence) => {
+		const mi = owners.get(conclude.messageId);
+		if (mi === undefined) return undefined;
+		const owner = messages[mi];
+		const call = owner?.role === "assistant" ? owner.content[conclude.contentIndex] : undefined;
+		if (call?.type !== "toolCall" || call.id !== conclude.toolCallId || call.name !== conclude.toolName || call.name !== PRACTICE_CONCLUDE_TOOL) return undefined;
+		return inputBeforeConclude(messages, mi, conclude.contentIndex, selected, () => clean ??= cleanToolCallIds(messages));
+	};
+}
+
+function inputBeforeConclude(messages: readonly LhMessage[], concludeMessageIndex: number, concludeIndex: number,
+	selected: ReturnType<typeof selectedPracticeHistoryOf>, settled: () => ReadonlySet<string>) {
 	if (selected) {
-		const closed = selected.nativeCloses.get(owner.id)?.get(concludeIndex);
+		const closed = selected.nativeCloses.get(messages[concludeMessageIndex]!.id)?.get(concludeIndex);
 		return closed ? publicLegacyProblemInput(closed.input, closed.practiceTarget) : undefined;
 	}
-	const concludeMessageIndex = mi;
-	const clean = cleanToolCallIds(messages);
-	for (; mi >= 0; mi--) {
+	const clean = settled();
+	for (let mi = concludeMessageIndex; mi >= 0; mi--) {
 		const m = messages[mi]!;
-		if ((m as { role?: string }).role !== "assistant") continue;
-		const assistant = m as AssistantMessage;
-		const lastIndex = mi === concludeMessageIndex
-			? concludeIndex - 1
-			: assistant.content.length - 1;
+		if (m.role !== "assistant") continue;
+		const lastIndex = mi === concludeMessageIndex ? concludeIndex - 1 : m.content.length - 1;
 		for (let bi = lastIndex; bi >= 0; bi--) {
-			const block = assistant.content[bi]!;
+			const block = m.content[bi]!;
 			if (block.type !== "toolCall" || !clean.has(block.id)) continue;
 			const problem = practiceProblemForCall(messages, { messageId: m.id, contentIndex: bi, toolCallId: block.id, toolName: block.name });
 			if (!problem) continue;

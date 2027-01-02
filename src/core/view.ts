@@ -34,7 +34,7 @@
 
 import type { AssistantMessage, ImageContent, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
-import { nativePoseBlocked, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText, pluginQuestionResultMatches, selectedPracticeHistoryOf, isSelectedPracticeSubmission, type PracticeTargetAnnotation } from "./native-messages.ts";
+import { nativePoseBlocked, PRACTICE_CONCLUDE_TOOL, practiceConclusionInputReader, SEND_TO_USER_TOOL, sendToUserText, pluginQuestionResultMatches, selectedPracticeHistoryOf, isSelectedPracticeSubmission, type PracticeTargetAnnotation } from "./native-messages.ts";
 import { omitLegacyPluginAnswerConfidence, readPluginQuestionMessageAnnotation, readPluginQuestionCancellation, type PluginQuestionAnnotationRead } from "./plugin-questions.ts";
 import { pluginProblemForCall, type PluginProblemSnapshot } from "./plugin-problems.ts";
 import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
@@ -150,6 +150,7 @@ function lastSuccessfulPlanInit(parts: LhViewPart[]): number {
 export function projectView(messages: readonly LhMessage[], live?: LiveTurnState, pluginRecordBoundPractice = false): LhViewMessage[] {
 	const out: LhViewMessage[] = [];
 	const practice = selectedPracticeHistoryOf(messages);
+	let practiceInput: ReturnType<typeof practiceConclusionInputReader> | undefined;
 	// Output calls become text rather than tool parts, so read settled
 	// failures up front: a failed call must retain the normal error path.
 	const outputErrors = new Map<string, ToolResultMessage>();
@@ -324,7 +325,8 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 					}
 					// The solution and accepted target come from the same saved pose.
 					if (block.name === PRACTICE_CONCLUDE_TOOL) {
-						const pose = problemInputForConclude(messages, { messageId: m.id, contentIndex, toolCallId: block.id, toolName: block.name });
+						practiceInput ??= practiceConclusionInputReader(messages, practice);
+						const pose = practiceInput({ messageId: m.id, contentIndex, toolCallId: block.id, toolName: block.name });
 						const { practiceTarget, ...problemInput } = pose ?? {};
 						part.reveal = typeof pose?.modelSolution === "string" ? pose.modelSolution : undefined;
 						part.problemInput = pose ? problemInput : undefined;
