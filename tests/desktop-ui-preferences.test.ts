@@ -206,6 +206,50 @@ test("atomic commit flushes before rename, dedupes the same value and never unli
 	assert.deepEqual(fs.readdirSync(profile).sort(), [".learnharness-collision.tmp", fileName]);
 });
 
+test("the Enter swap accepts only booleans and keeps other shared preferences across ports", t => {
+	const { profile, file } = scratch(t);
+	const swap = "lh:shift-enter-submits";
+	const first = start(profile, "http://127.0.0.1:41421");
+	first.write(first.event, key, raw);
+	const layout = fs.readFileSync(file, "utf8");
+	assert.equal(first.read(first.event, swap), null);
+	for (const value of [true, null, "1", '"true"', " true ", raw]) {
+		assert.throws(() => first.write(first.event, swap, value), /Invalid UI preference value/);
+	}
+	assert.equal(fs.readFileSync(file, "utf8"), layout);
+	first.write(first.event, swap, "true");
+	assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).values, { [key]: JSON.parse(raw), [swap]: true });
+	const second = start(profile, "http://127.0.0.1:41422");
+	assert.equal(second.read(second.event, swap), "true");
+	assert.equal(second.read(second.event, key), raw);
+	assert.throws(() => second.write(first.event, swap, "false"), /Untrusted/);
+	second.write(second.event, swap, "false");
+	assert.equal(desktopUIPreferences(profile).read(swap), "false");
+	assert.equal(desktopUIPreferences(scratch(t).profile).read(swap), null);
+	const newer = JSON.stringify({ version: 1, values: { [key]: JSON.parse(raw), [swap]: { version: 2 } } });
+	fs.writeFileSync(file, newer);
+	const broken = desktopUIPreferences(profile);
+	assert.throws(() => broken.write(swap, "true"), /Saved UI preference value unavailable/);
+	assert.equal(broken.read(key), raw);
+	assert.equal(fs.readFileSync(file, "utf8"), newer);
+});
+
+test("an older Enter-swap file is adopted without writing over it or a newer shared value", t => {
+	const { profile, file } = scratch(t);
+	const swap = "lh:shift-enter-submits";
+	const oldFile = path.join(profile, "keyboard-preferences.json");
+	const old = JSON.stringify({ version: 1, values: { [swap]: true } });
+	fs.writeFileSync(oldFile, old);
+	const first = desktopUIPreferences(profile);
+	assert.equal(first.read(swap), "true");
+	assert.equal(fs.existsSync(file), false);
+	first.write(key, raw);
+	assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).values[swap], true);
+	first.write(swap, "false");
+	assert.equal(desktopUIPreferences(profile).read(swap), "false");
+	assert.equal(fs.readFileSync(oldFile, "utf8"), old);
+});
+
 test("one file holds every preference, and keeps what a newer build added to it", async t => {
 	const { profile, file } = scratch(t);
 	const chosen = { ...DEFAULT_STRUCTURE_FILTERS, demos: true };

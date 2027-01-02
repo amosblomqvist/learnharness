@@ -5,7 +5,7 @@ import { updatePreference } from "../electron/ui-preference-values.cjs";
 
 // Private host plumbing, not a supported plugin API. The desktop bridge is
 // ambient in the trusted renderer; main requires a codec allowlist entry.
-type UIPreferenceKey = typeof RIGHT_PANEL_LAYOUT_KEY | typeof STRUCTURE_FILTERS_KEY | typeof SHORTCUTS_KEY;
+type UIPreferenceKey = typeof RIGHT_PANEL_LAYOUT_KEY | typeof STRUCTURE_FILTERS_KEY | typeof SHORTCUTS_KEY | "lh:shift-enter-submits";
 export interface DesktopUIPreferences {
 	read(key: UIPreferenceKey): string | null;
 	write(key: UIPreferenceKey, raw: string): Promise<void>;

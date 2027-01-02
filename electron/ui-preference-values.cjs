@@ -9,7 +9,9 @@ const { STRUCTURE_FILTERS_KEY, readStructureFilters, writeStructureFilters } = r
 const { SHORTCUTS_KEY, readShortcuts, writeShortcuts } = require("./shortcuts-codec.cjs");
 
 const mergeFields = (saved, next) => ({ ...saved, ...next });
+const SHIFT_ENTER_KEY = "lh:shift-enter-submits";
 const codecs = new Map([
+	[SHIFT_ENTER_KEY, { read: raw => raw === "true" || raw === "false" ? raw : undefined, write: raw => raw, merge: (_saved, next) => next }],
 	[RIGHT_PANEL_LAYOUT_KEY, { read: readViews, readSent: readSentViews, write: writeViews, writeRead: writeReadViews, merge: mergeViews, none: { version: 1, views: [] } }],
 	[STRUCTURE_FILTERS_KEY, { read: readStructureFilters, write: writeStructureFilters, merge: mergeFields }],
 	[SHORTCUTS_KEY, { read: readShortcuts, write: writeShortcuts, merge: mergeFields }],
@@ -41,4 +43,4 @@ function updatePreference(key, saved, raw) {
 	return merged;
 }
 
-module.exports = { readPreference, updatePreference };
+module.exports = { SHIFT_ENTER_KEY, readPreference, updatePreference };

@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { trustedSender } = require("./chatgpt-ipc.cjs");
 const { replaceWithOwnedTemp } = require("./owned-temp-file.cjs");
-const { readPreference, updatePreference } = require("./ui-preference-values.cjs");
+const { SHIFT_ENTER_KEY, readPreference, updatePreference } = require("./ui-preference-values.cjs");
 
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
 // Every preference is a key in this one file. Keys and fields a newer build
@@ -44,7 +44,17 @@ function desktopUIPreferences(profile, { io = fs, uuid } = {}) {
 	let data;
 	function load() {
 		if (data === undefined) {
-			try { data = readProfile(file, io) ?? { version: 1, values: {} }; }
+			try {
+				data = readProfile(file, io) ?? { version: 1, values: {} };
+				// Earlier builds of the Enter-swap proposal used a separate profile.
+				// Read its boolean once; the next preference write uses the shared file.
+				if (!Object.hasOwn(data.values, SHIFT_ENTER_KEY)) {
+					try {
+						const value = readProfile(path.join(profile, "keyboard-preferences.json"), io)?.values[SHIFT_ENTER_KEY];
+						if (typeof value === "boolean") data.values[SHIFT_ENTER_KEY] = value;
+					} catch { /* Leave a damaged, separate file alone. */ }
+				}
+			}
 			catch { data = null; }
 		}
 		if (!data) throw new Error("UI preference profile unavailable.");

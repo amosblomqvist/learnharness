@@ -233,6 +233,7 @@ export function DraftShell({
 								) : (
 								<div data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
 									<Composer
+										useSubmitPreference
 										busy={false}
 										starting={busy}
 										value={text}

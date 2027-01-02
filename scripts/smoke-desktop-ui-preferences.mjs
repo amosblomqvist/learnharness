@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Real Electron shell/preload and renderer panel state, with a tiny loopback
+// Real Electron shell/preload and renderer preferences, with a tiny loopback
 // page instead of the Next server/learning data. Each phase is a fresh app
 // process; it quits normally right after the action, without awaiting a write.
 import assert from "node:assert/strict";
@@ -15,9 +15,10 @@ import ts from "typescript";
 
 const require = createRequire(import.meta.url);
 const root = fileURLToPath(new URL("../", import.meta.url));
-// Compile only the panel's pure host modules with the declared TypeScript
+// Compile only the pure renderer modules with the declared TypeScript
 // tool. The fixed, in-page module list serves no arbitrary disk paths.
 const files = {
+	"./submit-preference": "components/submit-preference.ts",
 	"./ui-preferences": "components/ui-preferences.ts",
 	"../electron/ui-preference-values.cjs": "electron/ui-preference-values.cjs",
 	"./right-panel-layout": "components/right-panel-layout.ts",
@@ -47,6 +48,7 @@ const probe = `(() => {
 			modules[id](module, module.exports, require);
 			return module.exports;
 		}
+		const { getSubmitPreference, setSubmitPreference } = require('./submit-preference');
 		const { rightPanelLayouts } = require('./right-panel-layout');
 		const { rightPanelState } = require('./right-panel-state');
 		const { rememberStructureFilters, structureFiltersFor } = require('./session-structure-filters');
@@ -55,6 +57,11 @@ const probe = `(() => {
 		const key = ['session', 'scratch-session'], otherKey = ['draft', 'practice'];
 		const native = { id: ['native-side-question'], nativeThread: { threadId: 'side-a', segmentId: 'earlier' } };
 		window.probeLayout = phase => {
+			// A stale enabled override must not undo an explicit desktop reset.
+			if (phase === 'close') localStorage.setItem('lh:keymap', JSON.stringify({ 'question-submit': 'shift+enter' }));
+			const swap = getSubmitPreference();
+			if (phase === 'open') setSubmitPreference(true);
+			if (phase === 'hide') setSubmitPreference(false);
 			// Poison this origin's browser preference. Desktop must ignore it,
 			// and never replace it with host preferences.
 			const browserKey = 'lh:right-panel-layout';
@@ -86,7 +93,7 @@ const probe = `(() => {
 				panel.setWidths(new Map([[0, 360]]), false); panel.setWidths(new Map([[0, 400]]), false); panel.setWidths(new Map([[0, 441]]));
 			} else if (phase === 'hide') panel.hide();
 			else if (phase === 'close') panel.getSnapshot().entries.find(entry => entry.id === 'native-side-question')?.close();
-			return { origin: location.origin, before, after: panel.getLayout(), other: store.get(otherKey),
+			return { origin: location.origin, swap, before, after: panel.getLayout(), other: store.get(otherKey),
 				shortcutsBefore, filtersBefore, otherFilters: structureFiltersFor(document, 'other-session'),
 				liveActive: panel.getSnapshot().active, browserUnchanged: localStorage.getItem(browserKey) === poison };
 		};
@@ -186,6 +193,7 @@ try {
 	assert.deepEqual(close.after, { ...reading, ...seen(441 / 2) });
 	const last = await run(second, "read", launcher);
 	assert.deepEqual(last.before, close.after);
+	assert.deepEqual([open.swap, hide.swap, close.swap, last.swap], [false, true, false, false], "Enter preference must survive quit across origins");
 	for (const proof of [open, hide, close, last]) assert.deepEqual(proof.other, untouched, "an untouched view must survive every restart and write");
 	assert.equal(open.filtersBefore.demos, false);
 	for (const proof of [hide, close, last]) assert.deepEqual(proof.filtersBefore, { ...open.filtersBefore, demos: true }, "a filter choice survives restarts and origins");
@@ -200,7 +208,7 @@ try {
 	assert.deepEqual(views.find(view => view.key[0] === "inbox"), newerPage);
 	for (const kept of [file.newer, file.values["lh:newer-preference"], file.values[layoutKey].newer]) assert.deepEqual(kept, newer);
 	assert.deepEqual(views.find(view => view.key[0] === "draft").layout, untouched);
-	console.log("Real Electron: cold synchronous open, hide and close survived immediate normal quit across origins; unrelated view unchanged; Structure filters survived per session; changed shortcuts and their reset survived; everything a newer build had added was kept, and its tab's panel kept its place and width.");
+	console.log("Real Electron: Enter swap, cold synchronous open, hide and close survived immediate normal quit across origins; unrelated view unchanged; Structure filters survived per session; changed shortcuts and their reset survived; everything a newer build had added was kept, and its tab's panel kept its place and width.");
 } finally {
 	await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))));
 	await rm(scratch, { recursive: true, force: true, maxRetries: 5 });
