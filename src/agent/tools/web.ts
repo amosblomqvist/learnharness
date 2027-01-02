@@ -80,6 +80,34 @@ function htmlToMarkdown(html: string): { title: string; content: string } | null
 	return { title: article.title ?? "", content: markdown };
 }
 
+/** TextDecoder for a declared charset label, or null when it is unknown. */
+function decoderFor(label: string | undefined): TextDecoder | null {
+	if (!label) return null;
+	try {
+		return new TextDecoder(label);
+	} catch {
+		return null;
+	}
+}
+
+/** Decode a page the way browsers do: byte order mark, then the
+ *  Content-Type charset, then an HTML <meta> charset in the first 1024
+ *  bytes, else UTF-8. Response.text() always assumes UTF-8, which turns
+ *  older and non-English pages into replacement characters. */
+function decodeBody(bytes: Uint8Array, contentType: string): string {
+	const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? "utf-8"
+		: bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be"
+			: bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : undefined;
+	let decoder = decoderFor(bom) ?? decoderFor(/;\s*charset\s*=\s*["']?([^\s"';]+)/i.exec(contentType)?.[1]);
+	if (!decoder && contentType.includes("html")) {
+		const head = new TextDecoder("latin1").decode(bytes.subarray(0, 1024)).replace(/<!--[\s\S]*?-->/g, "");
+		decoder = decoderFor(/<meta\s[^>]*?\bcharset\s*=\s*["']?\s*([^\s"'/>;]+)/i.exec(head)?.[1]);
+		// A tag readable as ASCII cannot be in a UTF-16 page; the HTML standard reads these as UTF-8.
+		if (decoder?.encoding.startsWith("utf-16")) decoder = null;
+	}
+	return (decoder ?? new TextDecoder()).decode(bytes);
+}
+
 async function fetchAndExtract(url: string, assertCurrent?: () => void): Promise<string> {
 	assertCurrent?.();
 	const resp = await safeFetch(url, {
@@ -109,7 +137,7 @@ async function fetchAndExtract(url: string, assertCurrent?: () => void): Promise
 	const length = Number(resp.headers.get("content-length") ?? 0);
 	if (length > MAX_RESPONSE_BYTES) throw new Error("Response too large");
 
-	const text = await resp.text();
+	const text = decodeBody(new Uint8Array(await resp.arrayBuffer()), contentType);
 	if (!contentType.includes("html")) return `${sourceLine}\n\n${truncate(text)}`; // plain text / markdown / code
 
 	const extracted = htmlToMarkdown(text);
