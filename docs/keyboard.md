@@ -232,6 +232,9 @@ precedence; focused fields and the right panel retain their own bindings.
   Chat and opening messages,
   text answers and native practice thinking can submit text, pasted images, or both.
   Submission is disabled during compaction.
+- Submitting a typed answer or practice thinking while dictating into it finishes
+  the recording first and sends the spoken words. A select question still needs
+  an answer selection.
 - The composer's action follows its state: send text/images (or steer a running
   turn), Stop when busy with no sendable content, or **Next problem** when empty
   in the practice pause.

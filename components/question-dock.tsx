@@ -495,7 +495,7 @@ function QuestionDockForm({
 	// mode owns "Your answer", select modes own "Your thinking". The claim
 	// is effect-scoped, so the question unmounting releases it and
 	// dictation falls back to the composer automatically.
-	useDictationTarget(
+	const recordingHere = useDictationTarget(
 		useCallback(
 			(t: string) => {
 				// Ref-first (see the refs block above): the join is computed from
@@ -525,7 +525,10 @@ function QuestionDockForm({
 			? text.trim().length > 0 || clipboard.images.length > 0
 			: sel.dontKnow || (sel.otherSelected && other.trim().length > 0) || sel.selected.size > 0;
 
-	const canSubmit = nativeCanSubmit || hasPendingInput?.(qd) === true;
+	// A prepared submit finishes the recording before it reads the answer. In
+	// select modes the words are thinking, so an option is still needed.
+	const answerIsRecording = qd.mode === "text" && recordingHere && !!onPrepareSubmission;
+	const canSubmit = nativeCanSubmit || answerIsRecording || hasPendingInput?.(qd) === true;
 	const currentQuestion = useRef(qd); currentQuestion.current = qd;
 	const mounted = useRef(true);
 	useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
