@@ -93,6 +93,17 @@ function readMap(): Record<string, string> {
 	}
 }
 
+/** Presence only, on one strict read: malformed/unreadable storage is not
+ * known absence. The forgiving env/admission read above stays unchanged. */
+export function readStoredAuthPresence(ids: readonly string[]): boolean | null {
+	try {
+		const vars = stringVars(readStoredMap());
+		return ids.some(id => Object.hasOwn(vars, id));
+	} catch {
+		return null;
+	}
+}
+
 /** Write the map atomically at mode 0600: a partial write must never
  *  leave a 0644 file (secrets) or a truncated JSON (looks like "no keys").
  *  atomic-write.ts sets the mode on the temp file before the rename, so

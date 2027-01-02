@@ -5,7 +5,7 @@ export function mountControls(ui: PluginUi, body: HTMLElement, life: Scope) {
   note(body, "Standalone native controls outside settings. Values are local, updated explicitly on each callback; the rejected switch demonstrates that a callback alone changes nothing. Number input publishes a string, not a converted number.");
   const options = { signal: life.signal };
   const show = readout(body, "controls");
-  const state = { enabled: true, rejectedRequests: 0, select: "a", segment: "b", slider: 50, checked: false, mixed: true, text: "Local draft", number: "3", multiline: "A local note", expanded: false };
+  const state = { enabled: true, rejectedRequests: 0, select: "a", segment: "b", slider: 50, checked: false, mixed: true, text: "Local draft", number: "3", multiline: "A local note", markdown: "## Live Markdown\n\nEdit **this** text, or $x^2$.", expanded: false };
   const toggle = life.widget(ui.mountToggle(example(body, "toggle", "Enable controls"), { label: "Enable controls", checked: state.enabled, onChange(checked) { state.enabled = checked; render(); } }, options));
   life.widget(ui.mountToggle(example(body, "rejected-toggle", "Reject the proposed change"), { label: "Rejected switch", checked: false, onChange() { state.rejectedRequests++; render(); } }, options));
   const choices = [{ value: "a", label: "First" }, { value: "b", label: "Second" }, { value: "c", label: "Unavailable", disabled: true }];
@@ -16,6 +16,8 @@ export function mountControls(ui: PluginUi, body: HTMLElement, life: Scope) {
   const input = life.widget(ui.mountInput(example(body, "text-input", "Text input"), { label: "Text input", value: state.text, onChange(value) { state.text = value; render(); } }, options));
   const number = life.widget(ui.mountInput(example(body, "number-input", "Number input"), { label: "Number input", type: "number", min: 0, max: 10, step: 1, value: state.number, onChange(value) { state.number = value; render(); } }, options));
   const textarea = life.widget(ui.mountTextarea(example(body, "textarea", "Textarea"), { label: "Textarea", rows: 3, value: state.multiline, onChange(value) { state.multiline = value; render(); } }, options));
+  // Newer than the app version this gallery requires.
+  const markdown = typeof ui.mountMarkdownEditor === "function" ? life.widget(ui.mountMarkdownEditor(example(body, "markdown-editor", "Markdown editor"), { label: "Markdown editor", find: "Find in text", value: state.markdown, onChange(value) { state.markdown = value; render(); } }, options)) : undefined;
   const disclosureContent: PluginUiContent = (container, signal) => {
     const message = element("p", "Plugin-owned content mounts only while expanded."); container.append(message);
     if (signal.aborted) message.remove();
@@ -27,7 +29,7 @@ export function mountControls(ui: PluginUi, body: HTMLElement, life: Scope) {
     const disabled = !state.enabled;
     toggle.update({ checked: state.enabled }); select.update({ value: state.select, disabled }); segment.update({ value: state.segment, disabled });
     slider.update({ value: state.slider, disabled, display: `${state.slider}%` }); checkbox.update({ checked: state.checked, indeterminate: state.mixed, disabled });
-    input.update({ value: state.text, disabled }); number.update({ value: state.number, disabled }); textarea.update({ value: state.multiline, disabled });
+    input.update({ value: state.text, disabled }); number.update({ value: state.number, disabled }); textarea.update({ value: state.multiline, disabled }); markdown?.update({ value: state.markdown, disabled });
     disclosure.update({ expanded: state.expanded, disabled }); show(state);
   }
   render();

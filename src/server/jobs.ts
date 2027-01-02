@@ -854,6 +854,10 @@ async function waitForIdle(chatId: string): Promise<void> {
 
 const SWEEP_THROTTLE_MS = 30_000;
 
+function mayNeedRecovery(job: JobRecord): boolean {
+	return job.status === "running" || job.delivery?.status === "pending";
+}
+
 /**
  * Lazy sweep (called off the /api/jobs poll, throttled), LIVENESS-GATED
  * (accuracy wave, 2026-09-19): a "running" record without a live loop
@@ -875,8 +879,14 @@ export function recoverStaleJobs(): void {
 	if (now - s.lastSweepAt < SWEEP_THROTTLE_MS) return;
 	s.lastSweepAt = now;
 	try {
-		for (const chat of stores.chatStore.listChats()) {
-			for (const job of stores.jobStore.listJobs(chat.id)) {
+		const chats = stores.chatStore.listChats();
+		const jobsByChat = stores.jobStore.listJobsByChat(chats.map((chat) => chat.id));
+		for (const chat of chats) {
+			for (const candidate of jobsByChat.get(chat.id) ?? []) {
+				if (!mayNeedRecovery(candidate)) continue;
+				// The scan finds candidates; prior work in this sweep may have changed them.
+				const job = stores.jobStore.getJob(candidate.id);
+				if (!job || job.id !== candidate.id || job.chatId !== chat.id || !mayNeedRecovery(job)) continue;
 				if (isJobLive(job.id)) continue; // never re-run beside live computation
 				const saved = stores.chatStore.getChat(job.chatId);
 				if (!saved) continue;
