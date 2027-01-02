@@ -27,13 +27,15 @@ import type {
 	GraphSettings,
 	ModelsSettings,
 	ModelSlot,
+	RecordsSettings,
 	RoleModelOverride,
 } from "../core/settings.ts";
+import { parsePluginKindId } from "../core/session-kinds.ts";
 import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, DISCLOSURE_KINDS, EXTRACTION_CHUNK_TOKENS_FLOOR, isTranscriptMaxWidth, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
 import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
 import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel } from "../core/dictation.ts";
-import { normalizeBaseUrl, sanitizeDictationSettings } from "../core/settings.ts";
+import { normalizeBaseUrl, parseThinkingLevels, sanitizeDictationSettings, THINKING_LEVELS } from "../core/settings.ts";
 import { parseFileAccessSettings } from "../core/file-access.ts";
 
 /** Parsed-or-rejected — `ok: false` carries the 400's error message. */
@@ -480,6 +482,22 @@ export function parseCompactionSettingsBody(body: unknown): SettingsBodyResult<C
 	return { ok: true, settings };
 }
 
+/** records: { "<pluginId>:<recordKindId>": { extraction?: boolean } } —
+ *  replace-whole like every section (stage C, owner q54). */
+export function parseRecordsSettingsBody(body: unknown): SettingsBodyResult<RecordsSettings> {
+	const raw = asRecord(body);
+	if (!raw) return { ok: false, error: "Invalid JSON body" };
+	const settings: RecordsSettings = {};
+	for (const [id, value] of Object.entries(raw)) {
+		if (!parsePluginKindId(id)) return { ok: false, error: `"${id}" is not a plugin record kind id` };
+		const entry = asRecord(value);
+		if (!entry) return { ok: false, error: `${id} must be an object` };
+		if (entry.extraction !== undefined && typeof entry.extraction !== "boolean") return { ok: false, error: `${id}.extraction must be a boolean` };
+		settings[id] = entry.extraction === undefined ? {} : { extraction: entry.extraction };
+	}
+	return { ok: true, settings };
+}
+
 /** Dictation preferences replace the whole section, like other settings. */
 export function parseDictationSettingsBody(body: unknown): SettingsBodyResult<DictationSettings> {
 	const raw = asRecord(body);
@@ -503,7 +521,7 @@ export function parseCustomModelOverridesBody(
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
 	const map = asRecord(raw.overrides);
-	if (!map) return { ok: false, error: "overrides must be a { modelId: { context?, maxTokens?, reasoning? } } map" };
+	if (!map) return { ok: false, error: "overrides must be a { modelId: { context?, maxTokens?, reasoning?, thinkingLevels? } } map" };
 	const out: Record<string, CustomModelOverride> = {};
 	for (const [key, value] of Object.entries(map)) {
 		const id = key.trim();
@@ -526,6 +544,13 @@ export function parseCustomModelOverridesBody(
 			if (typeof entry.reasoning !== "boolean") return { ok: false, error: `reasoning for ${id} must be true or false` };
 			pin.reasoning = entry.reasoning;
 		}
+		if (entry.thinkingLevels !== undefined) {
+			const raw = entry.thinkingLevels;
+			if (!Array.isArray(raw) || !raw.length || !raw.every((level) => THINKING_LEVELS.includes(level))) {
+				return { ok: false, error: `thinkingLevels for ${id} must list one or more of ${THINKING_LEVELS.join(", ")}` };
+			}
+			pin.thinkingLevels = parseThinkingLevels(raw);
+		}
 		Object.defineProperty(out, id, { value: pin, enumerable: true, configurable: true, writable: true });
 	}
 	return { ok: true, settings: out };
@@ -539,6 +564,7 @@ export const SETTINGS_SECTIONS = {
 	agent: parseAgentSettingsBody,
 	appearance: parseAppearanceSettingsBody,
 	graph: parseGraphSettingsBody,
+	records: parseRecordsSettingsBody,
 	compaction: parseCompactionSettingsBody,
 	models: parseModelsSettingsBody,
 	dictation: parseDictationSettingsBody,

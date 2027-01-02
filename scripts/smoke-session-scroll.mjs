@@ -16,6 +16,7 @@ import { checkNarrowComposer } from "./lib/narrow-composer-smoke.mjs";
 const loopback = "127.0.0.1";
 const model = "scroll-fixture";
 const firstToken = "Scripted continuation from the scroll fixture.";
+const thoughtToken = "Consider how the example fits.";
 const columnSelector = "[data-session-find-root]";
 const spacerSelector = '[data-testid="dock-spacer"]';
 const composerButton = label => `[data-testid="composer"] button[aria-label="${label}"]`;
@@ -29,7 +30,7 @@ const quiz = assistant("quiz", [{ type: "toolCall", id: "q1", name: "quiz", argu
 	question: "Which part of the example makes sense?", options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }], correctAnswer: "yes", explanation: "Yes is correct.",
 } }], "toolUse");
 
-function loopbackProvider(waitForStart, waitForFinish) {
+function loopbackProvider(waitForStart, waitForFinish, withReasoning) {
 	return createServer(async (req, res) => {
 		if (req.method === "GET" && req.url === "/v1/models") {
 			res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ object: "list", data: [{ id: model }] }));
@@ -48,7 +49,10 @@ function loopbackProvider(waitForStart, waitForFinish) {
 			const event = (delta, finish_reason = null) => `data: ${JSON.stringify({ id: "chatcmpl-scroll", object: "chat.completion.chunk", created: 1, model,
 				choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
 			res.write(event({ role: "assistant" }));
-			await delay(900); // Leave time to distinguish the submit from streamed growth.
+			if (withReasoning()) {
+				res.write(event({ reasoning_content: thoughtToken }));
+				await finish; // Open the live row before any prose or settlement.
+			} else await delay(900); // Leave time to distinguish the submit from streamed growth.
 			res.write(event({ content: firstToken }));
 			await finish; // Keep stream settlement separate from submit and first paint.
 			res.end(event({}, "stop") + "data: [DONE]\n\n");
@@ -168,6 +172,18 @@ async function waitForNaturalHeight(page, fitsViewport = false) {
 	}
 }
 
+async function assertAppFonts(page, child) {
+	const fonts = await page.evaluate(async () => {
+		const root = getComputedStyle(document.documentElement);
+		return Promise.all(["--font-jetbrains", "--font-sans3"].map(async property => {
+			const [family] = root.getPropertyValue(property).trim().split(",");
+			return family && (await document.fonts.load(`16px ${family}`)).some(face => face.status === "loaded") ? family : null;
+		}));
+	});
+	assert.ok(fonts.every(Boolean), `expected both real app fonts: ${JSON.stringify(fonts)}`);
+	child.diagnostic(`Loaded app fonts: ${fonts.join(", ")}`);
+}
+
 test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t => {
 	assert.notEqual(process.platform, "win32", "This smoke uses owned POSIX process groups");
 	const ports = smokePortRange();
@@ -181,7 +197,8 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 	const childEnv = { PATH: process.env.PATH, HOME: home, TMPDIR: path.join(home, "tmp"), npm_config_cache: path.join(home, "npm"),
 		LH_DATA_DIR: data, LH_AUTH_FILE: auth, LH_IGNORE_ENV_KEYS: "1", NEXT_TELEMETRY_DISABLED: "1" };
 	let replyStart, replyDone;
-	const provider = loopbackProvider(() => replyStart?.promise, () => replyDone.promise);
+	let withReasoning = false;
+	const provider = loopbackProvider(() => replyStart?.promise, () => replyDone.promise, () => withReasoning);
 	let browser, server, serverOutput = "";
 	try {
 		const reservation = createServer();
@@ -208,11 +225,85 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 		await request(base, "/api/settings/graph", "PUT", { enabled: false, rendering: false });
 		browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 			env: childEnv, userDataDir: path.join(home, "browser"), headless: true, args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"] });
-		await t.test("narrow composer controls", async child => {
+		const smokeCase = process.env.LH_SCROLL_SMOKE_CASE;
+		if (smokeCase !== "sticky-thinking") await t.test("narrow composer controls", async child => {
 			try { await checkNarrowComposer({ browser, base, data, request, child, customModel: model, quiz }); }
 			finally { await request(base, "/api/settings/appearance", "PUT", {}); }
 		});
-		if (process.env.LH_SCROLL_SMOKE_CASE === "narrow-composer") return;
+		if (smokeCase === "narrow-composer") return;
+		await t.test("long Thinking pins within its block, behind the dock, and collapses back to its start", async child => {
+			const id = "chat_sticky_thinking";
+			const at = new Date().toISOString();
+			// Keep the reasoning in the latest turn, with enough prose below it
+			// that the browser need not clamp the return after collapse.
+			const messages = [user("before", "Try an example."), reply("prior", 30),
+				assistant("thought", [{ type: "thinking", thinking: prose(60) }]), reply("after", 30)];
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Sticky Thinking", createdAt: at, updatedAt: at, messages }));
+			const page = await browser.newPage();
+			const trigger = `${columnSelector} [data-slot="collapsible-trigger"]`;
+			const place = (edge, location) => page.$eval(trigger, (button, { edge, location, column }) => {
+				const scroll = button.closest(column).parentElement.parentElement;
+				const viewport = scroll.getBoundingClientRect();
+				const dock = document.querySelector("[data-dock-viewport]").getBoundingClientRect();
+				const rect = button.parentElement.getBoundingClientRect();
+				const y = location === "dock" ? (dock.top + dock.bottom) / 2 : viewport.top + location;
+				scroll.scrollTo({ top: scroll.scrollTop + rect[edge] - y, behavior: "instant" });
+			}, { edge, location, column: columnSelector });
+			const geometry = () => page.$eval(trigger, (button, column) => {
+				const viewport = button.closest(column).parentElement.parentElement.getBoundingClientRect();
+				const rect = button.getBoundingClientRect();
+				const dock = document.querySelector("[data-dock-viewport]").getBoundingClientRect();
+				const x = (Math.max(rect.left, dock.left) + Math.min(rect.right, dock.right)) / 2;
+				const y = (rect.top + rect.bottom) / 2;
+				const hit = document.elementFromPoint(x, y);
+				return { top: rect.top - viewport.top, bottom: rect.bottom - viewport.top, x, y,
+					buttonHit: button.contains(hit), dockHit: !!hit?.closest("[data-dock-viewport]"), pageX: scrollX, pageY: scrollY };
+			}, columnSelector);
+			try {
+				await page.setViewport({ width: 1200, height: 800 });
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				const load = { timeout: 45_000 };
+				const [response] = await Promise.all([
+					page.goto(`${base}/chat/${id}`, { ...load, waitUntil: "domcontentloaded" }),
+					page.waitForResponse(`${base}/api/chats/${id}?view=stats`, load),
+				]);
+				assert.equal(response?.status(), 200, serverOutput);
+				await assertAppFonts(page, child);
+				await page.waitForSelector(`${trigger}[aria-expanded="false"]`);
+				await page.waitForFunction(selector => {
+					const scroll = document.querySelector(selector).parentElement.parentElement;
+					return scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 4;
+				}, {}, columnSelector);
+				await wheelTranscriptPadding(page, -260, "leave the transcript's bottom-follow lock");
+				await place("top", 120);
+				const closed = await geometry();
+				assert.ok(closed.buttonHit, `closed heading is reachable: ${JSON.stringify(closed)}`);
+				await page.mouse.click(closed.x, closed.y);
+				await page.waitForSelector(`${trigger}[aria-expanded="true"]`);
+				await place("top", "dock");
+				const behindDock = await geometry();
+				assert.ok(behindDock.dockHit && !behindDock.buttonHit, `the dock keeps its hit area: ${JSON.stringify(behindDock)}`);
+				await place("bottom", -24);
+				assert.ok((await geometry()).bottom < 0, "the toggle leaves with the end of the block");
+				await place("top", -240);
+				const pinned = await geometry();
+				assert.ok(Math.abs(pinned.top) < 2 && pinned.buttonHit, `the toggle pins at the transcript edge: ${JSON.stringify(pinned)}`);
+				const contentId = await page.$eval(trigger, button => button.getAttribute("aria-controls"));
+				assert.ok(contentId, "the open toggle controls the Thinking text");
+				await page.mouse.click(pinned.x, pinned.y);
+				await page.waitForSelector(`${trigger}[aria-expanded="false"]`);
+				// Radix removes aria-controls on close, before the CSS exit finishes.
+				await page.waitForFunction(id => !document.getElementById(id)?.getClientRects().length, {}, contentId);
+				await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+				const returned = await geometry();
+				assert.ok(returned.top >= 0 && returned.top < 32 && returned.buttonHit, `collapse leaves the block start reachable: ${JSON.stringify(returned)}`);
+				assert.deepEqual([returned.pageX, returned.pageY], [pinned.pageX, pinned.pageY], "collapse doesn't scroll the page");
+			} finally {
+				await page.close();
+			}
+		});
+		if (smokeCase === "sticky-thinking") return;
 		await t.test("plan marginalia stays inside the log on resize and still opens the plan", async child => {
 			const id = "chat_scroll_plan";
 			const tree = { nodes: [{ id: "a", title: "Short paths" }, { id: "b", title: "Vector spaces" }], edges: [{ from: "a", to: "b" }], version: 1 };
@@ -383,6 +474,127 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				}
 			});
 		}
+		await t.test("an open Thinking row keeps focus through a saved reply and stays open", async child => {
+			const id = "chat_thinking_settle";
+			const at = new Date().toISOString();
+			const messages = [user("before", "Try an example."), reply("prior", 1)];
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Thinking settlement", createdAt: at, updatedAt: at, messages }));
+			const page = await browser.newPage();
+			replyStart = undefined;
+			replyDone = Promise.withResolvers();
+			withReasoning = true;
+			const trigger = `${columnSelector} [data-slot="collapsible-trigger"]`;
+			try {
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				const load = { timeout: 45_000 }; // This can be the first chat route to compile.
+				const [response] = await Promise.all([
+					page.goto(`${base}/chat/${id}`, { ...load, waitUntil: "domcontentloaded" }),
+					page.waitForResponse(`${base}/api/chats/${id}?view=stats`, load),
+				]);
+				assert.equal(response?.status(), 200);
+				await assertAppFonts(page, child);
+				await page.focus(inputSelector("composer"));
+				await page.keyboard.type("Explain the example.");
+				await page.keyboard.press("Enter");
+				await page.waitForSelector(`${trigger} [aria-label="Thinking"]`, { visible: true });
+				await page.waitForSelector(composerButton("Stop"), { visible: true });
+				await page.focus(trigger);
+				await page.keyboard.press("Space");
+				const original = await page.waitForSelector(`${trigger}[aria-expanded="true"]`);
+				assert.ok(original);
+				await page.waitForFunction((selector, text) => document.querySelector(selector)?.textContent.includes(text), {}, columnSelector, thoughtToken);
+				replyDone.resolve();
+				// The turn-start window also reads this endpoint before persistence.
+				// Sample it ourselves only after the browser has settled the stream.
+				await page.waitForSelector(composerButton("Send"), { visible: true });
+				const [, record] = await request(base, `/api/chats/${id}`);
+				assert.equal(record.turnInFlight, false);
+				const savedStep = record.messages.find(step => step.role === "assistant" && step.content.some(part => part.thinking === thoughtToken));
+				assert.ok(savedStep?.id, "the server persisted the streamed thought");
+				await page.waitForFunction(id => document.getElementById(`message-${id}`), {}, savedStep.id);
+				await delay(1200); // Past the former one-second auto-close.
+				assert.deepEqual(await page.evaluate((node, selector) => ({
+					same: node === document.querySelector(selector), open: node.getAttribute("aria-expanded"), focused: node === document.activeElement,
+				}), original, trigger), { same: true, open: "true", focused: true });
+				await page.keyboard.press("Space");
+				await page.waitForSelector(`${trigger}[aria-expanded="false"]`);
+			} finally {
+				replyDone.resolve();
+				withReasoning = false;
+				await page.close();
+			}
+		});
+		await t.test("a page opened mid-turn keeps Thinking mounted after loading saved grep output", async child => {
+			const id = "chat_seed_during_turn";
+			const endpoint = `/api/chats/${id}`;
+			const at = new Date().toISOString();
+			// Grep can cut an emoji at its 500-unit per-line limit. Flight
+			// uses raw UTF-8 for the combined result; the saved JSON does not.
+			const grep = Array.from({ length: 3 }, (_, i) => `lesson.txt:${i + 1}:${"x".repeat(499)}\ud83d… [truncated]`).join("\n");
+			const history = [user("before", "Try an example."), assistant("grep", [{ type: "toolCall", id: "grep-call", name: "grep", arguments: { pattern: "x" } }], "toolUse"),
+				{ id: "grep-result", role: "toolResult", toolCallId: "grep-call", toolName: "grep", content: [{ type: "text", text: grep }], details: grep, isError: false, timestamp: 3 }, reply("prior", 1)];
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Mid-turn seed", createdAt: at, updatedAt: at, messages: history }));
+			const page = await browser.newPage();
+			replyStart = undefined;
+			replyDone = Promise.withResolvers();
+			withReasoning = true;
+			const disclosure = '[data-slot="collapsible-trigger"]';
+			const trigger = `${columnSelector} ${disclosure}:has([aria-label="Thinking"])`;
+			let checkpoint = "starting the turn";
+			let failed = false;
+			const onExit = (code, signal) => child.diagnostic(`Chrome exited: ${JSON.stringify({ code, signal, checkpoint })}`);
+			const chrome = browser.process();
+			chrome?.once("exit", onExit);
+			try {
+				await request(base, "/api/chat", "POST", { chatId: id, input: { type: "text", text: "Explain the example." } });
+				const [, running] = await request(base, endpoint);
+				assert.equal(running.turnInFlight, true, "the turn is running before page load");
+				assert.deepEqual(running.messages.slice(0, history.length), history);
+				checkpoint = "opening and attaching to the page";
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				const [response, attach] = await Promise.all([
+					page.goto(`${base}/chat/${id}`, { timeout: 45_000, waitUntil: "domcontentloaded" }),
+					page.waitForRequest(`${base}${endpoint}/stream`, { timeout: 45_000 }),
+				]);
+				assert.equal(response?.status(), 200);
+				assert.equal(attach.method(), "GET");
+				checkpoint = "loading fonts and opening the live Thinking row";
+				await assertAppFonts(page, child);
+				await page.waitForSelector(trigger, { visible: true });
+				await page.focus(trigger);
+				await page.keyboard.press("Space");
+				const original = await page.waitForSelector(`${trigger}[aria-expanded="true"]`);
+				await page.waitForFunction((selector, text) => document.querySelector(selector)?.textContent.includes(text), {}, columnSelector, thoughtToken);
+				checkpoint = "settling the open Thinking row";
+				replyDone.resolve();
+				await page.waitForSelector(composerButton("Send"), { visible: true });
+				const [, settled] = await request(base, endpoint);
+				assert.equal(settled.turnInFlight, false);
+				assert.deepEqual(settled.messages.slice(0, -1), running.messages, "the write-ahead and saved prefix are unchanged");
+				const savedStep = settled.messages.at(-1);
+				assert.ok(savedStep?.role === "assistant" && savedStep.content.some(part => part.thinking === thoughtToken));
+				await page.waitForFunction(id => document.getElementById(`message-${id}`), {}, savedStep.id);
+				// The live spinner is gone at settlement. Find the disclosure in
+				// the saved reply's group, not by its former streaming label.
+				assert.deepEqual(await page.evaluate((node, id, selector) => {
+					const saved = document.getElementById(`message-${id}`)?.closest(".lh-transcript-assistant")?.querySelector(selector);
+					return { same: node === saved, open: saved?.getAttribute("aria-expanded"), focused: saved === document.activeElement };
+				}, original, savedStep.id, disclosure), { same: true, open: "true", focused: true }, "settlement keeps the original open, focused Thinking mount");
+			} catch (error) {
+				failed = true;
+				if (error.name !== "AssertionError") child.diagnostic(`${checkpoint}; Chrome child ${chrome?.pid}; connected=${browser.connected}\n${serverOutput.slice(-5000)}`);
+				throw error;
+			} finally {
+				replyDone.resolve();
+				withReasoning = false;
+				try { await page.close(); } catch (error) {
+					if (!failed) throw error;
+					child.diagnostic(`Closing the failed page: ${error.message}`);
+				} finally { chrome?.off("exit", onExit); }
+			}
+		});
 		await t.test("reading size scales transcript gaps without moving side actions off their entries", async child => {
 			const id = "chat_transcript_rhythm";
 			const step = (id, names) => [assistant(id, names.map(name => ({ type: "toolCall", id: `c_call_${name}`, name, arguments: {} })), "toolUse"),
@@ -567,7 +779,8 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await expectFocus(trigger);
 				await verifyRailFrames('direct', 'menu');
 				assert.deepEqual(await measure(), beforeSibling, "adding another action leaves transcript and the visible trigger in place");
-				await page.keyboard.press("Enter");
+				// The app placed this focus, so Space presses it and Enter does not.
+				await page.keyboard.press("Space");
 				await page.waitForSelector(menu, { visible: true });
 				await page.waitForFunction(selector => document.querySelector(selector)?.contains(document.activeElement), {}, menu);
 				await page.keyboard.press("Escape");
@@ -727,6 +940,45 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.$eval(speaker, node => node.remove());
 				await expectFocus(copy);
 			} finally { await page.close(); }
+		});
+		await t.test("a compacted chat keeps separate React keys for its cut and demo", async child => {
+			const id = "chat_compacted_demo";
+			const at = new Date().toISOString();
+			const demo = { id: "steer_cut_demo", role: "custom", customType: "subagent-steer", display: true, timestamp: 2,
+				content: "The demo is ready.", details: { jobId: "cut_demo", kind: "demo", toolCallId: "demo", result: {
+					title: "Compacted demo", html: "<!doctype html><p>Demo fixture</p>", tested: true,
+				} } };
+			const cut = { id: "summary", role: "custom", customType: "compaction", display: true, timestamp: 4, content: "Summary.",
+				details: { firstKeptMessageId: demo.id, tokensBefore: 150_001, at } };
+			const messages = [user("before", "Try an example."), demo, reply("settled", 1), cut];
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Compacted demo", createdAt: at, updatedAt: at, messages }));
+			const page = await browser.newPage();
+			const warnings = [];
+			page.on("console", message => {
+				if (/same key|duplicate key/i.test(message.text())) warnings.push(message.text());
+			});
+			try {
+				await page.setViewport({ width: 1360, height: 900 });
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				const [response] = await Promise.all([
+					page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }),
+					page.waitForResponse(`${base}/api/chats/${id}?view=stats`),
+				]);
+				assert.equal(response?.status(), 200);
+				await assertAppFonts(page, child);
+				const opener = '[data-testid="demo-preview"][aria-label="Open Compacted demo in right panel"]:not([disabled])';
+				const divider = '[data-testid="compaction-cut-divider"]';
+				await page.waitForSelector(opener, { visible: true });
+				await page.waitForSelector(divider, { visible: true });
+				assert.ok(await page.evaluate((divider, opener) => document.querySelector(divider).compareDocumentPosition(document.querySelector(opener)) & Node.DOCUMENT_POSITION_FOLLOWING, divider, opener));
+				await page.click(opener);
+				await page.waitForSelector('[data-right-panel] [data-testid="demo-iframe"][title="Compacted demo"]', { visible: true });
+				assert.equal((await page.$$(divider)).length, 1);
+				assert.deepEqual(warnings, [], "neither hydration nor opening the demo emits a duplicate key warning");
+			} finally {
+				await page.close();
+			}
 		});
 		await t.test("Thinking after a failed Research brief uses the full card gap", async child => {
 			const at = new Date().toISOString();
@@ -891,11 +1143,13 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						return document.activeElement === node && getComputedStyle(chevron).rotate === (wasOpen ? "none" : "90deg");
 					}, { timeout: 3000 }, selector, wasOpen);
 				};
+				// The script places focus on these rows, so Space presses them: Enter
+				// presses a control only when the keyboard put focus on it.
 				for (const selector of selectors) {
 					await page.hover(selector);
 					await page.waitForFunction((selector, baseColor) => getComputedStyle(document.querySelector(selector)).color !== baseColor, {}, selector, typography[0].color);
 					await keyboardFocus(selector);
-					await toggle(selector, "Enter");
+					await toggle(selector, "Space");
 					await toggle(selector, "Space");
 				}
 				const dismissed = '[data-testid="dismissed-question-card"]';
@@ -917,7 +1171,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.hover(dismissedTrigger);
 				await page.waitForFunction((selector, color) => getComputedStyle(document.querySelector(selector)).color !== color, { timeout: 5000 }, dismissedChevron, collapsed.color);
 				await keyboardFocus(dismissedTrigger);
-				await toggle(dismissedTrigger, "Enter");
+				await toggle(dismissedTrigger, "Space");
 				await page.waitForSelector(prompt, { visible: true });
 				assert.equal(await page.$eval(prompt, node => node.textContent), "supported");
 				assert.equal(await page.$$eval(`${dismissed} [data-answered-option-label]`, list => list.length), 2);
@@ -926,14 +1180,14 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await toggle(why, "Space");
 				assert.match(await page.$eval(dismissed, node => node.textContent), /Yes is correct\./);
 				await keyboardFocus(dismissedTrigger);
-				await toggle(dismissedTrigger, "Enter");
+				await toggle(dismissedTrigger, "Space");
 				assert.equal(await isOpen(why), true, "closing a card does not reset its nested Why disclosure");
 				const learnerAnswer = '[data-testid="your-answer"]';
 				assert.equal(await page.$eval(learnerAnswer, node => node.querySelector('.whitespace-pre-wrap').textContent), "A response");
 				assert.equal(await page.$(`${learnerAnswer} button`), null);
 
 				await keyboardFocus(selectors[3]);
-				await toggle(selectors[3], "Enter");
+				await toggle(selectors[3], "Space");
 				assert.equal(await page.$eval('[data-testid="research-complete-badge"]', node => node.open && node.textContent.includes("A saved brief.")), true);
 				const notes = await page.evaluate(() => ["tool-retry", "compaction-divider"].map(id => {
 					const { color, justifyContent } = getComputedStyle(document.querySelector(`[data-testid="${id}"]`));
@@ -948,7 +1202,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.waitForSelector(check);
 				const read = selectors[1];
 				await keyboardFocus(read);
-				await toggle(read, "Enter");
+				await toggle(read, "Space");
 				assert.ok(await page.$(check), "keyboard-focused READ should not reveal a waiting check");
 				const assertImeUnclaimed = async (selector, key) => {
 					for (const [isComposing, keyCode] of [[true, 0], [false, 229]]) {
@@ -970,6 +1224,10 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.keyboard.press("Enter");
 				assert.ok(await page.$(check), "a focused payload must not reveal a waiting check");
 				await page.keyboard.press("ArrowLeft");
+				// The arrow keys brought focus back to the summary, so Enter presses it.
+				await toggle(read, "Enter");
+				await toggle(read, "Enter");
+				assert.ok(await page.$(check), "Enter on a keyboard-focused summary should not reveal a waiting check");
 				await page.click(read);
 				assert.equal(await page.$eval(read, node => node.matches(":focus-visible")), false);
 				assert.equal(await isOpen(read), false);
@@ -979,7 +1237,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 
 				const worker = '[data-testid="plugin-worker-result"] > summary';
 				await keyboardFocus(worker);
-				await toggle(worker, "Enter");
+				await toggle(worker, "Space");
 				assert.equal(await isOpen(worker), true);
 				const choices = '[data-testid="question-dock"] button[role="radio"]';
 				await page.click(choices);
@@ -987,7 +1245,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				for (const selector of ['[data-testid="plugin-worker-fallback"] summary', '[data-streamdown="mermaid-error"] summary', dismissedTrigger]) {
 					await page.waitForSelector(selector, { visible: true });
 					await keyboardFocus(selector);
-					await toggle(selector, "Enter");
+					await toggle(selector, "Space");
 					await toggle(selector, "Space");
 					assert.ok(await page.$(`${choices}[aria-checked="true"]`), "the valid answer remains in the dock");
 				}
@@ -1119,7 +1377,9 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				}
 			} finally { await page.close(); }
 		});
-		await t.test("narrow transcript wraps long words and scrolls wide math, code, and tables locally", async () => {
+		for (const forceMathFallback of [false, true]) await t.test(forceMathFallback
+			? "inline math stays aligned and reachable without baseline-source"
+			: "narrow transcript wraps long words and scrolls wide math, code, and tables locally", async child => {
 			const id = "chat_narrow_wrapping";
 			const word = "sampletoken".repeat(32);
 			const tableWords = ["thermodynamics", "electrochemistry", "crystallographic", "bioluminescence"];
@@ -1127,7 +1387,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 			const label = String.raw`\text{${"a long synthetic diagram label ".repeat(4).trim()}}`;
 			const brace = String.raw`\overbrace{${label}}^{t}`;
 			const findFormula = String.raw`a = \overbrace{\text{findstart ${"sample diagram label ".repeat(6)} findending}}^{n} + b`;
-			const text = [`A sample token:\n\n${word}`, `A small formula ($x+y$), stays with the text.`, `A bare formula $x = ${label} + y$ follows.`,
+			const text = [`A sample token:\n\n${word}`, `A small formula ($x+y$), stays with the text.`, `A plain formula $x$ stays with the text.`, `A bare formula $x = ${label} + y$ follows.`,
 				`A formula with punctuation ($w = ${brace} + z$), follows.`, `> [!NOTE]\n> A callout with $r = ${brace} + s$ as an example.`, `$$\nw = ${brace} + z\n$$`,
 				`Find either end of this formula (**$${findFormula}$**), using Session Find.`,
 				`\`\`\`js\n  const sample = "${word}";\n\`\`\``, table, prose(12)].join("\n\n");
@@ -1146,6 +1406,61 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.setViewport({ width: 640, height: 1100 });
 				assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
 				await page.waitForFunction(() => document.querySelector('aside.sidebar-motion[aria-hidden="false"]')?.getBoundingClientRect().width >= 288, { timeout: 5000 });
+				if (forceMathFallback) {
+					// Run the shipped fallback in the Chrome harness, not a second copy of
+					// the CSS. This simulates the missing feature, not Safari's engine.
+					const fallbackCss = await page.evaluate(() => {
+						const fallback = [...document.styleSheets]
+							.filter(sheet => !sheet.href || new URL(sheet.href).origin === location.origin)
+							.flatMap(sheet => [...sheet.cssRules])
+							.find(rule => rule instanceof CSSSupportsRule && rule.conditionText.replace(/\s/g, '') === 'not(baseline-source:first)');
+						if (!fallback) throw new Error('Missing inline math baseline fallback in the app stylesheet');
+						const style = document.createElement('style');
+						style.textContent = '.lh-transcript-column * { baseline-source: auto !important; }';
+						document.head.append(style);
+						return [...fallback.cssRules].map(rule => rule.cssText).join('\n');
+					});
+					await assertAppFonts(page, child);
+					await page.evaluate(() => document.fonts.ready.then(() => undefined));
+					const geometry = () => page.$eval(columnSelector, column => {
+						const prose = prefix => [...column.querySelectorAll('p')].find(p => p.textContent.startsWith(prefix));
+						const marker = () => {
+							const span = document.createElement('span');
+							span.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+							return span;
+						};
+						const compare = (insertFirst, insertSecond) => {
+							const first = marker(), second = marker();
+							insertFirst(first);
+							insertSecond(second);
+							const dy = second.getBoundingClientRect().top - first.getBoundingClientRect().top;
+							first.remove();
+							second.remove();
+							return dy;
+						};
+						const bare = prose('A plain formula').querySelector('.katex');
+						const group = prose('A small formula').querySelector('.lh-nobreak');
+						const short = group.querySelector('.katex');
+						const wide = prose('A formula with punctuation').querySelector('.katex');
+						const bases = wide.querySelectorAll('.katex-html > .katex-base');
+						const markFirst = mark => bases[0].prepend(mark);
+						const markLast = mark => bases[bases.length - 1].append(mark);
+						return {
+							bare: compare(mark => bare.before(mark), mark => bare.querySelector('.katex-base').prepend(mark)),
+							group: compare(mark => group.before(mark), mark => short.before(mark)),
+							wrap: compare(markFirst, markLast),
+							closing: compare(markLast, mark => wide.parentNode.append(mark)),
+						};
+					});
+					const before = await geometry();
+					assert.ok(before.bare < -1 && before.group < -1, `without the fallback both formulas sit too high: ${JSON.stringify(before)}`);
+					await page.addStyleTag({ content: fallbackCss });
+					const lines = await geometry();
+					assert.ok(Math.abs(lines.bare) <= 1, `bare inline formula shares the prose baseline: ${lines.bare}px`);
+					assert.ok(Math.abs(lines.group) <= 1, `punctuated inline formula shares the prose baseline: ${lines.group}px`);
+					assert.ok(lines.wrap > 1, 'overwide multi-piece math still wraps before scrolling');
+					assert.ok(Math.abs(lines.closing) <= 1, `closing punctuation stays on the last line: ${lines.closing}px`);
+				}
 				const sizes = await page.$eval(columnSelector, async (column, word) => {
 					await document.fonts.ready;
 					const scroller = column.parentElement.parentElement;
@@ -1186,10 +1501,42 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					wrappedMathScrolls: true, displayMathScrolls: true, calloutMathScrolls: true, optionMathScrolls: true, excess: [0, 0, 0] });
 
 				await page.evaluate(() => window.dispatchEvent(new Event('lh:kbd-find')));
-				const find = page.locator('[aria-label="Find in session"]');
+				const findSelector = '[aria-label="Find in session"]';
+				await page.waitForSelector(findSelector, { visible: true });
+				const typeFindQuery = async query => {
+					// Replace via normal input events; Locator.fill can clear a controlled field silently.
+					await page.$eval(findSelector, input => {
+						input.focus({ preventScroll: true });
+						input.select();
+					});
+					await page.keyboard.type(query);
+					assert.equal(await page.$eval(findSelector, input => input.value), query, "Find input contains the exact query");
+				};
+				for (const phrase of ['formula x stays', 'formula (x+y), stays']) {
+					await typeFindQuery(phrase);
+					await page.waitForFunction(query => {
+						const range = [...(CSS.highlights.get('lh-session-find-active') ?? [])][0];
+						return document.querySelector('[aria-label="Find in session"]')?.value === query &&
+							range?.startContainer.textContent?.slice(range.startOffset) === 'formula ' &&
+							range.endContainer.textContent?.slice(0, range.endOffset) === ' stays' &&
+							range.startContainer.parentElement?.textContent?.startsWith(query.includes('(') ? 'A small formula ' : 'A plain formula ');
+					}, { timeout: 5000 }, phrase);
+				}
 				const ensureVisible = async word => {
-					await find.fill(word);
-					await page.waitForFunction(query => [...(CSS.highlights.get('lh-session-find-active') ?? [])][0]?.toString() === query, { timeout: 5000 }, word);
+					await typeFindQuery(word);
+					try {
+						await page.waitForFunction(query => [...(CSS.highlights.get('lh-session-find-active') ?? [])][0]?.toString() === query, { timeout: 5000 }, word);
+					} catch (error) {
+						const state = await page.evaluate(query => {
+							const input = document.querySelector('[aria-label="Find in session"]');
+							return { value: input?.value, focused: input === document.activeElement,
+								count: document.querySelector('[data-testid="session-find-count"]')?.textContent,
+								active: [...(CSS.highlights.get('lh-session-find-active') ?? [])][0]?.toString(),
+								inLesson: [...document.querySelectorAll('[data-source-message-id="lesson"]')].some(node => node.textContent.includes(query)) };
+						}, word).catch(() => null);
+						child.diagnostic(`Find ${word} at timeout: ${JSON.stringify(state)}`);
+						throw error;
+					}
 					const result = await page.$eval(columnSelector, column => {
 						const range = [...CSS.highlights.get('lh-session-find-active')][0];
 						const local = range.startContainer.parentElement.closest('.lh-nobreak');

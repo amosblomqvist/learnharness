@@ -2,19 +2,28 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
+import { isDeepStrictEqual } from "node:util";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
+import { AUTH_FILE } from "../../config.ts";
 import { COMMUNITY_STAGE_PREFIX, PLUGIN_API_VERSION, PLUGIN_ID_PATTERN, parsePluginManifest } from "../core/plugins.ts";
 import { validatePluginSchema } from "../core/plugin-validation.ts";
-import { createPluginQuestionParameters, preparePluginQuestionType } from "../core/plugin-questions.ts";
+import { createPluginQuestionParameters, preparePluginQuestionType, prepareSessionKindFilter } from "../core/plugin-questions.ts";
+import { isSessionKindId } from "../core/session-kinds.ts";
+import type { ChatKind } from "../core/contracts/chat.ts";
+import { preparePluginRecordKind, preparePluginSessionKind, type PreparedPluginRecordKind, type PreparedPluginSessionKind } from "../core/plugin-session-kinds.ts";
 import type { PluginQuestionVariant } from "../core/plugin-questions.ts";
 import type { NativePluginQuestionDefinition } from "../agent/plugin-question-tools.ts";
-import { preparePluginProblemType, createPluginProblemParameters, type NativePluginProblemDefinition } from "../core/plugin-problems.ts";
-import type { NativePluginProblemContribution } from "../agent/plugin-problem-tools.ts";
-import type { PluginAgentKind, PluginBackendContext, PluginBackendModule, PluginCleanup, PluginFrontendContext, PluginInfo, PluginInference, PluginInstructions, PluginLearningData, PluginManifest, PluginNotification, PluginToolContext, PluginTools } from "../core/plugins.ts";
+import { allSegmentPaths } from "../agent/prompt-segments.ts";
+import { preparePluginProblemType, createPluginProblemParameters, preparePluginConcludeType, createPluginConcludeParameters, type PluginConcludeTypeDefinition, type PluginSelectedProblemSnapshot } from "../core/plugin-problems.ts";
+import type { HostProblemRegistration, NativePluginConcludeContribution, NativePluginProblemContribution } from "../agent/plugin-problem-tools.ts";
+import type { PluginExtractNowResult, PluginAgentKind, PluginBackendContext, PluginBackendModule, PluginCleanup, PluginFrontendContext, PluginInfo, PluginInference, PluginInstructions, PluginLearningData, PluginRecordKindSummary, PluginSessionKindSummary, PluginManifest, PluginNotification, PluginToolContext, PluginTools } from "../core/plugins.ts";
 import type { PluginAgentService } from "../core/plugin-agents.ts";
 import type { PluginWorkerService } from "../core/plugin-workers.ts";
 import type { ServerEvent } from "../core/events.ts";
 import { safePluginDataDirectory } from "../store/plugin-data-paths.ts";
+import { createPluginRecordCoverage } from "../store/plugin-record-coverage.ts";
+import { createPluginStorage, insidePluginStorageCallback } from "../store/plugin-storage.ts";
+import { captureRecordStorageAuthority } from "./record-lock.ts";
 import { compareCommunityVersions, compatibleCommunityRelease, REPOSITORY_PATTERN, SHA256_PATTERN, type CommunityFeed, type CommunityListing, type CommunityRelease } from "../core/community-catalog.ts";
 import type { PluginUpdateSettings } from "../core/plugin-update-settings.ts";
 import { CatalogRollbackError, catalogTreeDigest, publishCatalogFiles, publishCatalogInstall, recoverCatalogPublications, removeCatalogFiles, retireCatalogRecovery, type CatalogRecovery } from "./community-plugin-files.ts";
@@ -44,6 +53,8 @@ export interface PluginHostDependencies {
 	/** App-owned flat built packages and a separate writable data root. */
 	core?: { directory: string; dataDirectory: string; ids: readonly string[] };
 	appVersion: string;
+	/** Configured authorization path; isolated host fixtures may supply a stand-in. */
+	authFile?: string;
 	createServices(info: { manifest: PluginManifest; directory: string; dataDirectory: string; signal: AbortSignal; cleanup: (fn: PluginCleanup) => void }): {
 		learning: PluginLearningData; inference: PluginInference; agents: PluginAgentService; workers: PluginWorkerService;
 		createBackgroundTool: PluginBackendContext["createBackgroundTool"];
@@ -53,6 +64,9 @@ export interface PluginHostDependencies {
 	onChange?: (communityEnabled: boolean) => void;
 	onNotification?: (notification: PluginNotification) => void;
 	subscribeEvents?: (listener: (event: ServerEvent) => void) => () => void;
+	/** ctx.records.extractNow: the host's record extraction for one chat, scoped to
+	 *  the calling plugin's own records. Absent (tests): every call is refused. */
+	extractRecordNow?: (pluginId: string, chatId: string, caller: AbortSignal) => Promise<PluginExtractNowResult>;
 	/** Startup installation/recovery failures, including failures before a package directory exists. */
 	installationErrors?: Record<string, string>;
 	/** Recover task records after publication recovery, before discovery. */
@@ -63,8 +77,19 @@ export interface PluginHostDependencies {
 	/** In-process cadence only; the monotonic clock is injectable for tests. */
 	automaticUpdateClock?: { now(): number; schedule(run: () => void, delay: number): () => void };
 }
-interface Instructions { agents: Set<PluginAgentKind>; text: string }
-interface Tools { agents: Set<PluginAgentKind>; create: PluginTools["create"] }
+interface Instructions { agents: Set<PluginAgentKind>; sessionKinds?: Set<ChatKind>; text: string }
+interface Tools { agents: Set<PluginAgentKind>; sessionKinds?: Set<ChatKind>; create: PluginTools["create"] }
+/** Session/record kinds (stage B): live registry lookups by full id. A disabled,
+ * missing or unregistering plugin resolves unavailable; names stay displayable. */
+export type PluginSessionKindResolution =
+	| { status: "available"; pluginId: string; pluginName: string; definition: PreparedPluginSessionKind; signal: AbortSignal; requireActive(): void }
+	| { status: "unavailable"; pluginId: string; pluginName: string };
+export type PluginRecordKindResolution =
+	| { status: "available"; pluginId: string; definition: PreparedPluginRecordKind;
+		/** Host-owned bookkeeping at <dataDirectory>/records/<localId>/coverage.jsonl. */
+		readonly coverage: ReturnType<typeof createPluginRecordCoverage>;
+		signal: AbortSignal; registrationSignal: AbortSignal; storageOwner: object; requireActive(): void }
+	| { status: "unavailable"; pluginId: string };
 type QuestionDefinition = NativePluginQuestionDefinition;
 /** Frozen per-turn provenance, admitted atomically with ordinary package contributions. */
 export interface PluginQuestionContribution {
@@ -76,12 +101,12 @@ export interface PluginQuestionContribution {
 }
 export type PluginQuestionResolution =
 	| { status: "available"; definition: QuestionDefinition; signal: AbortSignal; requireActive(): void }
-	| { status: "incompatible" }
+	| { status: "incompatible"; availability?: "selected" }
 	| { status: "unavailable" };
 export type PluginProblemResolution =
-	| { status: "available"; definition: NativePluginProblemDefinition; signal: AbortSignal; requireActive(): void }
+	| { status: "available"; definition: HostProblemRegistration; signal: AbortSignal; requireActive(): void }
 	| { status: "incompatible" | "unavailable" };
-export interface PluginAgentContributions { instructions: string[]; tools: AgentTool<any>[]; questionTypes?: PluginQuestionContribution[]; problemTypes?: NativePluginProblemContribution[] }
+export interface PluginAgentContributions { instructions: string[]; tools: AgentTool<any>[]; questionTypes?: PluginQuestionContribution[]; problemTypes?: NativePluginProblemContribution[]; concludeTypes?: NativePluginConcludeContribution[] }
 interface Activation {
 	controller: AbortController;
 	cleanups: PluginCleanup[];
@@ -89,7 +114,11 @@ interface Activation {
 	instructions: Set<Instructions>;
 	tools: Set<Tools>;
 	questions: Map<string, QuestionDefinition>;
-	problems: Map<string, NativePluginProblemDefinition>;
+	problems: Map<string, HostProblemRegistration>;
+	conclusions: Map<string, PluginConcludeTypeDefinition>;
+	sessionKinds: Map<string, PreparedPluginSessionKind>;
+	recordKinds: Map<string, PreparedPluginRecordKind>;
+	dataDirectory?: string;
 	ready: boolean;
 	pending?: Promise<PluginCleanup | void>;
 	lateCleanups: Set<Promise<void>>;
@@ -122,11 +151,17 @@ const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v ===
 const operationId = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
 // Common native provider subset: no punctuation, leading digit, or >64-char names.
 const nativeToolName = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
-const agentKinds: readonly PluginAgentKind[] = ["prober", "teacher", "practice"];
+const agentKinds: readonly PluginAgentKind[] = ["prober", "teacher", "practice", "free"];
 function targets(agents: PluginAgentKind[]): Set<PluginAgentKind> {
-	if (!Array.isArray(agents) || !agents.length || !agents.every(agent => agentKinds.includes(agent))) throw new Error("Plugin contributions require explicit nonempty prober/teacher/practice targets");
+	if (!Array.isArray(agents) || !agents.length || !agents.every(agent => agentKinds.includes(agent))) throw new Error("Plugin contributions require explicit nonempty prober/teacher/practice/free targets");
 	return new Set(agents);
 }
+/** Optional exact session-kind filter; absent applies in every session kind. */
+function sessionKindTargets(sessionKinds: unknown): Set<ChatKind> | undefined {
+	return sessionKinds === undefined ? undefined : new Set(prepareSessionKindFilter(sessionKinds));
+}
+const inSessionKind = (filter: ReadonlySet<ChatKind> | readonly ChatKind[] | undefined, kind: ChatKind) =>
+	filter === undefined || (Array.isArray(filter) ? filter.includes(kind) : (filter as ReadonlySet<ChatKind>).has(kind));
 const safeSegment = (p: string) => /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(p);
 
 function readStateSource(filename: string): Buffer | undefined {
@@ -268,7 +303,10 @@ export function createPluginHost(deps: PluginHostDependencies) {
 	const packages = new Map<string, Package>();
 	const retiredCatalogIds = new Set<string>();
 	const questionControllers = new WeakMap<QuestionDefinition, AbortController>();
-	const problemControllers = new WeakMap<NativePluginProblemDefinition, AbortController>();
+	const problemControllers = new WeakMap<HostProblemRegistration, AbortController>();
+	const concludeControllers = new WeakMap<PluginConcludeTypeDefinition, AbortController>();
+	const sessionKindSignals = new WeakMap<PreparedPluginSessionKind, { controller: AbortController; signal: AbortSignal }>();
+	const recordKindControllers = new WeakMap<PreparedPluginRecordKind, AbortController>();
 	let initialized = false, disposed = false, communityEnabled = false;
 	let communityModeError: string | undefined;
 	let communityGeneration = new AbortController();
@@ -291,6 +329,9 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		activation.tools.clear();
 		activation.questions.clear();
 		activation.problems.clear();
+		activation.conclusions.clear();
+		activation.sessionKinds.clear();
+		activation.recordKinds.clear();
 		activation.controller.abort();
 	}
 	async function runCleanups(activation: Activation): Promise<string[]> {
@@ -358,7 +399,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		}
 		const manifest = pkg.info.manifest;
 		pkg.everActivated = true;
-		const activation: Activation = { controller: new AbortController(), cleanups: [], handlers: new Map(), instructions: new Set(), tools: new Set(), questions: new Map(), problems: new Map(), ready: false, lateCleanups: new Set() };
+		const activation: Activation = { controller: new AbortController(), cleanups: [], handlers: new Map(), instructions: new Set(), tools: new Set(), questions: new Map(), problems: new Map(), conclusions: new Map(), sessionKinds: new Map(), recordKinds: new Map(), ready: false, lateCleanups: new Set() };
 		pkg.activation = activation;
 		const requireLive = () => { if (!live(pkg, activation)) throw new Error("Plugin activation is no longer active"); };
 		const cleanup = (fn: PluginCleanup) => {
@@ -376,25 +417,35 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			if (manifest.backend) {
 				pluginRoot(pkg.rootDirectory);
 				const dataDirectory = safePluginDataDirectory(directory, manifest.id, coreData, true)!;
+				activation.dataDirectory = dataDirectory;
 				const services = deps.createServices({ manifest, directory: pkg.directory, dataDirectory, signal: activation.controller.signal, cleanup });
 				cleanup(() => services.agents.dispose());
 				cleanup(() => services.workers.dispose());
 				const ctx: PluginBackendContext = {
 					manifest, directory: pkg.directory, dataDirectory, signal: activation.controller.signal, cleanup, ...services,
+					storage: createPluginStorage({
+						resolveRoot: () => safePluginDataDirectory(directory, manifest.id, coreData),
+						authFile: deps.authFile ?? AUTH_FILE,
+						signal: activation.controller.signal,
+						requireActive: requireLive,
+						captureAuthority: () => captureRecordStorageAuthority(activation),
+					}),
 					createBackgroundTool(context, definition) { requireLive(); return services.createBackgroundTool(context, definition); },
 					registerInstructions(contribution: PluginInstructions) {
 						requireLive();
 						const agents = targets(contribution?.agents);
+						const sessionKinds = sessionKindTargets(contribution.sessionKinds);
 						if (typeof contribution.text !== "string" || !contribution.text.trim()) throw new Error("Plugin instructions must contain nonempty text");
-						const registered = { agents, text: contribution.text };
+						const registered = { agents, ...(sessionKinds ? { sessionKinds } : {}), text: contribution.text };
 						activation.instructions.add(registered);
 						return () => { activation.instructions.delete(registered); };
 					},
 					registerTools(contribution: PluginTools) {
 						requireLive();
 						const agents = targets(contribution?.agents);
+						const sessionKinds = sessionKindTargets(contribution.sessionKinds);
 						if (typeof contribution.create !== "function") throw new Error("Plugin tools require a native tool factory");
-						const registered = { agents, create: contribution.create.bind(contribution) };
+						const registered = { agents, ...(sessionKinds ? { sessionKinds } : {}), create: contribution.create.bind(contribution) };
 						activation.tools.add(registered);
 						return () => { activation.tools.delete(registered); };
 					},
@@ -428,6 +479,60 @@ export function createPluginHost(deps: PluginHostDependencies) {
 							if (activation.ready && live(pkg, activation)) change();
 						};
 					},
+					registerConcludeType(definition) {
+						requireLive();
+						const registered = preparePluginConcludeType(definition);
+						if (activation.conclusions.has(registered.id)) throw new Error(`Duplicate plugin conclusion type: ${registered.id}`);
+						const controller = new AbortController();
+						concludeControllers.set(registered, controller);
+						activation.conclusions.set(registered.id, registered);
+						if (activation.ready) change();
+						return () => {
+							if (activation.conclusions.get(registered.id) !== registered) return;
+							activation.conclusions.delete(registered.id);
+							controller.abort();
+							if (activation.ready && live(pkg, activation)) change();
+						};
+					},
+					registerSessionKind(definition) {
+						requireLive();
+						const registered = preparePluginSessionKind(manifest.id, definition, new Set(allSegmentPaths()));
+						if (activation.sessionKinds.has(registered.localId)) throw new Error(`Duplicate plugin session kind: ${registered.localId}`);
+						const controller = new AbortController();
+						sessionKindSignals.set(registered, { controller, signal: AbortSignal.any([activation.controller.signal, controller.signal]) });
+						activation.sessionKinds.set(registered.localId, registered);
+						if (activation.ready) change();
+						return () => {
+							if (activation.sessionKinds.get(registered.localId) !== registered) return;
+							activation.sessionKinds.delete(registered.localId);
+							controller.abort();
+							if (activation.ready && live(pkg, activation)) change();
+						};
+					},
+					registerRecordKind(definition) {
+						requireLive();
+						const registered = preparePluginRecordKind(manifest.id, definition);
+						if (activation.recordKinds.has(registered.localId)) throw new Error(`Duplicate plugin record kind: ${registered.localId}`);
+						const controller = new AbortController();
+						recordKindControllers.set(registered, controller);
+						activation.recordKinds.set(registered.localId, registered);
+						if (activation.ready) change();
+						return () => {
+							if (activation.recordKinds.get(registered.localId) !== registered) return;
+							activation.recordKinds.delete(registered.localId);
+							controller.abort();
+							if (activation.ready && live(pkg, activation)) change();
+						};
+					},
+					records: Object.freeze({
+						async extractNow(chatId: string): Promise<PluginExtractNowResult> {
+							requireLive();
+							if (typeof chatId !== "string" || !/^[A-Za-z0-9_-]+$/.test(chatId)) throw new Error("Invalid chat id");
+							if (insidePluginStorageCallback()) return { status: "refused", reason: "re-entry" };
+							if (!deps.extractRecordNow) return { status: "refused", reason: "unavailable" };
+							return deps.extractRecordNow(manifest.id, chatId, activation.controller.signal);
+						},
+					}),
 					handle(name, handler) {
 						requireLive();
 						if (!operationId.test(name) || typeof handler !== "function") throw new Error("Invalid plugin operation id or handler");
@@ -1020,26 +1125,55 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		return !pkg.info.enabled && !pkg.activation && !pkg.retiring && state.enabled[pkg.info.id] !== true && pkg.info.status === "disabled";
 	}
 	/** One synchronous per-turn snapshot. Failed packages contribute nothing, not even instructions. */
-	function agentContributions(context: PluginToolContext, reservedToolNames: readonly string[]): PluginAgentContributions {
+	function selectedQuestions(activation: Activation, kind: PreparedPluginSessionKind): readonly QuestionDefinition[] {
+		if (kind.shape !== "teaching" || !kind.quizTypes) return [];
+		return kind.quizTypes.flatMap(id => {
+			const definition = activation.questions.get(id);
+			return definition?.availability === "selected" ? [definition] : [];
+		});
+	}
+
+	function selectedPracticePairs(activation: Activation, kind: PreparedPluginSessionKind) {
+		if (kind.shape !== "practice" || !kind.practiceLifecycle) return [];
+		return kind.practiceLifecycle.problems.flatMap(pair => {
+			const definition = activation.problems.get(pair.problemTypeId), conclude = activation.conclusions.get(pair.concludeTypeId);
+			return definition?.availability === "selected" && conclude ? [{ definition, conclude }] : [];
+		});
+	}
+
+	function agentContributions(context: PluginToolContext, reservedToolNames: readonly string[], selectedKind?: PreparedPluginSessionKind, pending?: PluginSelectedProblemSnapshot): PluginAgentContributions {
 		assertOpen();
 		if (!initialized) throw new PluginHostError(503, "Plugin host is not initialized");
-		if (!context || typeof context.chatId !== "string" || !context.chatId.trim() || !agentKinds.includes(context.agent)) throw new PluginHostError(400, "Invalid plugin tool context");
-		const turn = Object.freeze({ chatId: context.chatId, agent: context.agent });
+		if (!context || typeof context.chatId !== "string" || !context.chatId.trim() || !agentKinds.includes(context.agent) || !isSessionKindId(context.sessionKindId)) throw new PluginHostError(400, "Invalid plugin tool context");
+		const turn: PluginToolContext = Object.freeze({ chatId: context.chatId, agent: context.agent, sessionKindId: context.sessionKindId });
 		const names = new Set(reservedToolNames);
 		const result: PluginAgentContributions = { instructions: [], tools: [] };
 		// Capture ALL registration lists before any factory can change registrations.
 		const contributions = [...packages.keys()].sort().flatMap(id => {
 			const pkg = packages.get(id)!, activation = pkg.activation;
-			return pkg.info.enabled && activation?.ready && live(pkg, activation)
-				? [{ pkg, activation, instructions: [...activation.instructions], factories: [...activation.tools], questions: [...activation.questions.values()], problems: [...activation.problems.values()] }]
-				: [];
+			if (!pkg.info.enabled || !activation?.ready || !live(pkg, activation)) return [];
+			const owner = selectedKind?.id === turn.sessionKindId && activation.sessionKinds.get(selectedKind.localId) === selectedKind;
+			const selectedQuizzes = selectedKind?.shape === "teaching" && selectedKind.quizTypes !== undefined;
+			const questions = selectedQuizzes
+				? owner ? selectedQuestions(activation, selectedKind) : []
+				: [...activation.questions.values()].filter(q => q.availability === undefined && inSessionKind(q.sessionKinds, turn.sessionKindId));
+			const selectedPractice = selectedKind?.shape === "practice" && selectedKind.practiceLifecycle !== undefined;
+			const pairs: { definition: HostProblemRegistration; conclude?: PluginConcludeTypeDefinition }[] = selectedPractice
+				? owner && !pending ? selectedPracticePairs(activation, selectedKind) : []
+				: [...activation.problems.values()].filter(definition => definition.availability === undefined).map(definition => ({ definition }));
+			const stillSelected = pending && selectedKind?.shape === "practice" && selectedKind.practiceLifecycle?.problems.some(pair =>
+				pair.problemTypeId === pending.typeId && pair.concludeTypeId === pending.conclude.typeId);
+			const pendingConclude = stillSelected && owner && pending.pluginId === id ? activation.conclusions.get(pending.conclude.typeId) : undefined;
+			const savedConclusion = pendingConclude && pending && pendingConclude.tool.toolName === pending.conclude.toolName &&
+				pendingConclude.contractVersion === pending.conclude.contractVersion && isDeepStrictEqual(pendingConclude.conclusionSchema, pending.conclude.conclusionSchema) ? pendingConclude : undefined;
+			return [{ pkg, activation, instructions: [...activation.instructions], factories: [...activation.tools], questions, pairs, savedConclusion }];
 		});
-		for (const { pkg, activation, instructions, factories, questions, problems } of contributions) {
+		for (const { pkg, activation, instructions, factories, questions, pairs, savedConclusion } of contributions) {
 			try {
-				const texts = instructions.filter(item => item.agents.has(turn.agent)).map(item => item.text);
+				const texts = instructions.filter(item => item.agents.has(turn.agent) && inSessionKind(item.sessionKinds, turn.sessionKindId)).map(item => item.text);
 				const tools: AgentTool<any>[] = [];
 				const packageNames = new Set<string>();
-				for (const factory of factories.filter(item => item.agents.has(turn.agent))) {
+				for (const factory of factories.filter(item => item.agents.has(turn.agent) && inSessionKind(item.sessionKinds, turn.sessionKindId))) {
 					if (!live(pkg, activation)) break;
 					const created: unknown = factory.create(turn);
 					if (!Array.isArray(created)) {
@@ -1085,22 +1219,51 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					if (names.has(tool.toolName) || packageNames.has(tool.toolName)) throw new Error(`Plugin tool name collision: ${tool.toolName}`);
 					validatePluginSchema(createPluginQuestionParameters(definition, variant));
 					packageNames.add(tool.toolName);
+					const isSelected = definition.availability === "selected";
 					questionTypes.push(Object.freeze({
-						pluginId: pkg.info.id, definition, variant, signal: activation.controller.signal,
-						requireActive() { if (!live(pkg, activation)) throw new PluginHostError(409, `Plugin ${pkg.info.id} is disabled or unavailable`); },
+						pluginId: pkg.info.id, definition, variant,
+						signal: isSelected ? AbortSignal.any([sessionKindSignals.get(selectedKind!)!.signal, questionControllers.get(definition)!.signal]) : activation.controller.signal,
+						requireActive() {
+							if (!live(pkg, activation) || (isSelected && (activation.questions.get(definition.id) !== definition || activation.sessionKinds.get(selectedKind!.localId) !== selectedKind))) {
+								throw new PluginHostError(409, `Plugin ${pkg.info.id} is disabled or unavailable`);
+							}
+						},
 					}));
 				}
 				const problemTypes: NativePluginProblemContribution[] = [];
-				if (turn.agent === "practice") for (const definition of problems) {
-					const tool = definition.tool;
-					if (names.has(tool.toolName) || packageNames.has(tool.toolName)) throw new Error(`Plugin tool name collision: ${tool.toolName}`);
-					validatePluginSchema(createPluginProblemParameters(definition));
-					packageNames.add(tool.toolName);
-					problemTypes.push(Object.freeze({ pluginId: pkg.info.id, definition,
-						signal: AbortSignal.any([activation.controller.signal, problemControllers.get(definition)!.signal]),
+				const concludeTypes = new Map<PluginConcludeTypeDefinition, NativePluginConcludeContribution>();
+				const addConclusion = (definition: PluginConcludeTypeDefinition): NativePluginConcludeContribution => {
+					const existing = concludeTypes.get(definition);
+					if (existing) return existing;
+					const name = definition.tool.toolName;
+					if (names.has(name) || packageNames.has(name)) throw new Error(`Plugin tool name collision: ${name}`);
+					validatePluginSchema(createPluginConcludeParameters(definition));
+					packageNames.add(name);
+					const contribution = Object.freeze({ pluginId: pkg.info.id, definition,
+						signal: AbortSignal.any([sessionKindSignals.get(selectedKind!)!.signal, concludeControllers.get(definition)!.signal]),
 						requireActive() {
-							if (!live(pkg, activation) || activation.problems.get(definition.id) !== definition) throw new PluginHostError(409, `Plugin ${pkg.info.id} is disabled or unavailable`);
-						} }));
+							if (!live(pkg, activation) || activation.conclusions.get(definition.id) !== definition || activation.sessionKinds.get(selectedKind!.localId) !== selectedKind) {
+								throw new PluginHostError(409, `Plugin ${pkg.info.id} is disabled or unavailable`);
+							}
+						} });
+					concludeTypes.set(definition, contribution);
+					return contribution;
+				};
+				if (turn.agent === "practice") {
+					if (savedConclusion) addConclusion(savedConclusion);
+					for (const { definition, conclude } of pairs) {
+						const name = definition.tool.toolName;
+						if (names.has(name) || packageNames.has(name)) throw new Error(`Plugin tool name collision: ${name}`);
+						validatePluginSchema(createPluginProblemParameters(definition));
+						packageNames.add(name);
+						const close = conclude && addConclusion(conclude);
+						problemTypes.push(Object.freeze({ pluginId: pkg.info.id, definition, ...(close ? { conclude: close } : {}),
+							signal: AbortSignal.any([activation.controller.signal, problemControllers.get(definition)!.signal, ...(close ? [close.signal] : [])]),
+							requireActive() {
+								if (!live(pkg, activation) || activation.problems.get(definition.id) !== definition) throw new PluginHostError(409, `Plugin ${pkg.info.id} is disabled or unavailable`);
+								close?.requireActive();
+							} }));
+					}
 				}
 				if (!live(pkg, activation)) continue;
 				for (const name of packageNames) names.add(name);
@@ -1108,6 +1271,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				result.tools.push(...tools);
 				if (questionTypes.length) (result.questionTypes ??= []).push(...questionTypes);
 				if (problemTypes.length) (result.problemTypes ??= []).push(...problemTypes);
+				if (concludeTypes.size) (result.concludeTypes ??= []).push(...concludeTypes.values());
 				if (pkg.contributionWarning !== undefined) {
 					delete pkg.contributionWarning;
 					if (pkg.restart) pkg.info.error = pkg.restart;
@@ -1131,6 +1295,19 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		initialize: (options?: { backgroundCommunity: boolean }) => enqueue(initializeInternal)
 			.then(() => options?.backgroundCommunity ? undefined : communityStartup),
 		agentContributions,
+		/** Creation checks registration and static name collisions without invoking arbitrary tool factories. */
+		sessionKindHasRunnableTools(kind: PreparedPluginSessionKind, reservedToolNames: readonly string[]): boolean {
+			if (kind.shape === "free" || (kind.shape === "teaching" ? !kind.quizTypes : !kind.practiceLifecycle)) return true;
+			const pkg = packages.get(kind.pluginId), activation = pkg?.activation;
+			if (!pkg || !pkg.info.enabled || !activation?.ready || !live(pkg, activation) || activation.sessionKinds.get(kind.localId) !== kind) return false;
+			const runnable = (names: readonly string[]) => names.length > 0 && names.every(name => !reservedToolNames.includes(name)) && new Set(names).size === names.length;
+			if (kind.shape === "practice") {
+				const pairs = selectedPracticePairs(activation, kind);
+				return runnable([...pairs.map(pair => pair.definition.tool.toolName), ...[...new Set(pairs.map(pair => pair.conclude))].map(definition => definition.tool.toolName)]);
+			}
+			const selected = selectedQuestions(activation, kind);
+			return (["probe", "teach"] as const).some(variant => runnable(selected.flatMap(definition => definition[variant]?.toolName ?? [])));
+		},
 		resolveQuestionType(pluginId: string, typeId: string, contractVersion: number): PluginQuestionResolution {
 			assertOpen();
 			if (!initialized) throw new PluginHostError(503, "Plugin host is not initialized");
@@ -1138,7 +1315,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			if (!pkg || !pkg.info.enabled || !activation?.ready || !live(pkg, activation)) return { status: "unavailable" };
 			const definition = activation.questions.get(typeId);
 			if (!definition) return { status: "unavailable" };
-			if (definition.incompatibleContractVersions?.includes(contractVersion)) return { status: "incompatible" };
+			if (definition.incompatibleContractVersions?.includes(contractVersion)) return { status: "incompatible", ...(definition.availability ? { availability: definition.availability } : {}) };
 			if (definition.contractVersion !== contractVersion) return { status: "unavailable" };
 			return { status: "available", definition, signal: AbortSignal.any([activation.controller.signal, questionControllers.get(definition)!.signal]),
 				requireActive() {
@@ -1159,10 +1336,64 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					if (!live(pkg, activation) || activation.problems.get(typeId) !== definition) throw new PluginHostError(409, `Plugin ${pkg.info.id} is disabled or unavailable`);
 				} };
 		},
+		/** Exact live lookup of a plugin session kind by full id. */
+		resolveSessionKind(id: string): PluginSessionKindResolution {
+			assertOpen();
+			if (!initialized) throw new PluginHostError(503, "Plugin host is not initialized");
+			const [pluginId = "", localId = ""] = typeof id === "string" ? id.split(":") : [];
+			const pkg = packages.get(pluginId), activation = pkg?.activation;
+			const pluginName = pkg?.info.manifest?.name ?? pluginId;
+			if (!pkg || !pkg.info.enabled || !activation?.ready || !live(pkg, activation)) return { status: "unavailable", pluginId, pluginName };
+			const definition = activation.sessionKinds.get(localId);
+			if (!definition || definition.id !== id) return { status: "unavailable", pluginId, pluginName };
+			return { status: "available", pluginId, pluginName, definition, signal: sessionKindSignals.get(definition)!.signal,
+				requireActive() {
+					if (!live(pkg, activation) || activation.sessionKinds.get(localId) !== definition) throw new PluginHostError(409, `Plugin ${pluginId} is disabled or unavailable`);
+				} };
+		},
+		/** Exact live lookup of a plugin record kind by full id. */
+		resolveRecordKind(id: string): PluginRecordKindResolution {
+			assertOpen();
+			if (!initialized) throw new PluginHostError(503, "Plugin host is not initialized");
+			const [pluginId = "", localId = ""] = typeof id === "string" ? id.split(":") : [];
+			const pkg = packages.get(pluginId), activation = pkg?.activation;
+			if (!pkg || !pkg.info.enabled || !activation?.ready || !live(pkg, activation) || !activation.dataDirectory) return { status: "unavailable", pluginId };
+			const definition = activation.recordKinds.get(localId);
+			if (!definition || definition.id !== id) return { status: "unavailable", pluginId };
+			let ledger: ReturnType<typeof createPluginRecordCoverage> | undefined;
+			return { status: "available", pluginId, definition,
+				get coverage() {
+					return ledger ??= createPluginRecordCoverage({
+						resolveRoot: () => safePluginDataDirectory(directory, pluginId, coreData),
+						localRecordId: localId, authFile: deps.authFile ?? AUTH_FILE,
+					});
+				},
+				signal: activation.controller.signal, registrationSignal: recordKindControllers.get(definition)!.signal, storageOwner: activation,
+				requireActive() {
+					if (!live(pkg, activation) || activation.recordKinds.get(localId) !== definition) throw new PluginHostError(409, `Plugin ${pluginId} is disabled or unavailable`);
+				} };
+		},
 		conflicts(): { id: string; error: string }[] { assertOpen(); return conflicts.map(value => ({ ...value })); },
 		list(): PluginInfo[] {
 			assertOpen();
-			return [...packages.values()].map(({ info }) => ({ ...info, ...(info.manifest ? { manifest: { ...info.manifest } } : {}) })).sort((a, b) => a.id.localeCompare(b.id));
+			const liveActivation = (pkg: Package) => {
+				const activation = pkg.activation;
+				return pkg.info.enabled && activation?.ready && live(pkg, activation) ? activation : undefined;
+			};
+			const sessionSummaries = (pkg: Package): PluginSessionKindSummary[] | undefined => {
+				const activation = liveActivation(pkg);
+				if (!activation?.sessionKinds.size) return undefined;
+				return [...activation.sessionKinds.values()].map(kind => ({ id: kind.id, label: kind.label, ...(kind.record !== undefined ? { record: kind.record } : {}), shape: kind.shape, ...(kind.icon ? { icon: kind.icon } : {}) }));
+			};
+			const recordSummaries = (pkg: Package): PluginRecordKindSummary[] | undefined => {
+				const activation = liveActivation(pkg);
+				if (!activation?.recordKinds.size) return undefined;
+				return [...activation.recordKinds.values()].map(kind => ({ id: kind.id, label: kind.label, chunkTokens: kind.chunkTokens, purge: kind.purge !== undefined }));
+			};
+			return [...packages.values()].map(pkg => {
+				const { info } = pkg, sessionKinds = sessionSummaries(pkg), recordKinds = recordSummaries(pkg);
+				return { ...info, ...(info.manifest ? { manifest: { ...info.manifest } } : {}), ...(sessionKinds ? { sessionKinds } : {}), ...(recordKinds ? { recordKinds } : {}) };
+			}).sort((a, b) => a.id.localeCompare(b.id));
 		},
 		communityEnabled: () => communityEnabled,
 		communityModeError: () => communityModeError,
