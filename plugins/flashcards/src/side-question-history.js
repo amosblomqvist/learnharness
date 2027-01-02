@@ -35,7 +35,7 @@ function afterDialogCloses(root, anchor, close, signal, next) {
   queueMicrotask(finish);
 }
 
-export function mountSideQuestionHistory({ ctx, container, signal, button, dialog }) {
+export function mountSideQuestionHistory({ ctx, container, signal, dialog }) {
   if (typeof ctx.ui?.openSideQuestion !== 'function') return;
   const footer = el('footer', 'fc-side-history');
   container.append(footer);
@@ -94,5 +94,8 @@ export function mountSideQuestionHistory({ ctx, container, signal, button, dialo
       });
     }, 'Done');
   }
-  button(footer, title, openHistory, signal, { variant: 'ghost' });
+  const opener = el('button', 'fc-side-history-link', title);
+  opener.type = 'button';
+  opener.addEventListener('click', openHistory, { signal });
+  footer.append(opener);
 }
