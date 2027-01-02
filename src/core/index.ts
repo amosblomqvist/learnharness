@@ -45,6 +45,7 @@ export * from "./math-delims.ts";
 // and the input-events contract — all
 // pure logic, browser-safe.
 export * from "./native-messages.ts";
+export * from "./session-view-messages.ts";
 export * from "./random-id.ts";
 export { copyImmutableData } from "./immutable-data.ts";
 export * from "./compaction.ts";

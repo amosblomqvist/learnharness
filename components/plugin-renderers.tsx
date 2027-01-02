@@ -82,6 +82,7 @@ export function PluginCodeBlock({ language, source, meta, incomplete, fallback, 
  * payload exists. Never serialize image bytes/base64 into the transcript. */
 export function nativeToolResultText(result: PluginToolRenderProps["result"]): string | undefined {
 	if (!result) return;
+	if (!Array.isArray(result.content)) return typeof result.content === "string" ? result.content : undefined;
 	return result.content.map(block => block.type === "text" ? block.text : `[Image attached to the model: ${block.mimeType}]`).join("\n");
 }
 

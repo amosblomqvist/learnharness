@@ -1,5 +1,5 @@
 import { chatRecordTarget, classifyChatSessionKind, compactionInFlight, deleteChatSession, getChat, getPluginHost, isTurnRunning, sessionCoverageOf, sessionCost, sessionKindStatus, stores, turnFailure, type ChatDeleteMode, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, pluginProblemAvailabilityOf, projectChatClientMessages, projectNativePoseMessages, sideChats } from "@/src/server";
-import { pendingPluginQuestionOf, activeProblemOf } from "@/src/core";
+import { pendingPluginQuestionOf, activeProblemOf, packSessionMessages, SESSION_VIEW_MEDIA_TYPE } from "@/src/core";
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
 	const { id } = await params;
@@ -47,8 +47,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 	const { imageSnapshots: _imageSnapshots, sessionKindBinding: _sessionKindBinding, antigravityResume: _nativeSession, ...record } = chat;
 	const { messages, dismissOnly } = projectChatClientMessages(chat);
 	const projected = { ...record, messages, ...(record.sideChats ? { sideChats: sideChats.projectThreads(chat) } : {}) };
+	const sessionView = req.headers.get("Accept") === SESSION_VIEW_MEDIA_TYPE;
 	return Response.json({
 		...projected,
+		messages: sessionView ? packSessionMessages(messages) : messages,
 		pluginQuestionAvailability: pluginQuestionAvailabilityOf(projected, dismissOnly ? undefined : liveHost?.resolveQuestionType),
 		pluginProblemAvailability: pluginProblemAvailabilityOf(projected, liveHost?.resolveProblemType),
 		pricing: sessionCost(chat),
@@ -58,7 +60,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 		compacting: compactionInFlight(id),
 		coverage,
 		...(session.status !== "native" ? { sessionKind: sessionKindStatus(session) } : {}),
-	});
+	}, { headers: { Vary: "Accept", ...(sessionView && { "Content-Type": SESSION_VIEW_MEDIA_TYPE, "Cache-Control": "no-store" }) } });
 }
 
 /**

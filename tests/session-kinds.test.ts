@@ -15,6 +15,7 @@ import { after, describe, it } from "node:test";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import type { PluginBackendContext, PluginRecordBatch } from "../src/core/plugins.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
+import { SESSION_VIEW_MEDIA_TYPE, unpackSessionMessages } from "../src/core/session-view-messages.ts";
 import { createBoundFixtureChat } from "./helpers/bound-chat.ts";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-session-kinds-"));
@@ -590,6 +591,11 @@ describe("P5 — unavailable kinds open read-only and refuse model work honestly
 			const view = await get.json() as { sessionKind: unknown; coverage: { record: unknown } };
 			assert.deepEqual(view.sessionKind, { id: LESSON, available: false, shape: "teaching", pluginId: PLUGIN, pluginName: "Session kinds fixture", reason: "The session kind from the “Session kinds fixture” plugin is unavailable." });
 			assert.deepEqual(view.coverage.record, { id: NOTEBOOK, label: null, chunkTokens: null, available: false });
+			const packed = await getChatRoute(new Request(`http://fixture/api/chats/${chat.id}`, { headers: { Accept: SESSION_VIEW_MEDIA_TYPE } }), { params: Promise.resolve({ id: chat.id }) });
+			const dto = await packed.json();
+			assert.equal(packed.status, 200);
+			assert.deepEqual({ ...dto, messages: unpackSessionMessages(dto.messages) }, view, "packing preserves unavailable-session projection and metadata");
+			assert.ok(!("sessionKindBinding" in dto), "saved authority never crosses the internal transport");
 			const coverageOnly = await getChatRoute(new Request(`http://fixture/api/chats/${chat.id}?view=coverage`), { params: Promise.resolve({ id: chat.id }) });
 			assert.deepEqual(await coverageOnly.json(), { coverage: view.coverage });
 		});

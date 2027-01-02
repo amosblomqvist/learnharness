@@ -121,6 +121,19 @@ describe("chat server render (React development build)", () => {
 		});
 	}
 
+	it("binds saved research notices correctly when the ACK has legacy text or no content", () => {
+		const notice = buildAbortSteer(researchJob);
+		for (const [content, status] of [
+			[`Dispatched (job ${researchJob.id}).`, "dispatch-settled"],
+			["Dispatched (job another-job).", "dispatch-unavailable"], [undefined, "dispatch-settled"],
+		] as const) {
+			const step = toolStep("research").map(message => message.role === "toolResult" ? { ...message, content } : message);
+			const html = renderChat(JSON.parse(JSON.stringify([...step, notice])));
+			assert.ok(html.includes(`data-testid="${status}"`));
+			assert.match(html, /data-testid="job-aborted-badge"/);
+		}
+	});
+
 	it("uses the exact saved return over a running or contradictory terminal job", () => {
 		for (const [jobStatus, expected, result] of [
 			["running", "finished", researchFinished], ["running", "failed", researchFailed],
