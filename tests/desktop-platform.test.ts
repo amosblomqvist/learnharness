@@ -68,7 +68,7 @@ describe("desktop development startup", () => {
 				if (id === "electron") return electron;
 				if (id === "node:fs") return { mkdirSync() {}, appendFileSync() {} };
 				if (id === "./dev-server-readiness.cjs") return { waitForDevServer: (url: string, options: { signal: AbortSignal }) => {
-					assert.equal(url, devUrl);
+					assert.equal(url, new URL("/plugin-loader.js", devUrl).href);
 					assert.equal(options.signal.aborted, false);
 					return new Promise<void>(resolve => { respond = resolve; });
 				} };
