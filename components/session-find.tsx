@@ -96,7 +96,7 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 	const indexRef = useRef(-1);
 	const identityRef = useRef<SessionRangeIdentity | null>(null);
 	const lastQueryRef = useRef("");
-	const selectFirstRef = useRef(false);
+	const pendingOldestJump = useRef(false);
 	const cancelSearch = useRef<(() => void) | null>(null);
 	const refreshSearch = useRef<(() => void) | null>(null);
 	const indexLease = useRef<{ index: ReturnType<typeof createSessionFindIndex>; dispose: () => void } | null>(null);
@@ -118,6 +118,7 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 	}, []);
 
 	const close = useCallback(() => {
+		pendingOldestJump.current = false;
 		discardIndex();
 		finishHistory?.();
 		setReady(false);
@@ -183,7 +184,6 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 		const changedQuery = lastQueryRef.current !== query;
 		if (changedQuery) {
 			lastQueryRef.current = query;
-			selectFirstRef.current = true;
 			indexRef.current = -1;
 			identityRef.current = null;
 			rangesRef.current = [];
@@ -193,8 +193,11 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 		let olderTimer: number | undefined;
 		let requestedOlder = false;
 		const finish = (ranges: Range[]) => {
-			const selectFirst = selectFirstRef.current && ranges.length > 0;
-			let active = selectFirst ? 0 : ranges.findIndex((range) => sameSessionRange(range, identityRef.current));
+			// The earliest mounted result is provisional until the whole history
+			// has been scanned. Only a fresh, unnavigated query jumps to its first hit.
+			const selectFirst = renderFrom === 0 && pendingOldestJump.current;
+			if (selectFirst) pendingOldestJump.current = false;
+			let active = selectFirst && ranges.length ? 0 : ranges.findIndex((range) => sameSessionRange(range, identityRef.current));
 			if (active < 0 && ranges.length) active = Math.max(0, Math.min(indexRef.current, ranges.length - 1));
 			rangesRef.current = ranges;
 			indexRef.current = active;
@@ -203,10 +206,7 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 				? old : { query, index: active, count: ranges.length, renderFrom });
 			setReady(true);
 			publishHighlights(ranges, active);
-			if (selectFirst && ranges[active]) {
-				selectFirstRef.current = false;
-				scrollSessionTarget(ranges[active]!, scope, scrollContextRef.current, { revealMathX: true });
-			}
+			if (selectFirst && ranges[active]) scrollSessionTarget(ranges[active]!, scope, scrollContextRef.current, { revealMathX: true });
 			if (renderFrom > 0 && loadMore && !requestedOlder) {
 				// Finish one batch's DOM work before asking React for another.
 				requestedOlder = true;
@@ -240,6 +240,8 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 	const step = (direction: 1 | -1) => {
 		if (!ready || !query || result.query !== query) return;
 		const ranges = rangesRef.current;
+		if (!ranges.length) return;
+		pendingOldestJump.current = false;
 		const index = stepSessionMatch(indexRef.current, ranges.length, direction);
 		indexRef.current = index;
 		identityRef.current = ranges[index] ? sessionRangeIdentity(ranges[index]!) : null;
@@ -283,6 +285,7 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 				value={query}
 				onChange={(event) => {
 					const next = event.target.value;
+					pendingOldestJump.current = !!next;
 					if (next) {
 						cancelSearch.current?.();
 						clearSessionFindHighlights();

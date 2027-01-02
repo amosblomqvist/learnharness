@@ -75,7 +75,7 @@ describe("sessionFindRanges — the displayed-text DOM seam", () => {
 	});
 
 	it("matches phrases across inline math even when its layout child is blockified", () => {
-		const { document: doc, window: view } = parseHTML(`<div data-session-find-root class="lh-transcript-column">
+		const { document: doc, window: view } = parseHTML(`<div data-session-find-root data-session-find-transcript class="lh-transcript-column">
 			<p style="display:block">let <span class="katex"><span class="katex-html" style="display:block">x</span></span> vary</p>
 			<p style="display:block">use <span class="lh-nobreak"><span class="lh-nobreak-flow" style="display:block">(<span class="katex"><span class="katex-html">y</span></span>),</span></span> then continue</p>
 			<p style="display:block">display <span class="katex-display"><span class="katex"><span class="katex-html" style="display:block">z</span></span></span> separately</p>
@@ -218,9 +218,12 @@ describe("session search index", () => {
 	});
 });
 
-for (const oldestOnly of [false, true]) it(oldestOnly
-	? "Find replaces an in-flight query, reaches the oldest-only match and closes without another history load"
-	: "opens without loading history, then includes older matches while retaining the active passage", async () => {
+for (const scenario of ["fresh", "next", "previous", "reopen"] as const) it({
+	fresh: "Find waits for a complete count before jumping to the oldest match of a new query",
+	next: "Find keeps the result chosen with Next before the oldest result loads",
+	previous: "Find keeps the result chosen with Previous before the oldest result loads",
+	reopen: "Find cancels a replaced or closed query and reopens without scrolling",
+}[scenario], async () => {
 	document.body.innerHTML = '<div id="session-find-fixture"></div>';
 	Object.defineProperty(document, "oninput", { configurable: true, value: null });
 	const restore = installModalDom(dom);
@@ -263,19 +266,36 @@ for (const oldestOnly of [false, true]) it(oldestOnly
 	});
 	let requested = 0;
 	let loadOlder: () => void = () => {};
+	const jumps: number[] = [];
+	// Geometry stub for the real scrollSessionTarget call. Distinguish the
+	// actual passage scrolled to from mere changes to the displayed count.
+	const originalCreateRange = Object.getOwnPropertyDescriptor(document, "createRange");
+	Object.defineProperty(document, "createRange", { configurable: true, value: () => ({
+		setStart(this: Range, node: Node, offset: number) { Object.assign(this, { startContainer: node, startOffset: offset }); },
+		setEnd(this: Range, node: Node, offset: number) { Object.assign(this, { endContainer: node, endOffset: offset }); },
+		getBoundingClientRect(this: Range) { return { top: Number(this.startContainer.parentElement?.dataset.findTop) }; },
+	}) });
 	function Fixture() {
-		const [renderFrom, setRenderFrom] = useState(1);
+		const [renderFrom, setRenderFrom] = useState(2);
 		const transcript = useRef<HTMLDivElement>(null);
-		const scroll = useRef(null);
+		const scroll = useRef({ scrollRef: Object.assign(() => {}, { current: null as HTMLElement | null }), stopScroll: () => {} });
+		const reportTranscript = useCallback((element: HTMLDivElement | null) => {
+			transcript.current = scroll.current.scrollRef.current = element;
+			if (element) {
+				element.scrollTop = 0;
+				element.scrollTo = ((options: ScrollToOptions) => { jumps.push(options.top!); }) as typeof element.scrollTo;
+			}
+		}, []);
 		const loadMore = useCallback(() => {
 			requested++;
-			loadOlder = () => setRenderFrom(0);
+			loadOlder = () => setRenderFrom(from => from - 1);
 		}, []);
 		return <>
 			<SessionFind scopeRef={transcript} scrollContextRef={scroll} history={{ renderFrom, loadMore }} />
-			<div ref={transcript} data-session-find-root="" data-session-find-transcript="">
-				{renderFrom === 0 && <p>older needle oldest-only</p>}
-				<p>recent needle</p>
+			<div ref={reportTranscript} data-session-find-root="" data-session-find-transcript="">
+				{renderFrom === 0 && <p data-find-top="116">oldest needle oldest-only</p>}
+				{renderFrom <= 1 && <p data-find-top="316">middle needle</p>}
+				<p data-find-top="516">newest needle</p>
 			</div>
 		</>;
 	}
@@ -287,40 +307,57 @@ for (const oldestOnly of [false, true]) it(oldestOnly
 		assert.equal(requested, 0);
 		assert.equal(scope().childElementCount, 1);
 
-		if (oldestOnly) {
+		const retained = scenario === "reopen";
+		if (retained) {
 			await type("not-the-final-query");
 			assert.equal(frames.size, 1);
 		}
-		await type(oldestOnly ? "oldest-only" : "needle");
+		await type(retained ? "oldest-only" : "needle");
 		assert.equal(count(), "…");
-		await close();
-		await act(async () => new Promise((resolve) => setTimeout(resolve, 12)));
-		assert.equal(requested, 0, "closing cancels a search before its older-history request");
+		if (retained) {
+			await close();
+			await act(async () => new Promise((resolve) => setTimeout(resolve, 12)));
+			assert.equal(requested, 0, "closing cancels a search before its older-history request");
+			await open();
+		}
 
-		await open();
-		await until(() => count() === (oldestOnly ? "0/0+" : "1/1+") && requested === 1);
+		await until(() => count() === (retained ? "0/0+" : "1/1+") && requested === 1);
+		assert.deepEqual(jumps, [], "the newest result is provisional, not a jump");
 		await act(async () => loadOlder());
-		await until(() => count() === (oldestOnly ? "1/1" : "2/2"));
-		assert.equal(scope().childElementCount, 2);
-		assert.equal(requested, 1);
-		if (oldestOnly) {
+		await until(() => count() === (retained ? "0/0+" : "2/2+") && requested === 2);
+		assert.deepEqual(jumps, [], "the middle result is also provisional");
+		const navigated = scenario === "next" || scenario === "previous";
+		if (navigated) {
+			const label = scenario === "next" ? "Next match" : "Previous match";
+			await act(async () => host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click());
+			assert.equal(count(), "1/2+");
+			assert.deepEqual(jumps, [300], "the learner chooses the middle result while the count is partial");
+		}
+		await act(async () => loadOlder());
+		const finalCount = retained ? "1/1" : navigated ? "2/3" : "1/3";
+		await until(() => count() === finalCount);
+		assert.equal(scope().childElementCount, 3);
+		const expectedJumps = retained ? [] : navigated ? [300] : [100];
+		assert.deepEqual(jumps, expectedJumps, "complete search only scrolls for a fresh, unnavigated query");
+		await close();
+		await open();
+		await until(() => count() === finalCount);
+		assert.deepEqual(jumps, expectedJumps, "reopening does not scroll to the retained match");
+		assert.equal(requested, 2, "reopening does not request complete history again");
+		if (retained) {
 			await act(async () => {
 				const event = new dom.window.Event("keydown", { bubbles: true, cancelable: true });
-				Object.defineProperty(event, "key", {value: "Enter"});
+				Object.defineProperty(event, "key", { value: "Enter" });
 				input().dispatchEvent(event);
 				assert.ok(event.defaultPrevented, "Find's Enter never submits the lesson");
 			});
 			assert.equal(count(), "1/1", "keyboard navigation wraps within the oldest-only hit");
-		} else {
-			await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Previous match"]')!.click());
-			assert.equal(count(), "1/2", "the newly loaded earlier hit is a normal navigable result");
+			assert.deepEqual(jumps, [100]);
 		}
-		await close();
-		await open();
-		await until(() => count() === (oldestOnly ? "1/1" : "1/2"));
-		assert.equal(requested, 1, "reopening retains the selected hit and does not request complete history again");
 	} finally {
 		await act(async () => view.unmount());
+		if (originalCreateRange) Object.defineProperty(document, "createRange", originalCreateRange);
+		else Reflect.deleteProperty(document, "createRange");
 		if (savedSelect) Object.defineProperty(inputProto, "select", savedSelect);
 		else Reflect.deleteProperty(inputProto, "select");
 		restore();

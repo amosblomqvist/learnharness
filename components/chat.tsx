@@ -1211,6 +1211,19 @@ export function Chat({
 		scrollElement: transcriptElement, scrollContext: scrollContextRef,
 		loadButton: loadOlderButton, renderFrom, prepend: prependHistory,
 	});
+	const focusedFollowingButton = useRef<HTMLButtonElement | null>(null);
+	const loadFollowingFromButton = (event: React.MouseEvent<HTMLButtonElement>) => {
+		const button = event.currentTarget;
+		focusedFollowingButton.current = button.ownerDocument.activeElement === button ? button : null;
+		loadFollowing();
+	};
+	useLayoutEffect(() => {
+		const button = focusedFollowingButton.current;
+		focusedFollowingButton.current = null;
+		if (!button || button.isConnected) return;
+		const doc = button.ownerDocument;
+		if (!doc.activeElement || doc.activeElement === doc.body) restoreLoadFocus();
+	}, [gap, restoreLoadFocus]);
 	const closeFindHistory = useCallback(() => {
 		cancelPendingAnchor();
 		const position = findReadingPosition(transcriptColumnRef.current, transcriptElement);
@@ -2297,7 +2310,7 @@ export function Chat({
 			if (gap && unit >= gap.end && !gapButton) {
 				gapButton = true;
 				groups.push({ key: "history:following", entries: [{ key: "load", kind: "cut", node:
-					<button type="button" onClick={loadFollowing} data-session-find-exclude="" className="self-center rounded-sm px-2 py-1 font-ui text-xs text-muted-foreground hover:text-foreground focus-visible:outline-primary">
+					<button type="button" onClick={loadFollowingFromButton} data-session-find-exclude="" className="self-center rounded-sm px-2 py-1 font-ui text-xs text-muted-foreground hover:text-foreground focus-visible:outline-primary">
 						Load following messages
 					</button> }] });
 			}

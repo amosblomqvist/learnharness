@@ -342,10 +342,13 @@ File-path attachment chips and drag-and-drop keep their existing behavior.
   open, focuses that view's search instead. In a session, opens a
   literal, case-insensitive search of displayed session text, including offscreen
   scroll content but excluding hidden/collapsed content, draft fields, and embedded
-  documents. **Enter / Shift+Enter** in the Find field move to the next/previous
-  match with wrap. **Esc** closes Find, clears highlights, and restores prior
-  focus. Reopening retains the query and reading position within that session;
-  changing sessions resets Find. A foreground menu/dialog takes priority.
+  documents. In long sessions, `+` marks a partial count while earlier messages
+  load. A new search jumps to its oldest match once counting finishes, unless
+  you already chose a match with **Enter / Shift+Enter** or the arrow buttons.
+  These controls move to the next/previous available match with wrap.
+  **Esc** closes Find, clears highlights, and restores prior focus. Reopening
+  retains the query and reading position within that session; changing sessions
+  resets Find. A foreground menu/dialog takes priority.
 
 ## Maintainer entry points
 
