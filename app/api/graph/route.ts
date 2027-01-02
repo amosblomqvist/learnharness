@@ -1,4 +1,4 @@
-import { graphView } from "@/src/server";
+import { graphViewJsonAsync } from "@/src/server";
 
 /**
  * The home graph view's data endpoint (W4; vision §1 "Home page") — thin
@@ -9,5 +9,8 @@ import { graphView } from "@/src/server";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-	return Response.json(graphView());
+	const bytes = await graphViewJsonAsync();
+	return new Response(bytes, {
+		headers: { "Content-Type": "application/json" },
+	});
 }

@@ -1,17 +1,28 @@
 import { extractionError, isChatExtractionRunning } from "../agent/subagents/extraction.ts";
-import { coverageOf, rawCoverageSlots } from "../core/coverage.ts";
+import { coverageOf, coverageSlots, rawCoverageSlots } from "../core/coverage.ts";
 import { captureRecordTranscript, recordExtractionCoverage } from "../core/record-extraction-plan.ts";
 import { titleFromPrompt, type SavedChatRecord } from "../core/contracts.ts";
 import { extractionEnabled } from "../core/settings-resolution.ts";
+import { chatStore as defaultChatStore, getCachedCoverageSlots, getChatForRead as getChatStoreForRead, listChatsAsync as listChatsStoreAsync } from "../store/chats.ts";
 import { chatDeletionReserved } from "./chat-deletion-reservation.ts";
 import { extraction } from "./chat-handler.ts";
 import { chatRecordTarget, pluginRecordExtractionEnabled, type ChatRecordTarget } from "./record-kinds.ts";
 import { classifyChatSessionKind, sessionKindHost } from "./session-kinds.ts";
 import { effectiveSettings, stores } from "./stores.ts";
 import { projectNativePoseMessages } from "./antigravity-pose.ts";
+import { hasAnyNativeTurnFailure } from "./turn-runs.ts";
 
 export const { createChat, getChat } = stores.chatStore;
-export const listChats = () => stores.chatStore.listChats(record => projectNativePoseMessages(record));
+export const getChatForRead = (id: string): Readonly<NonNullable<ReturnType<typeof getChatStoreForRead>>> | null =>
+	stores.chatStore === defaultChatStore ? getChatStoreForRead(id) : stores.chatStore.getChat(id);
+export const listChats = () =>
+	hasAnyNativeTurnFailure()
+		? stores.chatStore.listChats(record => projectNativePoseMessages(record))
+		: stores.chatStore.listChats();
+export const listChatsAsync = () =>
+	stores.chatStore === defaultChatStore && !hasAnyNativeTurnFailure()
+		? listChatsStoreAsync()
+		: Promise.resolve(listChats());
 export { titleFromPrompt };
 export { deleteChatSession, type ChatDeleteOutcome } from "./chat-deletion.ts";
 export type { ChatDeleteMode, ChatDeletionStats } from "../core/graph-deletion.ts";
@@ -71,7 +82,10 @@ export function sessionCoverageOf(record: SavedChatRecord, target: ChatRecordTar
 	} else {
 		// Native graph coverage retains its own projection and metrics.
 		entries = target.status === "graph" ? target.coverage.read() : [];
-		cov = coverageOf(record.messages, entries, chatId, pluginKind && target.status !== "graph" ? rawCoverageSlots : undefined);
+		const slotsOf = pluginKind && target.status !== "graph"
+			? rawCoverageSlots
+			: () => getCachedCoverageSlots(record, coverageSlots);
+		cov = coverageOf(record.messages, entries, chatId, slotsOf);
 		totalMessages = cov.slots.length;
 	}
 	let lastFoldedAt: string | null = null;

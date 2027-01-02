@@ -227,22 +227,29 @@ export function pluginQuestionCompatibilityAppends(record: { messages: LhMessage
 	return unreadable?.quietEligible ? [cancellation(unreadable.occurrence, unreadable.questionId, "unreadable-protocol")] : [];
 }
 
-/** Re-read after startup awaits; never write over an active native turn. No migration or wake. */
-export async function reconcilePluginQuestionCompatibility(chatStore: ChatStore, chatId: string, isCurrent?: (record: NonNullable<ReturnType<ChatStore["getChat"]>>) => boolean): Promise<void> {
-	if (isTurnRunning(chatId)) return;
-	const initial = chatStore.getChat(chatId);
-	if (!initial) return;
+/** Re-read after startup awaits; never write over an active native turn. No migration or wake.
+ *  Returns true if it awaited or wrote (so callers know whether a preloaded chat must be re-read). */
+export async function reconcilePluginQuestionCompatibility(
+	chatStore: ChatStore,
+	chatId: string,
+	isCurrent?: (record: NonNullable<ReturnType<ChatStore["getChat"]>>) => boolean,
+	preloaded?: NonNullable<ReturnType<ChatStore["getChat"]>>,
+): Promise<boolean> {
+	if (isTurnRunning(chatId)) return false;
+	const initial = preloaded ?? chatStore.getChat(chatId);
+	if (!initial) return false;
 	const initialMessages = projectNativePoseMessages(initial);
-	if (!pendingPluginQuestionOf(initialMessages) && !unreadablePending(initialMessages)) return;
+	if (!pendingPluginQuestionOf(initialMessages) && !unreadablePending(initialMessages)) return false;
 	let host: Awaited<ReturnType<typeof getPluginHost>>;
-	try { host = await getPluginHost(); } catch { return; } // unavailable keeps the saved question pending
-	if (isTurnRunning(chatId)) return;
+	try { host = await getPluginHost(); } catch { return true; } // unavailable keeps the saved question pending
+	if (isTurnRunning(chatId)) return true;
 	const record = chatStore.getChat(chatId);
 	// Read-only plugin history must stay byte-for-byte unchanged, even if a
 	// pending question's live registration asks for compatibility cancellation.
-	if (!record || (isCurrent ? !isCurrent(record) : classifyChatSessionKind(record, host).status === "unavailable")) return;
+	if (!record || (isCurrent ? !isCurrent(record) : classifyChatSessionKind(record, host).status === "unavailable")) return true;
 	const appends = pluginQuestionCompatibilityAppends({ messages: projectNativePoseMessages(record) }, (pluginId, typeId, version) => host.resolveQuestionType(pluginId, typeId, version));
-	if (!appends.length) return;
+	if (!appends.length) return true;
 	chatStore.saveMessages(chatId, [...record.messages, ...appends]);
 	emit("record-changed", { chatId });
+	return true;
 }

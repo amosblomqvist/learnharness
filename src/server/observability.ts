@@ -20,10 +20,11 @@
  */
 
 import { extractionStatuses, type ExtractionPhase } from "../agent/subagents/extraction.ts";
-import { chatStore } from "../store/chats.ts";
-import { graphRevision } from "./graph.ts";
+import { chatStore, getChatTitlesAsync } from "../store/chats.ts";
+import { jobStore as defaultJobStore, listMatchingJobsAsync } from "../store/jobs.ts";
+import { graphRevision, graphRevisionAsync } from "./graph.ts";
 import { catalogContextLimits } from "./model-catalog.ts";
-import { recoverStaleJobs } from "./jobs.ts";
+import { recoverStaleJobs, recoverStaleJobsAsync } from "./jobs.ts";
 import { jobCost } from "./pricing.ts";
 import { pluginWorkerActivities, type PluginWorkerActivity } from "./plugin-worker-activity.ts";
 import { stores } from "./stores.ts";
@@ -87,59 +88,118 @@ export interface ActivityExtraction {
  *  graph changed underneath me" (a merge landed, a deletion purged) and
  *  refetch clusters/layout. Reads never move it; the DELETE response
  *  returns the same stamp. */
+function assembleActivityFeed(
+	runningJobs: readonly JobRecord[],
+	chatTitles: ReadonlyMap<string, string>,
+	revision: number,
+): {
+	jobs: ActivityJob[];
+	pluginWorkers: ActivityPluginWorker[];
+	extractions: ActivityExtraction[];
+	graphRevision: number;
+} {
+	const rawPluginWorkers = pluginWorkerActivities();
+	let limits: Map<string, number> | undefined;
+	const limitOf = (model: string): number | null => {
+		limits ??= catalogContextLimits();
+		return limits.get(model) ?? null;
+	};
+	const jobs: ActivityJob[] = [];
+	for (const job of runningJobs) {
+		const title = chatTitles.get(job.chatId);
+		if (title === undefined) continue;
+		jobs.push({
+			...job,
+			costUsd: jobCost(job),
+			title: title ?? job.chatId,
+			contextLimit: job.usage ? limitOf(job.usage.model) : null,
+		});
+	}
+	const extractions: ActivityExtraction[] = extractionStatuses().map((run) => {
+		const existingTitle = chatTitles.get(run.chatId);
+		return {
+			id: run.part ? `${run.chatId}#${run.part.i}` : run.chatId,
+			chatId: run.chatId,
+			...(run.kind === "chat" && existingTitle !== undefined ? { sessionId: run.chatId } : {}),
+			part: run.part,
+			// The run's own label never reaches this feed (unlike the graph
+			// status route) — the chat store's title, or the bare id for notes
+			// sources, plus the chunk suffix when the source fanned out.
+			title:
+				(run.label ?? existingTitle ?? run.chatId) +
+				(run.part ? ` · ${run.part.i}/${run.part.n}` : ""),
+			phase: run.phase,
+			startedAt: run.startedAt,
+		};
+	});
+	// A native createBackgroundTool job already owns its worker row and durable END.
+	// Acceptance and job linkage are synchronous, so the queued→running bridge
+	// cannot briefly expose both representations.
+	const linked = new Set(jobs.flatMap(job => job.kind === "plugin" && job.plugin?.taskId
+		? [`${job.plugin.pluginId}:${job.plugin.taskId}`] : []));
+	const pluginWorkers: ActivityPluginWorker[] = rawPluginWorkers
+		.filter(task => !linked.has(task.id))
+		.map(task => ({ ...task, costUsd: jobCost(task),
+			contextLimit: task.usage ? limitOf(task.usage.model) : null }))
+		.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+	// oldest-first on last activity: the stable blob order (ISO strings sort chronologically)
+	jobs.sort((a, b) => (a.updatedAt ?? "").localeCompare(b.updatedAt ?? ""));
+	return {
+		jobs,
+		pluginWorkers,
+		extractions: extractions.sort((a, b) => a.startedAt - b.startedAt),
+		graphRevision: revision,
+	};
+}
+
+function runningJobsByChat(chats: readonly { id: string }[]): JobRecord[] {
+	const chatIds = chats.map((chat) => chat.id);
+	const jobsByChat = stores.jobStore.listJobsByChat
+		? stores.jobStore.listJobsByChat(chatIds)
+		: new Map(chatIds.map((chatId) => [
+			chatId,
+			// eslint-disable-next-line no-restricted-syntax -- compatibility fallback only when a test mock omits optional listJobsByChat
+			stores.jobStore.listJobs(chatId),
+		]));
+	const runningJobs: JobRecord[] = [];
+	for (const chat of chats) {
+		for (const job of jobsByChat.get(chat.id) ?? []) {
+			if (job.status === "running") runningJobs.push(job);
+		}
+	}
+	return runningJobs;
+}
+
 export function activityFeed(): {
 	jobs: ActivityJob[];
 	pluginWorkers: ActivityPluginWorker[];
 	extractions: ActivityExtraction[];
 	graphRevision: number;
 } {
-	const chats = chatStore.listChats();
-	const limits = catalogContextLimits();
-	const jobs: ActivityJob[] = [];
 	if (process.env.NODE_ENV !== "test") recoverStaleJobs();
-	const jobsByChat = stores.jobStore.listJobsByChat(chats.map((chat) => chat.id));
-	for (const chat of chats) {
-		for (const job of jobsByChat.get(chat.id) ?? []) {
-			if (job.status === "running") {
-				jobs.push({
-					...job,
-					costUsd: jobCost(job),
-					title: chat.title ?? chat.id,
-					contextLimit: job.usage ? (limits.get(job.usage.model) ?? null) : null,
-				});
-			}
-		}
-	}
-	const extractions: ActivityExtraction[] = extractionStatuses().map((run) => ({
-		id: run.part ? `${run.chatId}#${run.part.i}` : run.chatId,
-		chatId: run.chatId,
-		...(run.kind === "chat" && chats.some(chat => chat.id === run.chatId) ? { sessionId: run.chatId } : {}),
-		part: run.part,
-		// The run's own label never reaches this feed (unlike the graph
-		// status route) — the chat store's title, or the bare id for notes
-		// sources, plus the chunk suffix when the source fanned out.
-		title:
-			(run.label ?? chatStore.getChat(run.chatId)?.title ?? run.chatId) +
-			(run.part ? ` · ${run.part.i}/${run.part.n}` : ""),
-		phase: run.phase,
-		startedAt: run.startedAt,
-	}));
-	// A native createBackgroundTool job already owns its worker row and durable END.
-	// Acceptance and job linkage are synchronous, so the queued→running bridge
-	// cannot briefly expose both representations.
-	const linked = new Set(jobs.flatMap(job => job.kind === "plugin" && job.plugin?.taskId
-		? [`${job.plugin.pluginId}:${job.plugin.taskId}`] : []));
-	const pluginWorkers: ActivityPluginWorker[] = pluginWorkerActivities()
-		.filter(task => !linked.has(task.id))
-		.map(task => ({ ...task, costUsd: jobCost(task),
-			contextLimit: task.usage ? (limits.get(task.usage.model) ?? null) : null }))
-		.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-	// oldest-first on last activity: the stable blob order (ISO strings sort chronologically)
-	jobs.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
-	return {
-		jobs,
-		pluginWorkers,
-		extractions: extractions.sort((a, b) => a.startedAt - b.startedAt),
-		graphRevision: graphRevision(),
-	};
+	const chats = chatStore.listChats();
+	const chatTitles = new Map(chats.map((chat) => [chat.id, chat.title ?? chat.id]));
+	const runningJobs = runningJobsByChat(chats);
+	return assembleActivityFeed(runningJobs, chatTitles, graphRevision());
+}
+
+/** Async non-blocking activity feed for GET /api/activity (parallel fs stats). */
+export async function activityFeedAsync(): Promise<{
+	jobs: ActivityJob[];
+	pluginWorkers: ActivityPluginWorker[];
+	extractions: ActivityExtraction[];
+	graphRevision: number;
+}> {
+	if (process.env.NODE_ENV !== "test") await recoverStaleJobsAsync();
+	const [runningJobs, revision] = await Promise.all([
+		stores.jobStore === defaultJobStore
+			? listMatchingJobsAsync((job) => job.status === "running")
+			: Promise.resolve(runningJobsByChat(chatStore.listChats())),
+		graphRevisionAsync(),
+	]);
+	const neededChatIds = new Set<string>();
+	for (const job of runningJobs) neededChatIds.add(job.chatId);
+	for (const run of extractionStatuses()) neededChatIds.add(run.chatId);
+	const chatTitles = neededChatIds.size > 0 ? await getChatTitlesAsync(neededChatIds) : new Map<string, string>();
+	return assembleActivityFeed(runningJobs, chatTitles, revision);
 }

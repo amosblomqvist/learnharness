@@ -80,6 +80,15 @@ export function nativeTurnFailure(chatId: string): readonly NativeSettlementFail
 	return failures().get(chatId)?.native;
 }
 
+export function hasAnyNativeTurnFailure(): boolean {
+	const entries = failures();
+	if (entries.size === 0) return false;
+	for (const entry of entries.values()) {
+		if (entry.native?.length) return true;
+	}
+	return false;
+}
+
 export function clearTurnFailure(chatId: string): void {
 	failures().delete(chatId);
 }

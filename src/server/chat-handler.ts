@@ -37,6 +37,8 @@ import { fileAccessPolicy } from "./file-access.ts";
 import { collectToolCallIds } from "./pi/call-ids.ts";
 import { providerEventNote } from "../agent/provider-events.ts";
 import { effectiveSettings, stores } from "./stores.ts";
+import { chatStore as defaultChatStore, getChatForRead as getChatStoreForRead } from "../store/chats.ts";
+const defaultGetChat = defaultChatStore.getChat;
 import { boundPracticeTargetSource, resolveChatRecord } from "./record-kinds.ts";
 import { NATIVE_GRAPH_RECORD_KIND } from "../core/record-kinds.ts";
 import type { ConversationPhase } from "../core/session-kinds.ts";
@@ -329,7 +331,8 @@ export async function handleChatInput(
 	// READ-ONLY SESSIONS (stage B, owner P5 2026-11-17): a plugin session kind
 	// whose plugin is disabled, missing or no longer registers it refuses ALL
 	// model work here, before any effect (no reconciliation write, no claim).
-	const saved = stores.chatStore.getChat(chatId);
+	const unmockedChatStore = stores.chatStore === defaultChatStore && stores.chatStore.getChat === defaultGetChat;
+	const saved = unmockedChatStore ? getChatStoreForRead(chatId) : stores.chatStore.getChat(chatId);
 	const unknownChat = () => Response.json({ error: "Unknown chat" }, { status: 404 });
 	if (!saved) return unknownChat();
 	if (chatDeletionReserved(chatId)) return deletionPendingResponse();
@@ -349,8 +352,13 @@ export async function handleChatInput(
 	// free runs one ordinary conversation agent.
 	const shape = sessionShape(sessionKind);
 	if (chatDeletionReserved(chatId)) return deletionPendingResponse();
-	await reconcilePluginQuestionCompatibility(stores.chatStore, chatId, current => !chatDeletionReserved(chatId) && bindingCurrent(current));
-	const initialRecord = stores.chatStore.getChat(chatId);
+	const reconciled = await reconcilePluginQuestionCompatibility(
+		stores.chatStore,
+		chatId,
+		current => !chatDeletionReserved(chatId) && bindingCurrent(current),
+		unmockedChatStore && sessionKind.status === "native" ? saved : undefined,
+	);
+	const initialRecord = !unmockedChatStore || reconciled || sessionKind.status !== "native" ? stores.chatStore.getChat(chatId) : saved;
 	if (!initialRecord) return unknownChat();
 	if (chatDeletionReserved(chatId)) return deletionPendingResponse();
 	if (!bindingCurrent(initialRecord)) return bindingChanged();
@@ -444,8 +452,11 @@ export async function handleChatInput(
 	// persist (nothing durable changes); wake-pipeline turns ride the same
 	// path. The affected tier is strong — the conversation chain's own tier
 	// (a chat.model override still resolves through it).
-	if (isSubscriptionProvider(conversation.provider) || conversation.provider === ANTIGRAVITY_PROVIDER) await refreshConnectionCatalog(conversation.provider);
-	const refreshed = stores.chatStore.getChat(chatId);
+	const needsCatalogRefresh = isSubscriptionProvider(conversation.provider) || conversation.provider === ANTIGRAVITY_PROVIDER;
+	if (needsCatalogRefresh) await refreshConnectionCatalog(conversation.provider);
+	const refreshed = !unmockedChatStore || needsCatalogRefresh || questionResolver !== undefined || problemResolver !== undefined
+		? stores.chatStore.getChat(chatId)
+		: record;
 	if (!refreshed) return Response.json({ error: "Unknown chat" }, { status: 404 });
 	const poseError = nativePoseAdmission(refreshed);
 	if (poseError) return Response.json({ error: poseError }, { status: 409 });

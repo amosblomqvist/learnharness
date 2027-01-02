@@ -2,12 +2,12 @@ import { getAntigravityBinary } from "../agent/antigravity/binary.ts";
 import { AntigravityCatalogRetirementError, antigravityModels, probeAntigravityModels, setAntigravityModels, setAntigravityRuntimeAdmission } from "../agent/antigravity/catalog.ts";
 import { inspectAntigravityInstallation } from "../agent/antigravity/installation.ts";
 import { ANTIGRAVITY_MINIMUM_VERSION, type AntigravityStatus } from "../core/contracts/antigravity.ts";
-import { settingsStore } from "../store/settings.ts";
+import { readSettings } from "../store/settings.ts";
 import { initAuthEnv } from "./keys.ts";
 
 /** Fresh admission state, not a process-wide cache. */
 export function antigravityEnabled(): boolean {
-	return settingsStore.readSettings()?.antigravity?.enabled === true;
+	return readSettings()?.antigravity?.enabled === true;
 }
 
 interface CatalogCache {

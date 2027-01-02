@@ -1,4 +1,4 @@
-import { chatRecordTarget, classifyChatSessionKind, compactionInFlight, deleteChatSession, getChat, getPluginHost, isTurnRunning, sessionCoverageOf, sessionCost, sessionKindStatus, stores, turnFailure, type ChatDeleteMode, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, pluginProblemAvailabilityOf, projectChatClientMessages, projectNativePoseMessages, sideChats } from "@/src/server";
+import { chatRecordTarget, classifyChatSessionKind, compactionInFlight, deleteChatSession, getChat, getChatForRead, getPluginHost, isTurnRunning, sessionCoverageOf, sessionCost, sessionKindStatus, stores, turnFailure, type ChatDeleteMode, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, pluginProblemAvailabilityOf, projectChatClientMessages, projectNativePoseMessages, sideChats } from "@/src/server";
 import { pendingPluginQuestionOf, activeProblemOf } from "@/src/core";
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -6,7 +6,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 	const view = new URL(req.url).searchParams.get("view");
 	if (view === "stats") {
 		// Stats refreshes don't adopt history or need plugin availability.
-		const chat = getChat(id);
+		const chat = getChatForRead(id);
 		return chat ? Response.json({ turns: chat.turns, pricing: sessionCost(chat) })
 			: Response.json({ error: "Not found" }, { status: 404 });
 	}
@@ -14,15 +14,19 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 		status: 404,
 		...(view === "coverage" && { headers: { "Cache-Control": "no-store" } }),
 	});
-	await reconcilePluginQuestionCompatibility(stores.chatStore, id);
-	let chat = getChat(id);
+	let chat = getChatForRead(id);
 	if (!chat) return notFound();
+	const reconciled = await reconcilePluginQuestionCompatibility(stores.chatStore, id, undefined, chat);
+	if (reconciled) {
+		chat = getChatForRead(id);
+		if (!chat) return notFound();
+	}
 	let host: Awaited<ReturnType<typeof getPluginHost>> | null = null;
 	const initialMessages = view === "coverage" ? undefined : projectNativePoseMessages(chat);
 	if ((chat.kind !== undefined && chat.kind !== "teach" && chat.kind !== "practice") || (initialMessages && (pendingPluginQuestionOf(initialMessages) || activeProblemOf(initialMessages)?.pluginProblem))) {
 		try { host = await getPluginHost(); } catch { /* unavailable fallback */ }
 		// No awaited startup may separate this read from the response projection.
-		chat = getChat(id);
+		chat = getChatForRead(id);
 		if (!chat) return notFound();
 	}
 	// Use one synchronous view of the current chat, availability and coverage.

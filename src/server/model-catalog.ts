@@ -22,14 +22,17 @@ import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { piModels } from "../agent/models.ts";
 import { customProviderAvailable, offUsesServerDefault } from "./custom-provider.ts";
-import { chatGPTConnected, chatGPTModel, chatGPTModels, chatGPTStatus, refreshChatGPTModels } from "../agent/chatgpt-bridge.ts";
+import { chatGPTConnected, chatGPTModel, chatGPTModels, chatGPTRuntimeConnected, chatGPTStatus, refreshChatGPTModels } from "../agent/chatgpt-bridge.ts";
 import { NATIVE_SUBSCRIPTIONS } from "../core/contracts/subscriptions.ts";
 import { nativeSubscriptionId, nativeSubscriptionConnected, nativeSubscriptionModel, nativeSubscriptionModels, refreshSubscriptionModels } from "../agent/subscription-bridge.ts";
+import { authStore } from "../store/auth.ts";
 
 export async function refreshConnectionCatalog(provider?: string, { notifyCatalogReaders = true } = {}): Promise<void> {
 	await Promise.all([
 		// The subscription bridge still trusts only the bundled OpenAI catalog.
-		!provider || provider === "chatgpt" ? refreshChatGPTModels(getBuiltinModels("openai").filter((m): m is Model<"openai-responses"> => m.api === "openai-responses"), notifyCatalogReaders) : Promise.resolve(),
+		(!provider || provider === "chatgpt") && chatGPTRuntimeConnected()
+			? refreshChatGPTModels(getBuiltinModels("openai").filter((m): m is Model<"openai-responses"> => m.api === "openai-responses"), notifyCatalogReaders)
+			: Promise.resolve(),
 		!provider || nativeSubscriptionId(provider) ? refreshSubscriptionModels() : Promise.resolve(),
 		// AGY discovery can cold-start slowly. Only an explicit native admission
 		// or its dedicated status route waits for it, never the shared picker.
@@ -42,9 +45,8 @@ function connectionModel(provider: string, id: string): Model<Api> | undefined {
 	return provider === "chatgpt" ? chatGPTModel(id) : nativeSubscriptionId(provider) ? nativeSubscriptionModel(provider, id) : piModels().getModel(provider, id);
 }
 function connectionProviderIds(): string[] { return [...piModels().getProviders().map((p) => p.id), ANTIGRAVITY_PROVIDER, "chatgpt", ...NATIVE_SUBSCRIPTIONS.map((p) => p.logicalId)]; }
-import { settingsStore } from "../store/settings.ts";
 import { effectiveSettings } from "./stores.ts";
-import { providerKeyPresent } from "./keys.ts";
+import { envKeysIgnored } from "./keys.ts";
 import type { ChatSettings } from "../core/contracts/chat.ts";
 import type {
 	CatalogDefaults,
@@ -142,12 +144,7 @@ export function catalogRolePins(): RolePins {
 	return rolePinsFor(effectiveSettings().agent.models);
 }
 
-/** The three slot tiers' RESOLVED pins — effectiveSettings().models
- *  verbatim: the same resolution the engine wiring uses, so the Models
- *  settings page's captions cannot drift from what actually runs. NULL
- *  per tier that holds no model. */
-export function catalogSlots(): SlotPins {
-	const slots = effectiveSettings().models;
+function catalogSlotsFor(slots: { strong: EffectiveSlot | null; cheap: EffectiveSlot | null; vision: EffectiveSlot | null }): SlotPins {
 	const pins = {} as SlotPins;
 	for (const name of ["strong", "cheap", "vision"] as const) {
 		const slot: EffectiveSlot | null = slots[name];
@@ -162,16 +159,27 @@ export function catalogSlots(): SlotPins {
 	return pins;
 }
 
+/** The three slot tiers' RESOLVED pins — effectiveSettings().models
+ *  verbatim: the same resolution the engine wiring uses, so the Models
+ *  settings page's captions cannot drift from what actually runs. NULL
+ *  per tier that holds no model. */
+export function catalogSlots(): SlotPins {
+	return catalogSlotsFor(effectiveSettings().models);
+}
+
 /** The providers surface (model slots wave, 2026-09-20): one row per
  *  plain-key model provider (core/auth-keys.ts's pi-ai-derived table),
  *  with keyPresent read env-wins through the keys seam, fresh per call —
  *  saving a key immediately federates the provider into the picker. */
-export function catalogProviders(): CatalogProvider[] {
+export function catalogProviders(settings = effectiveSettings()): CatalogProvider[] {
 	piModels();
+	const ignoreEnv = envKeysIgnored();
+	const fileVars = authStore.authVars();
+	const hasVar = (name: string): boolean => (ignoreEnv ? fileVars[name] : (process.env[name] ?? fileVars[name])) !== undefined;
 	return AUTH_PROVIDER_KEYS.map((p) => ({
 		id: p.id,
 		envVar: p.envVar,
-		keyPresent: providerKeyPresent(p.id),
+		keyPresent: hasVar(p.envVar) || (p.legacyEnvVar !== undefined && hasVar(p.legacyEnvVar)),
 	})).concat([
 		{ id: "chatgpt", envVar: "", keyPresent: chatGPTConnected() },
 		{ id: CLAUDE_CODE_PROVIDER, envVar: "", keyPresent: claudeCodeAvailable() },
@@ -179,7 +187,7 @@ export function catalogProviders(): CatalogProvider[] {
 		...NATIVE_SUBSCRIPTIONS.map((p) => ({ id: p.logicalId, envVar: "", keyPresent: nativeSubscriptionConnected(p.providerId) })),
 		// The custom endpoint: a row only when usable (base URL set). keyPresent
 		// reflects usability, not key presence (keyless local servers are allowed).
-		...(customProviderUsable(effectiveSettings().customProvider)
+		...(customProviderUsable(settings.customProvider)
 			? [{ id: CUSTOM_PROVIDER.id, envVar: CUSTOM_PROVIDER.envVar, keyPresent: customProviderAvailable() }]
 			: []),
 	]).sort((a, b) => a.id.localeCompare(b.id));
@@ -188,29 +196,104 @@ export function catalogProviders(): CatalogProvider[] {
 /** The providers whose key is present — the picker federates exactly
  *  these (a keyless provider's models are unreachable by design; the
  *  Keys page is the discovery surface, same discipline as search). */
-function keyedProviderIds(): Set<string> {
-	return new Set(catalogProviders().filter((p) => p.keyPresent).map((p) => p.id));
+function keyedProviderIds(providers: readonly CatalogProvider[] = catalogProviders()): Set<string> {
+	return new Set(providers.filter((p) => p.keyPresent).map((p) => p.id));
+}
+
+const modelDtoCache = new WeakMap<Model<Api>, ModelDto>();
+
+/** Internal readonly DTO cache (used by modelCatalog/HTTP serialization). */
+function toModelDtoReadonly(model: Model<Api>): ModelDto {
+	let cached = modelDtoCache.get(model);
+	if (!cached) {
+		cached = {
+			id: model.id,
+			name: model.name,
+			provider: model.provider,
+			reasoning: model.reasoning,
+			input: [...model.input],
+			supportedLevels: getSupportedThinkingLevels(model),
+			...(offUsesServerDefault(model) ? { offUsesServerDefault: true } : {}),
+			cost: model.provider === CLAUDE_CODE_PROVIDER || model.provider === ANTIGRAVITY_PROVIDER || model.provider === CUSTOM_PROVIDER.id ? null : {
+				input: model.cost.input,
+				output: model.cost.output,
+				cacheRead: model.cost.cacheRead,
+				cacheWrite: model.cost.cacheWrite,
+			},
+			contextWindow: model.provider === CLAUDE_CODE_PROVIDER || model.provider === ANTIGRAVITY_PROVIDER ? null : model.contextWindow,
+			maxTokens: model.provider === CLAUDE_CODE_PROVIDER || model.provider === ANTIGRAVITY_PROVIDER ? null : model.maxTokens,
+		};
+		modelDtoCache.set(model, cached);
+	}
+	return cached;
 }
 
 /** Project one catalog model to the client DTO. */
 export function toModelDto(model: Model<Api>): ModelDto {
+	const cached = toModelDtoReadonly(model);
 	return {
-		id: model.id,
-		name: model.name,
-		provider: model.provider,
-		reasoning: model.reasoning,
-		input: [...model.input],
-		supportedLevels: getSupportedThinkingLevels(model),
-		...(offUsesServerDefault(model) ? { offUsesServerDefault: true } : {}),
-		cost: model.provider === CLAUDE_CODE_PROVIDER || model.provider === ANTIGRAVITY_PROVIDER || model.provider === CUSTOM_PROVIDER.id ? null : {
-			input: model.cost.input,
-			output: model.cost.output,
-			cacheRead: model.cost.cacheRead,
-			cacheWrite: model.cost.cacheWrite,
-		},
-		contextWindow: model.provider === CLAUDE_CODE_PROVIDER || model.provider === ANTIGRAVITY_PROVIDER ? null : model.contextWindow,
-		maxTokens: model.provider === CLAUDE_CODE_PROVIDER || model.provider === ANTIGRAVITY_PROVIDER ? null : model.maxTokens,
+		...cached,
+		input: [...cached.input],
+		supportedLevels: [...cached.supportedLevels],
+		cost: cached.cost ? { ...cached.cost } : null,
 	};
+}
+
+interface CachedSortedModels {
+	key: string;
+	overlay: unknown;
+	customProvider: unknown;
+	antigravityModels: readonly Model<Api>[];
+	chatGptModels: readonly Model<"openai-responses">[];
+	nativeSubModels: readonly Model<Api>[];
+	models: ModelDto[];
+}
+const MODELS_CACHE_KEY = Symbol.for("lh.cache.modelCatalogList");
+const OVERLAY_KEY = Symbol.for("lh.model-catalog-overlay");
+
+function getCachedCatalogModels(
+	keyed: ReadonlySet<string>,
+	collection: ReturnType<typeof piModels>,
+): ModelDto[] {
+	const g = globalThis as Record<symbol, unknown>;
+	const overlay = g[OVERLAY_KEY];
+	const customProvider = collection.getProvider(CUSTOM_PROVIDER.id);
+	const agy = keyed.has(ANTIGRAVITY_PROVIDER) ? antigravityModels() : [];
+	const gpt = chatGPTModels();
+	const nativeSubs = nativeSubscriptionModels();
+	const key = [...keyed].sort().join(",");
+	const prev = g[MODELS_CACHE_KEY] as CachedSortedModels | undefined;
+	if (
+		prev &&
+		prev.key === key &&
+		prev.overlay === overlay &&
+		prev.customProvider === customProvider &&
+		prev.antigravityModels.length === agy.length &&
+		prev.antigravityModels.every((m, i) => m === agy[i]) &&
+		prev.chatGptModels === gpt &&
+		prev.nativeSubModels.length === nativeSubs.length &&
+		prev.nativeSubModels.every((m, i) => m === nativeSubs[i])
+	) {
+		return prev.models;
+	}
+	const models = collection
+		.getProviders()
+		.filter((p) => keyed.has(p.id))
+		.flatMap((p) => collection.getModels(p.id))
+		.concat(agy)
+		.map(toModelDtoReadonly)
+		.sort((a, b) => (a.provider === b.provider ? a.id.localeCompare(b.id) : a.provider.localeCompare(b.provider)))
+		.concat([...gpt, ...nativeSubs].map(toModelDtoReadonly));
+	g[MODELS_CACHE_KEY] = {
+		key,
+		overlay,
+		customProvider,
+		antigravityModels: agy,
+		chatGptModels: gpt,
+		nativeSubModels: nativeSubs,
+		models,
+	} satisfies CachedSortedModels;
+	return models;
 }
 
 /** The live-limits index (context-meter amendment, owner 2026-09-23):
@@ -223,10 +306,11 @@ export function toModelDto(model: Model<Api>): ModelDto {
  *  a model missing here reads limit-null (usage-only, honest render). */
 export function catalogContextLimits(): Map<string, number> {
 	const keyed = keyedProviderIds();
+	const collection = piModels();
 	const index = new Map<string, number>();
-	for (const provider of piModels().getProviders()) {
+	for (const provider of collection.getProviders()) {
 		if (!keyed.has(provider.id) || provider.id === CLAUDE_CODE_PROVIDER || provider.id === ANTIGRAVITY_PROVIDER) continue;
-		for (const model of piModels().getModels(provider.id)) {
+		for (const model of collection.getModels(provider.id)) {
 			index.set(`${provider.id}:${model.id}`, model.contextWindow);
 		}
 	}
@@ -239,21 +323,17 @@ export function catalogContextLimits(): Map<string, number> {
  *  defaults a settings-less chat runs + the background roles' resolved
  *  pins (the settings UI's per-role default captions). */
 export function modelCatalog(): ModelCatalogResponse {
-	const keyed = keyedProviderIds();
-	const models = piModels()
-		.getProviders()
-		.filter((p) => keyed.has(p.id))
-		.flatMap((p) => piModels().getModels(p.id))
-		.concat(keyed.has(ANTIGRAVITY_PROVIDER) ? antigravityModels() : [])
-		.map(toModelDto)
-		.sort((a, b) => (a.provider === b.provider ? a.id.localeCompare(b.id) : a.provider.localeCompare(b.provider)))
-		.concat([...chatGPTModels(), ...nativeSubscriptionModels()].map(toModelDto));
+	const settings = effectiveSettings();
+	const providers = catalogProviders(settings);
+	const keyed = keyedProviderIds(providers);
+	const collection = piModels();
+	const models = getCachedCatalogModels(keyed, collection);
 	return {
 		models,
-		defaults: catalogDefaults(),
-		rolePins: catalogRolePins(),
-		slots: catalogSlots(),
-		providers: catalogProviders(),
+		defaults: catalogDefaultsFor(settings.models.strong),
+		rolePins: rolePinsFor(settings.agent.models),
+		slots: catalogSlotsFor(settings.models),
+		providers,
 	};
 }
 
