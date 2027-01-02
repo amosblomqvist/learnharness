@@ -10,7 +10,7 @@ import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { isInputShortcutScopeEligible } from "@/components/plugin-input-focus";
 import { prettyModel } from "@/components/usage-format";
-import { THINKING_LABEL } from "@/components/thinking-default";
+import { displayedThinkingLevel, thinkingLabel } from "@/components/thinking-default";
 import { claimPluginInputFocus } from "@/components/plugin-dictation";
 
 export type PickerCommand = { invoke(): void };
@@ -68,7 +68,9 @@ export function PluginModelPicker({ value, onChange, disabled, onError, commandR
 
 export function PluginThinkingPicker({ model, value, onChange, disabled, onError, commandRef }: PluginThinkingPickerProps & Extra) {
 	const { catalog } = useModelCatalog();
-	const levels = catalog?.models.find((entry) => entry.id === model?.id && entry.provider === model?.provider)?.supportedLevels ?? [];
+	const entry = catalog?.models.find((entry) => entry.id === model?.id && entry.provider === model?.provider);
+	const levels = entry?.supportedLevels ?? [];
+	const displayLevel = displayedThinkingLevel(value, entry);
 	const root = useRef<HTMLDivElement>(null);
 	const [open, setOpen] = useState(false);
 	const [error, setError] = useState<string>();
@@ -81,6 +83,8 @@ export function PluginThinkingPicker({ model, value, onChange, disabled, onError
 	};
 	const interactions = useInteractionLayers();
 	const cycle = () => {
+		// Cycling keeps its controlled value semantics; only the pill and
+		// tick project the effective level when a Custom ladder changes.
 		if (disabled || levels.length === 0 || !isInputShortcutScopeEligible(root.current, interactions)) return;
 		const next = levels[((value === undefined ? -1 : levels.indexOf(value)) + 1) % levels.length];
 		if (next !== undefined) pick(next);
@@ -93,10 +97,10 @@ export function PluginThinkingPicker({ model, value, onChange, disabled, onError
 	});
 	return <div ref={root} className="relative inline-flex" data-plugin-thinking-picker="">
 		<ModelPickerPill disabled={disabled || !model} aria-label="Thinking" aria-expanded={open} onClick={() => setOpen(!open)}>
-			{value === undefined ? "—" : THINKING_LABEL[value] ?? value}
+			{displayLevel === undefined ? "—" : thinkingLabel(displayLevel, entry)}
 		</ModelPickerPill>
 		{open && !disabled && <MenuShell anchorRef={root} preferredSide="up" testid="plugin-thinking-menu" onClose={() => { close(); return "closed"; }} menuClass="flex w-44 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl">
-			<ThinkingMenuList levels={levels} effectiveLevel={value} onPick={(level) => pick(level as ThinkingLevel)} empty={catalog ? "No thinking levels." : "Loading…"} />
+			<ThinkingMenuList levels={levels} model={entry} effectiveLevel={displayLevel} onPick={(level) => pick(level as ThinkingLevel)} empty={catalog ? "No thinking levels." : "Loading…"} />
 			{error && <div role="alert" className="text-destructive">{error}</div>}
 		</MenuShell>}
 	</div>;

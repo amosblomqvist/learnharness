@@ -73,7 +73,11 @@ function displayRuns(root: Element): DisplayRun[] {
 		// SVG labels are independent text runs even when their CSS display is inline.
 		const svgLabel = element.namespaceURI === "http://www.w3.org/2000/svg"
 			&& (element.localName === "text" || element.localName.toLowerCase() === "foreignobject");
-		const block = svgLabel || !!style && BLOCK_DISPLAYS.has(style.display);
+		// Safari's transcript fallback blockifies the contents of a scrolling
+		// inline math box for layout. They are still part of the prose run.
+		const block = svgLabel || (!!style && BLOCK_DISPLAYS.has(style.display) && !element.matches(
+			".lh-transcript-column :not(.katex-display) > .katex > .katex-html, .lh-transcript-column .lh-nobreak > .lh-nobreak-flow",
+		));
 		// Without a CSS OM (test DOMs), the HTML defaults stand: only pre-family
 		// tags keep literal whitespace.
 		const whiteSpace = style?.whiteSpace ?? (element.matches("pre, listing, plaintext") ? "pre" : "normal");
