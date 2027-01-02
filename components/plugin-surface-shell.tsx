@@ -79,7 +79,9 @@ export function PluginSurface({ pluginId, viewId, title, background = "dimmed", 
 		queueMicrotask(() => {
 			if (boundary.signal.aborted || controller.getGeneration() !== generation || controller.getFocusRevision() !== revision) return;
 			if (controller.isElementEligible(opener)) { opener!.focus({ preventScroll: true }); return; }
-			const foreground = [...controller.getSnapshot()].reverse().find(layer => layer.kind === "view" && layer.rootRef.current && boundary.stack?.contains(layer.rootRef.current));
+			// A side question in front takes focus back only if the learner came from it.
+			const foreground = [...controller.getSnapshot()].reverse().find(layer => layer.kind === "view" && layer.rootRef.current && boundary.stack?.contains(layer.rootRef.current) &&
+				(!layer.rootRef.current.hasAttribute("data-plugin-floating-window") || controller.isElementEligible(layer.rootRef.current)));
 			const surviving = foreground?.rootRef.current ?? boundary.body;
 			enterRegion(boundary, surviving, true);
 		});
@@ -108,7 +110,7 @@ export function PluginSurface({ pluginId, viewId, title, background = "dimmed", 
 				background={background} className="overflow-hidden outline-none" zIndex={layer.zIndex} docked={docked}
 				cornerClose={{ onClose: requestClose, title: "Close" }}
 				cornerPin={!docked && dock ? <PageWidgetPin dock={dock} title={title} corner /> : undefined}>
-				<div className="min-h-0 w-full flex-1 overflow-y-auto">{children}</div>
+				<div data-plugin-surface-scroll="" className="min-h-0 w-full flex-1 overflow-y-auto">{children}</div>
 			</PageSurfaceFrame>
 			{/* Same INTEGER rank, after the frame: even passive z-50 tooltips
 			    paint above this frame, while the host remains below newer views.

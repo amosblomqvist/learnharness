@@ -702,6 +702,7 @@ export class PluginFrontendManager {
 				if (life.topBarItems.has(id)) throw new Error(`Duplicate top-bar item: ${id}`);
 				const mount = item.mount.bind(item);
 				const mounts = new Set<() => void>();
+				const registration = new AbortController();
 				const current = () => this.current(life) && life.topBarItems.get(id) === source;
 				const source: RegisteredTopBarItem = Object.freeze({ pluginId: life.id, key: `${life.id}/${id}`, label, width,
 					sessions: Object.freeze([...(item.sessions ?? [])]), views: Object.freeze([...(item.views ?? [])]),
@@ -709,7 +710,7 @@ export class PluginFrontendManager {
 						if (!current() || page.signal.aborted) return () => {};
 						const off = this.mount(life.id, (child, signal) => {
 							if (!current() || signal.aborted || page.signal.aborted) return;
-							const unbind = bindPluginContentScope(child, signal, life.controller.signal);
+							const unbind = bindPluginContentScope(child, signal, life.controller.signal, true, registration.signal);
 							signal.addEventListener("abort", unbind, { once: true });
 							return mount(child, Object.freeze({ signal, surfaceTarget: page.target,
 								readContext: () => !signal.aborted && !page.signal.aborted && current() ? readContext() : undefined }));
@@ -724,6 +725,7 @@ export class PluginFrontendManager {
 				return () => {
 					if (life.topBarItems.get(id) !== source) return;
 					life.topBarItems.delete(id);
+					registration.abort();
 					for (const off of [...mounts]) off();
 					this.publish();
 				};

@@ -20,7 +20,7 @@ function moveConnected(node: HTMLElement, destination: HTMLElement) {
 
 /** Private to page widgets. The moving node is a portal target, never a DOM
  * element React expects to remove from its JSX parent. */
-export function createDockablePageWidget({ boundary, target, original, signal, opener, title, close, report, unpinLabel, expirePopups, memory }: {
+export function createDockablePageWidget({ boundary, target, original, signal, opener, title, close, report, unpinLabel, expirePopups, memory, onDockChange }: {
 	boundary: SurfaceBoundary;
 	target: HTMLElement;
 	original: HTMLElement;
@@ -32,6 +32,7 @@ export function createDockablePageWidget({ boundary, target, original, signal, o
 	unpinLabel?: string;
 	expirePopups?: (roots: readonly HTMLElement[]) => void;
 	memory?: { pinned(): PanelIntent; unpinned(): PanelIntent | undefined };
+	onDockChange?: (docked: boolean) => void;
 }) {
 	const panel = boundary.rightPanel;
 	const slot = panel?.region.querySelector<HTMLElement>("[data-right-panel-mounts]");
@@ -109,7 +110,7 @@ export function createDockablePageWidget({ boundary, target, original, signal, o
 	const emit = () => { for (const listener of listeners) listener(); };
 	const canMove = (pin: boolean) => live() && !controller.getActiveModal() && (pin
 		? !entry && panel.canPresentPin(boundary.signal) && target.parentElement === original && isInteractionElementVisible(target)
-		: !!entry && panel.getSnapshot().active === id && panel.getSnapshot().visible && target.parentElement === entry);
+		: !!entry && panel.isShown(id) && target.parentElement === entry);
 	const createRoot = () => {
 		const root = doc.createElement("div");
 		root.tabIndex = -1;
@@ -149,6 +150,7 @@ export function createDockablePageWidget({ boundary, target, original, signal, o
 				panel.releasePin(id, memory?.pinned().id, memory?.unpinned());
 				root.remove();
 			}
+			onDockChange?.(pin);
 			retireChildren();
 			if (!live()) return;
 			restore = finish;
@@ -217,8 +219,8 @@ export function createDockablePageWidget({ boundary, target, original, signal, o
 export type DockablePageWidget = NonNullable<ReturnType<typeof createDockablePageWidget>>;
 export const useWidgetDocked = (dock?: DockablePageWidget) => useSyncExternalStore(dock?.subscribe ?? subscribeEmpty, dock?.getSnapshot ?? off, off);
 
-export function PageWidgetPin({ dock, title, corner = false }: { dock: DockablePageWidget; title: string; corner?: boolean }) {
+export function PageWidgetPin({ dock, title, corner = false, className }: { dock: DockablePageWidget; title: string; corner?: boolean; className?: string }) {
 	const available = useSyncExternalStore(dock.subscribeCapacity, dock.available, off);
 	return <FloatingPinButton preserveFocus unavailable={!available} label={`Pin ${title} to right panel`} title={available ? "Pin to side" : "Not enough room for the right panel"}
-		data-page-widget-pin="" data-page-surface-corner-pin={corner ? "" : undefined} className={corner ? "absolute top-2 z-10" : undefined} onClick={dock.pin} />;
+		data-page-widget-pin="" data-page-surface-corner-pin={corner ? "" : undefined} className={corner ? "absolute top-2 z-10" : className} onClick={dock.pin} />;
 }

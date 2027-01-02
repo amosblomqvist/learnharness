@@ -26,6 +26,7 @@ import { parseStreamingJson, parseToolCallArguments } from "@earendil-works/pi-a
 
 import { externalCliEnv } from "../../core/auth-env.ts";
 import { SEND_TO_USER_TOOL, type LhMessage } from "../../core/native-messages.ts";
+import { QUIZ_MECHANIC_PAIRS } from "../../core/pending.ts";
 import { offerWorkerContinuation } from "../worker-request-admission.ts";
 import { savedWorkAvailable } from "../saved-work-consumption.ts";
 import { ClaudeLaunchError, createClaudeLauncher } from "./launch.ts";
@@ -41,6 +42,8 @@ import { toClaudeInput, toStreamJsonLine } from "./transcript.ts";
 export interface ClaudeStreamOptions extends SimpleStreamOptions {
 	/** Host-only authority for new work; not part of CLI configuration/identity. */
 	assertDispatch?: () => void;
+	/** Host-only: the request signal also cancels when its managed plugin run ends. */
+	pluginRunOwned?: true;
 }
 type RunClaudeOptions = { cwd: string; env: NodeJS.ProcessEnv; signal?: AbortSignal; assertDispatch?: () => void };
 
@@ -176,6 +179,16 @@ function diagnosticIdentifier(value: string | undefined): string {
 	return typeof value === "string" && value.length > 0 && value.length <= 128 && !/[^A-Za-z0-9_.:-]/.test(value) ? value : "unknown";
 }
 
+/** Return the quizzing tool names swapped out by the currently declared mechanic pair. */
+function switchedQuizToolNames(declared: ReadonlySet<string>): ReadonlySet<string> {
+	const counterparts = new Set<string>();
+	for (const [choice, free] of QUIZ_MECHANIC_PAIRS) {
+		if (declared.has(choice) && !declared.has(free)) counterparts.add(free);
+		else if (declared.has(free) && !declared.has(choice)) counterparts.add(choice);
+	}
+	return counterparts;
+}
+
 class ClaudeTurn {
 	private readonly output: AssistantMessage & Pick<LhMessage, "cliContextWindow">;
 	private readonly contentIndexes = new Map<number, number>();
@@ -191,8 +204,11 @@ class ClaudeTurn {
 	private refusalDetails: CliStopDetails | undefined;
 	private messageOpen = false;
 	private assistantRefused = false;
+	private readonly switchedQuizTools: ReadonlySet<string>;
 	/** The current message called a harness tool by its bare name; the CLI rejects that call itself. */
 	skippedBareCall = false;
+	/** The current message called the quizzing tool swapped out by the current mechanic; the CLI rejects that call itself. */
+	skippedSwitchedToolCall = false;
 	/** The current message called a harness tool with input that is not JSON; the CLI rejects that call itself. */
 	skippedUnparsedCall = false;
 	/** The CLI abandoned the last message and has not started its retry yet. */
@@ -207,6 +223,7 @@ class ClaudeTurn {
 		private readonly sessionId: string | undefined,
 	) {
 		this.output = createOutput(model);
+		this.switchedQuizTools = switchedQuizToolNames(harnessToolNames);
 	}
 
 	handle(event: CliEvent): void {
@@ -223,6 +240,7 @@ class ClaudeTurn {
 			case "messageStart":
 				this.messageOpen = true;
 				this.skippedBareCall = false;
+				this.skippedSwitchedToolCall = false;
 				this.skippedUnparsedCall = false;
 				this.awaitingRetry = false;
 				this.refusalDetails = undefined;
@@ -230,6 +248,9 @@ class ClaudeTurn {
 					content: this.output.content.length, intents: this.intents.length,
 					stopReason: this.output.stopReason, rejectedSendToUser: this.rejectedSendToUser,
 				};
+				// A CLI retry can start another message in this Pi response. Keep
+				// the split across partial deltas, but never borrow it across messages.
+				delete this.output.usage.cacheWrite1h;
 				this.updateUsage(event.usage);
 				this.start();
 				return;
@@ -377,11 +398,10 @@ class ClaudeTurn {
 	}
 
 	private startBlock(index: number, block: CliBlock): void {
-		const contentIndex = this.output.content.length;
-		this.contentIndexes.set(index, contentIndex);
-
 		switch (block.type) {
 			case "text": {
+				const contentIndex = this.output.content.length;
+				this.contentIndexes.set(index, contentIndex);
 				const initialText = block.text ?? "";
 				this.output.content.push({ type: "text", text: initialText });
 				this.stream.push({ type: "text_start", contentIndex, partial: this.output });
@@ -392,6 +412,8 @@ class ClaudeTurn {
 			}
 
 			case "thinking": {
+				const contentIndex = this.output.content.length;
+				this.contentIndexes.set(index, contentIndex);
 				const initialThinking = block.thinking ?? "";
 				this.output.content.push({ type: "thinking", thinking: initialThinking });
 				this.stream.push({ type: "thinking_start", contentIndex, partial: this.output });
@@ -401,21 +423,34 @@ class ClaudeTurn {
 				return;
 			}
 
-			case "toolUse":
+			case "toolUse": {
 				if (!block.name.startsWith(MCP_TOOL_PREFIX)) {
-					// Models sometimes call a harness tool by its bare name. With --tools "" the CLI has no such
-					// tool, answers it with an error result and the model retries under the MCP name.
+					// Models sometimes call a harness tool by its bare name, or call the quizzing
+					// tool swapped out by the current mechanic. With --tools "" the CLI has no such
+					// tool, answers it with an error result and the model retries with a declared tool.
 					if (this.harnessToolNames.has(block.name)) {
 						this.skippedBareCall = true;
 						if (block.name === SEND_TO_USER_TOOL) this.rejectedSendToUser = "bare-name";
 						console.warn(`claude CLI skipped bare harness tool call ${diagnosticIdentifier(block.name)} (session ${diagnosticIdentifier(this.sessionId)})`);
 						return;
 					}
+					if (this.switchedQuizTools.has(block.name)) {
+						this.skippedSwitchedToolCall = true;
+						console.warn(`claude CLI skipped switched quizzing tool call ${diagnosticIdentifier(block.name)} (session ${diagnosticIdentifier(this.sessionId)})`);
+						return;
+					}
 					this.fail("claude CLI emitted an unsupported native tool call", "error");
 					return;
 				}
-				this.toolBlocks.set(index, { type: "toolCall", id: block.id, name: toolNameFromMcp(block.name), arguments: {} });
+				const name = toolNameFromMcp(block.name);
+				if (this.switchedQuizTools.has(name)) {
+					this.skippedSwitchedToolCall = true;
+					console.warn(`claude CLI skipped switched quizzing tool call ${diagnosticIdentifier(block.name)} (session ${diagnosticIdentifier(this.sessionId)})`);
+					return;
+				}
+				this.toolBlocks.set(index, { type: "toolCall", id: block.id, name, arguments: {} });
 				return;
+			}
 		}
 	}
 
@@ -545,6 +580,7 @@ class ClaudeProcess implements LiveProcess {
 	private killTimer: NodeJS.Timeout | undefined;
 	private signal: AbortSignal | undefined;
 	private workerOwner: AbortSignal | undefined;
+	private workerContinuationOffered = false;
 	private sourceCalls: ToolCall[] = [];
 	private sourceComplete = false;
 	private admitted: PendingToolCall[] = [];
@@ -564,6 +600,7 @@ class ClaudeProcess implements LiveProcess {
 		private readonly configuration: unknown,
 		private conversation: unknown[],
 		private readonly assertDispatch: (() => void) | undefined,
+		private readonly pluginRunOwned: boolean,
 	) {}
 
 	canDispatch(): boolean {
@@ -623,6 +660,7 @@ class ClaudeProcess implements LiveProcess {
 		this.turn.setContextWindow(this.contextWindow);
 		this.sourceComplete = this.sourceCalls.length > 0;
 		this.workerOwner = undefined;
+		this.workerContinuationOffered = false;
 		// Use this request's captured authority without replacing a revoked
 		// parked process's guard with an unguarded continuation.
 		this.assertContinuationDispatch = options?.assertDispatch;
@@ -711,7 +749,7 @@ class ClaudeProcess implements LiveProcess {
 			addLiveProcess(this);
 			const parkedTurn = this.turn;
 			const request = this.signal;
-			offerWorkerContinuation(request, {
+			this.workerContinuationOffered = offerWorkerContinuation(request, {
 				message: parkedTurn.getMessage(),
 				handoff: owner => {
 					if (this.turn !== parkedTurn || this.signal !== request || (!this.pendingError && (this.stopping || this.closed)) || !this.canDispatch()) return;
@@ -765,7 +803,7 @@ class ClaudeProcess implements LiveProcess {
 		if (event.type === "messageStop" && this.turn.waitingForAdmission) {
 			const intents = this.turn.getIntents();
 			// Only calls the CLI rejects itself: keep the turn open for the CLI's next message.
-			if (intents.length === 0 && (this.turn.skippedBareCall || this.turn.skippedUnparsedCall)) return;
+			if (intents.length === 0 && (this.turn.skippedBareCall || this.turn.skippedSwitchedToolCall || this.turn.skippedUnparsedCall)) return;
 			if (intents.length === 0 || new Set(intents.map((call) => call.id)).size !== intents.length) {
 				this.fail("claude CLI emitted an invalid tool batch");
 				return;
@@ -783,9 +821,9 @@ class ClaudeProcess implements LiveProcess {
 		clearTimeout(this.killTimer);
 		removeLiveProcess(this);
 		if (this.pendingError) addLiveProcess(this);
-		// A parked worker still owns the pending error after the child exits.
-		// Keep the abort listener until that error is consumed or retired.
-		if (!this.pendingError || !this.workerOwner) this.setSignal(undefined);
+		// Keep a run-owned failure cancellable even if the child exits before
+		// the worker consumes the tool event and takes ownership of the wait.
+		if (!this.pendingError || (!this.pluginRunOwned && !this.workerContinuationOffered)) this.setSignal(undefined);
 		if (this.stderr.trim() && this.canDispatch()) console.error("claude CLI stderr:", this.stderr.trim());
 		this.turn.endOnClose(message);
 		removeTurnResources(this.bridge, this.files).catch((error: unknown) => {
@@ -881,7 +919,7 @@ async function startProcess(
 		return;
 	}
 
-	cliProcess = new ClaudeProcess(child, bridge, files, turn, owner, options?.sessionId, configuration, structuredClone(conversationForReuse(context.messages)), options?.assertDispatch);
+	cliProcess = new ClaudeProcess(child, bridge, files, turn, owner, options?.sessionId, configuration, structuredClone(conversationForReuse(context.messages)), options?.assertDispatch, options?.pluginRunOwned === true);
 	cliProcess.start(toStreamJsonLine(input.userContent), options?.signal);
 }
 

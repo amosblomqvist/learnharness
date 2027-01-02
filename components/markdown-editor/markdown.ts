@@ -134,7 +134,7 @@ function codeRows(text: string, node: MarkdownNode, from: number, to: number): C
   });
 }
 
-/** Parse the whole note for context. Decorate only spans that can be sent to a
+/** Parse the whole document for context. Decorate only spans that can be sent to a
  * standalone host Markdown mount without changing their meaning. The parser
  * chooses the offsets; only matched fence nodes need a completeness check. */
 export function projectMarkdown(text: string) {
@@ -157,7 +157,7 @@ export function projectMarkdown(text: string) {
     }
     if (!topLevel) return children;
     const blockFrom = from === 0 ? 0 : text.lastIndexOf("\n", from - 1) + 1;
-    const nextBreak = text.indexOf("\n", to);
+    const nextBreak = to > 0 && text[to - 1] === "\n" ? to : text.indexOf("\n", to);
     const blockTo = nextBreak === -1 ? text.length : nextBreak;
     const source = text.slice(blockFrom, blockTo);
     const block = node.type === "code" || node.type === "math" ? completeFence(source, node.type)

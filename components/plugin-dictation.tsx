@@ -7,11 +7,12 @@ export { claimPluginInputFocus, dispatchFocusedPluginShortcut } from "@/componen
 
 /** The callback is the explicit plugin destination. It is never registered
  * as the core composer/question target or core submit finisher. */
-export function usePluginDictation({ append, disabled = false }: {
+export function usePluginDictation({ append, disabled = false, warmOnMount }: {
 	append: (text: string) => void | Promise<void>;
 	disabled?: boolean;
+	warmOnMount?: boolean;
 }): Dictation {
-	return useDictation({ append, destination: "explicit", disabled });
+	return useDictation({ append, destination: "explicit", disabled, warmOnMount });
 }
 
 /** Standalone and preset composition share the exact engine and meter.

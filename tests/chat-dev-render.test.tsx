@@ -73,6 +73,18 @@ describe("chat server render (React development build)", () => {
 		assert.match(renderChat([]), /Dev render/);
 	});
 
+	it("renders only recent rows on a cold long-lesson render", () => {
+		const messages: LhMessage[] = Array.from({ length: 60 }, (_, index): LhMessage[] => [
+			{ role: "user", id: "reader-" + index, content: "Checkpoint " + index, timestamp: index * 2 },
+			prose("tutor-" + index, index === 0 ? "oldest unique follow-up" : index === 59 ? "latest unique follow-up" : "Another response"),
+		]).flat();
+		const html = renderChat(messages);
+		assert.match(html, /latest unique follow-up/);
+		assert.doesNotMatch(html, /oldest unique follow-up/);
+		assert.match(html, /Load earlier messages/);
+		assert.doesNotMatch(html, /New session/);
+	});
+
 	it("shows the specific Antigravity tool refusal on the ordinary retry card", () => {
 		const request: LhMessage = { id: "file-question", role: "user", timestamp: 1, content: "Can you read this file?" };
 		const failed = { ...assistant("tool-refusal", [], "error"), provider: "antigravity", errorMessage: ANTIGRAVITY_TOOL_REQUEST_UNANSWERED };
