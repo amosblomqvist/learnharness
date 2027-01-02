@@ -50,7 +50,8 @@ export function validateSideQuestion({ title, messages, draft, onDraftChange, on
 }
 
 /** The native Side question body over a plugin's own conversation. */
-export function PluginSideQuestion({ title, messages, answering = false, partial = "", error, draft, onDraftChange, onAsk, onRetry, onStop, actions = [], readOnlyReason, close, report, signal, finishBeforeClose, anchor, docked, pin, startDrag }: Omit<PluginSideQuestionProps, "onClose"> & {
+export function PluginSideQuestion({ title, messages, answering = false, partial = "", error, draft, onDraftChange, onAsk, onRetry, onStop, actions = [], readOnlyReason, close, report, signal, finishBeforeClose, anchor, docked, pin, startDrag }: Omit<PluginSideQuestionProps, "title" | "onClose"> & {
+	title: string;
 	signal: AbortSignal;
 	finishBeforeClose: { current?: () => Promise<void> };
 	close(): void;

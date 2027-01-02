@@ -291,7 +291,7 @@ export function createPluginUiStore() {
 					if (kind === "side-question") {
 						const { title, content: _content, onClose: _onClose, background: _background, ...side } = props as unknown as PluginSideQuestionProps & PluginSurfaceProps;
 						return <PluginFloatingWindow title={title} pluginId={pluginId} boundary={boundary} opener={opener} dock={runtime.dock} requestClose={runtime.closePageWidget!}
-							signal={runtime.signal} beforeDispose={beforeDispose} anchor={anchor}>{(startDrag, docked) => <PluginSideQuestion {...side} anchor={anchor!} signal={runtime.signal} finishBeforeClose={finishSideRecording}
+							signal={runtime.signal} beforeDispose={beforeDispose} anchor={anchor}>{(startDrag, docked) => <PluginSideQuestion {...side} title={title} anchor={anchor!} signal={runtime.signal} finishBeforeClose={finishSideRecording}
 								startDrag={startDrag} docked={docked} close={runtime.closePageWidget!} report={runtime.report}
 								pin={runtime.dock ? <PageWidgetPin title={title} dock={runtime.dock} /> : null} />}</PluginFloatingWindow>;
 					}

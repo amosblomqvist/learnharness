@@ -55,7 +55,9 @@ async function withFixture(run: (fixture: Fixture) => Promise<void>, onMount?: (
 	const globals = { window: dom.window, self: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
 		Element: dom.window.Element, Node: dom.window.Node, HTMLInputElement: dom.window.HTMLInputElement,
 		HTMLTextAreaElement: dom.window.HTMLTextAreaElement, SVGElement: dom.window.SVGElement, ShadowRoot: dom.window.ShadowRoot,
-		ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }, IS_REACT_ACT_ENVIRONMENT: true };
+		ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }, IS_REACT_ACT_ENVIRONMENT: true,
+		// React reads it for a key pressed in a focused text field.
+		getSelection: () => ({ anchorNode: null, anchorOffset: 0, focusNode: null, focusOffset: 0 }) };
 	const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 	Object.assign(globalThis, globals);
 	const restoreModalDom = installModalDom(dom);
@@ -294,11 +296,12 @@ it("a side question's title, Retry answer and read-only view follow its props", 
 	let handle!: ReturnType<PluginUi["openSideQuestion"]>;
 	await act(async () => { handle = f.ui.openSideQuestion(slot, { ...sideProps, messages: [{ role: "user", text: "Why?" }] }, { signal: caller.signal }); });
 	const name = () => sideBox()!.getAttribute("aria-label");
-	assert.equal(name(), "Side question");
+	const caption = () => sideBox()!.querySelector("[data-testid='side-thread-header']")!.textContent;
+	assert.equal(name(), "Side question"); assert.equal(caption(), "Side question");
 	assert.equal(sideButton("Retry answer"), undefined, "no Retry without onRetry");
 	await act(async () => handle.update({ title: "Ser and estar", onRetry() {} }));
 	assert.equal(name(), "Ser and estar");
-	assert.ok(sideBox()!.querySelector("[data-testid='side-thread-header']")!.textContent!.includes("Ser and estar"));
+	assert.equal(caption(), "Ser and estar");
 	assert.ok(sideButton("Retry answer"));
 	await act(async () => handle.update({ title: undefined, readOnlyReason: "This card was deleted.", actions: [{ key: "open", label: "Open card", onSelect() {} }] }));
 	assert.equal(name(), "Side question");
