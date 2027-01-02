@@ -567,7 +567,7 @@ it("closing a side question returns focus to a button in a shadow root of a floa
 	await act(async () => { f.ui.openSideQuestion(button, sideProps, { signal: caller.signal }); });
 	await act(async () => { document.querySelector<HTMLElement>("[aria-label='Close side conversation']")!.click(); });
 	assert.notEqual(document.activeElement, input);
-	assert.ok([button, host].includes(document.activeElement as HTMLElement));
+	assert.ok([button, host].some(element => element === document.activeElement));
 }));
 
 it("a side question opened from the right panel takes focus above an unrelated surface", async () => withFixture(async f => {
