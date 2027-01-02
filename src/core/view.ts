@@ -20,8 +20,8 @@
  * its FIRST assistant message's id.
  *
  * Plan blocks: a plan-block marker has no message of its own — its data part
- * splices into the preceding assistant group, IN FLOW right after the last
- * successful plan_init call (the presentation moment).
+ * splices IN FLOW right after the last successful plan_init call before it
+ * (the presentation moment), even when a later row started a new group.
  *
  * Question tools on the wire (owner fork 2): the agent's closing
  * tool_execution_end carries the in-memory "Question posed" placeholder —
@@ -566,12 +566,12 @@ function projectMarker(marker: LhMarkerMessage, messageIndex: number, out: LhVie
 			return;
 		}
 		case "plan-block": {
-			// No message of its own: splice into the preceding assistant
-			// group, IN FLOW after the last successful plan_init call.
-			const group = out[out.length - 1];
-			if (!group || group.role !== "assistant") return;
+			// No message of its own: splice IN FLOW after the last successful
+			// plan_init call. The marker lands at the turn's end, so a mid-turn
+			// message or a compaction cut can leave that call in an earlier group.
+			const group = out.findLast((m) => m.role === "assistant" && lastSuccessfulPlanInit(m.parts) !== -1);
+			if (!group) return;
 			const idx = lastSuccessfulPlanInit(group.parts);
-			if (idx === -1) return;
 			const { block } = marker.details as { planCallId: string; block: PlanBlockData };
 			group.parts.splice(idx + 1, 0, sourced({ type: "data-plan-block", id: marker.id, data: block }, marker, messageIndex));
 			return;
