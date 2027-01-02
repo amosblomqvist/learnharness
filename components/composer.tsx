@@ -3,6 +3,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { ArrowRightIcon, CornerDownLeftIcon, SquareIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { SlashCommandsProvider, type SlashCommand } from "./slash-commands";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
 import { useOptionalInteractionLayers } from "./interaction-layers";
@@ -64,6 +65,7 @@ export function ChatSessionComposer({
 	nextProblem,
 	onNext,
 	pendingInput = false,
+	slashCommands = [],
 	clipboard,
 }: {
 	busy: boolean;
@@ -81,6 +83,7 @@ export function ChatSessionComposer({
 	nextProblem?: boolean;
 	onNext?: () => void;
 	pendingInput?: boolean;
+	slashCommands?: readonly SlashCommand[];
 	clipboard?: LearnerImageClipboard;
 }) {
 	const [draft, setDraft] = useState(value);
@@ -92,22 +95,24 @@ export function ChatSessionComposer({
 	}, [onChange]);
 
 	return (
-		<Composer
-			busy={busy}
-			value={draft}
-			onChange={applyDraft}
-			onSend={onSend}
-			onStop={onStop}
-			canSend={canSend}
-			sendAllowed={sendAllowed}
-			autoFocus={autoFocus}
-			inputRef={inputRef}
-			onEscape={onEscape}
-			placeholder={placeholder}
-			nextProblem={nextProblem}
-			onNext={onNext}
-			clipboard={clipboard}
-		/>
+		<SlashCommandsProvider commands={slashCommands}>
+			<Composer
+				busy={busy}
+				value={draft}
+				onChange={applyDraft}
+				onSend={onSend}
+				onStop={onStop}
+				canSend={canSend}
+				sendAllowed={sendAllowed}
+				autoFocus={autoFocus}
+				inputRef={inputRef}
+				onEscape={onEscape}
+				placeholder={placeholder}
+				nextProblem={nextProblem}
+				onNext={onNext}
+				clipboard={clipboard}
+			/>
+		</SlashCommandsProvider>
 	);
 }
 

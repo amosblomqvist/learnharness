@@ -55,6 +55,7 @@
 - [PluginSettingsRegistration](#pluginsettingsregistration)
 - [PluginSidePanelContext](#pluginsidepanelcontext)
 - [PluginSidePanelRegistration](#pluginsidepanelregistration)
+- [PluginSlashCommand](#pluginslashcommand)
 - [PluginStorage](#pluginstorage)
 - [PluginTeachingSessionKindDefinition](#pluginteachingsessionkinddefinition)
 - [PluginToolContext](#plugintoolcontext)
@@ -178,7 +179,11 @@ export type PluginActionContext = ({
     surface: "app";
 }>) | ({
     placement: "keyboard";
-} & PluginPageActionContext) | {
+} & PluginPageActionContext) | ({
+    placement: "slash-command";
+} & Extract<PluginPageActionContext, {
+    surface: "session";
+}>) | {
     placement: "sidebar";
     surface: "sidebar";
 } | {
@@ -191,7 +196,7 @@ export type PluginActionContext = ({
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
-- [placement](#pluginactioncontext-placement) — 4 signatures/variants
+- [placement](#pluginactioncontext-placement) — 5 signatures/variants
 - [surface](#pluginactioncontext-surface) — 2 signatures/variants
 
 ### PluginActionContext placement
@@ -202,6 +207,10 @@ placement: "top-bar";
 
 ```ts
 placement: "keyboard";
+```
+
+```ts
+placement: "slash-command";
 ```
 
 ```ts
@@ -996,6 +1005,7 @@ export interface PluginFrontendContext {
     registerSidePanel(panel: PluginRegisteredSidePanel): PluginSidePanelRegistration;
     registerPageWindow(window: PluginRegisteredPageWindow): PluginPageWindowRegistration;
     registerAction(action: PluginAction): () => void;
+    registerSlashCommand(command: PluginSlashCommand): () => void;
     placeAction(placement: PluginActionPlacement): () => void;
     registerTopBarItem(item: PluginTopBarItem): () => void;
     refreshActions(): void;
@@ -1037,7 +1047,7 @@ export interface PluginFrontendContext {
 }
 ```
 
-**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginConcludeRenderer](plugin-problems.md#pluginconcluderenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginPageWindowRegistration](plugins.md#pluginpagewindowregistration), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginRecordView](plugins.md#pluginrecordview), [PluginRegisteredPageWindow](plugins.md#pluginregisteredpagewindow), [PluginRegisteredSidePanel](plugins.md#pluginregisteredsidepanel), [PluginSelectedProblemRenderer](plugin-problems.md#pluginselectedproblemrenderer), [PluginSelectedQuestionRenderer](plugin-questions.md#pluginselectedquestionrenderer), [PluginSelectionAction](plugins.md#pluginselectionaction), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidePanelRegistration](plugins.md#pluginsidepanelregistration), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginTopBarItem](plugins.md#plugintopbaritem), [PluginTranscriptEntryAction](plugins.md#plugintranscriptentryaction), [PluginTranscriptEntryActionRegistration](plugins.md#plugintranscriptentryactionregistration), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
+**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginConcludeRenderer](plugin-problems.md#pluginconcluderenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginPageWindowRegistration](plugins.md#pluginpagewindowregistration), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginRecordView](plugins.md#pluginrecordview), [PluginRegisteredPageWindow](plugins.md#pluginregisteredpagewindow), [PluginRegisteredSidePanel](plugins.md#pluginregisteredsidepanel), [PluginSelectedProblemRenderer](plugin-problems.md#pluginselectedproblemrenderer), [PluginSelectedQuestionRenderer](plugin-questions.md#pluginselectedquestionrenderer), [PluginSelectionAction](plugins.md#pluginselectionaction), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidePanelRegistration](plugins.md#pluginsidepanelregistration), [PluginSlashCommand](plugins.md#pluginslashcommand), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginTopBarItem](plugins.md#plugintopbaritem), [PluginTranscriptEntryAction](plugins.md#plugintranscriptentryaction), [PluginTranscriptEntryActionRegistration](plugins.md#plugintranscriptentryactionregistration), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -1049,6 +1059,7 @@ export interface PluginFrontendContext {
 - [registerSidePanel](#pluginfrontendcontext-registersidepanel)
 - [registerPageWindow](#pluginfrontendcontext-registerpagewindow)
 - [registerAction](#pluginfrontendcontext-registeraction)
+- [registerSlashCommand](#pluginfrontendcontext-registerslashcommand)
 - [placeAction](#pluginfrontendcontext-placeaction)
 - [registerTopBarItem](#pluginfrontendcontext-registertopbaritem)
 - [refreshActions](#pluginfrontendcontext-refreshactions)
@@ -1181,6 +1192,21 @@ registerAction(action: PluginAction): () => void;
 | Parameter | Type |
 | --- | --- |
 | `action` | `PluginAction` |
+
+**Returns:** `() => void`.
+
+### PluginFrontendContext registerSlashCommand
+
+Add a user-invoked slash alias for this plugin's already registered action.
+Invalid or duplicate local registrations throw. Unregister removes only the alias.
+
+```ts
+registerSlashCommand(command: PluginSlashCommand): () => void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `command` | `PluginSlashCommand` |
 
 **Returns:** `() => void`.
 
@@ -3947,6 +3973,48 @@ dispose(): void;
 ```
 
 **Returns:** `void`.
+
+## PluginSlashCommand
+
+Public SDK type, exported as `PluginSlashCommand`. Import with `import type`; the SDK has no runtime exports.
+
+An alias for an action registered by this plugin, in the native session composer.
+
+```ts
+export interface PluginSlashCommand {
+    readonly name: string;
+    readonly actionId: string;
+    readonly sessions: readonly ("teaching" | "practice")[];
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [name](#pluginslashcommand-name)
+- [actionId](#pluginslashcommand-actionid)
+- [sessions](#pluginslashcommand-sessions)
+
+### PluginSlashCommand name
+
+1–32 lowercase ASCII letters, without a leading slash. Built-ins are reserved.
+
+```ts
+readonly name: string;
+```
+
+### PluginSlashCommand actionId
+
+```ts
+readonly actionId: string;
+```
+
+### PluginSlashCommand sessions
+
+Explicit session targets. Home, side input, answer editors and plugin views are excluded.
+
+```ts
+readonly sessions: readonly ("teaching" | "practice")[];
+```
 
 ## PluginStorage
 
