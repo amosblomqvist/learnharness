@@ -115,6 +115,11 @@ describe("fitTransform", () => {
 		const t = fitTransform({ minX: 5, maxX: 5, minY: 5, maxY: 5 }, 100, 100, 10);
 		assert.ok(t.k > 0 && Number.isFinite(t.k));
 	});
+
+	test("a tiny graph stays centered at the scale cap", () => {
+		const t = fitTransform({ minX: 10, maxX: 30, minY: 0, maxY: 10 }, 500, 300, 40, 4);
+		assert.deepEqual(t, { x: 170, y: 130, k: 4 });
+	});
 });
 
 describe("arrowGeometry", () => {
