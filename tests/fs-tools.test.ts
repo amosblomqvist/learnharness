@@ -372,6 +372,23 @@ describe("grep (pi port)", () => {
 		assert.match(limited, /\[1 matches limit reached\]/);
 	});
 
+	it("keeps surrogate pairs intact at the line limit in matches and context", async (t) => {
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "lh-grep-"));
+		t.after(() => fs.rm(root, { recursive: true }));
+		const file = path.join(root, "notes.txt");
+		const before = "x".repeat(499);
+		const match = "needle".padEnd(499, "x");
+		const after = "x".repeat(498) + "🙂";
+		await fs.writeFile(file, `${before}🙂\n${match}𠮷\n${after}more`);
+
+		const out = await runText(grepTool, { pattern: "needle", path: file, context: 1 });
+		assert.deepStrictEqual(out.split("\n").slice(0, 3), [
+			`notes.txt-1- ${before}… [truncated]`,
+			`notes.txt:2: ${match}… [truncated]`,
+			`notes.txt-3- ${after}… [truncated]`,
+		]);
+	});
+
 	it("no-match message matches pi", async () => {
 		const out = await runText(grepTool, { pattern: "zzzz", path: FIXTURE });
 		assert.equal(out, "No matches found");
