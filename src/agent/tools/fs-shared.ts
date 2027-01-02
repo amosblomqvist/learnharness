@@ -278,7 +278,7 @@ export function globToRegex(glob: string): RegExp {
 			re += c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 		}
 	}
-	return new RegExp(`^${re}$`);
+	return new RegExp(`^${re}$`, "u");
 }
 
 /**

@@ -56,6 +56,20 @@ async function setup(): Promise<string> {
 }
 
 describe("glob helpers (fs-shared)", () => {
+	it("find and grep match a single Unicode character with the question-mark wildcard", async (t) => {
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "lh-unicode-glob-"));
+		t.after(() => fs.rm(root, { recursive: true }));
+		await fs.mkdir(path.join(root, "sub"));
+		for (const name of ["🧠.md", "a.md", "ab.md", "sub/🧠.md"]) {
+			await fs.writeFile(path.join(root, name), "lesson needle");
+		}
+		const found = await runText(findTool, { path: root, pattern: "?.md" });
+		assert.deepEqual(new Set(found.split("\n")), new Set(["a.md", "🧠.md", "sub/🧠.md"]));
+		const matched = await runText(grepTool, { path: root, pattern: "needle", glob: "?.md" });
+		assert.deepEqual(new Set(matched.split("\n")), new Set(["a.md:1: lesson needle", "🧠.md:1: lesson needle", "sub/🧠.md:1: lesson needle"]));
+		assert.equal(matchGlob("sub/🧠.md", "/?.md"), false, "wildcards still cannot cross a directory separator");
+	});
+
 	it("basename mode: a pattern without a slash matches at any depth", () => {
 		assert.equal(matchGlob("notes/sub/calculus.md", "*.md"), true);
 		assert.equal(matchGlob("calculus.md", "*.md"), true);
