@@ -241,7 +241,7 @@ describe("model fetch transport", { concurrency: false }, () => {
 		};
 		stores.settingsStore.writeSettings({
 			version: CURRENT_SETTINGS_VERSION,
-			customProvider: authorizeFixture({ baseUrl: `${baseUrl}/notes`, authMode: "keyless", models: [{ id: "local-test" }] }),
+			customProvider: authorizeFixture({ id: "custom", baseUrl: `${baseUrl}/notes`, authMode: "keyless", models: [{ id: "local-test" }] }),
 			models: { cheap: { model: { provider: "custom", id: "local-test" } } },
 		});
 	});

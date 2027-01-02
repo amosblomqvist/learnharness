@@ -243,7 +243,7 @@ function mockKeys({ envDeepgram = false } = {}) {
 			return Response.json({ ok: true });
 		}
 		if (path === "/api/settings") return Response.json({ settings: { version: 1, dictation: { engine: "deepgram" } }, dictationEngine: "deepgram" });
-		if (path.startsWith("/api/custom-provider")) return Response.json({ baseUrl: "http://fixture.invalid/v1", authMode: "keyless", keySource: "none", keyPresent: false, models: [{ id: "fixture-model" }], overrides: {}, manualModels: [] }, { headers: { etag: '"fixture"' } });
+		if (path.startsWith("/api/custom-provider")) return Response.json({ revision: '"fixture"', limit: 20, endpoints: [{ id: "custom", name: "Custom endpoint", baseUrl: "http://fixture.invalid/v1", authMode: "keyless", keySource: "none", keyPresent: false, keyReuseRequired: false, models: [{ id: "fixture-model" }], overrides: {}, manualModels: [] }] }, { headers: { etag: '"fixture"' } });
 		return Response.json({ keys: envDeepgram ? [{ id: "DEEPGRAM_API_KEY", info: null, present: true, source: "env", masked: "••••••••", shadowedByEnv: false }] : [], providers: [
 			{ id: "alpha", envVar: "ALPHA_API_KEY", label: "Alpha" }, { id: "beta", envVar: "BETA_API_KEY", label: "Beta" },
 		] });
