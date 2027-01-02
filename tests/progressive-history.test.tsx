@@ -138,6 +138,10 @@ describe("progressive history", () => {
 		assert.deepEqual(state.gap, { start: 14, end: before });
 		assert.deepEqual(afterFind(history, { from: before }, 145, 149), { from: before });
 		assert.deepEqual(afterFind(history, { from: before }, -1, -1), { from: before });
+		const units = Array.from({ length: 60 }, (_, i) => row(`m${i}`, 5));
+		const checkpoint = { from: 0, gap: { start: 24, end: 52 } };
+		assert.deepEqual(afterFind(units, checkpoint, 23, 24), { from: 0, gap: { start: 27, end: 52 } },
+			"closing at a newly filled gap edge extends the older island rather than discarding it");
 	});
 
 	it("keeps the initial window until explicit demand", async () => {
@@ -277,6 +281,58 @@ describe("progressive history", () => {
 		}
 	});
 
+	it("measures nested old learner bubbles even with an earlier live demo before the window", async () => {
+		const measured = new WeakSet<Element>();
+		const placeholderHeight = (element: Element) => {
+			const bubble = element.firstElementChild;
+			if (!bubble?.hasAttribute("data-older-transcript-row")) return element.hasAttribute("data-transcript-anchor") ? 0 : 300;
+			if (bubble.getAttribute("data-history-prepend") === "measure") measured.add(bubble);
+			return measured.has(bubble) ? 300 : 800;
+		};
+		function MeasureProbe() {
+			state = useProgressiveHistory(sampleHistory());
+			const load = useRef<HTMLButtonElement>(null), start = useRef<HTMLSpanElement>(null);
+			const context = useRef<StickToBottomContext>(scrollContext);
+			viewport = useHistoryViewport({ scrollElement: host, scrollContext: context, loadButton: load,
+				renderFrom: state.renderFrom, prepend: state.loadOlder, historyStart: start });
+			return <div data-session-find-transcript="">
+				<button ref={load} onClick={viewport.loadOlderFromButton}>Load earlier messages</button>
+				<div data-demo="">Running early inline demo</div>
+				<span ref={start} hidden data-transcript-anchor="" />
+				{sampleHistory().slice(state.renderFrom).map(m => <div key={m.id} className="lh-transcript-action-entry" data-row={m.id} ref={el => {
+					if (el) el.getBoundingClientRect = () => {
+						const rows = Array.from(el.parentElement!.children);
+						const top = rows.slice(0, rows.indexOf(el)).reduce((acc, prev) => acc + placeholderHeight(prev), 0) - host.scrollTop;
+						return { top, bottom: top + 300 } as DOMRect;
+					};
+				}}><p data-older-transcript-row={m.id === "m2" || m.id === "m3" ? "" : undefined}>{m.id}</p></div>)}
+			</div>;
+		}
+		Object.defineProperties(host, {
+			clientHeight: { value: 400, configurable: true },
+			clientTop: { value: 0, configurable: true },
+			getBoundingClientRect: { value: () => ({ top: 0 } as DOMRect), configurable: true },
+		});
+		try {
+			host.scrollTop = 650;
+			root = (await import("react-dom/client")).createRoot(host);
+			await act(async () => { root!.render(<MeasureProbe />); });
+			const demo = host.querySelector("[data-demo]")!;
+			const anchor = host.querySelector('[data-row="m4"]')!;
+			const top = anchor.getBoundingClientRect().top;
+			await act(async () => { viewport.loadOlderFromButton(); });
+			assert.equal(host.querySelector("[data-demo]"), demo);
+			assert.ok(measured.has(host.querySelector('[data-row="m2"] p')!) && measured.has(host.querySelector('[data-row="m3"] p')!),
+				"the paint elements, not the action rail or early demo, get a measurement lease");
+			assert.equal(host.scrollTop, 1250, "uses the real 600px insert, not two 800px placeholders");
+			assert.equal(anchor.getBoundingClientRect().top, top);
+		} finally {
+			Reflect.deleteProperty(host, "clientHeight");
+			Reflect.deleteProperty(host, "clientTop");
+			Reflect.deleteProperty(host, "getBoundingClientRect");
+		}
+	});
+
 	it("moves keyboard focus from a removed Load button without taking it from another control", async () => {
 		const proto = window.HTMLElement.prototype;
 		const priorFocus = Object.getOwnPropertyDescriptor(proto, "focus");
@@ -322,21 +378,23 @@ describe("progressive history", () => {
 		}
 	});
 
-	it("fills a retained gap one batch at a time above the reader and hands off removed keyboard focus", async () => {
+	for (const finalLoad of ["keyboard", "background"] as const) it(`fills a retained gap in batches and preserves focus on ${finalLoad} removal`, async () => {
 		const messages = Array.from({ length: 60 }, (_, i) => row(`m${i}`, 5));
+		let defer = false, finishBatch: (() => void) | undefined;
 		function GapProbe() {
 			state = useProgressiveHistory(messages);
 			const control = useRef<HTMLButtonElement>(null), following = useRef<HTMLButtonElement>(null);
 			const context = useRef<StickToBottomContext>(scrollContext);
 			const gap = state.gap;
 			viewport = useHistoryViewport({ scrollElement: host, scrollContext: context, loadButton: control,
-				renderFrom: state.renderFrom, prepend: state.loadOlder, followingButton: following, gapStart: gap?.start, fillFollowing: state.loadFollowing });
+				renderFrom: state.renderFrom, prepend: state.loadOlder, followingButton: following, gapStart: gap?.start,
+				fillFollowing: () => { if (defer) finishBatch = state.loadFollowing; else state.loadFollowing(); } });
 			return <div data-session-find-transcript="">
 				{state.renderFrom > 0 && <button ref={control}>Load earlier messages</button>}
 				{messages.map((m, i) => {
 					if (i < state.renderFrom || gap && i >= gap.start && i < gap.end) return null;
 					return <React.Fragment key={m.id}>
-						{gap && i === gap.end && <button ref={following} data-history-load="" onClick={viewport.loadFollowingFromButton}>Load following messages</button>}
+						{gap && i === gap.end && <button ref={following} data-history-load="" onClick={viewport.loadFollowingFromButton} onFocus={viewport.rememberLoadFocus}>Load following messages</button>}
 						<p data-row={m.id} ref={el => {
 							if (el) el.getBoundingClientRect = () => {
 								const top = Array.from(el.parentElement!.children).indexOf(el) * 300 - host.scrollTop;
@@ -376,8 +434,17 @@ describe("progressive history", () => {
 			const button = host.querySelector<HTMLButtonElement>("[data-history-load]")!;
 			button.focus();
 			while (state.gap) {
-				const previous = state.gap.start;
-				await act(async () => { button.click(); });
+				const previous: number = state.gap.start;
+				if (finalLoad === "background" && previous + 2 === state.gap.end) {
+					(anchor as HTMLElement).focus();
+					defer = true;
+					await act(async () => viewport.loadOlder());
+					assert.ok(finishBatch);
+					assert.equal(state.gap?.start, previous, "the final batch is queued, not committed");
+					button.focus();
+					button.dispatchEvent(new window.Event("focusin", { bubbles: true }));
+					await act(async () => finishBatch!());
+				} else await act(async () => { button.click(); });
 				assert.equal(anchor.getBoundingClientRect().top, top);
 				if (state.gap) {
 					assert.equal(state.gap.start, previous + 2);

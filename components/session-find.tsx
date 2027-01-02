@@ -80,6 +80,7 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 		begin?: () => void;
 		finish?: () => void;
 		loadButton?: RefObject<HTMLButtonElement | null>;
+		followingButton?: RefObject<HTMLButtonElement | null>;
 		restoreLoadFocus?: () => void;
 	};
 }) {
@@ -106,6 +107,7 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 	const hasMore = renderFrom > 0 || gapStart !== undefined;
 	const loadMore = history?.loadMore;
 	const historyLoadButton = history?.loadButton;
+	const followingButton = history?.followingButton;
 	const restoreLoadFocus = history?.restoreLoadFocus;
 	const beginHistory = history?.begin, finishHistory = history?.finish;
 	useLayoutEffect(() => {
@@ -141,7 +143,8 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 			if (!isInteractionScopeEligible(scopeRef.current, controller)) return;
 			if (!open) {
 				previousFocus.current = document.activeElement as HTMLElement | null;
-				previousFocusWasLoad.current = !!previousFocus.current && previousFocus.current === historyLoadButton?.current;
+				previousFocusWasLoad.current = !!previousFocus.current &&
+					(previousFocus.current === historyLoadButton?.current || previousFocus.current === followingButton?.current);
 			}
 			setOpen(true);
 			// A second Mod+F focuses/selects the retained query, not a second bar.
@@ -149,7 +152,7 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 		};
 		window.addEventListener(kbdEventForAction("find"), onFind);
 		return () => window.removeEventListener(kbdEventForAction("find"), onFind);
-	}, [open, controller, historyLoadButton, scopeRef]);
+	}, [open, controller, historyLoadButton, followingButton, scopeRef]);
 
 	useEffect(() => {
 		if (!open || !isInteractionScopeEligible(scopeRef.current, controller)) return;

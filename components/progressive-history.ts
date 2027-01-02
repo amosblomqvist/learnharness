@@ -61,8 +61,11 @@ export function afterFind(units: readonly Weighted[], before: Window, first: num
 	if (first < 0 || last < first || (includes(before, first) && includes(before, last)
 		&& !(before.gap && first < before.gap.start && last >= before.gap.end))) return before;
 	const tail = before.gap?.end ?? before.from;
-	const from = walkBack(units, first, FILL_BATCH_PARTS);
+	const start = walkBack(units, first, FILL_BATCH_PARTS);
 	const end = walkForward(units, last + 1, FILL_BATCH_PARTS);
+	// If this viewport overlaps the saved older island, extend it rather
+	// than evicting rows which were already mounted before Find.
+	const from = before.gap && start <= before.gap.start && end >= before.from ? Math.min(start, before.from) : start;
 	return end < tail ? { from, gap: { start: end, end: tail } } : { from: Math.min(from, tail) };
 }
 
@@ -181,9 +184,8 @@ function pinHistoryInterval(column: Element | null, after: Element | null, befor
 	if (column && before?.parentElement === column) {
 		for (let row = after?.parentElement === column ? after.nextElementSibling : column.firstElementChild;
 			row && row !== before; row = row.nextElementSibling) {
-			if (row instanceof HTMLElement && row.hasAttribute("data-older-transcript-row")) {
-				release.push(markPrependLayout(row, "measure"));
-			}
+			const painted = row.matches(".lh-transcript-action-entry") ? row.firstElementChild : row;
+			if (painted?.hasAttribute("data-older-transcript-row")) release.push(markPrependLayout(painted, "measure"));
 		}
 	}
 	return () => { for (const restore of release) restore(); };
@@ -208,13 +210,14 @@ function anchorContentTop(scroller: Element, anchor: Element): number {
 /** Keep an existing row at the same viewport position when older rows are
  * prepended or a middle gap is filled. At the live end, retain bottom-follow. */
 export function useHistoryViewport({
-	scrollElement, scrollContext, loadButton, renderFrom, prepend, followingButton, gapMarker, gapStart, fillFollowing,
+	scrollElement, scrollContext, loadButton, renderFrom, prepend, historyStart, followingButton, gapMarker, gapStart, fillFollowing,
 }: {
 	scrollElement: HTMLElement | null;
 	scrollContext: RefObject<StickToBottomContext | null>;
 	loadButton: RefObject<HTMLButtonElement | null>;
 	renderFrom: number;
 	prepend: () => void;
+	historyStart?: RefObject<HTMLElement | null>;
 	followingButton?: RefObject<HTMLButtonElement | null>;
 	gapMarker?: RefObject<HTMLElement | null>;
 	gapStart?: number;
@@ -226,6 +229,7 @@ export function useHistoryViewport({
 		anchor: Element | null;
 		contentTop: number;
 		readerInitiated: boolean;
+		button: HTMLButtonElement | null;
 		focusedButton: HTMLButtonElement | null;
 		column: Element | null;
 		measureAfter: Element | null;
@@ -242,6 +246,10 @@ export function useHistoryViewport({
 	const sourceScroll = useRef<number | null>(null);
 	const ignoreScrollEventAt = useCallback((top: number) => { sourceScroll.current = top; }, []);
 	const cancelPendingAnchor = useCallback(() => { pending.current = null; releaseLayout(); }, [releaseLayout]);
+	const rememberLoadFocus = useCallback((event: { currentTarget: HTMLButtonElement }) => {
+		const load = pending.current;
+		if (load?.button === event.currentTarget) load.focusedButton = event.currentTarget;
+	}, []);
 	const restoreLoadFocus = useCallback(() => {
 		const scroller = scrollContext.current?.scrollRef.current ?? scrollElement;
 		const column = scroller?.querySelector("[data-session-find-transcript]") ?? null;
@@ -290,7 +298,7 @@ export function useHistoryViewport({
 		}
 	}, [renderFrom, gapStart, scrollContext, restoreLoadFocus, ignoreScrollEventAt, releaseLayout, scrollElement]);
 
-	const request = useCallback((following: boolean, readerInitiated: boolean, preserveControlFocus = false) => {
+	const request = useCallback((following: boolean, readerInitiated: boolean) => {
 		const position = committed.current;
 		const advance = following ? fillFollowing : prepend;
 		if (!advance || (following ? position.gapStart === undefined : position.renderFrom === 0) || pending.current) return;
@@ -303,7 +311,7 @@ export function useHistoryViewport({
 		releaseLayout();
 		// Native anchoring and our explicit offset must not both apply the same delta.
 		if (anchor && scroller) layoutLease.current = markPrependLayout(scroller, "anchor");
-		let before = button?.nextElementSibling ?? null;
+		let before = (following ? button : historyStart?.current ?? button)?.nextElementSibling ?? null;
 		let after = following ? (gapMarker?.current ?? button)?.previousElementSibling ?? null : null;
 		// Seams may themselves be replaced when a range appears.
 		while (before?.matches(HISTORY_DECORATION)) before = before.nextElementSibling;
@@ -313,18 +321,19 @@ export function useHistoryViewport({
 			anchor,
 			contentTop: scroller && anchor ? anchorContentTop(scroller, anchor) : 0,
 			readerInitiated,
-			focusedButton: preserveControlFocus && button?.ownerDocument.activeElement === button ? button : null,
+			button: button ?? null,
+			focusedButton: button?.ownerDocument.activeElement === button ? button : null,
 			column,
 			measureAfter: after,
 			measureBefore: before,
 		};
 		if (readerInitiated) advance();
 		else startTransition(advance);
-	}, [loadButton, followingButton, gapMarker, scrollContext, scrollElement, prepend, fillFollowing, releaseLayout]);
+	}, [loadButton, historyStart, followingButton, gapMarker, scrollContext, scrollElement, prepend, fillFollowing, releaseLayout]);
 	const loadSearchBatch = useCallback(() => request(committed.current.gapStart !== undefined, false), [request]);
 	const loadOlderFromScroll = useCallback(() => request(false, true), [request]);
-	const loadOlderFromButton = useCallback(() => request(false, true, true), [request]);
-	const loadFollowingFromButton = useCallback(() => request(true, true, true), [request]);
+	const loadOlderFromButton = loadOlderFromScroll;
+	const loadFollowingFromButton = useCallback(() => request(true, true), [request]);
 
 	useEffect(() => {
 		if (!scrollElement || renderFrom === 0) return;
@@ -351,5 +360,5 @@ export function useHistoryViewport({
 			scrollElement.removeEventListener("wheel", onWheel);
 		};
 	}, [loadOlderFromScroll, renderFrom, scrollElement]);
-	return { loadOlder: loadSearchBatch, loadOlderFromScroll, loadOlderFromButton, loadFollowingFromButton, ignoreScrollEventAt, cancelPendingAnchor, restoreLoadFocus };
+	return { loadOlder: loadSearchBatch, loadOlderFromScroll, loadOlderFromButton, loadFollowingFromButton, rememberLoadFocus, ignoreScrollEventAt, cancelPendingAnchor, restoreLoadFocus };
 }

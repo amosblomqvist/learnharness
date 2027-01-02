@@ -391,6 +391,7 @@ it("Find uses the history fallback only when its focused Load opener disappears"
 		const transcript = useRef<HTMLDivElement>(null);
 		const scroll = useRef(null);
 		const loadButton = useRef<HTMLButtonElement>(null);
+		const followingButton = useRef<HTMLButtonElement>(null);
 		const anchor = useRef<HTMLParagraphElement>(null);
 		const restoreLoadFocus = useCallback(() => {
 			fallbacks++;
@@ -399,20 +400,22 @@ it("Find uses the history fallback only when its focused Load opener disappears"
 		consumeOlder = () => setRenderFrom(0);
 		return <>
 			<SessionFind scopeRef={transcript} scrollContextRef={scroll}
-				history={{ renderFrom, loadMore: consumeOlder, loadButton, restoreLoadFocus }} />
+				history={{ renderFrom, loadMore: consumeOlder, loadButton, followingButton, restoreLoadFocus }} />
 			<div ref={transcript} data-session-find-root="" data-session-find-transcript="">
 				{renderFrom > 0 && <button ref={loadButton} data-load="">Load earlier messages</button>}
 				<p ref={anchor} data-anchor="" tabIndex={-1}>A retained response</p>
+				{renderFrom > 0 && <button ref={followingButton} data-following="">Load following messages</button>}
 				<button data-other="">Unrelated control</button>
 			</div>
 		</>;
 	}
 	try {
-		for (const scenario of ["kept", "removed", "focus elsewhere", "different opener"]) {
+		for (const scenario of ["kept", "removed earlier", "removed following", "focus elsewhere", "different opener"]) {
 			await act(async () => view.render(<Fixture key={scenario} />));
 			const load = host.querySelector<HTMLButtonElement>("[data-load]")!;
 			const other = host.querySelector<HTMLButtonElement>("[data-other]")!;
-			const opener = scenario === "different opener" ? other : load;
+			const following = host.querySelector<HTMLButtonElement>("[data-following]")!;
+			const opener = scenario === "different opener" ? other : scenario === "removed following" ? following : load;
 			opener.focus();
 			await act(async () => { window.dispatchEvent(new dom.window.CustomEvent(kbdEventForAction("find"))); });
 			const find = host.querySelector<HTMLInputElement>("input")!;
@@ -421,10 +424,10 @@ it("Find uses the history fallback only when its focused Load opener disappears"
 			assert.equal(document.activeElement, find, "history adoption itself leaves Find focused");
 			if (scenario === "focus elsewhere") other.focus();
 			await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Close Find"]')!.click());
-			const expected = scenario === "kept" ? load : scenario === "removed" ? host.querySelector("[data-anchor]") : other;
+			const expected = scenario === "kept" ? load : scenario.startsWith("removed") ? host.querySelector("[data-anchor]") : other;
 			assert.equal(document.activeElement, expected, scenario);
 		}
-		assert.equal(fallbacks, 1, "only the disappeared opener of an active Find session uses the fallback");
+		assert.equal(fallbacks, 2, "either disappeared Load opener of an active Find session can use the fallback");
 	} finally {
 		await act(async () => view.unmount());
 		if (savedSelect) Object.defineProperty(inputProto, "select", savedSelect);

@@ -1209,9 +1209,10 @@ export function Chat({
 	const loadOlderButton = useRef<HTMLButtonElement | null>(null);
 	const loadFollowingButton = useRef<HTMLButtonElement | null>(null);
 	const historyGapStart = useRef<HTMLSpanElement | null>(null);
-	const { loadOlder, loadOlderFromButton, loadFollowingFromButton, ignoreScrollEventAt, cancelPendingAnchor, restoreLoadFocus } = useHistoryViewport({
+	const historyStart = useRef<HTMLSpanElement | null>(null);
+	const { loadOlder, loadOlderFromButton, loadFollowingFromButton, rememberLoadFocus, ignoreScrollEventAt, cancelPendingAnchor, restoreLoadFocus } = useHistoryViewport({
 		scrollElement: transcriptElement, scrollContext: scrollContextRef,
-		loadButton: loadOlderButton, renderFrom, prepend: prependHistory,
+		loadButton: loadOlderButton, renderFrom, prepend: prependHistory, historyStart,
 		followingButton: loadFollowingButton, gapMarker: historyGapStart, gapStart: gap?.start, fillFollowing: loadFollowing,
 	});
 	const closeFindHistory = useCallback(() => {
@@ -2288,7 +2289,7 @@ export function Chat({
 	};
 
 	const groups: TranscriptGroup[] = [];
-	let gapMarker = false, gapButton = false;
+	let startMarker = false, gapMarker = false, gapButton = false;
 	for (const row of visibleRows) {
 		const { message, index } = row;
 		if (index === undefined) { groups.push(renderTranscriptMessage(message, index)); continue; }
@@ -2296,17 +2297,23 @@ export function Chat({
 		const end = layout.offsets[index + 1]!;
 		const teach = transcriptTeachingCut(message, index, phases);
 		for (let unit = keep ? layout.offsets[index]! : Math.max(renderFrom, layout.offsets[index]!); unit < end; unit++) {
+			if (renderFrom > 0 && unit >= renderFrom && !startMarker) {
+				startMarker = true;
+				// An older live demo may appear before the contiguous window.
+				groups.push({ key: "history:window-start", entries: [{ key: "start", kind: "anchor", node:
+					<span ref={historyStart} aria-hidden="true" className="h-0" data-transcript-anchor="" /> }] });
+			}
 			if (gap && unit >= gap.start && !gapMarker) {
 				gapMarker = true;
 				// A running demo may sit between the insertion point and the button.
 				groups.push({ key: "history:gap-start", entries: [{ key: "start", kind: "anchor", node:
-					<span ref={historyGapStart} hidden data-transcript-anchor="" /> }] });
+					<span ref={historyGapStart} aria-hidden="true" className="h-0" data-transcript-anchor="" /> }] });
 			}
 			if (gap && unit >= gap.start && unit < gap.end && !keep) continue;
 			if (gap && unit >= gap.end && !gapButton) {
 				gapButton = true;
 				groups.push({ key: "history:following", entries: [{ key: "load", kind: "cut", node:
-					<button ref={loadFollowingButton} type="button" onClick={loadFollowingFromButton} data-history-load="" data-session-find-exclude="" className="self-center rounded-sm px-2 py-1 font-ui text-xs text-muted-foreground hover:text-foreground focus-visible:outline-primary">
+					<button ref={loadFollowingButton} type="button" onClick={loadFollowingFromButton} onFocus={rememberLoadFocus} data-history-load="" data-session-find-exclude="" className="self-center rounded-sm px-2 py-1 font-ui text-xs text-muted-foreground hover:text-foreground focus-visible:outline-primary">
 						Load following messages
 					</button> }] });
 			}
@@ -2482,7 +2489,7 @@ export function Chat({
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
 
-				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} history={{ renderFrom, gapStart: gap?.start, loadMore: loadOlder, begin: beginFind, finish: closeFindHistory, loadButton: loadOlderButton, restoreLoadFocus }} />
+				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} history={{ renderFrom, gapStart: gap?.start, loadMore: loadOlder, begin: beginFind, finish: closeFindHistory, loadButton: loadOlderButton, followingButton: loadFollowingButton, restoreLoadFocus }} />
 				<div ref={sessionFindScopeRef} data-page-main-body="" className="lh-chat-session-layout relative flex min-h-0 flex-1">
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
 					<SessionMessageNavigation onMissingTarget={revealSourceMessage} onJumpScroll={ignoreScrollEventAt} />
@@ -2491,7 +2498,7 @@ export function Chat({
 					<ConversationContent scrollClassName="relative isolate" className="min-h-full gap-0 p-0" style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
 						<div ref={transcriptColumnRef} data-session-find-root="" data-session-find-transcript="" className={`${COLUMN} lh-transcript-flow flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col pt-4`}>
 							{renderFrom > 0 && (
-								<button ref={loadOlderButton} type="button" onClick={loadOlderFromButton} data-session-find-exclude=""
+								<button ref={loadOlderButton} type="button" onClick={loadOlderFromButton} onFocus={rememberLoadFocus} data-history-load="" data-session-find-exclude=""
 									className="self-center rounded-sm px-2 py-1 font-ui text-xs text-muted-foreground hover:text-foreground focus-visible:outline-primary">
 									Load earlier messages
 								</button>
