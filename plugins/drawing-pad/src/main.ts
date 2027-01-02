@@ -9,6 +9,8 @@ import { Sheets, type Draft, type SessionSheet } from "./state.ts";
 import { appendDrawing } from "./submission.ts";
 import { PEN } from "./icons.ts";
 import { appPalette, recolorReference } from "./theme.ts";
+import { TabletLink } from "./tablet-link.ts";
+import { mountTabletRow } from "./tablet-setup.ts";
 type SessionAction = Extract<PluginActionContext, { surface: "session" }>;
 interface OpenPad {
   session: SessionSheet;
@@ -27,7 +29,8 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
   let pageWindow: PluginPageWindowRegistration | undefined;
   const pagePads = new Map<PluginSurfaceTarget, PagePad>();
   const pendingOpens = new WeakSet<PluginSurfaceTarget>();
-  let settings: PluginWidgetHandle<PluginSettingsSchema> | undefined;
+  let unregisterSettings: (() => void) | undefined;
+  const settingsRows = new Set<PluginWidgetHandle<PluginSettingsSchema>>();
   const cleanups: (() => void)[] = [];
   const paletteController = new AbortController();
   let appliedPalette = appPalette().key, paletteTask: Promise<void> | undefined;
@@ -53,6 +56,10 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     const pad = pagePads.get(target);
     return pad && !pad.signal.aborted ? pad : undefined;
   }
+  /** The pad a paired tablet draws on: the one opened or touched last. */
+  function tabletPad(): { session: SessionSheet; mounted?: MountedSheet } | undefined {
+    return [...pagePads.values()].filter(pad => !pad.signal.aborted).at(-1) ?? (open && !open.closed ? open : undefined);
+  }
   function closeOpening(target: PluginSurfaceTarget): void {
     pendingOpens.delete(target);
     pageWindow?.close(target);
@@ -70,14 +77,21 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     pageSessions.set(path, sessionId);
     sheets.observePoses(state, acceptedPoseKeys(view.messages), !hadState);
     sheets.dropUntouched(state);
-    const mounted = mountSheet(container, ctx, sheets, state, view.input, signal);
+    const mounted = mountSheet(container, ctx, sheets, state, view.input, signal, () => {
+      const pad = pagePads.get(target);
+      if (!pad) return;
+      if (tabletPad() !== pad) { pagePads.delete(target); pagePads.set(target, pad); }
+      tablet.touch();
+    });
     if (signal.aborted || disposed) { mounted.dispose(); return; }
     const pad: PagePad = { session: state, signal, mounted };
     pagePads.set(target, pad);
+    tablet.publish();
     const release = () => {
       mounted.dispose();
       if (pagePads.get(target) !== pad) return;
       pagePads.delete(target);
+      tablet.publish();
       // Host close and page departure both abort content. Neither is authority
       // to dispose a registered opening here: navigation must retain its pin.
       queueMicrotask(() => {
@@ -94,6 +108,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     if (open === pad) open = undefined;
     pad.mounted?.dispose(); pad.controller.abort(); pad.handle?.dispose();
     sheets.dropUntouched(pad.session);
+    tablet.publish();
   }
   function toggle(context: SessionAction): void {
     if (context.kind !== "teaching" && context.kind !== "practice") return;
@@ -120,6 +135,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     sheets.dropUntouched(state);
     const pad: OpenPad = { session: state, controller: new AbortController(), closed: false };
     open = pad;
+    tablet.publish();
     try {
       pad.handle = ctx.ui.openSurface(context.surfaceTarget, {
         title: "Drawing pad", background: "opaque",
@@ -219,6 +235,14 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
   async function setShowQuestion(showQuestion: boolean): Promise<void> {
     applySettings(await ctx.call("set-show-question", { showQuestion }));
   }
+  function mountSettings(container: HTMLElement, signal: AbortSignal): void {
+    const root = container.ownerDocument.createElement("div"), slot = container.ownerDocument.createElement("div");
+    root.className = "drawing-pad-settings"; root.append(slot); container.append(root);
+    const handle = ctx.ui.mountSettingsRows(slot, { rows: rows(current!) }, { signal });
+    settingsRows.add(handle);
+    signal.addEventListener("abort", () => { settingsRows.delete(handle); }, { once: true });
+    mountTabletRow(root, ctx, tablet, signal);
+  }
   function applySettings(value: unknown): void {
     if (disposed || ctx.signal.aborted) return;
     const next = parseSettings(value);
@@ -228,8 +252,8 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     sheets.setInkForPalette(activeInk(), palette.key);
     if (palette.key !== appliedPalette || [...sheets.sessions.values()].some(state => state.draft && state.draft.palette !== palette.key))
       void refreshPalette().catch(report);
-    if (settings) settings.update({ rows: rows(next) });
-    else settings = ctx.registerSettings({ rows: rows(next) });
+    for (const handle of settingsRows) handle.update({ rows: rows(next) });
+    unregisterSettings ??= ctx.registerSettings(mountSettings);
   }
   function activeInk(): string { return appPalette().mode === "light" ? current!.lightInkColor : current!.darkInkColor; }
   function refreshPalette(): Promise<void> {
@@ -277,16 +301,19 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     sheets.observePoses(state, parsePoseResponse(value, state.id));
   }
   const report = (error: unknown) => { if (!disposed && !ctx.signal.aborted) console.error("Drawing Pad resync failed; retaining existing work.", error); };
+  const tablet = new TabletLink(ctx, sheets, tabletPad, report);
   const dispose = () => {
     if (disposed) return;
     disposed = true;
     paletteController.abort();
     if (open) close(open);
+    tablet.dispose();
     for (const cleanup of cleanups.splice(0)) cleanup();
-    settings?.dispose(); sheets.dispose(); pagePads.clear(); pageSessions.clear();
+    unregisterSettings?.(); settingsRows.clear(); sheets.dispose(); pagePads.clear(); pageSessions.clear();
   };
   ctx.cleanup(dispose);
   cleanups.push(ctx.onNotification(event => {
+    if (tablet.handleNotification(event)) return;
     if (event.pluginId === ctx.manifest.id && event.topic === "settings-changed") applySettings(event.data);
   }));
   cleanups.push(ctx.onAppEvent(event => {
@@ -296,6 +323,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
   }));
   cleanups.push(ctx.onResync(() => {
     void refreshSettings().catch(report);
+    void tablet.resync().catch(report);
     for (const state of sheets.sessions.values()) if (state.kind === "practice") void refreshPoses(state, ctx.signal).catch(report);
   }));
   if (typeof document !== "undefined" && typeof MutationObserver !== "undefined") {
@@ -304,7 +332,8 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     cleanups.push(() => observer.disconnect());
   }
   try {
-    await refreshSettings();
+    // Tablet status is optional: a failure must not stop the pad from working.
+    await Promise.all([refreshSettings(), tablet.refresh().catch(report)]);
     if (disposed || ctx.signal.aborted) return dispose;
     if (typeof ctx.registerPageWindow === "function") {
       const registration = ctx.registerPageWindow({ id: "drawing-pad", title: "Drawing pad", presentation: "surface", background: "opaque", dockable: true, mount: mountPagePad });

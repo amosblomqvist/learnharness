@@ -120,10 +120,17 @@ const ctx = {
   placeAction(value) { window.fixture.placement = value; return () => {}; },
   refreshActions: refresh, refreshSubmissions() {},
   registerSubmissionInterceptor(value) { interceptor = value; return () => { interceptor = undefined; }; },
-  registerSettings(schema) { updateSettings(schema); return { update(next) { updateSettings(next); }, dispose() { settingsSchema = undefined; } }; },
+  // Mount the plugin's real settings body off screen; the fixture's own fields drive its rows.
+  registerSettings(mount) {
+    const page = new AbortController(), body = document.createElement("div");
+    mount(body, page.signal);
+    return () => { page.abort(); settingsSchema = undefined; };
+  },
   async call(name, value) {
     calls.push({ name, value });
     if (name === "get-settings") return clone(savedSettings);
+    // The tablet companion stays off in this fixture; tests/tablet-browser.mjs covers it against the real server.
+    if (name === "tablet-status") return { enabled: false, port: 47831, listening: false, addresses: [], devices: [] };
     if (name === "set-ink-color" || name === "set-image-scale" || name === "set-show-question") {
       if (window.fixture.failSetting) throw new Error("Fixture write failure");
       let change;
@@ -150,6 +157,7 @@ const ctx = {
   app: { pathname: () => pathname },
   ui: {
     mountButton: handleButton,
+    mountSettingsRows(_container, schema) { updateSettings(schema); return { update(next) { updateSettings(next); }, dispose() {} }; },
     mountMarkdown(container, props, options) {
       markdownLog.push(props.text);
       if (window.fixture.failMarkdown) throw new Error("Fixture question failure.");

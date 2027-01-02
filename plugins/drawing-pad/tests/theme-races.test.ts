@@ -3,8 +3,9 @@ import { it } from "node:test";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
-import type { PluginAction, PluginFrontendContext, PluginNotification, PluginSettingsSchema } from "learnharness-plugin-api";
+import type { PluginAction, PluginFrontendContext, PluginNotification } from "learnharness-plugin-api";
 import type { Capture, Draft, SessionSheet, Sheets } from "../src/state.ts";
+import { settingsHost, TABLET_OFF } from "./settings-host.ts";
 
 const project = fileURLToPath(new URL("../", import.meta.url));
 // Original frontend/state/pose/submission code; only browser mounting, palette
@@ -39,7 +40,7 @@ type Render = ReturnType<typeof deferred<Raster>> & { draft: Draft; signal: Abor
 async function fixture(kind: "teaching" | "practice" = "practice") {
   const observers = new Set<() => void>(), actions = new Map<string, PluginAction>();
   const notifications = new Set<(event: PluginNotification) => void>();
-  let schema!: PluginSettingsSchema;
+  const settings = settingsHost();
   const owner = new AbortController(), errors: unknown[][] = [];
   const probe = { palette: { key: "dark", mode: "dark" }, renders: [] as Render[], exports: [] as Capture[],
     mounts: [] as { input: unknown; draft: Draft | undefined }[],
@@ -65,15 +66,14 @@ async function fixture(kind: "teaching" | "practice" = "practice") {
   const ctx = {
     manifest: { id: "drawing-pad" }, signal: owner.signal, cleanup() {}, refreshActions() {}, refreshSubmissions() {},
     app: { pathname: () => "/controlled-session" }, onNotification(fn: (event: PluginNotification) => void) { notifications.add(fn); return () => notifications.delete(fn); },
-    onAppEvent() { return () => {}; }, onResync() { return () => {}; }, registerSettings(value: PluginSettingsSchema) {
-      schema = value; return { update(value: PluginSettingsSchema) { schema = value; }, dispose() {} };
-    },
+    onAppEvent() { return () => {}; }, onResync() { return () => {}; }, registerSettings: settings.registerSettings,
     registerAction(value: PluginAction) { actions.set(value.id, value); return () => actions.delete(value.id); }, placeAction() { return () => {}; },
     registerSubmissionInterceptor(value: typeof interceptor) { interceptor = value; return () => {}; },
-    ui: { openSurface(_target: unknown, props: { content: (container: HTMLElement, signal: AbortSignal) => unknown }) {
+    ui: { ...settings.ui, openSurface(_target: unknown, props: { content: (container: HTMLElement, signal: AbortSignal) => unknown }) {
       props.content({} as HTMLElement, owner.signal); return { update() {}, dispose() {} };
     } },
     async call(name: string) {
+      if (name === "tablet-status") return TABLET_OFF;
       if (name === "get-settings") return { revision: 0, darkInkColor: "#ffffff", lightInkColor: "#000000", imageScale: 50, showQuestion: true };
       if (name === "get-session-poses") return poseRead();
       throw new Error(name);
@@ -89,7 +89,7 @@ async function fixture(kind: "teaching" | "practice" = "practice") {
     sheets.update(state, [{ tool: "pen", points: [{ x: 20, y: 20, pressure: .5 }, { x: 100, y: 100, pressure: .5 }] }]);
   };
   create();
-  return { probe, sheets, state, create, errors, schema: () => schema,
+  return { probe, sheets, state, create, errors, schema: () => settings.schema()!,
     notify(value: unknown) { for (const fn of notifications) fn({ pluginId: "drawing-pad", topic: "settings-changed", data: value }); },
     setPoseRead(read: typeof poseRead) { poseRead = read; },
     async theme(key: string, mode: string) { probe.palette = { key, mode }; for (const fn of observers) fn(); await settle(); },

@@ -43,3 +43,20 @@
 .drawing-pad-reference-option-body { flex-grow: 1; min-width: 0; }
 .drawing-pad-reference-description { font-size: 11px; color: var(--muted-foreground); }
 .drawing-pad-reference-extra { border-style: dashed; color: var(--muted-foreground); }
+/* Tablet setup, in the shape of the host's settings rows and groups. */
+.drawing-pad-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 4px 0; }
+.drawing-pad-settings > .drawing-pad-row { margin-top: 8px; }
+.drawing-pad-row-text { min-width: 0; }
+.drawing-pad-row-control { flex: 0 0 auto; }
+.drawing-pad-row-label { display: block; overflow-wrap: anywhere; font-family: var(--font-prose); font-size: var(--lh-prose-size); }
+.drawing-pad-row-hint { display: block; margin: 0; font-size: var(--text-xs, 11px); line-height: 1.4; color: color-mix(in oklab, var(--muted-foreground) 70%, transparent); }
+.drawing-pad-tablet { color: var(--foreground); }
+.drawing-pad-tablet-title { margin: 0 0 12px; padding-right: 32px; font-size: var(--text-sm, 12.5px); font-weight: 400; letter-spacing: .1em; text-transform: uppercase; }
+.drawing-pad-tablet-group { margin-top: 16px; padding-top: 14px; border-top: 1px solid color-mix(in oklab, var(--border) 60%, transparent); }
+.drawing-pad-tablet-label { margin: 0 0 8px; font-size: var(--text-xs, 11px); font-weight: 400; letter-spacing: .1em; text-transform: uppercase; color: var(--muted-foreground); }
+.drawing-pad-tablet-pair { display: flex; flex-wrap: wrap; gap: 20px; align-items: center; margin-bottom: 8px; }
+.drawing-pad-tablet-qr { flex: 0 0 auto; border-radius: var(--radius); image-rendering: pixelated; }
+.drawing-pad-tablet-steps { flex: 1 1 14rem; min-width: 0; }
+.drawing-pad-tablet-steps ol { display: flex; flex-direction: column; gap: 6px; margin: 0 0 10px; padding-left: 20px; list-style: decimal; font-family: var(--font-prose); font-size: var(--lh-prose-size); line-height: 1.4; }
+.drawing-pad-tablet-error { margin: 8px 0 0; font-size: var(--text-xs, 11px); overflow-wrap: anywhere; color: var(--destructive); }
+:is(.drawing-pad-row, .drawing-pad-row-hint, .drawing-pad-tablet-group, .drawing-pad-tablet-pair, .drawing-pad-tablet-error)[hidden] { display: none; }

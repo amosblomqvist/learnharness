@@ -19,9 +19,12 @@ export interface MountedSheet {
   zoomOut(): void;
   zoomIn(): void;
   resetZoom(): void;
+  /** Ink a paired tablet is drawing right now, shown before its stroke is committed to the sheet. */
+  paintRemote(points: readonly Point[], reset: boolean): void;
+  cancelRemote(): void;
 }
 export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, sheets: Sheets, state: SessionSheet,
-  input: PluginSessionViewInput, signal: AbortSignal): MountedSheet {
+  input: PluginSessionViewInput, signal: AbortSignal, onUse?: () => void): MountedSheet {
   const root = document.createElement("div"); root.className = "drawing-pad-root";
   const toolbar = document.createElement("div"); toolbar.className = "drawing-pad-tools";
   toolbar.setAttribute("role", "group");
@@ -37,6 +40,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   const zoomControls = document.createElement("div"); zoomControls.className = "drawing-pad-zoom";
   zoomControls.setAttribute("role", "group"); zoomControls.setAttribute("aria-label", "Zoom");
   paper.append(background, canvas); viewport.append(paper, status); root.append(toolbar, viewport, zoomControls); container.append(root);
+  if (onUse) root.addEventListener("pointerdown", onUse, { signal, capture: true });
   const buttons: PluginWidgetHandle<PluginButtonProps>[] = [];
   let disposed = false, active: Stroke | undefined, activeDraftId: number | undefined;
   let pointerId: number | undefined;
@@ -413,6 +417,17 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   };
   signal.addEventListener("abort", dispose, { once: true });
   render(); prepare();
+  // A tablet's in-progress pen stroke. Purely cosmetic: the committed stroke arrives through the sheet
+  // and the next repaint replaces these pixels, so a cancelled stroke only needs one repaint.
+  let remoteLast: Point | undefined;
+  const paintRemote = (points: readonly Point[], reset: boolean) => {
+    if (disposed || !state.draft) return;
+    applyScheduledInk(); syncInk();
+    if (!painted || !view) return;
+    if (reset) remoteLast = undefined;
+    for (const next of points) { paintSegment(inkContext(), remoteLast ?? next, next, state.draft.color); remoteLast = next; }
+  };
+  const cancelRemote = () => { if (disposed || !remoteLast) return; remoteLast = undefined; painted = undefined; syncInk(); };
   return { flush, dispose, canUseEditingShortcuts, canUndo, undo: undoHistory, togglePenEraser, selectTool,
-    zoomOut, zoomIn, resetZoom };
+    zoomOut, zoomIn, resetZoom, paintRemote, cancelRemote };
 }
