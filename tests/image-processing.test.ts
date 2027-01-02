@@ -128,6 +128,9 @@ test("model dimensions use sequential rounding, not a one-step scale", async () 
 	assert.ok(rounding);
 	assert.equal(rounding.width, 7); // round(100 / round(77 * 10 / 50)); one-step gives 6.
 	assert.equal(rounding.height, 10);
+	const processed = await processImage(png(50, 77), "image/png", { resizeOptions: { maxWidth: 10, maxHeight: 10 } });
+	assert.ok(processed.ok);
+	assert.deepEqual(processed.hints, ["[Image: original 50x77, displayed at 7x10. Multiply x coordinates by 7.14 and y coordinates by 7.70 to map to original image.]"]);
 });
 
 test("native cap is strict and measures base64 bytes, not binary bytes", async () => {
