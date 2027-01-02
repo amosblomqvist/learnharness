@@ -4,7 +4,7 @@ import { serverExecute } from "../tool-execute.ts";
 import { safeFetch } from "./safe-fetch.ts";
 // The search-hit shape lives in the core port since the search wave
 // (2026-09-20); this alias keeps callers churn-free.
-import type { SearchHit as WebSearchResult, SearchProvider } from "../../core/search.ts";
+import type { SearchHit as WebSearchResult, SearchJob, SearchProvider } from "../../core/search.ts";
 export type { WebSearchResult };
 import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
@@ -137,7 +137,7 @@ const webFetchInput = Type.Object({
 	url: Type.String({ description: "The URL to fetch" }),
 });
 
-export function createWebTools(search: () => SearchProvider | null, assertCurrent?: () => void): Record<string, AgentTool<any>> {
+export function createWebTools(search: () => SearchProvider | null, assertCurrent?: () => void, job?: SearchJob): Record<string, AgentTool<any>> {
 	return {
 		web_search: {
 			name: "web_search",
@@ -151,16 +151,17 @@ export function createWebTools(search: () => SearchProvider | null, assertCurren
 				if (!provider) {
 					return (
 						"web_search is not available: no search engine is configured. " +
-						"Set a search API key for Tavily, Brave, Exa, Firecrawl, Ollama, or DeepSeek Search in settings. Report in your brief that web search is unavailable."
+						"Set a search API key for Tavily, Brave, Exa, Firecrawl, Ollama, or DeepSeek Search in settings, or choose OpenAI Search there when the researcher's model uses an OpenAI API key or a ChatGPT connection. " +
+						"Report in your brief that web search is unavailable."
 					);
 				}
 				try {
 					assertCurrent?.();
-					return await provider.search(query, count ?? 5, signal);
+					return await provider.search(query, count ?? 5, signal, job);
 				} catch (err) {
 					return `web_search failed: ${err instanceof Error ? err.message : String(err)}`;
 				}
-			}),
+			}, () => search()?.timeoutMs),
 		},
 
 		web_fetch: {

@@ -9,6 +9,8 @@ import type { AgentSettings } from "../src/core/index.ts";
 import { SEARCH_ENGINES } from "../src/core/search.ts";
 import { installModalDom } from "./modal-dom.ts";
 
+const KEYED_ENGINES = SEARCH_ENGINES.flatMap((engine) => engine.envVar ? [engine] : []);
+
 it("keyless settings keep Research interactive while search-engine setup retains its own disabled state", async () => {
 	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
 	const globals = globalThis as Record<string, unknown>;
@@ -72,7 +74,7 @@ it("keyless settings keep Research interactive while search-engine setup retains
 	}
 });
 
-for (const { id, label, envVar } of SEARCH_ENGINES) {
+for (const { id, label, envVar } of KEYED_ENGINES) {
 it(`a ${label}-only key enables the engine menu and selecting ${label} saves the pin`, async () => {
 	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
 	Object.assign(dom.window, { innerWidth: 1280, innerHeight: 800 });
@@ -110,7 +112,7 @@ it(`a ${label}-only key enables the engine menu and selecting ${label} saves the
 		assert.ok(!trigger.hasAttribute("disabled"));
 		await act(async () => trigger.click());
 		const optionIds = [...document.querySelectorAll('[data-testid^="engine-option-"]')].map((row) => row.getAttribute("data-testid"));
-		assert.deepEqual(optionIds, ["engine-option-auto", ...SEARCH_ENGINES.map(({ id }) => `engine-option-${id}`)]);
+		assert.deepEqual(optionIds, ["engine-option-auto", ...KEYED_ENGINES.map(({ id }) => `engine-option-${id}`)]);
 		const option = document.querySelector<HTMLButtonElement>(`[data-testid="engine-option-${id}"]`);
 		assert.ok(option);
 		assert.ok(option.textContent?.includes(label));

@@ -14,13 +14,17 @@
  *  - An explicit choice does NOT silently fall back to another engine:
  *    engine pinned but its key missing = honestly unavailable (reason
  *    says so) — no guessing what the user meant.
+ *  - OpenAI Search has no key of its own: it runs on the researcher's
+ *    OpenAI model (API key or ChatGPT plan) and only when explicitly chosen.
  *
  * The adapters are injected dependencies (fetch-shaped) so the agent-layer
  * tool depends on the PORT only and tests never touch the network.
  */
 
-import { SEARCH_ENGINES, type SearchEngineId, type SearchHit, type SearchProvider, type SearchStatus } from "../core/search.ts";
-import { keyValue } from "./keys.ts";
+import { SEARCH_ENGINES, type EngineReadiness, type SearchEngineId, type SearchHit, type SearchProvider, type SearchStatus } from "../core/search.ts";
+import { openAIWebSearch } from "../agent/openai-web-search.ts";
+import { connectionBackgroundAllowed } from "../agent/subscription-connections.ts";
+import { keyValue, providerKeyPresent } from "./keys.ts";
 import { effectiveSettings } from "./stores.ts";
 
 /** The wire-callable shape the adapters close over (tests inject a stub). */
@@ -327,7 +331,62 @@ export function deepseekSearchProvider(
 	};
 }
 
-/** Match Exa's bounded result contract for the other new adapters. */
+/** OpenAI's hosted web search, run as one call on the calling job's model.
+ *  Cited pages come first, each with the passage of the answer it supports;
+ *  pages the search read but the answer left uncited follow, bare. */
+export function openAISearchProvider(run: typeof openAIWebSearch = openAIWebSearch): SearchProvider {
+	return {
+		id: "openai-search",
+		timeoutMs: OPENAI_SEARCH_TIMEOUT_MS,
+		async search(query, count, signal, job): Promise<SearchHit[]> {
+			const items = (await run(query, count, signal, job)) as (OpenAIOutputItem | null)[];
+			const pages: SearchHit[] = [];
+			for (const { text = "", annotations = [] } of items.flatMap((item) => item?.content ?? [])) {
+				let cited = 0, passage = "";
+				for (const { title, url, start_index = cited, end_index = cited } of annotations.filter((a) => a?.type === "url_citation")) {
+					// The passage is the citation's own line, so an introduction above
+					// it is left out. Citations that follow one another share it.
+					passage = text.slice(cited, start_index).trim().split("\n").at(-1)!.trim() || passage;
+					cited = end_index;
+					pages.push(...openAIHit(title, url, passage));
+				}
+			}
+			for (const source of items.flatMap((item) => item?.action?.sources ?? [])) pages.push(...openAIHit(undefined, source?.url, ""));
+			return pages.filter((page, index) => pages.findIndex(({ url }) => url === page.url) === index).slice(0, count);
+		},
+	};
+}
+
+/** One search is a whole model call: queueing, the model and the hosted
+ *  search together outlast the shared 30-second tool limit. */
+const OPENAI_SEARCH_TIMEOUT_MS = 120_000;
+const OPENAI_MAX_URL_CHARS = 2048;
+const OPENAI_MAX_TITLE_CHARS = 500;
+
+/** The parts of a Responses output item the adapter reads: a web search
+ *  call's sources, or a message's text with its URL citations in order. */
+interface OpenAIOutputItem {
+	action?: { sources?: { url?: unknown }[] };
+	content?: { text?: string; annotations?: { type?: unknown; title?: unknown; url?: unknown; start_index?: number; end_index?: number }[] }[];
+}
+
+/** One result row. An overlong URL is dropped, not cut into another link. */
+function openAIHit(title: unknown, rawUrl: unknown, passage: string): SearchHit[] {
+	const url = pageUrl(rawUrl);
+	if (typeof url !== "string" || url.length > OPENAI_MAX_URL_CHARS) return [];
+	return searchHit(title, url, passage).map((hit) => ({ ...hit, title: hit.title.slice(0, OPENAI_MAX_TITLE_CHARS) }));
+}
+
+/** OpenAI appends its own referral tag to the pages it returns. */
+function pageUrl(url: unknown): unknown {
+	if (typeof url !== "string" || !URL.canParse(url)) return url;
+	const page = new URL(url);
+	if (OPENAI_REFERRALS.includes(page.searchParams.get("utm_source") ?? "")) page.searchParams.delete("utm_source");
+	return page.href;
+}
+const OPENAI_REFERRALS = ["openai", "chatgpt.com"];
+
+/** The bounded result contract shared by the Firecrawl, Ollama and OpenAI adapters. */
 function searchHit(title: unknown, url: unknown, snippet: unknown): SearchHit[] {
 	if (typeof url !== "string" || !url.trim()) return [];
 	try {
@@ -366,7 +425,7 @@ export function resolveSearchEngineFor(
 	pinned: SearchEngineId | undefined,
 	/** Per-engine live keys (absent engine = absent property is fine). */
 	keys: Partial<Record<SearchEngineId, string | undefined>>,
-): SearchStatus & { key: string | null } {
+): Omit<SearchStatus, "keyless"> & { key: string | null } {
 	const pinnedKey = pinned ? keys[pinned] ?? null : null;
 	if (pinned) {
 		if (!pinnedKey) {
@@ -391,15 +450,52 @@ export function resolveSearchEngineFor(
 	};
 }
 
+/** Whether the current settings could run OpenAI Search, with the cause
+ *  when they could not. */
+export type OpenAISearchState =
+	| { readiness: "ready" }
+	| { readiness: Exclude<EngineReadiness, "ready">; reason: string };
+
+/** Read fresh from the researcher's resolved model and the two gates a
+ *  research job on that model already has to pass: its key or connection,
+ *  and, for a ChatGPT plan, background consent. */
+function openAISearchState(): OpenAISearchState {
+	const spec = effectiveSettings().agent.models.researcher;
+	if (spec?.provider !== "openai" && spec?.provider !== "chatgpt") return { readiness: "unsupported", reason: "the researcher model does not use an OpenAI API key or a ChatGPT connection" };
+	const chatgpt = spec.provider === "chatgpt";
+	if (!providerKeyPresent(spec.provider)) return { readiness: "blocked", reason: chatgpt ? "no ChatGPT account is connected" : "the OpenAI API key is missing" };
+	if (!connectionBackgroundAllowed(spec.provider)) return { readiness: "blocked", reason: "ChatGPT background use is off" };
+	return { readiness: "ready" };
+}
+
+/** resolveSearchEngineFor plus OpenAI Search, which has no key: it runs only
+ *  when pinned and ready, and never falls back to a keyed engine. */
+export function resolveSearchFor(
+	pinned: SearchEngineId | undefined,
+	keys: Partial<Record<SearchEngineId, string | undefined>>,
+	openAI: OpenAISearchState,
+): SearchStatus & { key: string | null } {
+	const keyless = { "openai-search": openAI.readiness };
+	if (pinned === "openai-search") {
+		return openAI.readiness === "ready"
+			? { available: true, engine: pinned, reason: `search engine: ${pinned} (chosen)`, key: null, keyless }
+			: { available: false, engine: null, reason: `search engine is set to "${pinned}" but ${openAI.reason}`, key: null, keyless };
+	}
+	const resolved = resolveSearchEngineFor(pinned, keys);
+	const choosable = !pinned && !resolved.available && openAI.readiness === "ready";
+	return { ...resolved, reason: choosable ? `${resolved.reason}, or choose OpenAI Search` : resolved.reason, keyless };
+}
+
 /** The live search state (the honest availability signal): reads the
  *  settings record's pin + the auth store fresh each call, so a key saved
  *  mid-session activates on the next check (no restart). */
 export function searchStatus(): SearchStatus {
-	const { available, engine, reason } = resolveSearchEngineFor(
+	const { available, engine, reason, keyless } = resolveSearchFor(
 		effectiveSettings().agent.search?.engine,
 		engineKeys(),
+		openAISearchState(),
 	);
-	return { available, engine, reason };
+	return { available, engine, reason, keyless };
 }
 
 /** Search status only — research itself remains available without a key. */
@@ -411,7 +507,8 @@ export function searchAvailable(): boolean {
  *  the tool layer (Teacher stream) calls this once per search, so key
  *  rotations take effect immediately. */
 export function searchProvider(): SearchProvider | null {
-	const resolved = resolveSearchEngineFor(effectiveSettings().agent.search?.engine, engineKeys());
+	const resolved = resolveSearchFor(effectiveSettings().agent.search?.engine, engineKeys(), openAISearchState());
+	if (resolved.engine === "openai-search") return openAISearchProvider();
 	if (!resolved.available || !resolved.key) return null;
 	switch (resolved.engine) {
 		case "tavily":
