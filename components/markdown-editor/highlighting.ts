@@ -1,4 +1,4 @@
-import type { PluginCodeHighlightRange, PluginUi } from "../../src/core/plugin-ui.ts";
+import type { PluginCodeHighlightRange, PluginUi } from "@/src/core";
 
 export type CodeSource = Readonly<{ text: string; language: string }>;
 const keyOf = ({ language, text }: CodeSource) => `${language.length}:${language}${text}`;

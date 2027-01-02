@@ -1,7 +1,7 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } from "@codemirror/commands";
 import { Compartment, EditorSelection, EditorState, StateEffect, StateField, Text, Transaction, type Range } from "@codemirror/state";
 import { Decoration, EditorView, keymap, placeholder as placeholderText, runScopeHandlers, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
-import type { PluginUi } from "../../src/core/plugin-ui.ts";
+import type { PluginUi } from "@/src/core";
 import { parentThroughShadow, placeFocus } from "../focus-origin.ts";
 import { claimHeldKey } from "../held-keys.ts";
 import { composingQuestionKey } from "../plugin-question-keys.ts";

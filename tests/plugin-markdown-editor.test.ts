@@ -13,14 +13,14 @@ function fixture(props: Partial<PluginMarkdownEditorProps> = {}) {
 	const lifetime = new AbortController();
 	const changes: string[] = [], errors: unknown[] = [], calls: string[] = [];
 	let options!: EditorOptions, takeEnd: (() => boolean) | undefined, settings!: EditorSettings;
-	const module = { mountEditor: ((_container, _ui, given) => {
+	const code = { mountEditor: ((_container, _ui, given) => {
 		options = given; settings = given.settings; calls.push(`mount ${given.text}`);
 		return {
 			focus() { calls.push("focus"); }, setText(text) { calls.push(`text ${text}`); },
 			configure(next) { settings = next; }, scrollToEnd(take) { takeEnd = take; }, dispose() { calls.push("dispose"); },
 		};
 	}) as typeof import("../components/markdown-editor/editor").mountEditor };
-	const ready = Promise.withResolvers<typeof module>();
+	const ready = Promise.withResolvers<typeof code>();
 	const initial: PluginMarkdownEditorProps = { label: "Answer", value: "saved", onChange() {}, ...props };
 	const editor = createMarkdownEditor({
 		signal: lifetime.signal, ui: {} as never, eligible: () => true, registerTab: () => undefined,
@@ -32,7 +32,7 @@ function fixture(props: Partial<PluginMarkdownEditorProps> = {}) {
 	return { document, root, editor, detach, lifetime, changes, errors, calls, fire,
 		get options() { return options; }, get settings() { return settings; }, get failed() { return failed; },
 		scrolls: () => !!takeEnd?.(),
-		async load() { ready.resolve(module); await ready.promise; await Promise.resolve(); },
+		async load() { ready.resolve(code); await ready.promise; await Promise.resolve(); },
 		async fail(error: Error) { ready.reject(error); await new Promise(resolve => setTimeout(resolve)); } };
 }
 

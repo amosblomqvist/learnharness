@@ -46,9 +46,9 @@ export function createMarkdownEditor(host: Host, props: PluginMarkdownEditorProp
 			for (const type of ["pointerdown", "wheel", "keydown", "click", "beforeinput", "input", "compositionstart"]) {
 				element.addEventListener(type, cancelEnd, { capture: true, passive: true, signal: lifetime.signal });
 			}
-			const open = (module: EditorModule) => {
+			const open = (code: EditorModule) => {
 				if (lifetime.signal.aborted || host.signal.aborted) return;
-				editor = module.mountEditor(element, host.ui, { text, settings: current, signal: host.signal, registerTab: host.registerTab,
+				editor = code.mountEditor(element, host.ui, { text, settings: current, signal: host.signal, registerTab: host.registerTab,
 					onEdit(next) { text = next; host.onChange(next); } });
 				if (toEnd) editor.scrollToEnd(takeEnd);
 				if (focusRequest) { cancelFocus(); focus(); }
@@ -60,9 +60,9 @@ export function createMarkdownEditor(host: Host, props: PluginMarkdownEditorProp
 				host.report(error);
 			};
 			try {
-				const module = load();
-				if (module instanceof Promise) void module.then(open).catch(fail);
-				else open(module);
+				const code = load();
+				if (code instanceof Promise) void code.then(open).catch(fail);
+				else open(code);
 			} catch (error) { fail(error); }
 			return () => { lifetime.abort(); editor?.dispose(); editor = undefined; root = undefined; };
 		},
