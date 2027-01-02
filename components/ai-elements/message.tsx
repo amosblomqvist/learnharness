@@ -36,6 +36,7 @@ import {
   type StreamdownProps,
 } from "streamdown";
 import { mdComponents } from "@/components/md-blocks";
+import { prepareMathMLForSelectionCopy } from "@/components/math-selection-copy";
 import { repairMathForDisplay, transformMathDelimiters } from "@/src/core";
 import { rehypeGluePunctuation } from "@/components/md-nobreak";
 import { gapBlanksHandlers } from "@/components/md-gap-blanks";
@@ -60,6 +61,7 @@ export type MessageContentProps = HTMLAttributes<HTMLDivElement>;
 export const MessageContent = ({
   children,
   className,
+  onCopy,
   ...props
 }: MessageContentProps) => (
   <div
@@ -70,6 +72,10 @@ export const MessageContent = ({
       className
     )}
     {...props}
+    onCopy={(event) => {
+      onCopy?.(event);
+      if (!event.defaultPrevented) prepareMathMLForSelectionCopy(event);
+    }}
   >
     {children}
   </div>
