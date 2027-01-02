@@ -9,6 +9,7 @@ import {
 	explainInputProblems,
 	parseOptionsIfString,
 	probeQuizInputSchema,
+	quizDistractorBalanceProblems,
 	quizInputObject,
 	quizInputProblems,
 } from "../core/question-core.ts";
@@ -210,6 +211,44 @@ function explainDescription(name: "explain" | "recall", nodeId: boolean): string
 	);
 }
 
+/** Max distractor-balance rejections per tool instance (one agent turn).
+ *  Prevents a weak model from looping endlessly if it struggles to rebalance
+ *  an edge-case question, while still catching lopsided drafts on attempts 1–2. */
+export const DEFAULT_MAX_BALANCE_RETRIES = 2;
+
+export interface QuizBalanceOptions {
+	maxBalanceRetries?: number;
+}
+
+/** Build a prober multiple-choice quizzing tool (`probe`) with a per-turn
+ *  distractor-balance retry budget. */
+export function probeQuizToolFor(
+	options?: QuizBalanceOptions,
+): AgentTool<typeof probeQuizInputSchema> {
+	const maxBalanceRetries = options?.maxBalanceRetries ?? DEFAULT_MAX_BALANCE_RETRIES;
+	let balanceRejections = 0;
+	return {
+		name: "probe",
+		label: "probe",
+		description: quizDescription({ name: "probe", nodeId: false, types: false }),
+		parameters: probeQuizInputSchema,
+		prepareArguments: prepareQuestionArguments,
+		executionMode: "sequential",
+		execute: async (_toolCallId, input) => {
+			const problems = quizInputProblems(input);
+			if (problems.length > 0) return invalidInputResult("probe", problems);
+			if (balanceRejections < maxBalanceRetries) {
+				const balanceProblems = quizDistractorBalanceProblems(input);
+				if (balanceProblems.length > 0) {
+					balanceRejections += 1;
+					return invalidInputResult("probe", balanceProblems);
+				}
+			}
+			return questionResult();
+		},
+	};
+}
+
 /** The prober's multiple-choice quizzing tool — named `probe`, not
  *  `quiz` (owner, 2026-10-09): the probe and teach schemas differ
  *  (neither `type` nor `nodeId` exists while probing), and a shared name
@@ -218,19 +257,9 @@ function explainDescription(name: "explain" | "recall", nodeId: boolean): string
  *  that habit (the tools_fails_2 incident). Distinct names make the
  *  phase boundary visible in the transcript itself: history written by
  *  `probe` never lies about what `quiz` requires. */
-export const probeQuizTool: AgentTool<typeof probeQuizInputSchema> = {
-	name: "probe",
-	label: "probe",
-	description: quizDescription({ name: "probe", nodeId: false, types: false }),
-	parameters: probeQuizInputSchema,
-	prepareArguments: prepareQuestionArguments,
-	executionMode: "sequential",
-	execute: async (_toolCallId, input) => {
-		const problems = quizInputProblems(input);
-		if (problems.length > 0) return invalidInputResult("probe", problems);
-		return questionResult();
-	},
-};
+export const probeQuizTool: AgentTool<typeof probeQuizInputSchema> = probeQuizToolFor({
+	maxBalanceRetries: Number.POSITIVE_INFINITY,
+});
 
 /** The teacher's free-recall variant (nodeId-validated, same seam as the
  *  teach quiz — phases/plan recognize BOTH tool names). */
@@ -326,7 +355,7 @@ export function createProberTools(
 	// differently-typed literals makes the whole object's type a union —
 	// unusable as Record<string, AgentTool<any>> downstream).
 	const quizzing: Record<string, AgentTool<any>> =
-		mechanics === "free" ? { recall: probeExplainTool } : { probe: probeQuizTool };
+		mechanics === "free" ? { recall: probeExplainTool } : { probe: probeQuizToolFor() };
 	// healToolRecord (owner, 2026-10-09 — the whitehead generalization):
 	// the standard argument heal over the WHOLE registry — every tool,
 	// not just the one the latest wobble incident landed on.
@@ -388,7 +417,12 @@ function nodeIdProblem(ctx: Pick<PlanToolContext, "chatId" | "chatStore">, nodeI
  *  nodeId is REQUIRED (owner ruling 2026-09-26): the untagged ad-hoc quiz is
  *  gone — off-map checks route through ask_user_question, and the teach
  *  seam (first tagged quiz) is structurally guaranteed. */
-export function teachQuizToolFor(ctx: Pick<PlanToolContext, "chatId" | "chatStore">): AgentTool<typeof quizInputObject> {
+export function teachQuizToolFor(
+	ctx: Pick<PlanToolContext, "chatId" | "chatStore">,
+	options?: QuizBalanceOptions,
+): AgentTool<typeof quizInputObject> {
+	const maxBalanceRetries = options?.maxBalanceRetries ?? DEFAULT_MAX_BALANCE_RETRIES;
+	let balanceRejections = 0;
 	return {
 		name: "quiz",
 		label: "quiz",
@@ -401,6 +435,13 @@ export function teachQuizToolFor(ctx: Pick<PlanToolContext, "chatId" | "chatStor
 			const nodeIdProblemText = nodeIdProblem(ctx, input.nodeId);
 			if (nodeIdProblemText) problems.push(nodeIdProblemText);
 			if (problems.length > 0) return invalidInputResult("quiz", problems);
+			if (balanceRejections < maxBalanceRetries) {
+				const balanceProblems = quizDistractorBalanceProblems(input);
+				if (balanceProblems.length > 0) {
+					balanceRejections += 1;
+					return invalidInputResult("quiz", balanceProblems);
+				}
+			}
 			return questionResult();
 		},
 	};

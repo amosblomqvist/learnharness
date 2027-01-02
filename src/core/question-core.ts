@@ -143,6 +143,179 @@ export function quizInputProblems(input: {
 	return problems;
 }
 
+// ─── distractor-balance authoring gate (anti-giveaway check) ──────────────
+// Enforced ONLY at the live authoring boundary (probe/quiz tool execute),
+// NEVER in display parsing (tool-parts.ts), so historical or already-posed
+// questions always render. Catches the classic LLM MCQ tells:
+//   1. Length/specificity bias (the correct option is noticeably longer than
+//      every distractor or far above the distractor median).
+//   2. Unique structural tells on the correct option (colon lead-in clause,
+//      em-dash elaboration, multi-word parenthetical, or asymmetric bolding).
+
+function stripEmphasis(text: string): string {
+	return text
+		.replace(/\*\*([^*]+)\*\*/g, "$1")
+		.replace(/__([^_]+)__/g, "$1")
+		.replace(/(^|[^\w*])\*([^*]+)\*(?=[^\w*]|$)/g, "$1$2")
+		.replace(/(^|[^\w_])_([^_]+)_(?=[^\w_]|$)/g, "$1$2");
+}
+
+function visibleOptionText(label: string): string {
+	return stripEmphasis(label).replace(/\s+/g, " ").trim();
+}
+
+/** Remove math ($...$ / $$...$$) and inline code (`...`) so structural
+ *  punctuation inside formulas or identifiers (e.g. `$f: X \to Y$`,
+ *  `` `IAM:Read` ``) never triggers prose formatting checks. */
+function proseOnlyText(visible: string): string {
+	return visible
+		.replace(/\$\$[\s\S]*?\$\$/g, " ")
+		.replace(/\$[^$\n]+\$/g, " ")
+		.replace(/`[^`]+`/g, " ")
+		.replace(/https?:\/\/\S+/g, " ")
+		.replace(/\s+/g, " ")
+		.trim();
+}
+
+function wordCount(text: string): number {
+	const trimmed = text.trim();
+	return trimmed.length === 0 ? 0 : trimmed.split(/\s+/).length;
+}
+
+function medianNumber(sorted: readonly number[]): number {
+	const mid = Math.floor(sorted.length / 2);
+	return sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+}
+
+function hasBoldEmphasis(rawLabel: string): boolean {
+	return /\*\*[^*\s][^*]*\*\*|__[^_\s][^_]*__/.test(rawLabel);
+}
+
+function hasProseColonClause(prose: string): boolean {
+	return /(?:^|\s)[^\s:]+:\s+\S/.test(prose);
+}
+
+function hasProseDashClause(prose: string): boolean {
+	return /\s[—–]\s|—/.test(prose);
+}
+
+function hasProseParenthetical(prose: string): boolean {
+	const matches = prose.match(/\(([^()]+)\)/g);
+	if (!matches) return false;
+	return matches.some((m) => wordCount(m.slice(1, -1)) >= 3 && m.length >= 14);
+}
+
+/**
+ * Pure authoring-quality check for multiple-choice distractor balance.
+ * Returns actionable problems when the correct option(s) visually stand out
+ * by length or structural formatting; returns [] for balanced questions,
+ * short/formula-only answers, or structurally invalid inputs (handled by
+ * `quizInputProblems`).
+ */
+export function quizDistractorBalanceProblems(input: {
+	options: Array<{ label: string; value?: string }>;
+	correctAnswer: string | string[];
+	multiSelect?: boolean;
+}): string[] {
+	if (quizInputProblems(input).length > 0) return [];
+	const normalized = normalizeOptions(input.options);
+	if (normalized.length < 2) return [];
+
+	const keys = normalized.map((o) => o.value);
+	const correctKeys = new Set(coerceCorrectAnswer(input.correctAnswer, keys));
+	const analyzed = normalized.map((o) => {
+		const visible = visibleOptionText(o.label);
+		const prose = proseOnlyText(visible);
+		return {
+			raw: o.label,
+			visible,
+			prose,
+			len: visible.length,
+			words: wordCount(visible),
+			proseWords: wordCount(prose),
+			correct: correctKeys.has(o.value),
+		};
+	});
+
+	const correct = analyzed.filter((o) => o.correct);
+	const distractors = analyzed.filter((o) => !o.correct);
+	if (correct.length === 0 || distractors.length === 0) return [];
+
+	const problems: string[] = [];
+
+	// Asymmetric bolding gives away the answer at any length.
+	if (correct.every((o) => hasBoldEmphasis(o.raw)) && distractors.every((o) => !hasBoldEmphasis(o.raw))) {
+		problems.push(
+			"Only the correct option uses bold emphasis (**...**). Remove asymmetric bolding so formatting never flags the answer.",
+		);
+	}
+
+	if (correct.length === 1) {
+		const c = correct[0]!;
+		const isSubstantialProse = c.len >= 35 && c.words >= 5 && c.proseWords >= 4;
+		if (!isSubstantialProse) return problems;
+
+		const dLens = distractors.map((d) => d.len).sort((a, b) => a - b);
+		const dWords = distractors.map((d) => d.words).sort((a, b) => a - b);
+		const maxDLen = dLens.at(-1)!;
+		const medianDLen = medianNumber(dLens);
+		const maxDWords = dWords.at(-1)!;
+
+		const strictlyLongestMargin = c.len > maxDLen * 1.15 && c.len - maxDLen >= 12;
+		const strictlyLongestVsMedian = c.len > maxDLen && c.len > medianDLen * 1.25 && c.len - medianDLen >= 15;
+		const wordCountOutlier = c.words >= maxDWords + 3 && c.len > maxDLen * 1.12;
+
+		if (strictlyLongestMargin || strictlyLongestVsMedian || wordCountOutlier) {
+			problems.push(
+				`The correct option is noticeably longer than the distractors (${c.len} chars / ${c.words} words vs longest distractor ${maxDLen} chars / ${maxDWords} words, distractor median ${Math.round(medianDLen)} chars). ` +
+					"Tighten the correct option (move caveats and reasoning into `explanation`) and/or make distractors equally concrete and detailed so the correct answer is NOT the longest choice.",
+			);
+		}
+
+		if (distractors.length >= 2) {
+			if (hasProseColonClause(c.prose) && distractors.every((d) => !hasProseColonClause(d.prose))) {
+				problems.push(
+					"Only the correct option uses a colon-clause structure ('<lead>: <detail>'). Match the grammatical skeleton of the other options and move elaboration into `explanation`.",
+				);
+			}
+			if (hasProseDashClause(c.prose) && distractors.every((d) => !hasProseDashClause(d.prose))) {
+				problems.push(
+					"Only the correct option uses an em-dash/en-dash aside. Keep all options in the same plain clause structure and move caveats into `explanation`.",
+				);
+			}
+			if (hasProseParenthetical(c.prose) && distractors.every((d) => !hasProseParenthetical(d.prose))) {
+				problems.push(
+					"Only the correct option includes a parenthetical qualifier. Remove the parenthetical or move that caveat into `explanation`.",
+				);
+			}
+		}
+	} else {
+		// Multi-select: catch when every correct option is longer than every distractor,
+		// or the correct set is substantially longer on average.
+		const avgCLen = correct.reduce((s, o) => s + o.len, 0) / correct.length;
+		const avgCWords = correct.reduce((s, o) => s + o.words, 0) / correct.length;
+		const avgCProseWords = correct.reduce((s, o) => s + o.proseWords, 0) / correct.length;
+		const isSubstantialProse = avgCLen >= 40 && avgCWords >= 5 && avgCProseWords >= 4;
+		if (!isSubstantialProse) return problems;
+
+		const minCLen = Math.min(...correct.map((o) => o.len));
+		const maxDLen = Math.max(...distractors.map((d) => d.len));
+		const avgDLen = distractors.reduce((s, d) => s + d.len, 0) / distractors.length;
+
+		if (
+			(minCLen > maxDLen * 1.15 && minCLen - maxDLen >= 12) ||
+			(avgCLen > avgDLen * 1.3 && avgCLen - avgDLen >= 18)
+		) {
+			problems.push(
+				`The correct options are noticeably longer than the distractors (correct avg ${Math.round(avgCLen)} chars vs distractor avg ${Math.round(avgDLen)} chars). ` +
+					"Balance option lengths and specificity so option length does not reveal which choices are correct.",
+			);
+		}
+	}
+
+	return problems;
+}
+
 // The SHARED quiz authoring fields — everything except `nodeId`. The probe
 // and teach agents use DIFFERENT tools under the same name (docs/probe-teach-
 // split.md §1): the prober's quiz has NO nodeId field at all (there is no
