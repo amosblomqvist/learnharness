@@ -113,7 +113,7 @@ A marker in the **saved conversation** acknowledges delivery—not HTTP acceptan
 
 A dispatch card shows the outcome from its exact tool call’s saved return first, including failed results, learner aborts, and recovery/delivery failures. Without a saved return it uses the job record: only a known running job spins. When neither source knows, the card shows “Status unavailable.” The session page reads job statuses for the first paint without running recovery, and the jobs feed refreshes them on mount and job events. The saved return line itself renders independently.
 
-This is single-process coordination over JSON files, not a transactional queue or exactly-once provider execution. In-memory composer steers do not have the same durability as job delivery.
+This is single-process coordination over JSON files, not a transactional queue or exactly-once provider execution. In-memory composer steers do not have the same durability as job delivery. Skipping a question remains silent. A composer message submitted after Skip waits for the dismissal acknowledgement; if it was accepted while the dismissal was parked and the question-ending turn could not drain it, settlement admits the actual queued learner input to a new turn only while that dismissal is still current and no question remains unresolved. Skip alone or a steer from before Skip does not authorize that turn.
 
 ### Shared worker-request admission
 
