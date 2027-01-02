@@ -40,12 +40,17 @@ function assertInitialRegion(stage, label) {
   assert.equal(stage.closest('[hidden]'), null, 'initial focus marker belongs to visible content');
   assert.equal(stage.querySelector('[data-plugin-initial-focus]'), null, 'no hidden heading or child steals the initial marker');
 }
-function settingsRow(h, key) {
+function settingsRowsHandle(h, key) {
   const handle = h.handles.find(handle => handle.kind === 'rows' && !handle.disposed && handle.props.rows.some(row => row.key === key));
   assert.ok(handle, `Missing settings row: ${key}`);
-  return handle.props.rows.find(row => row.key === key);
+  return handle;
 }
-const picker = (h, kind) => h.handles.findLast(handle => handle.kind === kind && !handle.disposed);
+const settingsRow = (h, key) => settingsRowsHandle(h, key).props.rows.find(row => row.key === key);
+const modelSettingsArea = (h, key = 'followCheapSlot') => settingsRowsHandle(h, key).container.parentElement;
+const picker = (h, kind, key) => {
+  const area = ['model', 'thinking'].includes(kind) ? modelSettingsArea(h, key) : null;
+  return h.handles.findLast(handle => handle.kind === kind && !handle.disposed && (!area || area.contains(handle.container)));
+};
 const savedSettings = h => h.calls.filter(([operation]) => operation === 'save-settings');
 const fileButtonLabel = 'Generate from file…';
 const buttonNamed = (root, label) => [...root.querySelectorAll('button')].find(button => (button.getAttribute('aria-label') || button.textContent) === label);
@@ -61,10 +66,11 @@ function fileBatch(h, patch = {}) {
   h.state.batch = { id: 'file-batch', kind: 'file', sourceId: 'file-source', deckId: 'file-deck', name: 'Lecture.pdf', status: 'completed', chunks: [{ id: 'file-chunk', status: 'applied' }], added: 0, completed: 1, total: 1, failedChunkIds: [], ...patch };
   h.state.revision++; h.notify();
 }
-function assertModelRows(h, hidden) {
-  const overrides = h.settings.querySelector('.fc-model-overrides'); assert.ok(overrides); assert.equal(overrides.hidden, hidden);
+function assertModelRows(h, hidden, key) {
+  const area = modelSettingsArea(h, key);
+  const overrides = area.querySelector('.fc-model-overrides'); assert.ok(overrides); assert.equal(overrides.hidden, hidden);
   for (const name of ['fc-model-row', 'fc-thinking-row']) {
-    const row = h.settings.querySelector(`.${name}`); assert.ok(row, `Missing ${name}`); assert.equal(row.hidden, hidden);
+    const row = area.querySelector(`.${name}`); assert.ok(row, `Missing ${name}`); assert.equal(row.hidden, hidden);
     assert.equal(row.parentElement, overrides, 'model and thinking controls share one overrides row');
     assert.equal(row.querySelector('label,.fc-label'), null, 'picker rows add no duplicate labels');
   }
@@ -264,8 +270,8 @@ test('file chooser is independent of graph selection, single-file unrestricted a
   } finally { h.dispose(); }
 });
 
-test('older hosts disable file conversion with an update hint but keep graph generation and review available', async () => {
-  const h = await setup(h => { delete h.ctx.documents; });
+test('older hosts without file conversion or side questions still support graph generation and ratings', async () => {
+  const h = await setup(h => { delete h.ctx.documents; delete h.ctx.ui.openSideQuestion; });
   try {
     const fileButton = buttonNamed(h.app, fileButtonLabel); assert.ok(fileButton); assert.ok(fileButton.disabled);
     assert.match(`${fileButton.title} ${h.app.textContent}`, /update LearnHarness/i);
@@ -274,6 +280,73 @@ test('older hosts disable file conversion with an update hint but keep graph gen
     click(h, 'Cancel', document.querySelector('[role=dialog]'));
     click(h, 'Review', rowNode(h, 'deck:d1')); await flush();
     assert.equal(operationCalls(h, 'next-review').length, 1);
+    const surface = surfaceRoot(h);
+    click(h, 'Reveal answer', surface); await flush();
+    assert.equal(buttonNamed(surface, 'Ask a side question'), undefined);
+    key(surface.querySelector('.fc-review-surface'), '3'); await flush();
+    assert.equal(operationCalls(h, 'rate-review').length, 1);
+  } finally { h.dispose(); }
+});
+
+test('the Library history dialog offers keyboard access to question buttons and hands a deleted card off to a page-owned window', async () => {
+  const h = await setup(h => {
+    h.overrides['list-side-question-history'] = () => [
+      { conversationId: 'recent', target: 'Current card', question: 'How?', createdAt: '2027-01-02T10:00:00Z' },
+      { conversationId: 'old', target: 'Former card', question: 'Why?', createdAt: '2027-01-01T10:00:00Z', cardDeleted: true },
+    ];
+    h.overrides['open-side-question-history'] = () => ({ ok: true });
+    h.overrides['get-side-question'] = ({ conversationId }) => ({ conversationId, messages: [{ role: 'user', text: 'Why?' }, { role: 'assistant', text: 'Because.' }] });
+    const open = h.ctx.ui.openSideQuestion;
+    h.ctx.ui.openSideQuestion = (anchor, ...args) => {
+      assert.equal(document.querySelector('[role=dialog]'), null, 'the modal has fully closed before opening the window');
+      return Object.assign(open(anchor, ...args), { anchor, dockable: args[1].dockable });
+    };
+  });
+  try {
+    const footer = h.app.querySelector('footer.fc-side-history');
+    assert.equal(footer.previousElementSibling.className, 'fc-dashboard-slot');
+    assert.equal(footer.textContent, 'Side question history');
+    assert.equal(document.querySelector('[role=dialog]'), null);
+    assert.equal(operationCalls(h, 'list-side-question-history').length, 0);
+    click(h, 'Side question history', footer); await flush();
+    const dialog = document.querySelector('[role=dialog]');
+    assert.equal(dialog.getAttribute('aria-label'), 'Side question history');
+    const history = picker(h, 'tree').props;
+    assert.equal(history.header, 'Question');
+    assert.deepEqual(history.columns.map(column => column.header), ['Date']);
+    assert.deepEqual(history.rows.map(row => row.key), ['recent', 'old']);
+    assert.ok(history.rows.every(row => !row.selection && !row.disclosure && row.cells.date));
+    assert.match(dialog.textContent, /Former card · Card deleted/);
+    const heading = dialog.querySelector('h2'), questions = [...dialog.querySelectorAll('button.fc-tree-label')];
+    let focused = heading;
+    for (const question of questions) question.focus = () => { focused = question; };
+    assert.equal(key(focused, 'ArrowDown').defaultPrevented, true);
+    assert.equal(focused.textContent, 'How?', 'Down from the modal heading focuses the first question button');
+    assert.equal(key(focused, 'ArrowDown').defaultPrevented, true);
+    assert.equal(focused.textContent, 'Why?', 'Down in the list focuses the next button, not its row wrapper');
+    assert.equal(key(focused, 'Home').defaultPrevented, true);
+    assert.equal(focused.textContent, 'How?');
+    assert.equal(key(focused, 'End').defaultPrevented, true);
+    assert.equal(focused.textContent, 'Why?');
+    for (const nativeKey of ['Enter', ' ', 'Escape']) assert.equal(key(focused, nativeKey).defaultPrevented, false);
+    // Linkedom doesn't synthesize a click for native keyboard activation.
+    // The host can dispose the content before the page regains eligibility.
+    h.app.setAttribute('aria-hidden', 'true');
+    focused.click(); await flush();
+    assert.equal(document.querySelector('[role=dialog]'), null);
+    assert.equal(operationCalls(h, 'open-side-question-history').length, 0);
+    h.app.removeAttribute('aria-hidden'); await flush();
+    const window = picker(h, 'side-question');
+    assert.equal(window.anchor, footer);
+    assert.equal(window.dockable, true);
+    assert.deepEqual(window.props.messages.map(message => message.text), ['Why?', 'Because.']);
+    const [[, opening]] = operationCalls(h, 'open-side-question-history');
+    assert.equal(opening.conversationId, 'old');
+    assert.deepEqual(operationCalls(h, 'get-side-question'), [['get-side-question', opening]]);
+    assert.equal(window.props.readOnlyReason, undefined);
+    assert.equal(operationCalls(h, 'ask-side-question').length, 0, 'opening history never sends a question');
+    h.unmount();
+    assert.equal(window.disposed, true, 'the window is owned by the Library, not the dismissed dialog');
   } finally { h.dispose(); }
 });
 
@@ -691,7 +764,7 @@ test('outlined deck Review keeps QA separate from controls and bottom counts; ra
     click(h, 'Reveal answer', surfaceRoot(h)); await flush();
     assert.equal(stage.querySelector('h2'), title); assert.equal(title.textContent, 'Fact one'); assert.equal(title.hidden, false);
     assert.equal(h.markdowns.filter(item => item.text === 'SECRET ANSWER').length, 1);
-    assert.ok(card.textContent.includes('SECRET ANSWER')); assert.equal(card.querySelector('button'), null);
+    assert.ok(card.textContent.includes('SECRET ANSWER')); assert.equal(card.querySelectorAll('button').length, 1, 'only the side-question icon');
     const ratings = h.handles.filter(handle => handle.kind === 'button' && /^(Again|Hard|Good|Easy) · /.test(handle.props.label));
     assert.deepEqual(ratings.map(handle => handle.props.label), ['Again · 1m', 'Hard · 5m', 'Good · 10m', 'Easy · 1d']);
     for (const [index, label] of ['Again', 'Hard', 'Good', 'Easy'].entries()) {
@@ -710,7 +783,7 @@ test('outlined deck Review keeps QA separate from controls and bottom counts; ra
     h.overrides['rate-review'] = async () => { throw new Error('Save unavailable'); };
     click(h, 'Good · 10m', surfaceRoot(h)); await flush();
     assert.ok(stage.textContent.includes('Save unavailable')); assert.equal(card.textContent.includes('Save unavailable'), false);
-    assert.equal(card.querySelector('button, [role=alert]'), null);
+    assert.equal(card.querySelector('[role=alert]'), null);
     h.overrides['rate-review'] = async () => ({ ok: true });
     click(h, 'Good · 10m', surfaceRoot(h)); await flush();
     const rates = h.calls.filter(([op]) => op === 'rate-review');
@@ -999,7 +1072,7 @@ test('Follow cheap slot has its own toggle row; OFF pins current slot atomically
     assert.deepEqual(picker(h, 'model').props.value, { provider: 'test', id: 'cheap' });
     assert.deepEqual(picker(h, 'thinking').props.model, { provider: 'test', id: 'cheap' });
     assert.equal(picker(h, 'thinking').props.value, 'low'); assert.equal(picker(h, 'thinking').props.disabled, false);
-    assert.equal(h.settings.querySelector('.fc-model-settings button'), null, 'no reset/default-thinking buttons remain');
+    assert.equal(modelSettingsArea(h).querySelector('button'), null, 'no reset/default-thinking buttons remain');
     await picker(h, 'thinking').props.onChange('high');
     assert.equal(h.state.settings.thinkingOverride, 'high');
     await toggle().onChange(true);
@@ -1010,25 +1083,25 @@ test('Follow cheap slot has its own toggle row; OFF pins current slot atomically
   } finally { h.dispose(); }
 });
 
-test('Model settings delegate the full label/toggle row to native rows and keep only a sibling picker row', async () => {
+test('Card generation delegates the full label/toggle row to native rows and keeps a sibling picker row', async () => {
   const h = await setup();
   try {
     h.mountSettings(); await flush();
-    const area = h.settings.querySelector('.fc-model-settings'), follow = area.querySelector('.fc-follow-cheap-row');
+    const area = modelSettingsArea(h), follow = area.querySelector('.fc-follow-cheap-row');
     assert.ok(follow); assert.equal(follow.parentElement, area, 'the native settings row slot is a direct full-width child');
     assert.equal(area.querySelector('.fc-model-setting,.fc-label'), null, 'no plugin-owned Model label or label wrapper remains');
     assert.equal([...area.children].some(node => node.tagName === 'SPAN'), false);
     const toggle = h.handles.find(handle => handle.kind === 'rows' && !handle.disposed && handle.props.rows.some(row => row.key === 'followCheapSlot'));
     assert.equal(toggle.container, follow);
-    assert.deepEqual(toggle.props.rows.map(({ key, label, description, type }) => ({ key, label, description, type })), [{ key: 'followCheapSlot', label: 'Model', description: 'Follow cheap slot', type: 'toggle' }]);
+    assert.deepEqual(toggle.props.rows.map(({ key, label, description, type }) => ({ key, label, description, type })), [{ key: 'followCheapSlot', label: 'Card generation', description: 'Follow cheap slot', type: 'toggle' }]);
     assert.equal(Object.hasOwn(settingsRow(h, 'followCheapSlot'), 'controlLabel'), false, 'uses the existing native description field, not a caption API');
     assert.equal(follow.getAttribute('style'), null, 'the native row slot adds no inline font or alignment overrides');
-    assert.ok(follow.textContent.includes('Model')); assert.ok(follow.textContent.includes('Follow cheap slot'));
-    assert.equal(area.querySelector('p'), null, 'the plugin-owned explanatory paragraph is removed');
+    assert.ok(follow.textContent.includes('Card generation')); assert.ok(follow.textContent.includes('Follow cheap slot'));
+    assert.equal(area.querySelector('p:not(.fc-error)'), null, 'there is no plugin-owned explanatory paragraph');
     assert.equal(area.querySelector('button'), null, 'there are no standalone follow/reset/default-thinking buttons');
     assertModelRows(h, true);
     await settingsRow(h, 'followCheapSlot').onChange(false);
-    assert.equal(settingsRow(h, 'followCheapSlot').label, 'Model');
+    assert.equal(settingsRow(h, 'followCheapSlot').label, 'Card generation');
     assert.equal(settingsRow(h, 'followCheapSlot').description, 'Follow cheap slot');
     const overrides = area.querySelector('.fc-model-overrides');
     assert.equal(overrides.parentElement, area); assert.equal(overrides.previousElementSibling, follow);
@@ -1165,7 +1238,7 @@ test('failed model and thinking edits retain the acknowledged override values an
     const changing = Promise.resolve(picker(h, 'model').props.onChange({ provider: 'test', id: 'replacement' })).catch(() => {});
     assert.equal(settingsRow(h, 'followCheapSlot').disabled, true);
     assert.equal(picker(h, 'model').props.disabled, true); assert.equal(picker(h, 'thinking').props.disabled, true);
-    assert.equal(h.settings.querySelector('.fc-model-settings button'), null, 'busy state does not recreate a reset control');
+    assert.equal(modelSettingsArea(h).querySelector('button'), null, 'busy state does not recreate a reset control');
     pending.reject(new Error('Model update failed')); await changing; await flush();
     assert.ok(h.settings.textContent.includes('Model update failed'));
     assert.deepEqual(picker(h, 'model').props.value, original); assert.equal(picker(h, 'thinking').props.value, 'high');
@@ -1195,6 +1268,62 @@ test('late catalog resolution after Settings unmount cannot remount controls, sa
     assert.notEqual(picker(h, 'model'), oldModel); assert.equal(settingsRow(h, 'followCheapSlot').value, true);
     await settingsRow(h, 'followCheapSlot').onChange(false);
     assert.deepEqual(savedSettings(h).at(-1)[1], { modelOverride: { provider: 'test', id: 'fresh-cheap' }, thinkingOverride: 'medium' });
+  } finally { h.dispose(); }
+});
+
+test('Side conversation and Card generation keep independent Follow Cheap drafts, saves and errors', async () => {
+  const catalog = deferred(), sideKey = 'followSideCheapSlot';
+  const h = await setup(h => { h.overrides['get-catalog'] = () => catalog.promise; });
+  try {
+    h.mountSettings(); await flush();
+    const generation = () => settingsRow(h, 'followCheapSlot'), side = () => settingsRow(h, sideKey);
+    assert.equal(side().label, 'Side conversation'); assert.equal(side().description, generation().description);
+    assert.equal(generation().value, true); assert.equal(side().value, true);
+    assertModelRows(h, true); assertModelRows(h, true, sideKey);
+    await side().onChange(false);
+    assert.equal(savedSettings(h).length, 0, 'OFF without a Cheap model stays local');
+    assert.equal(generation().value, true); assert.equal(side().value, false); assertModelRows(h, false, sideKey);
+    assert.equal(picker(h, 'thinking', sideKey).props.disabled, true);
+
+    catalog.resolve(h.catalog); await flush();
+    await generation().onChange(false);
+    const cheap = h.catalog.slots.cheap.model;
+    assert.deepEqual(savedSettings(h).map(([, patch]) => patch), [{ modelOverride: cheap, thinkingOverride: 'low' }]);
+    assert.equal(side().value, false, 'a successful generation save must not discard the side OFF draft');
+    assert.deepEqual(picker(h, 'model', sideKey).props.value, cheap);
+
+    const failed = deferred(), sideModel = { provider: 'test', id: 'side' };
+    h.overrides['save-settings'] = () => failed.promise;
+    const chooseSide = () => picker(h, 'model', sideKey).props.onChange(sideModel);
+    const pending = chooseSide();
+    assert.equal(side().disabled, true); assert.equal(picker(h, 'thinking', sideKey).props.disabled, true);
+    assert.equal(generation().disabled, false); assert.equal(picker(h, 'thinking').props.disabled, false);
+    failed.reject(new Error('Side model unavailable')); await pending;
+    assert.equal(side().disabled, false); assert.equal(side().value, false);
+    assert.deepEqual(picker(h, 'model', sideKey).props.value, cheap);
+    assert.ok(modelSettingsArea(h, sideKey).textContent.includes('Side model unavailable'));
+    delete h.overrides['save-settings'];
+    await picker(h, 'thinking').props.onChange('high');
+    assert.deepEqual(savedSettings(h).at(-1)[1], { thinkingOverride: 'high' });
+    assert.ok(modelSettingsArea(h, sideKey).textContent.includes('Side model unavailable'), 'generation save must not clear a side error');
+    await chooseSide();
+    assert.deepEqual(savedSettings(h).at(-1)[1], { sideModelOverride: sideModel, sideThinkingOverride: null });
+    assert.ok(!modelSettingsArea(h, sideKey).textContent.includes('Side model unavailable'));
+    await picker(h, 'thinking', sideKey).props.onChange('medium');
+    assert.deepEqual(savedSettings(h).at(-1)[1], { sideThinkingOverride: 'medium' });
+    assert.equal(picker(h, 'thinking').props.value, 'high');
+    await generation().onChange(true);
+    assert.deepEqual(savedSettings(h).at(-1)[1], { modelOverride: null, thinkingOverride: null });
+
+    h.unmountSettings(); h.mountSettings(); await flush();
+    assert.equal(generation().value, true); assertModelRows(h, true);
+    assert.equal(side().value, false); assertModelRows(h, false, sideKey);
+    assert.deepEqual(picker(h, 'model', sideKey).props.value, sideModel);
+    assert.equal(picker(h, 'thinking', sideKey).props.value, 'medium');
+    await side().onChange(true);
+    assert.deepEqual(savedSettings(h).at(-1)[1], { sideModelOverride: null, sideThinkingOverride: null });
+    assert.equal(side().value, true); assertModelRows(h, true, sideKey);
+    assert.equal(Object.hasOwn(h.state.settings, sideKey), false, 'the side toggle key is not a saved setting');
   } finally { h.dispose(); }
 });
 

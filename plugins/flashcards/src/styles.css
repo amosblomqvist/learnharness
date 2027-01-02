@@ -41,6 +41,14 @@
 .fc-root .fc-tree-rename { width: 100%; min-width: 5rem; height: 24px; border: 0; border-bottom: 1px solid var(--ring, #888); border-radius: 0; background: transparent; color: inherit; font: inherit; outline: none; padding: 0; }
 .fc-root .fc-tree-rename-error { color: var(--destructive, #dc5555); white-space: normal; overflow-wrap: anywhere; font-size: 11px; }
 .fc-root .fc-dashboard-slot { margin-top: 24px; }
+.fc-root .fc-side-history { margin-top: 24px; }
+.fc-root .fc-side-history-link {
+  border: 0; padding: 0; background: transparent; font: inherit; cursor: pointer;
+  text-decoration: underline; text-underline-offset: 3px; transition: color 150ms;
+}
+.fc-root .fc-side-history-link:hover { color: var(--foreground, #e6e6e6); }
+.fc-root .fc-side-history-link:focus-visible { outline: 2px solid var(--ring, #888); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .fc-root .fc-side-history-link { transition: none; } }
 .fc-root .fc-dashboard-heading { font-size: 16px; font-weight: 600; margin: 0 0 16px; }
 .fc-root .fc-dashboard h3 { font-size: 13px; font-weight: 600; margin: 0 0 10px; }
 .fc-root .fc-state-bar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: var(--muted, #8882); }
@@ -61,7 +69,8 @@
 .fc-root .fc-chart-bar[data-bucket="future"] { fill: var(--fc-blue); }
 .fc-root .fc-chart-bar[data-bucket="activity"] { fill: var(--fc-green); }
 .fc-root .fc-chart-date { fill: var(--muted-foreground, #888); }
-.fc-root .fc-chart-caption { font-size: 11px; line-height: 1.5; color: var(--muted-foreground, #888); margin: 10px 0 0; }
+.fc-root .fc-chart-caption, .fc-root .fc-side-history-link { font-size: 11px; line-height: 1.5; color: var(--muted-foreground, #888); }
+.fc-root .fc-chart-caption { margin: 10px 0 0; }
 .fc-root .fc-chart > .fc-chart-caption { flex: 1; }
 @media (min-width: 1450px) { .fc-root .fc-chart-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .fc-root .fc-batch { border: 1px solid var(--border, #8885); border-radius: 8px; padding: 14px; margin-bottom: 14px; }
@@ -70,7 +79,7 @@
 .fc-root .fc-review-stage { --fc-rating-again: var(--fc-red); --fc-rating-hard: var(--fc-amber); --fc-rating-good: var(--fc-green); --fc-rating-easy: var(--fc-blue); container-type: inline-size; width: 100%; max-width: 44rem; flex: none; margin-block: auto; text-align: center; }
 .fc-root .fc-review-stage:focus { outline: none; }
 /* A width-based minimum keeps short cards 16:9 without constraining long answers. */
-.fc-root .fc-review-card { box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; width: 100%; min-height: 56.25cqw; padding: 32px; border: 1px solid var(--border, #8885); border-radius: 12px; background: var(--card, var(--background, transparent)); }
+.fc-root .fc-review-card { position: relative; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; width: 100%; min-height: 56.25cqw; padding: 32px; border: 1px solid var(--border, #8885); border-radius: 12px; background: var(--card, var(--background, transparent)); }
 .fc-root .fc-review-title { font-size: 16px; font-weight: 600; margin: 0 0 16px; line-height: 1.5; }
 .fc-root .fc-review-title:focus { outline: none; }
 .fc-root .fc-review-footer { display: flex; flex-direction: column; align-items: center; gap: 12px; margin-top: 20px; }
@@ -91,6 +100,7 @@
 .fc-root .fc-review-card table { margin-inline: auto; }
 .fc-root .fc-review-card pre { text-align: left; }
 .fc-root .fc-answer:not(:empty) { padding-top: 24px; margin-top: 24px; border-top: 1px solid var(--border, #8885); }
+.fc-root .fc-side-action { position: absolute; right: 6px; bottom: 6px; color: var(--muted-foreground, #888); }
 .fc-dialog { min-width: 0; }
 .fc-dialog .fc-dialog-heading { font-size: 16px; font-weight: 600; margin: 0 0 18px; }
 .fc-dialog .fc-actions { margin-top: 14px; }
@@ -100,4 +110,4 @@
 .fc-root .fc-model-settings { display: grid; gap: 16px; margin-top: 18px; }
 .fc-root .fc-model-overrides { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 10px; }
 .fc-root .fc-model-row, .fc-root .fc-thinking-row { display: inline-flex; }
-@media (max-width: 600px) { .fc-library { padding: 10px; } .fc-root.fc-review-surface { padding: 40px 12px 24px; } .fc-root .fc-review-card { padding: 20px; } }
+@media (max-width: 600px) { .fc-library { padding: 10px; } .fc-root.fc-review-surface { padding: 40px 12px 24px; } .fc-root .fc-review-card { padding: 20px 20px 32px; } }
