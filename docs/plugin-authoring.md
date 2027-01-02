@@ -1083,18 +1083,21 @@ own Side question window over a conversation your plugin owns, for example a
 including dictation. It makes no model call and saves nothing, so update `messages`,
 `partial` and `answering` as the reply arrives, and keep `draft` yourself.
 
-- `anchor` is a visible button on the current page, or an element containing it. A control
-  outside the page throws. Don't use one in a menu or popover: the window closes with it.
+- `anchor` is a visible button on the current page, or an element containing it. A visible
+  control outside the page throws, and a hidden one opens nothing. Don't use one in a menu
+  or popover: the window closes with it.
 - The window opens at the top right, below the page's controls. Opened from inside a
-  surface, it stays in front of that surface, including when the learner pins or unpins
-  either one. A surface opened later covers it.
-- It closes when the anchor is removed from the page or the content that owns it ends.
-  That and `dispose()` don't call `onClose`. When the learner closes it while dictating,
-  the words reach `onDraftChange` first.
-- `onAsk` returns `false` to keep the draft. **Retry answer** appears only with `onRetry`,
-  while the last question has no reply.
+  surface or floating window, it stays in front of it, including when the learner pins or
+  unpins a surface. A surface opened later covers it.
+- It closes when the button or `anchor` is removed or moved off the page, or the content
+  that owns it ends. That and `dispose()` don't call `onClose`. When the learner closes it
+  while dictating, the words reach `onDraftChange` first.
+- `onAsk` returns or resolves `false` to keep the draft. Resolve it once you accept the
+  question, not when the reply is done: until then, or until `answering`, another Send or
+  Retry does nothing. **Retry answer** appears only with `onRetry`, while the last question
+  has no reply.
 - `actions` are buttons above the input. Plain **Tab** moves from the input through
-  **Retry answer** and the enabled actions, then back.
+  **Stop**, **Retry answer** and the enabled actions, where shown, then back.
 - `readOnlyReason` shows your text instead of the input, dictation, Send and Retry, for a
   conversation that can't continue. Your `actions` stay.
 

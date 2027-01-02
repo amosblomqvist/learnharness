@@ -287,7 +287,8 @@ export interface PluginSideQuestionProps {
 	error?: string;
 	draft: string;
 	onDraftChange: PluginUiCallback<string>;
-	/** Send. Return or resolve false to keep the draft. */
+	/** Send. Resolve once the question is accepted, or false to keep the draft.
+	 * Until then, or until `answering`, another Send or Retry does nothing. */
 	onAsk: (question: string) => boolean | Promise<boolean>;
 	/** Adds Retry answer while the last question has no reply. */
 	onRetry?: () => void | Promise<void>;
@@ -469,8 +470,9 @@ export interface PluginUi {
 	openFloatingWindow(target: PluginSurfaceTarget, props: PluginFloatingWindowProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginFloatingWindowProps>;
 	/** Open the native Side question window from a visible control on the current
 	 * page, at the top right below the page's controls. Opened from inside a
-	 * surface, it stays in front of that surface. It closes when the control is
-	 * removed from the page. */
+	 * surface or floating window, it stays in front of it. It closes when the
+	 * control is removed or moved off the page. Opening from a hidden control
+	 * does nothing. */
 	openSideQuestion(anchor: HTMLElement, props: PluginSideQuestionProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginSideQuestionProps>;
 	/** Open a nonmodal entry in the current page's shared right panel. Its body
 	 * reflows beside the page; inactive tabs retain mounted content. Page departure,

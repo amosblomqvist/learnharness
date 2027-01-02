@@ -315,6 +315,27 @@ it("a side question's title, Retry answer and read-only view follow its props", 
 	assert.equal(sideBox(), null); assert.ok(surface("Review"), "one Escape closes only the question");
 }));
 
+it("an update that removes the focused control keeps focus in the side question", async () => withFixture(async f => {
+	const { slot, caller } = await sideSource(f);
+	let handle!: ReturnType<PluginUi["openSideQuestion"]>;
+	await act(async () => { handle = f.ui.openSideQuestion(slot, { ...sideProps, messages: [{ role: "user", text: "Why?" }], onRetry() {},
+		actions: [{ key: "a", label: "Save", onSelect() {} }] }, { signal: caller.signal }); });
+	const messages = () => sideBox()!.querySelector("[data-side-scroll]");
+	sideButton("Retry answer")!.focus();
+	await act(async () => handle.update({ answering: true }));
+	assert.equal(document.activeElement, sideField(), "Retry leaves while answering");
+	await act(async () => handle.update({ readOnlyReason: "Deleted." }));
+	assert.equal(document.activeElement, messages());
+	await act(async () => handle.update({ answering: false, readOnlyReason: undefined }));
+	const save = sideButton("Save")!, page = surface("Review").querySelector("input")!;
+	for (const control of [save, page]) {
+		control.focus();
+		await act(async () => handle.update({ readOnlyReason: "Deleted." }));
+		assert.equal(document.activeElement, control, "a surviving or outside control keeps focus");
+		await act(async () => handle.update({ readOnlyReason: undefined }));
+	}
+}));
+
 it("closing a side question returns focus to the button in its slot, or else to the surface", async () => withFixture(async f => {
 	const { slot, button, caller } = await sideSource(f);
 	const open = () => act(async () => { f.ui.openSideQuestion(slot, sideProps, { signal: caller.signal }); });
@@ -327,6 +348,30 @@ it("closing a side question returns focus to the button in its slot, or else to 
 	await f.escape(sideField()!);
 	assert.equal(sideBox(), null);
 	assert.ok(surface("Review").contains(document.activeElement), "the surface keeps its keys");
+	button.disabled = false;
+	await open();
+	document.body.focus();
+	await f.escape();
+	assert.equal(sideBox(), null); assert.ok(surface("Review"));
+	assert.equal(document.activeElement, button, "also when nothing had focus");
+}));
+
+it("a side question opened from a floating window stays in front and returns focus to it", async () => withFixture(async f => {
+	const caller = new AbortController(), button = document.createElement("button"), input = document.createElement("input");
+	await act(async () => { f.ui.openFloatingWindow({ title: "Cards", content(root) { root.append(input, button); } }, { signal: caller.signal }); });
+	const close = () => act(async () => { document.querySelector<HTMLElement>("[aria-label='Close side conversation']")!.click(); });
+	const open = () => act(async () => { f.ui.openSideQuestion(button, sideProps, { signal: caller.signal }); });
+	await open();
+	const field = document.querySelector<HTMLElement>("[data-testid='side-thread-input']")!;
+	assert.equal(document.activeElement, field);
+	const layer = f.controller.getSnapshot().find(layer => layer.rootRef.current?.contains(field))!;
+	assert.equal(layer.rootRef.current!.style.zIndex, String(100 + layer.order), "windows at one rank paint in page order");
+	await close();
+	assert.equal(document.activeElement, button);
+	await open();
+	button.disabled = true;
+	await close();
+	assert.equal(document.activeElement, input, "the window that held the control keeps the keys");
 }));
 
 it("a side question closes with its control, and only opens from the current page", async () => withFixture(async f => {
@@ -339,9 +384,25 @@ it("a side question closes with its control, and only opens from the current pag
 	assert.throws(() => f.ui.openSideQuestion(document.querySelector<HTMLElement>("[data-chrome]")!, sideProps, { signal: caller.signal }), /on the current page/);
 }));
 
+it("a side question closes when its control moves off the page or leaves its slot", async () => withFixture(async f => {
+	const { slot, button, caller } = await sideSource(f);
+	const open = () => act(async () => { f.ui.openSideQuestion(slot, sideProps, { signal: caller.signal }); });
+	const settle = (change: () => void) => act(async () => { change(); await new Promise(resolve => setTimeout(resolve, 5)); });
+	await open();
+	await settle(() => surface("Review").querySelector("input")!.before(slot));
+	assert.ok(sideBox(), "moving within the page is fine");
+	await settle(() => button.remove());
+	assert.equal(sideBox(), null, "an empty slot has no control");
+	slot.append(button);
+	await open();
+	await settle(() => document.querySelector("aside")!.append(slot));
+	assert.equal(sideBox(), null);
+}));
+
 it("plain Tab walks a side question's buttons and returns to the input", async () => withFixture(async f => {
 	const { slot, caller } = await sideSource(f);
-	await act(async () => { f.ui.openSideQuestion(slot, { ...sideProps, messages: [{ role: "user", text: "Why?" }], onRetry() {},
+	let handle!: ReturnType<PluginUi["openSideQuestion"]>;
+	await act(async () => { handle = f.ui.openSideQuestion(slot, { ...sideProps, messages: [{ role: "user", text: "Why?" }], onRetry() {},
 		actions: [{ key: "a", label: "Save", onSelect() {} }, { key: "b", label: "Busy", disabled: true, onSelect() {} }, { key: "c", label: "Discard", onSelect() {} }] }, { signal: caller.signal }); });
 	for (const label of ["Retry answer", "Save", "Discard"]) {
 		await pressTab(document.activeElement!);
@@ -352,6 +413,11 @@ it("plain Tab walks a side question's buttons and returns to the input", async (
 	sideButton("Close side conversation")!.focus();
 	await pressTab(document.activeElement!);
 	assert.equal(document.activeElement, sideField(), "from elsewhere it enters the input");
+	await act(async () => handle.update({ answering: true }));
+	await pressTab(document.activeElement!);
+	assert.equal(document.activeElement, sideButton("Stop side answer"), "Stop follows the input");
+	await pressTab(document.activeElement!);
+	assert.equal(document.activeElement, sideButton("Save"));
 }));
 
 it("pinning a side question keeps the focused button, draft and conversation", async () => withFixture(async f => {

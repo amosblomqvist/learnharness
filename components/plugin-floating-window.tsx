@@ -12,6 +12,9 @@ import { enterRegion } from "./plugin-surface-shell";
 import { pageSurfaceRank } from "./page-surface-frame";
 import { placeBelowControls } from "./side-thread-float";
 
+const FLOATING = "data-plugin-floating-window";
+const SOURCES = `[data-plugin-session-surface], [${FLOATING}], [data-right-panel-entry]`;
+
 export function defaultPluginFloatingFrame(boundary: SurfaceBoundary, viewport: FloatingViewport) {
 	const area = boundary.body.getBoundingClientRect();
 	const width = 480, height = 360;
@@ -88,23 +91,32 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 	const owner = anchor && controller.ownerOf(anchor);
 	const covered = !!owner && owner.kind === "view" && layer.order > 0 && owner.order > layer.order;
 	useLayoutEffect(() => { setBehind(covered); }, [covered]);
-	const raised = !!anchor && !docked && controller.getSnapshot().some(below => below.coversPage && below.order < layer.order && !!boundary.stack?.contains(below.rootRef.current));
+	// Other floating windows share one rank, where a later one would paint over this.
+	const raised = !!anchor && !docked && controller.getSnapshot().some(below => below.order < layer.order &&
+		(below === owner ? below.kind === "view" : below.coversPage && !!boundary.stack?.contains(below.rootRef.current)));
+	// What holds the control, kept for when the control itself is removed.
+	const source = useRef<Element | null>(null);
+	useLayoutEffect(() => { source.current = closestThroughShadow(anchor, SOURCES) ?? source.current; });
 	useLayoutEffect(() => {
 		beforeDispose.current = () => {
-			if (docked || boundary.signal.aborted || controller.getActiveModal() || !isInteractionElementVisible(root.current) || !root.current.contains(root.current.ownerDocument.activeElement)) return;
+			if (docked || boundary.signal.aborted || controller.getActiveModal() || !isInteractionElementVisible(root.current)) return;
+			// Over a surface it owns the keys while nothing has focus, so it returns them too.
+			if (!root.current.contains(root.current.ownerDocument.activeElement) && controller.getTopLayer()?.id !== id) return;
+			const from = (closestThroughShadow(anchor, SOURCES) ?? source.current) as HTMLElement | null;
 			const revision = controller.getFocusRevision();
 			const layers = controller.getSnapshot();
 			queueMicrotask(() => {
 				if (boundary.signal.aborted || controller.getFocusRevision() !== revision || controller.getSnapshot().some(layer => !layers.includes(layer))) return;
-				if (controller.isElementEligible(opener)) {
+				// A floating window owns keys only while it has focus, so its control isn't eligible yet.
+				const floating = from?.hasAttribute(FLOATING) ? controller.getSnapshot().find(layer => layer.rootRef.current === from) : undefined;
+				if (controller.isElementEligible(opener) || (floating && !controller.getActiveModal() && from!.contains(opener) && isInteractionElementVisible(opener))) {
 					opener!.focus({ preventScroll: true });
 					const active = opener!.ownerDocument.activeElement;
 					if (!anchor || (active && active !== active.ownerDocument.body && containsThroughShadow(active, opener!))) return;
 				}
-				// The control is gone or can't hold focus: keep the keys with its surface.
-				const source = anchor && (closestThroughShadow(anchor, "[data-plugin-session-surface]") ?? controller.getSnapshot()
-					.findLast(layer => layer.id !== id && layer.kind === "view" && !!boundary.stack?.contains(layer.rootRef.current))?.rootRef.current) as HTMLElement | null | undefined;
-				enterRegion(boundary, controller.isElementEligible(source ?? null) ? source! : boundary.body, true);
+				// The control is gone or can't hold focus: keep the keys with what held it.
+				if (floating) floating.focusInitial?.();
+				else enterRegion(boundary, controller.isElementEligible(from) ? from! : boundary.body, true);
 			});
 		};
 		return () => { beforeDispose.current = undefined; };
@@ -112,7 +124,7 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 	const enterWhenPlaced = () => {
 		if (passive || docked || entered.current || controller.getActiveModal() || !isInteractionElementVisible(box.current)) return;
 		const foreground = controller.getTopLayerFor(box.current);
-		if (foreground && foreground.id !== id && !foreground.rootRef.current?.hasAttribute("data-plugin-floating-window")
+		if (foreground && foreground.id !== id && !foreground.rootRef.current?.hasAttribute(FLOATING)
 			&& !(overSurface() && foreground.rootRef.current && containsThroughShadow(foreground.rootRef.current, anchor!))) return;
 		entered.current = true;
 		focusInitial();

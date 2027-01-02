@@ -315,8 +315,11 @@ export function createPluginUiStore() {
 					runtime.beforeDispose = beforeDispose;
 					runtime.onRenderError = registered?.failed;
 					if (anchor) {
-						// A plugin may remove the control without ending its mount.
-						const observer = new MutationObserver(() => { if (!anchor.isConnected) runtime.dispose(); });
+						// A plugin may remove or move the control without ending its mount.
+						const held = opener !== anchor || anchor.matches(FOCUSABLE);
+						const observer = new MutationObserver(() => {
+							if (!containsThroughShadow(boundary.frame, anchor) || (held && !anchor.matches(FOCUSABLE) && !anchor.querySelector(FOCUSABLE))) runtime.dispose();
+						});
 						for (const node of new Set([anchor.ownerDocument, anchor.getRootNode()])) observer.observe(node, { childList: true, subtree: true });
 						runtime.signal.addEventListener("abort", () => observer.disconnect(), { once: true });
 					}

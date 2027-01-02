@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Component, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { PluginSideQuestionProps } from "@/src/core";
 import { joinDictation } from "./dictation";
 import { useDictationActive } from "./dictation-state";
@@ -11,8 +11,25 @@ import { Button } from "./ui/button";
 import { SideThreadBody } from "./side-thread";
 
 export const SIDE_QUESTION_TITLE = "Side question";
-/** In reading order, the input last. */
-const CONTROLS = '[data-testid="side-retry"], [data-side-action]:not([aria-disabled="true"]), [data-testid="side-thread-input"]';
+const INPUT = '[data-testid="side-thread-input"]';
+const CONTROLS = `[data-testid="side-retry"], [data-side-action]:not([aria-disabled="true"]), ${INPUT}, [aria-label="Stop side answer"]`;
+
+/** An update can remove or disable the focused control. Keep focus in the
+ * window, or its keys, dictation included, would go to the page below. */
+class KeepFocus extends Component<{ root: RefObject<HTMLElement | null>; children: ReactNode }> {
+	getSnapshotBeforeUpdate(): Element | null {
+		const root = this.props.root.current, active = root?.ownerDocument.activeElement;
+		return active && root.contains(active) ? active : null;
+	}
+	componentDidUpdate(_props: unknown, _state: unknown, held: Element | null) {
+		const root = this.props.root.current;
+		if (!root || !held || (held.isConnected && !held.matches(":disabled"))) return;
+		const { activeElement, body } = root.ownerDocument;
+		if (activeElement && activeElement !== held && activeElement !== body) return;
+		(root.querySelector<HTMLElement>(INPUT) ?? root.querySelector<HTMLElement>("[data-side-scroll]"))?.focus({ preventScroll: true });
+	}
+	render() { return this.props.children; }
+}
 
 export function validateSideQuestion({ title, messages, draft, onDraftChange, onAsk, onRetry, onStop, actions, readOnlyReason, onClose }: PluginSideQuestionProps) {
 	if (typeof title !== "string" || !title.trim()) throw new TypeError("Side question title must be nonblank.");
@@ -80,25 +97,31 @@ export function PluginSideQuestion({ title, messages, answering = false, partial
 		event.preventDefault(); event.stopPropagation();
 		const index = controls.indexOf(event.target as HTMLElement);
 		// From anywhere else in the window, start at the input.
-		controls[index < 0 && !readOnly ? controls.length - 1 : (index + 1) % controls.length]!.focus({ preventScroll: true });
+		const next = index < 0 ? Math.max(0, controls.findIndex(control => control.matches(INPUT))) : (index + 1) % controls.length;
+		controls[next]!.focus({ preventScroll: true });
 	};
-	return <div className="contents" ref={body} onKeyDown={cycle}><SideThreadBody
-		title={title} retryable={!!onRetry} viewOnly={readOnlyReason}
+	// One request at a time until the plugin shows it as answering.
+	const requesting = useRef<object>(undefined);
+	useLayoutEffect(() => { if (answering) requesting.current = undefined; }, [answering]);
+	return <KeepFocus root={body}><div className="contents" ref={body} onKeyDown={cycle}><SideThreadBody
+		title={title} retryable={!!onRetry && !readOnly} viewOnly={readOnlyReason}
 		state={{ threadId: "plugin", segmentId: "plugin", mode: docked ? "panel" : "popover", anchor: { kind: "element", element: anchor },
 			messages: messages.map(({ role, text, stopped }, index) => ({ id: String(index), at: "", role, text, stopped })), answering, streamText: partial, error }}
 		draft={visibleDraft} readDraft={() => currentDraft.current} onDraftChange={text => run(() => writeDraft(text), report)}
 		dictation={readOnly ? undefined : { ...recording, blocked, toggle }}
 		onAsk={async (question, retry) => {
-			if (signal.aborted) return false;
-			if (retry) { if (onRetry) run(onRetry, report); return false; }
+			if (signal.aborted || requesting.current) return false;
+			const request = requesting.current = {};
 			try {
+				if (retry) { await onRetry?.(); return false; }
 				const accepted = await onAsk(question);
 				return !signal.aborted && accepted !== false;
 			} catch (cause) { report(cause); return false; }
+			finally { if (requesting.current === request) requesting.current = undefined; }
 		}}
 		onStop={() => run(onStop, report)} onClose={close} onExpand={() => {}} onFloat={() => {}}
 		onDragStart={startDrag} docked={docked} pin={pin}
 		inputActions={actions.length > 0 && <div className="flex flex-wrap gap-1.5">{actions.map(action => <Button key={action.key} type="button" data-side-action="" variant="outline" size="xs" className="font-ui aria-disabled:opacity-50"
 			// Not natively disabled: losing focus would send the next Escape to the page below.
-			title={action.title} aria-disabled={action.disabled || undefined} onClick={() => { if (!action.disabled) run(action.onSelect, report); }}>{action.label}</Button>)}</div>} /></div>;
+			title={action.title} aria-disabled={action.disabled || undefined} onClick={() => { if (!action.disabled) run(action.onSelect, report); }}>{action.label}</Button>)}</div>} /></div></KeepFocus>;
 }

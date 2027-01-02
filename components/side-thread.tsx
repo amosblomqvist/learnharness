@@ -142,7 +142,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 				actions={!native ? pin : <FloatingPinButton unpin={state.mode === "panel"} label={state.mode === "popover" ? "Dock side conversation" : "Float side conversation"}
 					title={state.mode === "popover" ? "Pin to side" : "Unpin to float"} onClick={state.mode === "popover" ? onExpand : onFloat} />}
 				close={onClose} closeLabel="Close side conversation" />}
-			<div ref={scrollRef} data-side-scroll="" {...(viewOnly === undefined ? {} : { tabIndex: -1, "data-plugin-initial-focus": "" })} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto font-prose outline-none">
+			<div ref={scrollRef} data-side-scroll="" tabIndex={native ? undefined : -1} data-plugin-initial-focus={viewOnly === undefined ? undefined : ""} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto font-prose outline-none">
 				{state.messages.map((message) => (
 					<div key={message.id} data-testid={message.role === "user" ? "side-learner-message" : "side-helper-message"} className={message.role === "user" ? "ml-auto flex w-fit max-w-[70%] flex-col gap-1.5 rounded-xl bg-muted px-3 py-2 text-sm [overflow-wrap:anywhere]" : "flex flex-col gap-1.5 text-sm"}>
 						{message.quotes?.map((quote, index) => <Passage key={index} text={quote} citation={collectCitations(message.quoteCitations?.[index] ?? "")[0]?.citation} />)}
