@@ -212,7 +212,11 @@ describe("explicit plugin chrome", () => {
 				const host = slot.ownerDocument.createElement("div");
 				host.attachShadow({ mode: "open" }).append(button); slot.append(host);
 			} });
-		} }, <Page />);
+		} }, <Page />, { prepareDom(dom) {
+			// React reads it for a key pressed in a focused text field.
+			Object.assign(dom.window, { getSelection: () => ({ anchorNode: null, anchorOffset: 0, focusNode: null, focusOffset: 0 }) });
+			return () => { Reflect.deleteProperty(dom.window, "getSelection"); };
+		} });
 		try {
 			const ask = () => mounted?.isConnected ? mounted : null;
 			const popover = () => f.document.querySelector('[data-testid="plugin-top-bar-popover"]');
