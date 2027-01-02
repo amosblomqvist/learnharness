@@ -82,7 +82,7 @@ it("multipart frontend-to-host flow refuses corrupt PDF/binary/oversize output w
 	const before = files(f.root);
 	await assert.rejects(context.documents.toMarkdown(new File(["Not a PDF."], "broken.PDF")), /Could not open this PDF/);
 	await assert.rejects(context.documents.toMarkdown(new File([new Uint8Array([0xff, 0xfe, 0x00])], "binary.unknown")), /UTF-8/);
-	await assert.rejects(context.documents.toMarkdown(new File(["é".repeat(1024 * 1024 + 1)], "large.any")), /Max 2 MiB/);
+	await assert.rejects(context.documents.toMarkdown(new File(["é".repeat(4 * 1024 * 1024 + 1)], "large.any")), /Max 8 MiB/);
 	assert.deepEqual(f.statuses, [400, 400, 413]);
 	assert.deepEqual(files(f.root), before);
 });

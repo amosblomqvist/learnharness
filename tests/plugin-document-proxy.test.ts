@@ -52,7 +52,7 @@ async function uploadThroughNext(path: string, oversized: boolean, forceClone = 
 	const sample = new Request(new URL(path, origin), { method: "POST", body: form });
 	const prefix = Buffer.from(await sample.arrayBuffer());
 	const chunk = Buffer.alloc(64 * 1024, 32); // Legal MIME epilogue after a complete multipart form.
-	const chunks: Buffer[] = oversized ? [prefix, ...Array<Buffer>(417).fill(chunk)] : [prefix];
+	const chunks: Buffer[] = oversized ? [prefix, ...Array<Buffer>(Math.ceil(MAX_DOCUMENT_BODY_BYTES / chunk.byteLength) + 1).fill(chunk)] : [prefix];
 	const actualBytes = chunks.reduce((sum, bytes) => sum + bytes.byteLength, 0);
 	const raw = Object.assign(Readable.from(chunks), { url: path }) as IncomingMessage;
 	const holder = getCloneableBody(raw, MAX_DOCUMENT_BODY_BYTES);
@@ -83,7 +83,7 @@ for (const declaredLength of [undefined, "1"]) it(`current Proxy config preserve
 	assert.equal(request.headers.get("content-length"), declaredLength ?? null);
 	await assert.rejects(createPluginDocumentConverter().convert(request, new AbortController().signal), (error: unknown) => {
 		assert.equal((error as { status?: number }).status, 413);
-		assert.match((error as Error).message, /26 MiB/);
+		assert.match((error as Error).message, /Max 102 MiB including multipart metadata/);
 		return true;
 	});
 	assert.equal(cloned, false, "the endpoint must bypass Proxy execution, not merely skip auth inside Proxy");
