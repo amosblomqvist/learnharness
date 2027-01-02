@@ -630,7 +630,7 @@ export function AgentSection({
 							    span holding BOTH triggers of the open menu. */}
 							<span
 								ref={thisMenuOpen ? menuAnchorRef : undefined}
-								className={`relative flex items-center gap-2 ${advancedModels ? "shrink-0" : ""}`}
+								className={`relative flex items-center gap-2 max-sm:max-w-full ${advancedModels ? "shrink-0 max-sm:shrink max-sm:flex-wrap max-sm:justify-end" : ""}`}
 							>
 								{slot !== "strong" && <><ChatGPTBackgroundAccess provider={coord?.provider} /><NativeSubscriptionBackgroundAccess provider={coord?.provider} /></>}
 								<MenuTrigger
@@ -666,11 +666,11 @@ export function AgentSection({
 									widthClass="w-40"
 								/>}
 								{advancedModels && thisMenuOpen === "cache" && <MenuShell
-									preferredSide="down"
+									preferredSide="down" fitViewport
 									anchorTestid={`slot-cache-${slot}`}
 									testid={`slot-cache-menu-${slot}`}
 									onClose={() => { setOpenMenu(null); return "closed"; }}
-									menuClass="flex w-80 flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+									menuClass="flex w-[min(20rem,calc(100vw-1rem))] flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
 								>
 									<CacheRetentionMenu value={override?.cacheRetention} onPick={(value) => {
 										onModelsChange(composeSlotCacheRetention(models, slot, value));
@@ -679,11 +679,11 @@ export function AgentSection({
 								</MenuShell>}
 								{thisMenuOpen === "model" && (
 									<MenuShell
-										preferredSide="down"
+										preferredSide="down" fitViewport
 											anchorTestid={`slot-model-${slot}`}
 										testid={`slot-model-menu-${slot}`}
 										onClose={() => { setOpenMenu(null); return "closed"; }}
-										menuClass="flex w-[22rem] flex-col rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+										menuClass="flex w-[min(22rem,calc(100vw-1rem))] flex-col rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
 									>
 										<ModelMenuList
 											models={catalog ?? undefined}
@@ -708,7 +708,7 @@ export function AgentSection({
 								)}
 								{thisMenuOpen === "thinking" && (
 									<MenuShell
-										preferredSide="down"
+										preferredSide="down" fitViewport
 											anchorTestid={`slot-thinking-${slot}`}
 										testid={`slot-thinking-menu-${slot}`}
 										onClose={() => { setOpenMenu(null); return "closed"; }}

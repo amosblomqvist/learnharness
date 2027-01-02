@@ -74,8 +74,9 @@ export function SettingsRow({
 	dimmed?: boolean;
 }) {
 	return (
-		<div data-testid={testid} className={cn("flex items-center justify-between gap-4 py-1", dimmed && "opacity-40")}>
-			<span className="min-w-0">
+		<div data-testid={testid} className={cn("flex items-center justify-between gap-4 py-1 max-sm:flex-wrap max-sm:justify-end max-sm:gap-y-2", dimmed && "opacity-40")}>
+			{/* Below 640px a control too wide to share the line wraps under its label. */}
+			<span className="min-w-0 max-sm:flex-1 max-sm:basis-36">
 				<span className="block font-prose text-(length:--lh-prose-size)">{label}</span>
 				{hint && <span className="block text-xs text-muted-foreground/70">{hint}</span>}
 			</span>
