@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PDFPageProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
-import { pdfWasmDir, standardFontsDir } from "./pdf-ops";
+import { openPdfBytes, WORKER_PDF_PAGE_SYMBOL, type WorkerPdfPageHandle } from "./pdf-ops";
 import { svgImageSource } from "../../../lib/svg-image-source";
 
 /**
@@ -590,7 +590,12 @@ function pdfRenderOptions(opts: RenderPdfOptions) {
 /** Render an already-open page without reopening its source. The caller owns
  * the document. Cancellation waits for the render task to settle. */
 export async function renderOpenPdfPage(page: PDFPageProxy, opts: RenderPdfOptions = {}, signal?: AbortSignal): Promise<Buffer> {
-	return paintPdfPage(page, pdfRenderOptions(opts), signal);
+	const renderOpts = pdfRenderOptions(opts);
+	const workerPage = (page as unknown as Record<symbol, WorkerPdfPageHandle | undefined>)[WORKER_PDF_PAGE_SYMBOL];
+	if (workerPage) {
+		return workerPage.render(renderOpts, signal);
+	}
+	return paintPdfPage(page, renderOpts, signal);
 }
 
 async function paintPdfPage(page: PDFPageProxy, { dpi, crop, fitLongSide }: ReturnType<typeof pdfRenderOptions>, signal?: AbortSignal): Promise<Buffer> {
@@ -646,29 +651,20 @@ async function renderPdfPages(
 ): Promise<RenderedPdfPage[]> {
 	const renderOpts = pdfRenderOptions(opts);
 	// NATIVE CANVAS (Wave E, owner 2026-10-10): pdfjs paints into
-	// @napi-rs/canvas in this process — no browser involved. pdfjs-dist v6's
-	// own Node integration IS @napi-rs/canvas (its optionalDependency: the
-	// NodeCanvasFactory requires it), so the paint engine is the exact code
-	// that used to run in the Chrome shim tab; only the canvas host changed
-	// (Skia in-process instead of a DOM canvas). Text-side pdf tools never
-	// needed a browser; now renders don't either.
-	const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-	const data = new Uint8Array(fs.readFileSync(path.resolve(pdfPath)));
-	// Standard-font data as a directory path (live-smoke finding 2026-09-19:
-	// without it pdfjs renders non-embedded standard fonts via fallback);
-	// verbosity 0 = errors only (JBIG2 noise on scanned PDFs).
-	const loadingTask = pdfjs.getDocument({ data, standardFontDataUrl: standardFontsDir(), wasmUrl: pdfWasmDir(), verbosity: 0 });
-	const doc = await loadingTask.promise;
+	// @napi-rs/canvas inside the PDF worker thread — no browser involved and
+	// no main-thread blocking.
+	const data = new Uint8Array(await fs.promises.readFile(path.resolve(pdfPath)));
+	const { doc, task } = await openPdfBytes(data);
 	try {
 		const out: RenderedPdfPage[] = [];
 		for (const pageNo of pages) {
 			if (pageNo < 1 || pageNo > doc.numPages) continue;
 			const page = await doc.getPage(pageNo);
-			out.push({ page: pageNo, png: await paintPdfPage(page, renderOpts) });
+			out.push({ page: pageNo, png: await renderOpenPdfPage(page, renderOpts) });
 		}
 		return out;
 	} finally {
-		await loadingTask.destroy().catch(() => {});
+		await task.destroy().catch(() => {});
 	}
 }
 

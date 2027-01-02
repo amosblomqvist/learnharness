@@ -65,7 +65,7 @@ async function readPdfFigureFile(absolute: string, signal?: AbortSignal): Promis
 		signal?.throwIfAborted();
 		const bytes = new Uint8Array(before.size);
 		for (let offset = 0; offset < bytes.length;) {
-			const { bytesRead } = await handle.read(bytes, offset, Math.min(64 * 1024, bytes.length - offset), null);
+			const { bytesRead } = await handle.read(bytes, offset, Math.min(1024 * 1024, bytes.length - offset), null);
 			signal?.throwIfAborted();
 			if (!bytesRead) throw new Error("the file changed while being read; try again");
 			offset += bytesRead;
