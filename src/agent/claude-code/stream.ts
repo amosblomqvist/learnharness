@@ -42,6 +42,8 @@ import { toClaudeInput, toStreamJsonLine } from "./transcript.ts";
 export interface ClaudeStreamOptions extends SimpleStreamOptions {
 	/** Host-only authority for new work; not part of CLI configuration/identity. */
 	assertDispatch?: () => void;
+	/** Host-only: the request signal also cancels when its managed plugin run ends. */
+	pluginRunOwned?: true;
 }
 type RunClaudeOptions = { cwd: string; env: NodeJS.ProcessEnv; signal?: AbortSignal; assertDispatch?: () => void };
 
@@ -246,6 +248,9 @@ class ClaudeTurn {
 					content: this.output.content.length, intents: this.intents.length,
 					stopReason: this.output.stopReason, rejectedSendToUser: this.rejectedSendToUser,
 				};
+				// A CLI retry can start another message in this Pi response. Keep
+				// the split across partial deltas, but never borrow it across messages.
+				delete this.output.usage.cacheWrite1h;
 				this.updateUsage(event.usage);
 				this.start();
 				return;
@@ -575,6 +580,7 @@ class ClaudeProcess implements LiveProcess {
 	private killTimer: NodeJS.Timeout | undefined;
 	private signal: AbortSignal | undefined;
 	private workerOwner: AbortSignal | undefined;
+	private workerContinuationOffered = false;
 	private sourceCalls: ToolCall[] = [];
 	private sourceComplete = false;
 	private admitted: PendingToolCall[] = [];
@@ -594,6 +600,7 @@ class ClaudeProcess implements LiveProcess {
 		private readonly configuration: unknown,
 		private conversation: unknown[],
 		private readonly assertDispatch: (() => void) | undefined,
+		private readonly pluginRunOwned: boolean,
 	) {}
 
 	canDispatch(): boolean {
@@ -653,6 +660,7 @@ class ClaudeProcess implements LiveProcess {
 		this.turn.setContextWindow(this.contextWindow);
 		this.sourceComplete = this.sourceCalls.length > 0;
 		this.workerOwner = undefined;
+		this.workerContinuationOffered = false;
 		// Use this request's captured authority without replacing a revoked
 		// parked process's guard with an unguarded continuation.
 		this.assertContinuationDispatch = options?.assertDispatch;
@@ -741,7 +749,7 @@ class ClaudeProcess implements LiveProcess {
 			addLiveProcess(this);
 			const parkedTurn = this.turn;
 			const request = this.signal;
-			offerWorkerContinuation(request, {
+			this.workerContinuationOffered = offerWorkerContinuation(request, {
 				message: parkedTurn.getMessage(),
 				handoff: owner => {
 					if (this.turn !== parkedTurn || this.signal !== request || (!this.pendingError && (this.stopping || this.closed)) || !this.canDispatch()) return;
@@ -813,9 +821,9 @@ class ClaudeProcess implements LiveProcess {
 		clearTimeout(this.killTimer);
 		removeLiveProcess(this);
 		if (this.pendingError) addLiveProcess(this);
-		// A parked worker still owns the pending error after the child exits.
-		// Keep the abort listener until that error is consumed or retired.
-		if (!this.pendingError || !this.workerOwner) this.setSignal(undefined);
+		// Keep a run-owned failure cancellable even if the child exits before
+		// the worker consumes the tool event and takes ownership of the wait.
+		if (!this.pendingError || (!this.pluginRunOwned && !this.workerContinuationOffered)) this.setSignal(undefined);
 		if (this.stderr.trim() && this.canDispatch()) console.error("claude CLI stderr:", this.stderr.trim());
 		this.turn.endOnClose(message);
 		removeTurnResources(this.bridge, this.files).catch((error: unknown) => {
@@ -911,7 +919,7 @@ async function startProcess(
 		return;
 	}
 
-	cliProcess = new ClaudeProcess(child, bridge, files, turn, owner, options?.sessionId, configuration, structuredClone(conversationForReuse(context.messages)), options?.assertDispatch);
+	cliProcess = new ClaudeProcess(child, bridge, files, turn, owner, options?.sessionId, configuration, structuredClone(conversationForReuse(context.messages)), options?.assertDispatch, options?.pluginRunOwned === true);
 	cliProcess.start(toStreamJsonLine(input.userContent), options?.signal);
 }
 

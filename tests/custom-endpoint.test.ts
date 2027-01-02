@@ -26,6 +26,7 @@ import {
 	buildOpenAiCompatibleProvider,
 	discoverModels,
 	mergeManualModels,
+	offUsesServerDefault,
 } from "../src/server/custom-provider.ts";
 import { piModels } from "../src/agent/models.ts";
 import { getSupportedThinkingLevels, normalizeContext } from "@earendil-works/pi-ai";
@@ -86,6 +87,20 @@ describe("sanitizeUserSettings — customProvider", () => {
 			},
 		});
 		assert.deepEqual(out?.customProvider?.models, [{ id: "thinker", reasoning: true }, { id: "plain" }]);
+	});
+	it("drops unknown-only stored effort arrays without losing explicit Off-only reports", () => {
+		const out = sanitizeUserSettings({ customProvider: { models: [
+			{ id: "unknown", reasoning: true, thinkingLevels: ["auto", 42] },
+			{ id: "empty", reasoning: true, thinkingLevels: [], canTurnOff: true },
+			{ id: "off", reasoning: true, thinkingLevels: ["OFF"], canTurnOff: true },
+			{ id: "mixed", reasoning: true, thinkingLevels: ["auto", "high"] },
+		] } });
+		assert.deepEqual(out?.customProvider?.models, [
+			{ id: "unknown", reasoning: true },
+			{ id: "empty", reasoning: true, thinkingLevels: [], canTurnOff: true },
+			{ id: "off", reasoning: true, thinkingLevels: [], canTurnOff: true },
+			{ id: "mixed", reasoning: true, thinkingLevels: ["high"] },
+		]);
 	});
 });
 
@@ -265,6 +280,24 @@ describe("buildOpenAiCompatibleProvider / syncCustomProvider", () => {
 		assert.deepEqual(getSupportedThinkingLevels(liar!), ["off"]);
 		assert.equal(silent!.reasoning, true, "LM Studio publishes nothing; the user says otherwise");
 		assert.deepEqual(getSupportedThinkingLevels(silent!), ["off", "minimal", "low", "medium", "high"]);
+	});
+
+	it("a levels pin replaces the endpoint's list, and leaves Off to the endpoint unless it names it", () => {
+		const provider = buildOpenAiCompatibleProvider({
+			baseUrl: "http://h/v1",
+			models: [
+				{ id: "silent" },
+				{ id: "reported", reasoning: true, thinkingLevels: ["low"], canTurnOff: true },
+				{ id: "always-thinks", reasoning: true, thinkingLevels: ["low"], canTurnOff: false },
+			],
+			overrides: { silent: { thinkingLevels: ["off", "high", "max"] }, reported: { thinkingLevels: ["high"] }, "always-thinks": { thinkingLevels: ["high"] } },
+		});
+		const seen = provider.getModels().map((m) => [m.id, getSupportedThinkingLevels(m), m.thinkingLevelMap?.off]);
+		assert.deepEqual(seen, [
+			["silent", ["off", "high", "max"], "none"],
+			["reported", ["off", "high"], undefined],
+			["always-thinks", ["high"], null],
+		]);
 	});
 
 	it("gives a reasoning-capable model the standard thinking levels (others stay \"off\")", () => {
@@ -542,6 +575,82 @@ describe("discoverModels", () => {
 		assert.equal(byId["thinking-flag"], true);
 		assert.equal(byId["cap-reasoner"], true);
 		assert.equal(byId["deepseek-r1-distill"], false, "name guessing would risk sending reasoning_effort to a server that rejects it");
+	});
+
+	it("offers the effort levels each server lists, in whichever format it uses", async () => {
+		const cases: [id: string, row: Record<string, unknown>, levels: string[]][] = [
+			["openrouter", { reasoning: { supported_efforts: ["max", "high", "low", "none"] } }, ["off", "low", "high", "max"]],
+			["splash", { reasoning: { thinks: true, efforts: ["low", "high", "xhigh"], default: "high", off: true } }, ["off", "low", "high", "xhigh"]],
+			["deepseek", { effort: { supported_levels: ["low", "high", "max"], default_level: "high" } }, ["off", "low", "high", "max"]],
+			["9router", { capabilities: { reasoning: true }, thinking_levels: ["auto", "none", "minimal", "high"] }, ["off", "minimal", "high"]],
+			["vercel", { reasoning_options: [{ type: "toggle" }, { type: "effort", values: ["low", "medium"] }] }, ["off", "low", "medium"]],
+			["always-thinks", { reasoning: { supported_efforts: ["high", "low"], mandatory: true } }, ["low", "high"]],
+			["no-list", { capabilities: { reasoning: true } }, ["off", "minimal", "low", "medium", "high"]],
+			// A reasoning object can say "does not think", and a list can hold only "none".
+			["does-not-think", { reasoning: { thinks: false } }, ["off"]],
+			["none-only", { reasoning: { supported_efforts: [" NONE "] } }, ["off"]],
+			["unknown-reasoning", { reasoning: true, thinking_levels: ["auto", 42] }, ["off", "minimal", "low", "medium", "high"]],
+			["unknown-only", { effort: { supported_levels: ["auto", 42] } }, ["off"]],
+			["later-usable-list", { reasoning: { supported_efforts: ["auto"] }, thinking_levels: ["high"] }, ["off", "high"]],
+		];
+		stubFetch(() => ({ status: 200, body: { data: cases.map(([id, row]) => ({ id, ...row })) } }));
+		const r = await discoverModels("http://h/v1");
+		assert.ok(r.ok);
+		const { models } = sanitizeUserSettings({ customProvider: { models: r.models } })!.customProvider!;
+		const built = new Map(buildOpenAiCompatibleProvider({ baseUrl: "http://h/v1", models: models! }).getModels().map((m) => [m.id, m]));
+		for (const [id, , levels] of cases) assert.deepEqual(getSupportedThinkingLevels(built.get(id)!), levels, id);
+		assert.deepEqual(models?.find(model => model.id === "unknown-only"), { id: "unknown-only" });
+	});
+
+	it("Off sends none only where the endpoint accepts it", async () => {
+		stubFetch(() => ({ status: 200, body: { data: [
+			{ id: "accepts", reasoning: { supported_efforts: ["none", "low"] } },
+			{ id: "none-only", reasoning: { supported_efforts: ["none"] } },
+			{ id: "silent", reasoning: { supported_efforts: ["low"] } },
+		] } }));
+		const r = await discoverModels("http://h/v1");
+		assert.ok(r.ok);
+		const provider = buildOpenAiCompatibleProvider({ baseUrl: "http://h/v1", models: r.models });
+		const context = normalizeContext({ systemPrompt: "Offline", messages: [{ role: "user", content: "hi", timestamp: 1 }] });
+		const sent: Record<string, unknown> = {};
+		for (const model of provider.getModels()) {
+			await provider.streamSimple(model, context, { apiKey: "x", onPayload: (value) => {
+				sent[model.id] = (value as { reasoning_effort?: string }).reasoning_effort;
+				throw new Error("captured before any request");
+			} }).result();
+		}
+		assert.deepEqual(sent, { accepts: "none", "none-only": "none", silent: undefined });
+	});
+
+	it("reports whether Off sends a control without overriding Pi's native formats or suppression", async () => {
+		const context = normalizeContext({ systemPrompt: "Offline", messages: [{ role: "user", content: "hi", timestamp: 1 }] });
+		for (const [baseUrl, offPin, reasoning, offDefault, effort, thinking, nativeReasoning] of [
+			["https://gateway.invalid/v1", true, "off", false, "none", undefined, undefined],
+			["https://gateway.invalid/v1", false, "off", true, undefined, undefined, undefined],
+			["https://gateway.invalid/v1", false, "max", true, "max", undefined, undefined],
+			["https://api.ant-ling.com/v1", false, "off", false, undefined, { type: "disabled" }, undefined],
+			["https://api.deepseek.com/v1", true, "off", false, undefined, { type: "disabled" }, undefined],
+			["https://openrouter.ai/api/v1", false, "off", false, undefined, undefined, { effort: "none" }],
+			["https://api.x.ai/v1", true, "off", true, undefined, undefined, undefined],
+			["https://api.x.ai/v1", true, "max", true, undefined, undefined, undefined],
+		] as const) {
+			const provider = buildOpenAiCompatibleProvider({ baseUrl, models: [{ id: "fixture" }], overrides: {
+				fixture: { thinkingLevels: offPin ? ["off", "max"] : ["max"] },
+			} });
+			const model = provider.getModels()[0]!;
+			let captured: unknown;
+			let attemptedFetch = false;
+			await provider.streamSimple(model, context, {
+				apiKey: "fixture", reasoning: reasoning === "off" ? undefined : reasoning,
+				fetch: async () => { attemptedFetch = true; throw new Error("offline fixture"); },
+				onPayload: (value) => { captured = value; throw new Error("captured before any request"); },
+			}).result();
+			assert.equal(attemptedFetch, false, baseUrl);
+			assert.ok(captured, baseUrl);
+			const payload = captured as Record<string, unknown>;
+			assert.deepEqual([offUsesServerDefault(model), payload.reasoning_effort, payload.thinking, payload.reasoning],
+				[offDefault, effort, thinking, nativeReasoning], `${baseUrl} with ${reasoning}`);
+		}
 	});
 
 	it("guards the scheme before any fetch", async () => {

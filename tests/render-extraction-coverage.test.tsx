@@ -356,7 +356,7 @@ describe("CoverageMenuBlock — overlapping activity, poll and POST reads", () =
 			fetch: async (input: unknown, init?: RequestInit) => {
 				const url = String(input);
 				if (url === "/api/activity") return Response.json({ jobs: [], extractions: [] });
-				if (url === "/api/chats/chat_overlap") {
+				if (url === "/api/chats/chat_overlap?view=coverage") {
 					if (holdReads) return new Promise<Response>(resolve => pending.push(resolve));
 					return Response.json({ coverage: coverage() });
 				}
@@ -441,7 +441,7 @@ describe("CoverageMenuBlock — settles the click even without a running observa
 			IS_REACT_ACT_ENVIRONMENT: true,
 			fetch: async (input: unknown, init?: RequestInit) => {
 				const url = String(input);
-				if (url === "/api/chats/chat_fast_fail" && (!init?.method || init.method === "GET")) {
+				if (url === "/api/chats/chat_fast_fail?view=coverage" && (!init?.method || init.method === "GET")) {
 					coverageReads++;
 					if (coverageReads >= 2 && scenario.readFailed) return new Response(null, { status: 503 });
 					return Response.json({
@@ -520,7 +520,7 @@ describe("CoverageRing — the top bar's icon-only button", () => {
 					return Response.json({ settings: { graph: { enabled: graphEnabled, extractionChunkTokens: 500 } } });
 				}
 				if (url === "/api/activity") return Response.json({ jobs: [], extractions: [] });
-				if (url === "/api/chats/chat_setup") {
+				if (url === "/api/chats/chat_setup?view=coverage") {
 					coverageReads++;
 					if (holdReads) return new Promise<Response>(resolve => pending.push(resolve));
 					return Response.json({ coverage: snapshot });
@@ -619,7 +619,7 @@ describe("CoverageRing — the top bar's icon-only button", () => {
 				const url = String(input);
 				if (url === "/api/settings") return Response.json({ settings: plugin ? { graph: { enabled: false } } : null });
 				if (url === "/api/activity") return Response.json({ jobs: [], extractions: [] });
-				if (url === "/api/chats/chat_ring") return Response.json({ coverage: coverage(plugin ? { record: { id: "fixture:notebook", label: "Notebook", chunkTokens: 500, available: true } } : {}) });
+				if (url === "/api/chats/chat_ring?view=coverage") return Response.json({ coverage: coverage(plugin ? { record: { id: "fixture:notebook", label: "Notebook", chunkTokens: 500, available: true } } : {}) });
 				throw new Error(`Unexpected fetch: ${url}`);
 			},
 		};

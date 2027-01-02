@@ -35,7 +35,7 @@ import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, C
 import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
 import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel } from "../core/dictation.ts";
-import { normalizeBaseUrl, sanitizeDictationSettings } from "../core/settings.ts";
+import { normalizeBaseUrl, parseThinkingLevels, sanitizeDictationSettings, THINKING_LEVELS } from "../core/settings.ts";
 import { parseFileAccessSettings } from "../core/file-access.ts";
 
 /** Parsed-or-rejected — `ok: false` carries the 400's error message. */
@@ -521,7 +521,7 @@ export function parseCustomModelOverridesBody(
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
 	const map = asRecord(raw.overrides);
-	if (!map) return { ok: false, error: "overrides must be a { modelId: { context?, maxTokens?, reasoning? } } map" };
+	if (!map) return { ok: false, error: "overrides must be a { modelId: { context?, maxTokens?, reasoning?, thinkingLevels? } } map" };
 	const out: Record<string, CustomModelOverride> = {};
 	for (const [key, value] of Object.entries(map)) {
 		const id = key.trim();
@@ -543,6 +543,13 @@ export function parseCustomModelOverridesBody(
 		if (entry.reasoning !== undefined) {
 			if (typeof entry.reasoning !== "boolean") return { ok: false, error: `reasoning for ${id} must be true or false` };
 			pin.reasoning = entry.reasoning;
+		}
+		if (entry.thinkingLevels !== undefined) {
+			const raw = entry.thinkingLevels;
+			if (!Array.isArray(raw) || !raw.length || !raw.every((level) => THINKING_LEVELS.includes(level))) {
+				return { ok: false, error: `thinkingLevels for ${id} must list one or more of ${THINKING_LEVELS.join(", ")}` };
+			}
+			pin.thinkingLevels = parseThinkingLevels(raw);
 		}
 		Object.defineProperty(out, id, { value: pin, enumerable: true, configurable: true, writable: true });
 	}

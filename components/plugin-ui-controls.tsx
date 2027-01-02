@@ -4,7 +4,7 @@ import { useId, useLayoutEffect, type KeyboardEvent, type ReactNode } from "reac
 import { ChevronRightIcon } from "lucide-react";
 import { CONFIDENCE_STOPS, type PluginAnsweredOptionsProps, type PluginCheckboxProps, type PluginChoiceContent,
 	type PluginConfidencePickerProps, type PluginConfidenceReadoutProps, type PluginConfidenceValue, type PluginDisclosureProps,
-	type PluginInputProps, type PluginOptionListProps, type PluginSelectProps, type PluginSliderProps, type PluginTextareaProps,
+	type PluginInputProps, type PluginMarkdownEditorProps, type PluginOptionListProps, type PluginSelectProps, type PluginSliderProps, type PluginTextareaProps,
 	type PluginToggleProps, type PluginUiCallback, type PluginUiContent } from "@/src/core";
 import { Toggle, ThinSelect, SettingsSlider, SettingsSegmentedControl } from "./settings/controls";
 import { TreeCheckbox } from "./tree-presentation";
@@ -63,7 +63,7 @@ export function validateSlider(props: PluginSliderProps) {
 	requireValue(Math.abs(steps - Math.round(steps)) <= 1e-7, "Slider value must align with step.");
 	optionalText(props.display, "display"); optionalBool(props.showLabel, "showLabel");
 }
-function textField(props: PluginInputProps | PluginTextareaProps) {
+function textField(props: PluginInputProps | PluginTextareaProps | PluginMarkdownEditorProps) {
 	control(props); text(props.value, "value"); optionalText(props.placeholder, "placeholder"); optionalBool(props.readOnly, "readOnly");
 }
 export function validateInput(props: PluginInputProps) {
@@ -75,6 +75,9 @@ export function validateInput(props: PluginInputProps) {
 }
 export function validateTextarea(props: PluginTextareaProps) {
 	textField(props); requireValue(props.rows === undefined || (Number.isSafeInteger(props.rows) && props.rows > 0), "rows must be a positive integer.");
+}
+export function validateMarkdownEditor(props: PluginMarkdownEditorProps) {
+	textField(props); requireValue(props.find === undefined || (typeof props.find === "string" && props.find.trim()), "find must be a nonblank label.");
 }
 export function validateDisclosure(props: PluginDisclosureProps) { control(props); bool(props.expanded, "expanded"); content(props.content); }
 function choices(options: readonly PluginChoiceContent[]) {
