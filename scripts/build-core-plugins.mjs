@@ -2,7 +2,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { parsePluginManifest, PLUGIN_ID_PATTERN } from "../src/core/plugins.ts";
 
@@ -54,26 +54,84 @@ function publicCodePermissions(root) {
 		else fs.chmodSync(file, stat.mode & 0o111 ? 0o755 : 0o644);
 	}
 }
-function runNpm(args, cwd) {
-	if (!process.env.npm_execpath) throw new Error("Run through npm run plugins:build-core; run npm run plugins:setup first on a fresh checkout");
-	const result = spawnSync(process.execPath, [process.env.npm_execpath, ...args], { cwd, stdio: "inherit" });
-	if (result.error) throw result.error;
-	if (result.status !== 0) throw new Error(`${path.basename(cwd)} build failed (${result.signal ?? result.status})`);
+function directBuildScript(args, cwd) {
+	if (args.length !== 2 || args[0] !== "run" || args[1] !== "build") return null;
+	try {
+		const pkgPath = path.join(cwd, "package.json");
+		const pkgStat = fs.lstatSync(pkgPath);
+		if (!pkgStat.isFile() || pkgStat.isSymbolicLink()) return null;
+		const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+		if (pkg?.scripts?.build !== "node scripts/build.mjs") return null;
+		const scriptsDir = path.join(cwd, "scripts");
+		const scriptsStat = fs.lstatSync(scriptsDir);
+		if (!scriptsStat.isDirectory() || scriptsStat.isSymbolicLink()) return null;
+		const script = path.join(scriptsDir, "build.mjs");
+		const stat = fs.lstatSync(script);
+		return stat.isFile() && !stat.isSymbolicLink() ? script : null;
+	} catch {
+		return null;
+	}
 }
-export function buildCorePlugins(root, { run = runNpm } = {}) {
+function spawnBuffered(command, args, cwd) {
+	return new Promise((resolve, reject) => {
+		const child = spawn(command, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
+		const out = [];
+		const err = [];
+		let flushed = false;
+		let settled = false;
+		child.stdout?.on("data", chunk => out.push(chunk));
+		child.stderr?.on("data", chunk => err.push(chunk));
+		const flush = () => {
+			if (flushed) return;
+			flushed = true;
+			if (out.length) process.stdout.write(Buffer.concat(out));
+			if (err.length) process.stderr.write(Buffer.concat(err));
+		};
+		child.once("error", error => {
+			if (settled) return;
+			settled = true;
+			flush();
+			reject(error);
+		});
+		child.once("close", (code, signal) => {
+			if (settled) return;
+			settled = true;
+			flush();
+			if (code === 0) resolve();
+			else reject(new Error(`${path.basename(cwd)} build failed (${signal ?? code})`));
+		});
+	});
+}
+function runNpm(args, cwd) {
+	const direct = directBuildScript(args, cwd);
+	if (direct) return spawnBuffered(process.execPath, [direct], cwd);
+	if (!process.env.npm_execpath) throw new Error("Run through npm run plugins:build-core; run npm run plugins:setup first on a fresh checkout");
+	return spawnBuffered(process.execPath, [process.env.npm_execpath, ...args], cwd);
+}
+/**
+ * @param {string} root
+ * @param {{ run?: (args: string[], cwd: string) => void | Promise<void> }} [options]
+ */
+export async function buildCorePlugins(root, { run = runNpm } = {}) {
 	const ids = readCoreCatalog(root), source = path.join(root, "plugins"), out = path.join(root, "core-plugins");
 	directory(source);
 	if (exists(out)) safeTree(out); // Never clean away accidentally misplaced data or linked files.
+	for (const id of ids) {
+		const project = path.join(source, id), code = path.join(project, "dist");
+		directory(project);
+		if (exists(code)) safeTree(code);
+	}
 	const staged = fs.mkdtempSync(path.join(root, ".core-plugins-build-"));
 	const previous = path.join(root, `.core-plugins-backup-${randomUUID()}`);
 	try {
-		for (const id of ids) {
+		const settled = await Promise.allSettled(ids.map(async (id) => {
 			const project = path.join(source, id), code = path.join(project, "dist");
-			directory(project); if (exists(code)) safeTree(code);
-			run(["run", "build"], project);
+			await run(["run", "build"], project);
 			validatePackage(root, code, id);
-			fs.cpSync(code, path.join(staged, id), { recursive: true });
-		}
+			await fs.promises.cp(code, path.join(staged, id), { recursive: true });
+		}));
+		const failure = settled.find(entry => entry.status === "rejected");
+		if (failure) throw failure.reason;
 		validateCorePackages(root, staged);
 		publicCodePermissions(staged);
 		const hadPrevious = exists(out);
@@ -85,6 +143,6 @@ export function buildCorePlugins(root, { run = runNpm } = {}) {
 	} finally { if (exists(staged)) fs.rmSync(staged, { recursive: true, force: true }); }
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-	try { buildCorePlugins(path.resolve(import.meta.dirname, "..")); }
+	try { await buildCorePlugins(path.resolve(import.meta.dirname, "..")); }
 	catch (error) { console.error("[core-plugins]", error); process.exitCode = 1; }
 }
