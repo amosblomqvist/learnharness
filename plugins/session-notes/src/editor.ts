@@ -45,40 +45,75 @@ const focus = StateEffect.define<boolean>();
 const pointer = StateEffect.define<boolean>();
 const pointerScroll = new WeakMap<EditorView, { head: number; yMargin: number }>();
 
+type GestureSurface = EventTarget & { readonly ownerDocument: EventTarget & { readonly defaultView: EventTarget | null } };
+
+export function watchPointerRelease(editor: GestureSurface, pointerId: number | undefined, finish: (allowScroll: boolean) => void) {
+  const doc = editor.ownerDocument;
+  const release = new AbortController();
+  const options = { capture: true, signal: release.signal };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const end = (allowScroll: boolean) => {
+    if (release.signal.aborted) return;
+    release.abort();
+    timer = setTimeout(() => finish(allowScroll), 0);
+  };
+  const normalRelease = () => end(true);
+  doc.addEventListener("mouseup", normalRelease, options);
+  doc.defaultView?.addEventListener("blur", normalRelease, { signal: release.signal });
+  // Native selection drags can swallow mouseup. A drag from another surface
+  // or cancellation of a different pointer must not release this hold.
+  editor.addEventListener("dragend", () => end(false), options);
+  if (pointerId !== undefined) doc.addEventListener("pointercancel", event => {
+    if ("pointerId" in event && event.pointerId === pointerId) end(false);
+  }, options);
+  return () => { release.abort(); clearTimeout(timer); };
+}
+
 // CodeMirror places a caret on mousedown even if the user goes on to drag.
-// Keep current widget geometry until it has processed the mouseup.
+// Keep current widget geometry until CodeMirror has handled the gesture.
 const pointerGesture = ViewPlugin.fromClass(class {
-  private release?: AbortController;
-  private timer?: ReturnType<typeof setTimeout>;
+  private press?: PointerEvent;
+  private stopRelease?: () => void;
 
   constructor(private readonly view: EditorView) {}
 
+  pointerDown(event: PointerEvent) {
+    if (event.isPrimary && event.button === 0) this.press = event;
+  }
+
+  pointerFinished(event: PointerEvent) {
+    if (this.press?.pointerId === event.pointerId) this.press = undefined;
+  }
+
   begin(event: MouseEvent) {
     if (event.button !== 0) return;
+    const press = this.press;
     this.destroy();
-    const doc = this.view.dom.ownerDocument;
-    const release = this.release = new AbortController();
-    const end = () => {
-      release.abort();
-      this.timer = setTimeout(() => {
-        const scroll = pointerScroll.get(this.view);
-        pointerScroll.delete(this.view);
-        const range = this.view.state.selection.main;
-        this.view.dispatch({ effects: [pointer.of(false), ...(scroll && range.empty && range.head === scroll.head
-          ? [EditorView.scrollIntoView(scroll.head, { y: "start", yMargin: scroll.yMargin })] : [])] });
-      }, 0);
-    };
-    doc.addEventListener("mouseup", end, { capture: true, signal: release.signal });
-    doc.defaultView?.addEventListener("blur", end, { signal: release.signal });
+    // The compatibility mousedown has no pointer ID. Only use the ID from
+    // the corresponding press on this editor.
+    const pointerId = press && press.target === event.target && press.isTrusted === event.isTrusted &&
+      press.clientX === event.clientX && press.clientY === event.clientY ? press.pointerId : undefined;
+    this.stopRelease = watchPointerRelease(this.view.contentDOM, pointerId, allowScroll => {
+      const scroll = allowScroll ? pointerScroll.get(this.view) : undefined;
+      pointerScroll.delete(this.view);
+      const range = this.view.state.selection.main;
+      this.view.dispatch({ effects: [pointer.of(false), ...(scroll && range.empty && range.head === scroll.head
+        ? [EditorView.scrollIntoView(scroll.head, { y: "start", yMargin: scroll.yMargin })] : [])] });
+    });
     this.view.dispatch({ effects: pointer.of(true) });
   }
 
   destroy() {
-    this.release?.abort();
-    clearTimeout(this.timer);
+    this.press = undefined;
+    this.stopRelease?.();
     pointerScroll.delete(this.view);
   }
-}, { eventObservers: { mousedown(event) { this.begin(event); } } });
+}, { eventObservers: {
+  pointerdown(event) { this.pointerDown(event); },
+  pointerup(event) { this.pointerFinished(event); },
+  pointercancel(event) { this.pointerFinished(event); },
+  mousedown(event) { this.begin(event); },
+} });
 
 type DomCaret = { node: Node; offset: number };
 function caretAt(doc: Document, { clientX: x, clientY: y }: MouseEvent): DomCaret | null {
