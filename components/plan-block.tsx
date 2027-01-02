@@ -11,6 +11,7 @@ import {
 	edgePathD,
 	HEAD_H,
 	HEAD_W,
+	MAX_LINE_EM,
 	NODE_W_MIN,
 	STROKE_W,
 	type LabelMeasure,
@@ -104,22 +105,15 @@ export function PlanLayoutProbe({ probe }: { probe: PlanProbe }) {
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const HANGUL = /\p{Script=Hangul}/u;
 
-/** The lines the browser itself broke `title` into, read back from where
- *  each grapheme landed: a grapheme on a new row starts a new line. The
- *  breaker never splits words or hyphenates (CSS on the element), so this
- *  is the browser's word-level line breaking, every script's rules
- *  included. */
-function browserLines(box: HTMLDivElement, title: string, maxWidth: number): string[] {
-	box.style.maxWidth = `${maxWidth}px`;
-	// Korean separates words with spaces, but browsers break Hangul between
-	// any two syllables by default; keep-all keeps its words whole. Chinese
-	// and Japanese have no spaces and break between characters by their own
-	// rules, so they keep the default.
-	box.style.wordBreak = HANGUL.test(title) ? "keep-all" : "normal";
-	box.textContent = title;
+/** The lines the browser itself broke an ALREADY-PREPARED breaker into,
+ *  read back from where each grapheme landed: a grapheme on a new row
+ *  starts a new line. The breaker never splits words or hyphenates (CSS on
+ *  the element), so this is the browser's word-level line breaking, every
+ *  script's rules included. */
+function linesOf(box: HTMLDivElement, title: string): string[] {
 	const text = box.firstChild;
 	if (!text) return [""];
-	const range = document.createRange();
+	const range = box.ownerDocument.createRange();
 	const lines: string[] = [];
 	let line = "";
 	let top: number | null = null;
@@ -139,31 +133,103 @@ function browserLines(box: HTMLDivElement, title: string, maxWidth: number): str
 	return kept.length > 0 ? kept : [""];
 }
 
+function prepareBreaker(box: HTMLDivElement, title: string, maxWidth: number): void {
+	box.style.maxWidth = `${maxWidth}px`;
+	// Korean separates words with spaces, but browsers break Hangul between
+	// any two syllables by default; keep-all keeps its words whole. Chinese
+	// and Japanese have no spaces and break between characters by their own
+	// rules, so they keep the default.
+	box.style.wordBreak = HANGUL.test(title) ? "keep-all" : "normal";
+	box.textContent = title;
+}
+
 /** The real-font measure: the breaker answers line breaks, the SVG
  *  measurer answers widths (PROBE_TYPE on both). Answers are cached per
- *  measure — a new measure is made whenever the font may have changed. */
-function probeMeasure(el: SVGTextElement, box: HTMLDivElement): LabelMeasure {
+ *  measure — a new measure is made whenever the font may have changed.
+ *
+ *  BATCHED (perf, 2027-01-02): a layout read after every DOM write forced a
+ *  full synchronous reflow of the whole session per label — ~120ms each on
+ *  the open Plan popup (15-node plan: 84 widths + 819 range reads ≈ 16s).
+ *  Now every breaker box and every width <text> is written first and reads
+ *  happen afterwards, so the page lays out once for the whole plan. Titles
+ *  are pre-wrapped and widths pre-measured; any unexpected string still
+ *  falls back to the single-probe path. */
+function probeMeasure(el: SVGTextElement, box: HTMLDivElement, titles: readonly string[]): LabelMeasure {
+	const fontSize = parseFloat(getComputedStyle(el).fontSize);
+	const maxWidth = MAX_LINE_EM * fontSize;
 	const widths = new Map<string, number>();
 	const breaks = new Map<string, string[]>();
+	const doc = el.ownerDocument;
+	const svg = el.parentElement;
+	const lineHost = box.parentElement;
+
+	// 1) Line breaks: one styled breaker per title, written in one pass.
+	if (doc && lineHost) {
+		const prepared: HTMLDivElement[] = [];
+		try {
+			for (const title of titles) {
+				const d = doc.createElement("div");
+				d.className = box.className;
+				d.style.cssText = `${box.style.cssText};width:max-content;white-space:normal;overflow-wrap:normal;hyphens:none;max-width:${maxWidth}px;word-break:${HANGUL.test(title) ? "keep-all" : "normal"}`;
+				d.textContent = title;
+				lineHost.appendChild(d);
+				prepared.push(d);
+			}
+			// Reads only below this line: one layout for all titles.
+			for (let i = 0; i < prepared.length; i++) {
+				const title = titles[i]!;
+				breaks.set(`${maxWidth}\n${title}`, linesOf(prepared[i]!, title));
+			}
+		} catch {
+			breaks.clear();
+		} finally {
+			for (const d of prepared) d.remove();
+		}
+	}
+
+	// 2) Widths: one <text> per wrapped line, written in one pass.
+	const needed = new Set<string>();
+	for (const wrapped of breaks.values()) for (const line of wrapped) needed.add(line);
+	if (doc && svg && typeof doc.createElementNS === "function") {
+		const made: SVGTextElement[] = [];
+		try {
+			const ns = svg.namespaceURI ?? "http://www.w3.org/2000/svg";
+			const cls = el.getAttribute("class");
+			for (const text of needed) {
+				const t = doc.createElementNS(ns, "text") as SVGTextElement;
+				if (cls) t.setAttribute("class", cls);
+				t.textContent = text;
+				if (typeof t.getComputedTextLength !== "function") throw new Error("text metrics unavailable");
+				svg.appendChild(t);
+				made.push(t);
+			}
+			// Reads only below this line: one layout for every width.
+			for (const t of made) widths.set(t.textContent ?? "", t.getComputedTextLength());
+		} catch {
+			widths.clear();
+		} finally {
+			for (const t of made) t.remove();
+		}
+	}
+
 	return {
-		fontSize: parseFloat(getComputedStyle(el).fontSize),
+		fontSize,
 		width(text) {
-			let w = widths.get(text);
-			if (w === undefined) {
-				el.textContent = text;
-				w = el.getComputedTextLength();
-				widths.set(text, w);
-			}
-			return w;
+			const cached = widths.get(text);
+			if (cached !== undefined) return cached;
+			el.textContent = text;
+			const measured = el.getComputedTextLength();
+			widths.set(text, measured);
+			return measured;
 		},
-		lines(title, maxWidth) {
-			const key = `${maxWidth}\n${title}`;
-			let lines = breaks.get(key);
-			if (lines === undefined) {
-				lines = browserLines(box, title, maxWidth);
-				breaks.set(key, lines);
-			}
-			return lines;
+		lines(title, limit) {
+			const key = `${limit}\n${title}`;
+			const cached = breaks.get(key);
+			if (cached) return cached;
+			prepareBreaker(box, title, limit);
+			const measured = linesOf(box, title);
+			breaks.set(key, measured);
+			return measured;
 		},
 	};
 }
@@ -216,7 +282,7 @@ export function usePlanLayout(plan: { nodes: readonly LayoutNode[]; edges: Reado
 		if (nodes.length === 0 || !watch || !el || !box || typeof el.getComputedTextLength !== "function") return;
 		const measure = () => {
 			if (watch.getComputedTextLength() === 0) return; // not rendered yet
-			setMeasured({ nodes, edges, layout: blockLayout(nodes, edges, probeMeasure(el, box)) });
+			setMeasured({ nodes, edges, layout: blockLayout(nodes, edges, probeMeasure(el, box, nodes.map((node) => node.title))) });
 		};
 		measure();
 		const remeasure = () => flushSync(measure);
@@ -226,7 +292,9 @@ export function usePlanLayout(plan: { nodes: readonly LayoutNode[]; edges: Reado
 		const fonts = document.fonts;
 		fonts?.addEventListener("loadingdone", remeasure);
 		let active = true;
-		void fonts?.ready.then(() => { if (active) remeasure(); });
+		// No face still loading: this layout effect already measured with the
+		// final font, so an immediate ready.then pass would only repeat the batch.
+		if (fonts && fonts.status !== "loaded") void fonts.ready.then(() => { if (active) remeasure(); });
 		let observer: ResizeObserver | undefined;
 		if (typeof ResizeObserver !== "undefined") {
 			let seen = watch.getBBox();
