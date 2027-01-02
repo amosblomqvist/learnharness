@@ -48,16 +48,30 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
   // The host retains both inactive tabs and the collapsed right panel. A
   // reveal does not remount the editor, and the collapsed panel keeps its
   // inner width during its transition. Observe visibility, not layout size.
+  const isVisible = () => surface.isConnected && !surface.closest("[hidden]");
   let wasVisible = false;
+  let pendingEnd = false;
+  const takeEnd = () => {
+    const scroll = pendingEnd && isVisible();
+    pendingEnd = false;
+    return scroll;
+  };
+  const requestEnd = () => {
+    if (pendingEnd) return;
+    pendingEnd = true;
+    editor?.scrollToEnd(takeEnd);
+  };
   const syncVisibility = () => {
-    const visible = !!editor && !surface.closest("[hidden]");
-    if (visible && !wasVisible) editor?.scrollToEnd();
+    const visible = isVisible();
+    if (visible && !wasVisible) requestEnd();
+    if (!visible) pendingEnd = false;
     wasVisible = visible;
   };
   const visibility = new MutationObserver(syncVisibility);
   for (let ancestor: HTMLElement | null = container; ancestor; ancestor = ancestor.parentElement) {
     visibility.observe(ancestor, { attributes: true, attributeFilter: ["hidden"] });
   }
+  syncVisibility();
   const win = doc.defaultView;
   let focusRequest: { lifetime: AbortController; frame?: number } | undefined;
   const cancelFocus = () => {
@@ -66,6 +80,17 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
     focusRequest.lifetime.abort();
     focusRequest = undefined;
   };
+  const openingInput = new AbortController();
+  const userTookOver = () => {
+    // Input can arrive before the visibility observer or deferred focus.
+    // Remember that reveal now so neither can arm another scroll.
+    wasVisible = isVisible();
+    pendingEnd = false;
+    cancelFocus();
+  };
+  for (const type of ["pointerdown", "wheel", "keydown", "click", "beforeinput", "input", "compositionstart"]) {
+    root.addEventListener(type, userTookOver, { capture: true, passive: true, signal: openingInput.signal });
+  }
   const focusWhenReady = () => {
     const request = focusRequest;
     if (!request || !editor || request.frame !== undefined || !win) return;
@@ -94,8 +119,7 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
       if (editor) editor.update(state.text);
       else {
         editor = mountEditor(surface, ui, state.text, signal, text => note.edit(text));
-        wasVisible = false; // A replacement editor has its own scroll position.
-        syncVisibility();
+        if (pendingEnd) editor.scrollToEnd(takeEnd);
       }
       focusWhenReady();
     }
@@ -127,6 +151,7 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
     if (disposed) return;
     disposed = true;
     visibility.disconnect();
+    openingInput.abort();
     cancelFocus();
     signal.removeEventListener("abort", dispose);
     editor?.dispose();
@@ -137,6 +162,10 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
   signal.addEventListener("abort", dispose, { once: true });
   return {
     dispose,
+    requestVisibleEnd() {
+      syncVisibility();
+      if (wasVisible) requestEnd();
+    },
     requestFocus() {
       cancelFocus();
       if (disposed || signal.aborted || current.error?.kind === "read" || !win) return;
@@ -191,9 +220,15 @@ export function activate(ctx: PluginFrontendContext): void {
       if (context.surface !== "session") return;
       const target = context.surfaceTarget;
       panel.open(target);
-      // The registered mount is deferred by the host. A restored/already
-      // mounted panel is looked up by the same exact page target.
-      queueMicrotask(() => mounts.get(target)?.requestFocus());
+      const mount = mounts.get(target);
+      if (mount) {
+        // Arm immediately; the later focus frame must not renew this intent.
+        mount.requestVisibleEnd();
+        mount.requestFocus();
+      } else {
+        // For a new host mount, visibility already requests the scroll.
+        queueMicrotask(() => mounts.get(target)?.requestFocus());
+      }
     },
   });
   ctx.placeAction({ id: "open-notes", actionId: "open-notes", location: "top-bar", sessions: [...sessions], iconOnly: true });

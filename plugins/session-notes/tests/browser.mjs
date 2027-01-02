@@ -573,13 +573,13 @@ try {
     const writesBeforeReload = writes;
     await pressButton("Load saved note");
     await pressButton("Replace draft with saved note");
-    await noError(); await atLatest(last);
+    await noError(); await visible(edit);
     assert.equal(await page.$eval(edit, node => document.activeElement === node), false);
     assert.equal(writes, writesBeforeReload, "loading a saved revision does not write it");
     assert.equal(fs.readFileSync(file, "utf8"), external);
     await click(close);
 
-    async function atLatest(last = "Newest saved note.") {
+    async function atLatest() {
       await page.waitForFunction((selector, last) => {
         const node = document.querySelector(selector);
         const box = node?.closest(".cm-scroller");
@@ -588,7 +588,7 @@ try {
         const bounds = box.getBoundingClientRect(), tail = line.getBoundingClientRect();
         return box.scrollHeight > box.clientHeight + 500 && box.scrollHeight - box.clientHeight - box.scrollTop <= 2 &&
           tail.top >= bounds.top && tail.bottom <= bounds.bottom + 1;
-      }, {}, edit, last);
+      }, {}, edit, "Newest saved note.");
     }
   }
   async function replaceNote(text) {

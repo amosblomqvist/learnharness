@@ -5,11 +5,8 @@ import path from "node:path";
 import { build } from "esbuild";
 import puppeteer from "puppeteer-core";
 
-const chrome = process.env.CHROME_PATH ?? [
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  "/usr/bin/google-chrome", "/usr/bin/chromium",
-].find(existsSync);
-assert.ok(chrome, "Set CHROME_PATH to local Chrome/Chromium");
+const chrome = process.env.CHROME_PATH;
+assert.ok(chrome && existsSync(chrome), "Set CHROME_PATH to Chrome for Testing or Chromium");
 const plugin = path.resolve(import.meta.dirname, "..");
 const { outputFiles } = await build({ bundle: true, write: false, format: "iife", stdin: {
   resolveDir: plugin,
@@ -110,6 +107,13 @@ async function check({ wrapped, hidden }) {
     });
     await settle();
     assert.ok((await position()).top < 200, "input in Notes cancels a deferred automatic scroll");
+    await page.evaluate(async () => {
+      fixture.open(); // Already visible: only explicit Open can request a jump.
+      await Promise.resolve(); // After the action, before its deferred focus frame.
+      document.querySelector(".cm-scroller").dispatchEvent(new WheelEvent("wheel", { deltaY: -30, bubbles: true }));
+    });
+    await settle();
+    assert.ok((await position()).top < 200, "wheel input before explicit Open focuses Notes must prevent a later jump");
     await page.evaluate(() => fixture.open());
     await page.waitForFunction(() => document.activeElement?.classList.contains("cm-content"));
     await atEnd("explicit Open Notes", "Appended later.", false);
