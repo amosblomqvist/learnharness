@@ -86,7 +86,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 	/** Another owner's panel already draws the caption. */
 	docked?: boolean;
 	retryable?: boolean;
-	/** Shown instead of the input and its controls. */
+	/** Shown instead of the input and its controls. Stop stays while answering. */
 	viewOnly?: string;
 } & SideThreadHandlers) {
 	const native = pin === undefined;
@@ -170,8 +170,8 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 				{dictation && <DictationNotice {...dictation} />}
 				{readOnlyReason != null && <p className="font-ui text-xs text-muted-foreground">This session is read-only. {readOnlyReason}</p>}
 				{inputActions}
-				{viewOnly === undefined && <div className="flex items-end gap-1.5">
-					<div data-testid="side-composer-surface" className="relative min-w-0 flex-1 rounded-[10px] border bg-card focus-within:border-primary/50">
+				{(viewOnly === undefined || state.answering) && <div className="flex items-end justify-end gap-1.5">
+					{viewOnly === undefined && <div data-testid="side-composer-surface" className="relative min-w-0 flex-1 rounded-[10px] border bg-card focus-within:border-primary/50">
 					<Textarea ref={inputRef} aria-label="Side question" data-testid="side-thread-input" className="min-h-9 resize-none border-0 bg-transparent pr-14 font-prose text-sm shadow-none focus-visible:ring-0 dark:bg-transparent" rows={1}
 						value={question} maxLength={SIDE_QUESTION_MAX_CHARS} placeholder={sideThreadPlaceholder(state)} onChange={(event) => changeDraft(event.target.value)}
 						onKeyDown={(event) => {
@@ -188,7 +188,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 						className={`flex size-7 items-center justify-center rounded-md transition-colors disabled:opacity-40 ${dictation.active ? "bg-error/15 text-error" : "text-muted-foreground hover:bg-accent hover:text-foreground"}`}>
 						<Mic aria-hidden="true" className="size-3.5" />
 					</button></div>}
-					</div>
+					</div>}
 					<button type="button" aria-label={state.answering ? "Stop side answer" : "Send side question"}
 						disabled={!state.answering && (readOnlyReason != null || (!question.trim() && !dictation?.active))} onClick={state.answering ? onStop : () => void submit()}
 						className={`flex size-9 shrink-0 items-center justify-center rounded-[10px] transition-colors ${state.answering ? "bg-secondary text-foreground hover:bg-accent" : "bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40"}`}>

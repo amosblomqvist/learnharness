@@ -417,6 +417,109 @@ it("a side question closes when its control moves off the page or leaves its slo
 	assert.ok(surface("Review").contains(document.activeElement), "focus doesn't follow the button off the page");
 }));
 
+it("a side question opens nothing from a slot whose control is missing, hidden or disabled", async () => withFixture(async f => {
+	const { slot, button, caller } = await sideSource(f);
+	const open = () => act(async () => { f.ui.openSideQuestion(slot, sideProps, { signal: caller.signal }); });
+	for (const [name, block, unblock] of [
+		["disabled", () => { button.disabled = true; }, () => { button.disabled = false; }],
+		["aria-disabled", () => button.setAttribute("aria-disabled", "true"), () => button.removeAttribute("aria-disabled")],
+		["hidden", () => { button.hidden = true; }, () => { button.hidden = false; }],
+		["missing", () => button.remove(), () => slot.append(button)],
+	] as [string, () => void, () => void][]) {
+		block(); await open();
+		assert.equal(sideBox(), null, name);
+		unblock();
+	}
+	await open();
+	assert.ok(sideBox());
+	await act(async () => { button.disabled = true; await new Promise(resolve => setTimeout(resolve, 5)); });
+	assert.ok(sideBox(), "disabling it later keeps the window");
+}));
+
+for (const from of ["the page", "a floating window"]) it(`a side question opened from ${from} keeps its keys after its own dialog, until the learner goes elsewhere`, async () => withFixture(async f => {
+	const caller = new AbortController(), native = document.querySelector<HTMLElement>("[data-native-body]")!;
+	let anchor = native.querySelector<HTMLElement>("button")!;
+	if (from !== "the page") {
+		anchor = document.createElement("button");
+		await act(async () => { f.ui.openFloatingWindow({ title: "Cards", content(root) { root.append(anchor); } }, { signal: caller.signal }); });
+	}
+	const field = () => document.querySelector<HTMLElement>("[data-testid='side-thread-input']");
+	let handle!: ReturnType<PluginUi["openSideQuestion"]>, dialog!: { dispose(): void };
+	const actions = [{ key: "a", label: "Save", onSelect() {} }];
+	const open = () => act(async () => { handle = f.ui.openSideQuestion(anchor, { ...sideProps, actions }, { signal: caller.signal }); });
+	const openDialog = () => act(async () => { dialog = f.ui.openDialog({ title: "Compare", content: inputContent("Compare field") }, { signal: caller.signal }); });
+	const closeDialog = () => act(async () => { dialog.dispose(); await new Promise(resolve => setTimeout(resolve, 10)); });
+	const press = (target: Element) => act(async () => { target.dispatchEvent(new window.Event("pointerdown", { bubbles: true })); });
+	// The dialog's opener leaves while it is open, so closing it leaves nothing focused.
+	const loseFocus = async () => {
+		await act(async () => handle.update({ actions }));
+		[...document.querySelectorAll<HTMLElement>("[data-side-action]")][0]!.focus();
+		await openDialog();
+		await act(async () => handle.update({ actions: [] }));
+		await closeDialog();
+		assert.equal(document.activeElement!.isConnected, false);
+	};
+	await open();
+	assert.equal(document.activeElement, field());
+	await openDialog();
+	assert.notEqual(document.activeElement, field());
+	await closeDialog();
+	assert.equal(document.activeElement, field(), "focus returns to the question");
+	await loseFocus();
+	await press(native);
+	await f.escape();
+	assert.ok(field(), "after a click on the page, Escape is the page's");
+	await press(document.querySelector("[data-testid='side-thread']")!);
+	await f.escape();
+	assert.equal(field(), null, "after a click in the question, Escape closes it");
+	await open();
+	await loseFocus();
+	await f.escape();
+	assert.equal(field(), null, "after its dialog, Escape closes it");
+	assert.equal(document.activeElement, anchor);
+}));
+
+it("a side question opened from the right panel takes focus above an unrelated surface", async () => withFixture(async f => {
+	const { slot, button, caller } = await sideSource(f, true);
+	await act(async () => { document.querySelector<HTMLElement>("[aria-label='Pin Review to right panel']")!.click(); });
+	await f.open("Cover", inputContent("Cover field"));
+	button.focus();
+	await act(async () => { f.ui.openSideQuestion(slot, sideProps, { signal: caller.signal }); });
+	assert.equal(sideField()!.closest("[inert]"), null);
+	assert.equal(document.activeElement, sideField());
+	await f.escape(sideField()!);
+	assert.equal(sideBox(), null); assert.ok(surface("Cover"), "one Escape closes only the question");
+	assert.equal(document.activeElement, button);
+}));
+
+it("a surface still covers an ordinary window opened from a side question above it", async () => withFixture(async f => {
+	const { slot, caller } = await sideSource(f);
+	await act(async () => { f.ui.openSideQuestion(slot, sideProps, { signal: caller.signal }); });
+	const field = sideField()!;
+	await act(async () => { f.ui.openFloatingWindow({ title: "Later", content: inputContent("Later field") }, { signal: caller.signal }); });
+	const later = document.querySelector<HTMLElement>("[aria-label='Later field']")!;
+	assert.ok(later.closest("[inert]"));
+	assert.equal(field.closest("[inert]"), null);
+	assert.equal(document.activeElement, field, "the covered window doesn't take focus");
+}));
+
+it("a read-only side question can still stop the answer it is showing", async () => withFixture(async f => {
+	const { slot, caller } = await sideSource(f);
+	let stopped = 0;
+	let handle!: ReturnType<PluginUi["openSideQuestion"]>;
+	await act(async () => { handle = f.ui.openSideQuestion(slot, { ...sideProps, onStop: () => { stopped++; }, onRetry() {}, messages: [{ role: "user", text: "Why?" }], answering: true }, { signal: caller.signal }); });
+	sideButton("Stop side answer")!.focus();
+	await act(async () => handle.update({ readOnlyReason: "Deleted." }));
+	assert.equal(document.activeElement, sideButton("Stop side answer"), "Stop keeps focus");
+	assert.equal(sideField(), null);
+	for (const label of ["Send side question", "Start side dictation", "Retry answer"]) assert.equal(sideButton(label), undefined, label);
+	await act(async () => { sideButton("Stop side answer")!.click(); });
+	assert.equal(stopped, 1);
+	await act(async () => handle.update({ answering: false }));
+	assert.equal(sideButton("Stop side answer"), undefined); assert.equal(sideButton("Send side question"), undefined);
+	assert.equal(document.activeElement, sideBox()!.querySelector("[data-side-scroll]"));
+}));
+
 it("plain Tab walks a side question's buttons and returns to the input", async () => withFixture(async f => {
 	const { slot, caller } = await sideSource(f);
 	let handle!: ReturnType<PluginUi["openSideQuestion"]>;

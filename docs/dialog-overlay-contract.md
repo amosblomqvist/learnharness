@@ -110,7 +110,9 @@ arrows navigate the menu and Escape, Tab or Shift+Tab dismiss it and return focu
 its trigger without closing Browse, as with other shared settings dropdowns.
 
 Tab and Shift+Tab do not traverse controls in the right panel or reach the main page's
-field cycle. A focused host input can still claim its own Shift+Tab thinking shortcut.
+field cycle. The exception is a plugin's side question: plain Tab cycles its input and
+buttons, pinned or floating, and its dictation shortcut records into that question.
+A focused host input can still claim its own Shift+Tab thinking shortcut.
 Nested browsing contexts (such as iframes) have their own document key events.
 Ctrl+Tab/Ctrl+Shift+Tab cycle the panel entries only while focus is in that panel and the
 chords reach the renderer. Browser chrome may reserve them for browser-tab navigation;

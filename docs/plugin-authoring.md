@@ -1084,12 +1084,14 @@ including dictation. It makes no model call and saves nothing, so update `messag
 `partial` and `answering` as the reply arrives, and keep `draft` yourself.
 
 - `anchor` is a visible button on the current page, or an element holding only that button.
-  A visible control outside the page throws, and a hidden or disabled one opens nothing.
-  Don't use one in a menu or popover: the window closes with it.
+  A visible control outside the page throws. A hidden or disabled one, or an element
+  without one, opens nothing. Don't use one in a menu or popover: the window closes with it.
 - The window opens at the top right, below the page's controls. Opened from inside a
   surface or floating window, it stays in front of it, including when the learner pins or
-  unpins a surface. A surface opened later covers it; unpinning brings the unpinned window
-  to the front, as it does for surfaces.
+  unpins a surface. A surface opened later covers it. A floating window opened later is in
+  front of it, unless a surface covers the page: that also covers floating windows, so use a
+  dialog there instead. Unpinning brings the unpinned window to the front, as it does for
+  surfaces.
 - It closes when `anchor` is removed, moved off the page or left without a button, or the
   content that owns it ends. To show progress on the button once the window is open,
   disable it rather than replacing it. Closing this way and `dispose()` don't call
@@ -1102,7 +1104,8 @@ including dictation. It makes no model call and saves nothing, so update `messag
 - `actions` are buttons above the input. Plain **Tab** moves from the input through
   **Stop**, **Retry answer** and the enabled actions, where shown, then back.
 - `readOnlyReason` shows your text instead of the input, dictation, Send and Retry, for a
-  conversation that can't continue. Your `actions` stay.
+  conversation that can't continue. Your `actions` stay, and so does **Stop** while
+  `answering`.
 
 #### Registered page windows
 

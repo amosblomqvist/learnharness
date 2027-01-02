@@ -294,7 +294,8 @@ Its focused controls own their keys. Main covers and global modals stay in front
 The exception is `openSideQuestion` from a control inside a cover or floating window: it
 stays in front of that one without making it inactive, also after either is pinned and
 unpinned. Later covers and global modals still win, but unpinning a cover or side question
-brings it in front of covers opened in the meantime. It closes when its control is removed
+brings it in front of covers opened in the meantime. An ordinary floating window opened from
+it while a cover is open stays behind that cover. It closes when its control is removed
 or moved off the page.
 
 `dockable` defaults to false and applies only at open time. The host offers Pin only

@@ -131,6 +131,9 @@ function validatePopover({ title, content, preferredSide, align, onClose }: Plug
 }
 
 const FOCUSABLE = "button, a[href], input, select, textarea, [tabindex]";
+/** What a side question opens from: its anchor, or the control the anchor holds. */
+const sideQuestionControl = (anchor: HTMLElement) => [anchor, ...anchor.querySelectorAll<HTMLElement>(FOCUSABLE)]
+	.find(element => element.matches(FOCUSABLE) && isInteractionElementVisible(element));
 const SPACE_KEYS = [" "];
 const RANGE_KEYS = [...SPACE_KEYS, "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
 const OPTION_KEYS = [...SPACE_KEYS, "ArrowUp", "ArrowDown",
@@ -281,7 +284,7 @@ export function createPluginUiStore() {
 				if (anchor && !containsThroughShadow(boundary.frame, anchor)) throw new Error("A side question must be opened from a control on the current page.");
 				const original = kind === "cover" || anchor ? boundary.stack!.querySelector<HTMLElement>("[data-session-surface-mounts]")! : boundary.body;
 				const focused = original.ownerDocument.activeElement;
-				const opener = anchor && !anchor.contains(focused) ? (anchor.matches(FOCUSABLE) ? anchor : anchor.querySelector<HTMLElement>(FOCUSABLE) ?? anchor) : !registered?.passive && focused instanceof HTMLElement ? focused : null;
+				const opener = anchor && !anchor.contains(focused) ? sideQuestionControl(anchor) ?? anchor : !registered?.passive && focused instanceof HTMLElement ? focused : null;
 				const beforeDispose: NonNullable<Runtime["beforeDispose"]> = {};
 				const finishSideRecording: { current?: () => Promise<void> } = {};
 				const anchorScope = anchor && anchorContentScope(anchor);
@@ -316,9 +319,8 @@ export function createPluginUiStore() {
 					runtime.onRenderError = registered?.failed;
 					if (anchor) {
 						// A plugin may remove or move the control without ending its mount.
-						const held = opener !== anchor || anchor.matches(FOCUSABLE);
 						const observer = new MutationObserver(() => {
-							if (!containsThroughShadow(boundary.frame, anchor) || (held && !anchor.matches(FOCUSABLE) && !anchor.querySelector(FOCUSABLE))) runtime.dispose();
+							if (!containsThroughShadow(boundary.frame, anchor) || (!anchor.matches(FOCUSABLE) && !anchor.querySelector(FOCUSABLE))) runtime.dispose();
 						});
 						for (const node of new Set([anchor.ownerDocument, anchor.getRootNode()])) observer.observe(node, { childList: true, subtree: true });
 						runtime.signal.addEventListener("abort", () => observer.disconnect(), { once: true });
@@ -503,7 +505,7 @@ export function createPluginUiStore() {
 				openFloatingWindow: (...args: [PluginFloatingWindowProps, PluginDockableWidgetOptions] | [PluginSurfaceTarget, PluginFloatingWindowProps, PluginDockableWidgetOptions]) =>
 					openPageWidget<PluginFloatingWindowProps>("floating", args[0], args[1], args[2]),
 				openSideQuestion: (anchor, props, options) => {
-					if (lifetime.aborted || options.signal.aborted || !isInteractionElementVisible(anchor)) return { update() {}, dispose() {} };
+					if (lifetime.aborted || options.signal.aborted || !isInteractionElementVisible(anchor) || !sideQuestionControl(anchor)) return { update() {}, dispose() {} };
 					const handle = openPageWidget<PluginSideQuestionProps & PluginFloatingWindowProps>("side-question",
 						{ ...props, title: props.title ?? SIDE_QUESTION_TITLE, content: () => {} }, options, undefined, undefined, anchor);
 					return { ...handle, update: next => handle.update("title" in next ? { ...next, title: next.title ?? SIDE_QUESTION_TITLE } : next as Partial<PluginFloatingWindowProps>) };

@@ -71,6 +71,19 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 		try { enterRegion(boundary, box.current, false, true); }
 		finally { entering.current = false; }
 	};
+	// Whether the learner was last in this side question. A dialog it opened, or a click on
+	// its own text, can leave nothing focused; a click or focus elsewhere on the page ends it.
+	const lastUsed = useRef(false);
+	useLayoutEffect(() => {
+		if (!anchor) return;
+		const doc = boundary.body.ownerDocument;
+		const track = ({ target }: Event) => {
+			if (root.current?.contains(target as Node)) lastUsed.current = true;
+			else if (!controller.getActiveModal()) lastUsed.current = false;
+		};
+		for (const type of ["focusin", "pointerdown"]) doc.addEventListener(type, track, true);
+		return () => { for (const type of ["focusin", "pointerdown"]) doc.removeEventListener(type, track, true); };
+	}, [anchor, boundary, controller]);
 	// Unpinning the control's surface puts it on top again. Register after it,
 	// so the window stays in front.
 	const [behind, setBehind] = useState(false);
@@ -79,12 +92,12 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 		ownerId: controller.ownerOf(boundary.body)?.id ?? null,
 		// A nonmodal float owns keys while focus is in it. It doesn't make a
 		// click into the uncovered page, sidebar, or companion inert.
-		// Over a surface it also owns them while nothing has focus, as after a dialog
-		// it opened: focus can return to it, and Escape doesn't close the surface.
+		// A side question also owns them while nothing has focus, if it was used last or is
+		// over a surface: focus can return to it, and Escape doesn't act on what is below.
 		isAvailable: () => {
 			if (!isInteractionElementVisible(root.current)) return false;
 			const { activeElement, body } = root.current.ownerDocument;
-			return entering.current || root.current.contains(activeElement) || (overSurface() && (!activeElement?.isConnected || activeElement === body));
+			return entering.current || root.current.contains(activeElement) || ((lastUsed.current || overSurface()) && (!activeElement?.isConnected || activeElement === body));
 		},
 		focusInitial, onClose: requestClose,
 	});
@@ -92,7 +105,8 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 	const covered = !!owner && owner.kind === "view" && layer.order > 0 && owner.order > layer.order;
 	useLayoutEffect(() => { setBehind(covered); }, [covered]);
 	// Floating windows normally share one rank and paint in page order. A side question ranks
-	// above the windows and surfaces before it, and so does a window opened after it.
+	// above the windows and surfaces before it, and so does a window opened after it, unless
+	// a surface covers the page: that covers ordinary windows too.
 	const views = controller.getSnapshot().filter(view => view.kind === "view");
 	const inStack = (view: InteractionLayer) => !!boundary.stack?.contains(view.rootRef.current);
 	const isFloating = (view: InteractionLayer) => !!view.rootRef.current?.hasAttribute(FLOATING);
@@ -138,8 +152,11 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 	const enterWhenPlaced = () => {
 		if (passive || docked || entered.current || controller.getActiveModal() || !isInteractionElementVisible(box.current)) return;
 		const foreground = controller.getTopLayerFor(box.current);
-		if (foreground && foreground.id !== id && !foreground.rootRef.current?.hasAttribute(FLOATING)
-			&& !(overSurface() && foreground.rootRef.current && containsThroughShadow(foreground.rootRef.current, anchor!))) return;
+		const own = controller.getLayer(id);
+		// A side question is in front of the surfaces before it, also when its control is beside them in the right panel.
+		const inFront = !!anchor && !!own && foreground?.kind === "view" && foreground.order < own.order
+			&& (inStack(foreground) || (!!foreground.rootRef.current && containsThroughShadow(foreground.rootRef.current, anchor)));
+		if (foreground && foreground.id !== id && !foreground.rootRef.current?.hasAttribute(FLOATING) && !inFront) return;
 		entered.current = true;
 		focusInitial();
 	};

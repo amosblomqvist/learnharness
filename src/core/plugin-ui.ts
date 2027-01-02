@@ -297,7 +297,7 @@ export interface PluginSideQuestionProps {
 	 * focus when its action changes; a disabled button keeps it too. */
 	actions?: readonly { key: string; label: string; title?: string; disabled?: boolean; onSelect: () => void | Promise<void> }[];
 	/** Shows this text instead of the input, dictation, Send and Retry answer.
-	 * `actions` stay. */
+	 * `actions` stay, and so does Stop while `answering`. */
 	readOnlyReason?: string;
 	/** User close only, not an asynchronous veto. */
 	onClose?: () => void | Promise<void>;
@@ -473,7 +473,7 @@ export interface PluginUi {
 	 * surface or floating window, it stays in front of it. `anchor` is the
 	 * control, or an element holding only that control: the window closes when
 	 * it is removed, moved off the page or left without a control. Opening from
-	 * a hidden or disabled control does nothing. */
+	 * a hidden or disabled control, or an element without one, does nothing. */
 	openSideQuestion(anchor: HTMLElement, props: PluginSideQuestionProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginSideQuestionProps>;
 	/** Open a nonmodal entry in the current page's shared right panel. Its body
 	 * reflows beside the page; inactive tabs retain mounted content. Page departure,
