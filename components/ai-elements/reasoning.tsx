@@ -148,7 +148,7 @@ export const ReasoningTrigger = memo(
   }
 );
 
-type ReasoningSegment = { key: string | number; text: string; streaming: boolean };
+export type ReasoningSegment = { key: string | number; text: string; streaming: boolean };
 
 export type ReasoningContentProps = Omit<ComponentProps<typeof CollapsibleContent>, "children"> & {
   children: string | readonly ReasoningSegment[];
@@ -157,15 +157,59 @@ export type ReasoningContentProps = Omit<ComponentProps<typeof CollapsibleConten
 // Shares message.tsx's Streamdown config (math delimiters, dark mermaid,
 // remark-breaks) — reasoning renders the same contract as message text.
 
-/** Repairs unfinished Markdown only while the thinking streams (see MessageResponse). */
-function ReasoningMarkdown({ children, streaming }: { children: string; streaming?: boolean }) {
-  const context = useReasoning();
-  const isStreaming = streaming ?? context.isStreaming;
+const ReasoningStreamdown = memo(function ReasoningStreamdown({
+  text,
+  isStreaming,
+}: {
+  text: string;
+  isStreaming: boolean;
+}) {
   return (
-    <Streamdown components={mdComponents} plugins={streamdownPlugins} rehypePlugins={streamdownRehypePlugins} remend={streamdownRemend} mode={isStreaming ? "streaming" : "static"} parseIncompleteMarkdown={isStreaming}>
-      {transformMathDelimiters(children)}
+    <Streamdown
+      components={mdComponents}
+      plugins={streamdownPlugins}
+      rehypePlugins={streamdownRehypePlugins}
+      remend={streamdownRemend}
+      mode={isStreaming ? "streaming" : "static"}
+      parseIncompleteMarkdown={isStreaming}
+    >
+      {transformMathDelimiters(text)}
     </Streamdown>
   );
+});
+
+/** Repairs unfinished Markdown only while the thinking streams (see MessageResponse). */
+const ReasoningMarkdown = memo(function ReasoningMarkdown({ children, streaming }: { children: string; streaming?: boolean }) {
+  const context = useReasoning();
+  const isStreaming = streaming ?? context.isStreaming;
+  return <ReasoningStreamdown text={children} isStreaming={isStreaming} />;
+});
+
+function sameReasoningChildren(
+  a: ReasoningContentProps["children"],
+  b: ReasoningContentProps["children"],
+): boolean {
+  if (a === b) return true;
+  if (typeof a === "string" || typeof b === "string") return false;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const prev = a[i]!;
+    const next = b[i]!;
+    if (prev.key !== next.key || prev.text !== next.text || prev.streaming !== next.streaming) return false;
+  }
+  return true;
+}
+
+function areReasoningContentPropsEqual(prev: ReasoningContentProps, next: ReasoningContentProps): boolean {
+  if (!sameReasoningChildren(prev.children, next.children)) return false;
+  const prevKeys = Object.keys(prev) as (keyof ReasoningContentProps)[];
+  const nextKeys = Object.keys(next) as (keyof ReasoningContentProps)[];
+  if (prevKeys.length !== nextKeys.length) return false;
+  for (const key of prevKeys) {
+    if (key === "children") continue;
+    if (!Object.prototype.hasOwnProperty.call(next, key) || !Object.is(prev[key], next[key])) return false;
+  }
+  return true;
 }
 
 export const ReasoningContent = memo(
@@ -181,7 +225,8 @@ export const ReasoningContent = memo(
       {typeof children === "string" ? <ReasoningMarkdown>{children}</ReasoningMarkdown> :
         children.map(segment => <ReasoningMarkdown key={segment.key} streaming={segment.streaming}>{segment.text}</ReasoningMarkdown>)}
     </CollapsibleContent>
-  )
+  ),
+  areReasoningContentPropsEqual,
 );
 
 Reasoning.displayName = "Reasoning";

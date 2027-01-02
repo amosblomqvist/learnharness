@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
+import { createContext, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
@@ -10,7 +10,7 @@ import { PluginSubmissionRunner, SubmissionModelEpoch, type SubmissionAttempt } 
 import { assertClipboardSubmissionFits, builtinClipboardSubmission, encodeClipboardImages, restoreSubmittedText, submissionImages, type BuiltinSubmissionCapture, type CaptureClipboardSubmission, type PrepareBuiltinSubmission, type PrepareThinkingSubmission, type PreparePluginQuestionSubmission, type PreparePluginProblemSubmission, type RestoreClearedThinking } from "./plugin-submission-adapters";
 import { ClipboardImageDraft } from "./clipboard-images";
 import { afterPathInputComposition, isPathInputComposing } from "./path-input";
-import { useLearnerImageClipboard } from "./learner-image-clipboard";
+import { useLearnerImageClipboard, type LearnerImageClipboard } from "./learner-image-clipboard";
 import { SubmittedImages } from "./submitted-images";
 import { usePageSurfaceBoundary, SurfaceRegion } from "./plugin-surfaces";
 import { findSurfaceBoundary } from "./plugin-surface-targets";
@@ -35,7 +35,7 @@ import {
 } from "@/components/ai-elements/conversation";
 import { Message as UiMessage, MessageContent as UiMessageContent, MessageResponse, type MessageProps, type MessageContentProps } from "@/components/ai-elements/message";
 import { PathText } from "@/components/file-path-chip";
-import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
+import { Reasoning, ReasoningContent, ReasoningTrigger, type ReasoningSegment } from "@/components/ai-elements/reasoning";
 import { ToolPartRenderer, transcriptToolPresentation } from "@/components/plugin-renderers";
 import { AnsweredCard } from "@/components/answered-card";
 import { MalformedQuestion } from "@/components/malformed-question";
@@ -161,6 +161,163 @@ import { toggleAllDisclosures } from "@/components/disclosure-store";
 // Keep Find markers on the existing transcript containers.
 const Message = (props: MessageProps) => <UiMessage {...props} data-session-find-group="" />;
 const MessageContent = (props: MessageContentProps) => <UiMessageContent {...props} data-session-find-group="" />;
+
+const EMPTY_QUEUED_STEERS: QueuedSteerLine[] = [];
+const EMPTY_LEARNER_IMAGES: readonly { type: "image"; data: string; mimeType: string }[] = [];
+
+const MemoPlanBlock = memo(PlanBlock);
+const MemoCompactionMoment = memo(CompactionMomentDivider);
+const MemoCompactionCut = memo(CompactionCutDivider);
+const MemoGraphContext = memo(GraphContextCard);
+const MemoToolPart = memo(ToolPartRenderer);
+const MemoPhaseDivider = memo(PhaseDivider);
+const MemoSessionFind = memo(SessionFind);
+const MemoSelectionToolbar = memo(SelectionToolbar);
+const MemoSetupDialog = memo(SetupDialog);
+const MemoSubagentSteer = memo(
+	SubagentSteerCard,
+	(prev, next) =>
+		prev.message === next.message &&
+		prev.pageTarget === next.pageTarget &&
+		prev.demoSourcePending === next.demoSourcePending &&
+		prev.restoreDemo === next.restoreDemo &&
+		prev.onDemoOpen === next.onDemoOpen,
+);
+
+const MemoProsePart = memo(function MemoProsePart({
+	jumpId,
+	sourceId,
+	blank,
+	text,
+	streaming,
+}: {
+	jumpId?: string;
+	sourceId?: string;
+	blank: boolean;
+	text?: string;
+	streaming: boolean;
+}) {
+	return (
+		<div
+			id={jumpId ? messageAnchorId(jumpId) : undefined}
+			data-source-message-id={sourceId ?? undefined}
+			className="lh-source-passage"
+			data-transcript-anchor={blank ? "" : undefined}
+			data-transcript-entry-text={blank ? undefined : ""}
+		>
+			{!blank && <MessageResponse streaming={streaming}>{text}</MessageResponse>}
+		</div>
+	);
+});
+
+function sameReasoningSegmentList(a: readonly ReasoningSegment[], b: readonly ReasoningSegment[]): boolean {
+	if (a === b) return true;
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) {
+		const prev = a[i]!;
+		const next = b[i]!;
+		if (prev.key !== next.key || prev.text !== next.text || prev.streaming !== next.streaming) return false;
+	}
+	return true;
+}
+
+const MemoReasoningBlock = memo(
+	function MemoReasoningBlock({
+		working,
+		segments,
+		onPinnedCollapse,
+	}: {
+		working: boolean;
+		segments: readonly ReasoningSegment[];
+		onPinnedCollapse: (block: HTMLElement) => void;
+	}) {
+		return (
+			<Reasoning isStreaming={working}>
+				<ReasoningTrigger onPinnedCollapse={onPinnedCollapse} />
+				<ReasoningContent>{segments}</ReasoningContent>
+			</Reasoning>
+		);
+	},
+	(prev, next) =>
+		prev.working === next.working &&
+		prev.onPinnedCollapse === next.onPinnedCollapse &&
+		sameReasoningSegmentList(prev.segments, next.segments),
+);
+
+const MemoUserMessage = memo(
+	function MemoUserMessage({
+		text,
+		images,
+		older,
+	}: {
+		text: string;
+		images: readonly { type: "image"; data: string; mimeType: string }[];
+		older?: string;
+	}) {
+		return (
+			<div
+				data-testid="user-message"
+				data-learner-passage=""
+				data-transcript-row=""
+				data-older-transcript-row={older}
+				className={cn(transcriptLearnerSurfaceClass, "w-full py-1 pl-[14px] pr-4 font-ui text-xs")}
+			>
+				<div className="font-medium uppercase tracking-wide text-muted-foreground">You</div>
+				<div className="lh-prose whitespace-pre-wrap text-foreground" data-transcript-entry-text="">
+					<PathText text={text} />
+				</div>
+				<SubmittedImages images={images} />
+			</div>
+		);
+	},
+	(prev, next) => {
+		if (prev.text !== next.text || prev.older !== next.older) return false;
+		if (prev.images === next.images) return true;
+		if (prev.images.length !== next.images.length) return false;
+		for (let i = 0; i < prev.images.length; i++) {
+			if (prev.images[i]!.data !== next.images[i]!.data || prev.images[i]!.mimeType !== next.images[i]!.mimeType) return false;
+		}
+		return true;
+	},
+);
+
+const SideActionButton = memo(function SideActionButton({
+	sourceMessageId,
+	id,
+	hasHistory,
+	onOpen,
+}: {
+	sourceMessageId: string;
+	id?: string;
+	hasHistory: boolean;
+	onOpen: (sourceMessageId: string, element: HTMLElement) => void;
+}) {
+	return (
+		<Button
+			id={id}
+			type="button"
+			variant="ghost"
+			size="icon-xs"
+			data-testid="side-conversation-button"
+			data-side-segment-id={sourceMessageId}
+			data-has-history={hasHistory}
+			aria-label={hasHistory ? "Open side conversation" : "Ask a side question"}
+			title={hasHistory ? "Open side conversation" : "Ask a side question"}
+			className={hasHistory ? "border border-border/60 text-muted-foreground focus-visible:text-foreground" : TRANSCRIPT_QUIET_ACTION_INK}
+			onClick={(event) => onOpen(sourceMessageId, transcriptActionAnchor(event.currentTarget))}
+		>
+			<MessageCircleQuestionIcon aria-hidden className="size-3.5" fill="currentColor" fillOpacity={hasHistory ? 0.12 : 0} />
+		</Button>
+	);
+});
+
+const MemoPracticeNextLine = memo(function MemoPracticeNextLine() {
+	return (
+		<div data-testid="practice-next-line" className="flex items-center justify-center gap-1.5 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
+			<ArrowRightIcon className="size-3" /> Next problem
+		</div>
+	);
+});
 
 /**
  * Width tokens (wave-5 reskin, owner decision): the teaching PROSE spans the
@@ -864,6 +1021,16 @@ export function Chat({
 		const opening = submissionRunner.occupied ? openingDraftRef.current : null;
 		updateOpeningPromptAfterImageRemoval(chatId, opening ?? textRef.current.trim(), composerImageDraft);
 	});
+	const composerClipboardRef = useRef(composerClipboard);
+	composerClipboardRef.current = composerClipboard;
+	const stableComposerClipboard = useMemo<LearnerImageClipboard>(() => ({
+		images: composerClipboard.images,
+		notice: composerClipboard.notice,
+		capture: () => composerClipboardRef.current.capture(),
+		captureFrom: (source) => composerClipboardRef.current.captureFrom(source),
+		remove: (id) => composerClipboardRef.current.remove(id),
+		onPasteImages: (event) => composerClipboardRef.current.onPasteImages(event),
+	}), [composerClipboard.images, composerClipboard.notice]);
 	const [openingError, setOpeningError] = useState<string>();
 
 	const builtinTarget = (question: QuestionData): Extract<PluginSubmissionTarget, { type: "answer" }> | undefined => {
@@ -1185,13 +1352,38 @@ export function Chat({
 		append: (t) => { if (!pluginOwnsDock) applyText(joinDictation(textRef.current, t)); },
 		disabled: pluginOwnsDock && (pluginDismissOnly || !pluginMicAvailable),
 	});
-	const dictation: Dictation = { ...recording,
+	const dictation = useMemo<Dictation>(() => ({
 		phase: recording.destinationId === "main" ? recording.phase : "idle",
+		destinationId: recording.destinationId,
+		toggleFor: recording.toggleFor,
+		finishFor: recording.finishFor,
 		active: recording.destinationId === "main" && recording.active,
 		error: recording.destinationId === "main" ? recording.error : null,
 		setupRequest: recording.destinationId === "main" ? recording.setupRequest : null,
 		blocked: recording.destinationId !== "main" && recording.active,
-	};
+		levelRef: recording.levelRef,
+		toggle: recording.toggle,
+		stop: recording.stop,
+		finish: recording.finish,
+		cancel: recording.cancel,
+		clearError: recording.clearError,
+		controlRef: recording.controlRef,
+	}), [
+		recording.phase,
+		recording.destinationId,
+		recording.toggleFor,
+		recording.finishFor,
+		recording.active,
+		recording.error,
+		recording.setupRequest,
+		recording.levelRef,
+		recording.toggle,
+		recording.stop,
+		recording.finish,
+		recording.cancel,
+		recording.clearError,
+		recording.controlRef,
+	]);
 	/* When a dictation run ends, the bare composer takes focus (owner
 	 * 2026-10-01) — the hands are already on the keyboard from the stop.
 	 * Falling edge of `active` only (idle→idle never focuses), and ONLY the
@@ -1312,17 +1504,18 @@ export function Chat({
 		const navigation = ++sideNavigation.current;
 		cancelFloatingRestore();
 		const current = sideThread.state;
+		const currentNativeMessages = submissionLive.current.nativeMessages;
 		// An explicit floating opening supersedes a still-pending restored dock.
 		// Never let its delayed read retarget the newly chosen conversation.
 		if (current?.mode !== "panel") findSurfaceBoundary(surfaceTarget)?.rightPanel?.forgetIntent(NATIVE_SIDE_PANEL_IDENTITY);
-		const source = args.sourceMessageId ?? args.passage?.sourceMessageId ?? (args.questionCallId ? nativeMessages.find((message) => message.role === "assistant" &&
+		const source = args.sourceMessageId ?? args.passage?.sourceMessageId ?? (args.questionCallId ? currentNativeMessages.find((message) => message.role === "assistant" &&
 			message.content.some((block) => block.type === "toolCall" && block.id === args.questionCallId))?.id : undefined);
-		if (current && current.segmentId !== sideSegmentId(nativeMessages, source) && recording.active && recording.destinationId === `side:${current.threadId}`) {
+		if (current && current.segmentId !== sideSegmentId(currentNativeMessages, source) && recording.active && recording.destinationId === `side:${current.threadId}`) {
 			void recording.finishFor(`side:${current.threadId}`).then(() => {
 				if (navigation === sideNavigation.current) openSideThreadView(args);
 			}, () => {});
 		} else openSideThreadView(args);
-	}, [nativeMessages, recording.active, recording.destinationId, recording.finishFor, openSideThreadView, sideThread.state, revealDockedSideThread, cancelFloatingRestore, surfaceTarget]);
+	}, [recording.active, recording.destinationId, recording.finishFor, openSideThreadView, sideThread.state, revealDockedSideThread, cancelFloatingRestore, surfaceTarget]);
 	const goToCurrentSideStep = sideThread.state && sideThread.currentSegmentId && sideThread.state.segmentId !== sideThread.currentSegmentId
 		? () => openSideThread({ sourceMessageId: sideThread.currentSegmentId!, anchor: sideThread.state!.anchor }) : undefined;
 	const sideDictationFor = (id: string) => {
@@ -1335,15 +1528,27 @@ export function Chat({
 			finish: () => recording.finishFor(destinationId), controlRef: owns ? recording.controlRef : undefined };
 	};
 	const dockActionPrefix = useId();
+	const sideHistoryIds = useMemo(() => {
+		const ids = new Set<string>();
+		for (const thread of sideThread.threads) {
+			if (thread.messages.length > 0) ids.add(thread.anchor.messageId);
+		}
+		return ids;
+	}, [sideThread.threads]);
+	const openSideThreadRef = useRef(openSideThread);
+	openSideThreadRef.current = openSideThread;
+	const onOpenSideAction = useCallback((sourceMessageId: string, element: HTMLElement) => {
+		openSideThreadRef.current({ sourceMessageId, anchor: { kind: "element", element } });
+	}, []);
+	const sideActionElements = useMemo(() => new Map<string, ReactNode>(), [sideHistoryIds, onOpenSideAction]);
 	const renderSideAction = (sourceMessageId: string, id?: string) => {
-		const hasHistory = sideThread.threads.some((thread) => thread.anchor.messageId === sourceMessageId && thread.messages.length > 0);
-		return <Button id={id} type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
-			data-has-history={hasHistory} aria-label={hasHistory ? "Open side conversation" : "Ask a side question"}
-			title={hasHistory ? "Open side conversation" : "Ask a side question"}
-			className={hasHistory ? "border border-border/60 text-muted-foreground focus-visible:text-foreground" : TRANSCRIPT_QUIET_ACTION_INK}
-			onClick={(event) => openSideThread({ sourceMessageId, anchor: { kind: "element", element: transcriptActionAnchor(event.currentTarget) } })}>
-			<MessageCircleQuestionIcon aria-hidden className="size-3.5" fill="currentColor" fillOpacity={hasHistory ? 0.12 : 0} />
-		</Button>;
+		const cacheKey = id === undefined ? sourceMessageId : `${sourceMessageId}\0${id}`;
+		let element = sideActionElements.get(cacheKey);
+		if (element === undefined) {
+			element = <SideActionButton sourceMessageId={sourceMessageId} id={id} hasHistory={sideHistoryIds.has(sourceMessageId)} onOpen={onOpenSideAction} />;
+			sideActionElements.set(cacheKey, element);
+		}
+		return element;
 	};
 	const sideThreadStateRef = useRef(sideThread.state);
 	sideThreadStateRef.current = sideThread.state;
@@ -1417,11 +1622,11 @@ export function Chat({
 	// recovers from it. Later compaction requires new input instead.
 	const retryable = !pluginReadOnly && !pluginOwnsDock && (status === "ready" || status === "error") && !busy && !compacting && endsInFailedTurn(nativeMessages);
 	const retryFailedTurn = () => { if (canStartModelWork()) retryFailedResponse(send, draftRef); };
-	const readOnlyNotice = kindUnavailable === null ? null : (
+	const readOnlyNotice = useMemo(() => kindUnavailable === null ? null : (
 		<p role="status" data-testid="session-kind-unavailable" className="pointer-events-auto rounded-sm border border-border bg-card px-4 py-3 font-ui text-sm text-muted-foreground">
 			This session is read-only. {kindUnavailable}
 		</p>
-	);
+	), [kindUnavailable]);
 	const sendAllowed = kindUnavailable === null && !pluginOwnsDock && reconciliation === "ready" && !pending && !activeProblem && !compacting && !submissionRunner.occupied;
 	const pendingTextTarget = textTarget();
 	const pendingTextInput = !!pendingTextTarget && !!pluginManager?.hasPendingSubmissionInput(pendingTextTarget);
@@ -1436,10 +1641,10 @@ export function Chat({
 	});
 	const sendNext = useCallback(() => {
 		if (!nextReady || submissionRunner.occupied) return;
-		if (openingDraftRef.current === null && composerClipboard.images.length) { void prepareText(undefined, undefined, undefined, composerClipboard.capture); return; }
-		if (pendingTextInput) { void prepareText(); return; }
+		if (openingDraftRef.current === null && stableComposerClipboard.images.length) { void prepareTextRef.current(undefined, undefined, undefined, stableComposerClipboard.capture); return; }
+		if (pendingTextInput) { void prepareTextRef.current(); return; }
 		void send({ type: "next" });
-	}, [nextReady, send, submissionRunner, pendingTextInput, composerClipboard]);
+	}, [nextReady, send, submissionRunner, pendingTextInput, stableComposerClipboard]);
 
 
 	const syncFromServer = useCallback(async () => {
@@ -1557,6 +1762,9 @@ export function Chat({
 	const hasPlan = useMemo(() => shape !== "free" && planExists(messages), [messages, shape]);
 	const { isOpen: planOpen, isRestored: planRestored, open: openPlan, close: closePlan, docked: planDocked, onDockChange: onPlanDockChange } =
 		useSessionPlanOpening(surfaceTarget, hasPlan, !busy && reconciliation === "ready");
+	const openPlanRef = useRef(openPlan);
+	openPlanRef.current = openPlan;
+	const onOpenPlanStable = useCallback(() => openPlanRef.current(), []);
 	// The coverage ring's refresh chain (extraction-UX redesign): bumped at
 	// turn settle — the moment this session's uncovered mass changes.
 	const [coverageTick, setCoverageTick] = useState(0);
@@ -2081,15 +2289,14 @@ export function Chat({
 				const jumpId = sourceTextJumpId(part, sourceTextParts);
 				const blank = !part.text?.trim();
 				return entry(
-					<div id={jumpId ? messageAnchorId(jumpId) : undefined} data-source-message-id={sourceId ?? undefined} className="lh-source-passage" data-transcript-anchor={blank ? "" : undefined}
-						data-transcript-entry-text={blank ? undefined : ""}>
-						{!blank && <MessageResponse streaming={streaming}>{part.text}</MessageResponse>}
-					</div>, blank ? "anchor" : "prose", blank ? undefined : "message",
+					<MemoProsePart jumpId={jumpId ?? undefined} sourceId={sourceId ?? undefined} blank={blank} text={part.text} streaming={streaming} />,
+					blank ? "anchor" : "prose",
+					blank ? undefined : "message",
 				);
 			}
 			case "data-plan-block":
 				// A frozen snapshot — rendered as carried, never re-derived.
-				return entry(<PlanBlock data={part.data as PlanBlockData} onOpen={openPlan} />, "block", "plan");
+				return entry(<MemoPlanBlock data={part.data as PlanBlockData} onOpen={onOpenPlanStable} />, "block", "plan");
 			case "tool-quiz":
 			case "tool-probe":
 			case "tool-ask_user_question":
@@ -2113,7 +2320,7 @@ export function Chat({
 			}
 			default: {
 				const tool = part.type.startsWith("tool-") ? transcriptToolPresentation(part) : undefined;
-				return tool?.visibility ? entry(<ToolPartRenderer part={part} />, tool.visibility, tool.entryKind) : [];
+				return tool?.visibility ? entry(<MemoToolPart part={part} />, tool.visibility, tool.entryKind) : [];
 			}
 		}
 	};
@@ -2121,7 +2328,7 @@ export function Chat({
 	const renderAssistantEntries = (m: LhViewMessage, teach: number | null, liveTail: boolean, groupKey: string, start: number, end: number): TranscriptEntry[] => {
 		const side = sideEntries.get(m.id);
 		const entries: TranscriptEntry[] = [];
-		const teachingCut = (source: LhViewMessage | LhViewPart): TranscriptEntry => ({ key: "teach", kind: "cut", node: <PhaseDivider phase="teach" />,
+		const teachingCut = (source: LhViewMessage | LhViewPart): TranscriptEntry => ({ key: "teach", kind: "cut", node: <MemoPhaseDivider phase="teach" />,
 			rail: true, descriptor: describeEntry(source, "notice", "teaching") });
 		if (teach === -1 && start === 0) entries.push(teachingCut(m));
 		let thoughts: { key: TranscriptEntry["key"]; stepKey?: TranscriptEntry["key"]; text: string; streaming: boolean; part: LhViewPart }[] = [];
@@ -2141,10 +2348,7 @@ export function Chat({
 				// for this step, even though only the real part has plugin provenance.
 				key: `thought:${first.stepKey ?? first.key}`, kind: "work", provisional: !segments.length, rail: true,
 				descriptor: segments[0] && describeEntry(segments[0].part, "thinking", "reasoning", working, "tutor"),
-				node: <Reasoning isStreaming={working}>
-					<ReasoningTrigger onPinnedCollapse={returnToThinkingStart} />
-					<ReasoningContent>{segments}</ReasoningContent>
-				</Reasoning>,
+				node: <MemoReasoningBlock working={working} segments={segments} onPinnedCollapse={returnToThinkingStart} />,
 			});
 			entries.push(...anchors);
 			thoughts = [];
@@ -2234,10 +2438,10 @@ export function Chat({
 		if (isSubagentSteer(m)) {
 			const presentation = describeSubagentSteer(m);
 			return single(presentation.kind,
-				<SubagentSteerCard message={m} presentation={presentation} pageTarget={surfaceTarget} demoSourcePending={index === undefined}
+				<MemoSubagentSteer message={m} presentation={presentation} pageTarget={surfaceTarget} demoSourcePending={index === undefined}
 					restoreDemo={restoredDemos.has(m.id)} onDemoOpen={reportDemoOpen} />, presentation.data ? "artifact" : "notice");
 		}
-		if (shape !== "free" && m.parts.some(part => part.type === "data-probe-handoff")) return single("cut", <PhaseDivider phase="plan" />, "notice");
+		if (shape !== "free" && m.parts.some(part => part.type === "data-probe-handoff")) return single("cut", <MemoPhaseDivider phase="plan" />, "notice");
 		// User-role system markers are not learner prose or empty bubbles.
 		if (m.parts.length && m.parts.every(part => part.type.startsWith("data-"))) {
 			return { key, entries: m.parts.flatMap((part, pi): TranscriptEntry[] => {
@@ -2246,11 +2450,11 @@ export function Chat({
 				let actionKind: PluginTranscriptEntry["kind"];
 				let author: PluginTranscriptEntry["author"];
 				switch (part.type) {
-					case "data-graph-context": node = <GraphContextCard data={part.data as GraphContextData} />; actionKind = "other"; break;
+					case "data-graph-context": node = <MemoGraphContext data={part.data as GraphContextData} />; actionKind = "other"; break;
 					case "data-compaction":
-						node = <CompactionMomentDivider data={part.data as CompactionDividerData} />; flowKind = "work"; actionKind = "notice"; break;
+						node = <MemoCompactionMoment data={part.data as CompactionDividerData} />; flowKind = "work"; actionKind = "notice"; break;
 					case "data-compaction-cut":
-						node = <CompactionCutDivider data={part.data as CompactionDividerData} />; flowKind = "cut"; actionKind = "notice"; break;
+						node = <MemoCompactionCut data={part.data as CompactionDividerData} />; flowKind = "cut"; actionKind = "notice"; break;
 					case "data-selected-plugin-problem-submission": {
 						const source = transcriptViewSource(part);
 						const occurrence = source?.message.lhPracticeAttempt;
@@ -2265,9 +2469,7 @@ export function Chat({
 						actionKind = "problem"; author = "learner"; break;
 					}
 					case "data-practice-thinking": node = <ThinkingCard data={part.data as PracticeThinkingData} />; actionKind = "thinking"; author = "learner"; break;
-					case "data-practice-next": node = <div data-testid="practice-next-line" className="flex items-center justify-center gap-1.5 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
-						<ArrowRightIcon className="size-3" /> Next problem
-					</div>; actionKind = "notice"; break;
+					case "data-practice-next": node = <MemoPracticeNextLine />; actionKind = "notice"; break;
 					default: return [];
 				}
 				return [{ key: pi, kind: flowKind, node, rail: true, descriptor: describeEntry(m, actionKind, part.id ?? part.type, false, author) }];
@@ -2275,15 +2477,11 @@ export function Chat({
 		}
 		// Preserve the learner's rail and literal text, not tutor Markdown.
 		const learnerText = m.parts.filter(part => part.type === "text").map(part => part.text).join("\n");
-		const learnerImages = m.parts.filter(part => part.type === "image");
-		const learner = single("learner", <div data-testid="user-message" data-learner-passage="" data-transcript-row="" data-older-transcript-row={older}
-			className={cn(transcriptLearnerSurfaceClass, "w-full py-1 pl-[14px] pr-4 font-ui text-xs")}>
-			<div className="font-medium uppercase tracking-wide text-muted-foreground">You</div>
-			<div className="lh-prose whitespace-pre-wrap text-foreground" data-transcript-entry-text="">
-				<PathText text={learnerText} />
-			</div>
-			<SubmittedImages images={learnerImages.map(part => ({ type: "image" as const, data: part.data as string, mimeType: part.mimeType as string }))} />
-		</div>, "message", "learner");
+		const learnerImageParts = m.parts.filter(part => part.type === "image");
+		const learnerImages = learnerImageParts.length === 0
+			? EMPTY_LEARNER_IMAGES
+			: learnerImageParts.map(part => ({ type: "image" as const, data: part.data as string, mimeType: part.mimeType as string }));
+		const learner = single("learner", <MemoUserMessage text={learnerText} images={learnerImages} older={older} />, "message", "learner");
 		if (!learnerText.trim() && !learnerImages.length) learner.entries[0]!.descriptor = undefined;
 		return learner;
 	};
@@ -2336,23 +2534,266 @@ export function Chat({
 		</div>
 	) });
 
+	const openSetup = useCallback(() => setSetupOpen(true), []);
+	const closeSetup = useCallback(() => setSetupOpen(false), []);
+	const prepareTextRef = useRef(prepareText);
+	prepareTextRef.current = prepareText;
+	const sendTextAction = useCallback((t: string) => { void prepareTextRef.current(t); }, []);
+	const chatActionsValue = useMemo(
+		() => ({ chatId, syncFromServer, sendText: sendTextAction, openSetup }),
+		[chatId, syncFromServer, sendTextAction, openSetup],
+	);
+	const sessionMermaidValue = useMemo(
+		() => ({
+			openMermaid: setMermaidFocus,
+			openFigure: (svg: string, inverted: boolean) => setFigureFocus({ svg, inverted }),
+			openImage: (image: SessionImage) => setFigureFocus({ image }),
+			openTikz: (tikz: TikzFocus) => setFigureFocus({ tikz }),
+		}),
+		[],
+	);
+
+	const findHistory = useMemo(() => ({
+		renderFrom,
+		gapStart: gap?.start,
+		loadMore: loadOlder,
+		begin: beginFind,
+		finish: closeFindHistory,
+		loadButton: loadOlderButton,
+		followingButton: loadFollowingButton,
+		restoreLoadFocus,
+	}), [renderFrom, gap?.start, loadOlder, beginFind, closeFindHistory, restoreLoadFocus]);
+
+	const dockCallbacksRef = useRef({
+		prepareBuiltin,
+		builtinTarget,
+		pluginManager,
+		prepareThinking,
+		preparePluginQuestion,
+		preparePluginProblem,
+		canStartModelWork,
+		pendingPlugin,
+		unreadablePlugin,
+		dismissPluginQuestion,
+		reconcile,
+		pending,
+		saveQuestionDraft,
+		applyReadingThinking,
+		pluginQuestionDraft,
+		submitAnswer,
+		onSend,
+		textTarget,
+		thinkingTarget,
+		pluginQuestionTarget,
+		pluginProblemTarget,
+	});
+	dockCallbacksRef.current = {
+		prepareBuiltin,
+		builtinTarget,
+		pluginManager,
+		prepareThinking,
+		preparePluginQuestion,
+		preparePluginProblem,
+		canStartModelWork,
+		pendingPlugin,
+		unreadablePlugin,
+		dismissPluginQuestion,
+		reconcile,
+		pending,
+		saveQuestionDraft,
+		applyReadingThinking,
+		pluginQuestionDraft,
+		submitAnswer,
+		onSend,
+		textTarget,
+		thinkingTarget,
+		pluginQuestionTarget,
+		pluginProblemTarget,
+	};
+	const onPrepareBuiltinStable = useCallback<PrepareBuiltinSubmission>((capture) => dockCallbacksRef.current.prepareBuiltin(capture), []);
+	const onBuiltinPendingInputStable = useCallback((question: QuestionData) => {
+		const target = dockCallbacksRef.current.builtinTarget(question);
+		return !!target && !!dockCallbacksRef.current.pluginManager?.hasPendingSubmissionInput(target);
+	}, []);
+	const onPrepareThinkingStable = useCallback<PrepareThinkingSubmission>((capture, clear, captureImages) => dockCallbacksRef.current.prepareThinking(capture, clear, captureImages), []);
+	const onPreparePluginQuestionStable = useCallback<PreparePluginQuestionSubmission>((capture, isCurrent) => dockCallbacksRef.current.preparePluginQuestion(capture, isCurrent), []);
+	const onPreparePluginProblemStable = useCallback<PreparePluginProblemSubmission>((capture, isCurrent, onAccepted) => dockCallbacksRef.current.preparePluginProblem(capture, isCurrent, onAccepted), []);
+	const onPluginDismissStable = useCallback(async () => {
+		const cur = dockCallbacksRef.current;
+		if (!cur.canStartModelWork()) return;
+		if (cur.pendingPlugin) await cur.dismissPluginQuestion(cur.pendingPlugin.occurrence, cur.pendingPlugin.questionId);
+		else if (cur.unreadablePlugin) await cur.dismissPluginQuestion(cur.unreadablePlugin.occurrence, cur.unreadablePlugin.annotation.status === "unreadable" ? cur.unreadablePlugin.annotation.identity?.questionId : undefined);
+	}, []);
+	const onRetrySyncStable = useCallback(() => { void dockCallbacksRef.current.reconcile(); }, []);
+	const onSaveQuestionDraftStable = useCallback((form: QuestionFormDraft) => {
+		const cur = dockCallbacksRef.current;
+		if (cur.pending) cur.saveQuestionDraft(cur.pending.key, { form });
+	}, []);
+	const onReadingThinkingStable = useCallback((value: string) => {
+		const cur = dockCallbacksRef.current;
+		cur.applyReadingThinking(value);
+		if (cur.pendingPlugin) cur.pluginQuestionDraft(cur.pendingPlugin).readingThinking = value;
+	}, []);
+	const onSubmitAnswerStable = useCallback((output: QuestionAnswerData) => {
+		const cur = dockCallbacksRef.current;
+		if (!cur.pending || !cur.canStartModelWork()) return;
+		// THE ANSWER IS THE QUESTION CALL'S TOOL RESULT (fork 1, owner
+		// 2026-09-26): one input event, one turn — the hook appends
+		// the optimistic graded result (the AnsweredCard shows at
+		// once) and the server's write-ahead persists it before the
+		// turn; the teacher's reaction streams below it. Dismissals
+		// ride the same callback (QuestionAnswerData.dismissed). The
+		// reading-thinking draft rides along (owner 2026-10-03) — the
+		// check answer is its only carrier.
+		cur.saveQuestionDraft(cur.pending.key, { readingThinking: readingThinkingRef.current });
+		const reading = readingThinkingRef.current.trim() || undefined;
+		// The pending-id effect clears this only when the question
+		// actually leaves. An offline preflight keeps the draft visible.
+		const doSend = () => cur.submitAnswer(cur.pending!.tool, cur.pending!.toolCallId, reading ? { ...output, readingThinking: reading } : output, cur.pending!.key);
+		// Never wait for the helper. The server atomically appends new
+		// raw side updates with this main answer.
+		doSend();
+	}, []);
+	const onSendStable = useCallback(() => { dockCallbacksRef.current.onSend(); }, []);
+	const builtinTargetStable = useCallback((question: QuestionData) => dockCallbacksRef.current.builtinTarget(question), []);
+	const dockViewTargets = useMemo<SessionViewTargets | undefined>(() => {
+		if (!surfaceTarget) return undefined;
+		return {
+			text: dockCallbacksRef.current.textTarget()!,
+			answer: builtinTargetStable,
+			thinking: dockCallbacksRef.current.thinkingTarget(),
+			pluginQuestion: dockCallbacksRef.current.pluginQuestionTarget(),
+			pluginProblem: dockCallbacksRef.current.pluginProblemTarget(),
+		};
+	}, [surfaceTarget, chatId, shape, kind, pending, requiresReveal, activeProblem, activeProblemOccurrence, pendingPlugin, builtinTargetStable]);
+	const dockPreparationStatus = useMemo(() => (
+		<>
+			{(pluginOwnsDock || pending || activeProblem) && readOnlyNotice}
+			{preparationError && <p role="alert" className="px-4 py-2 text-sm text-destructive">{preparationError}</p>}
+		</>
+	), [pluginOwnsDock, pending, activeProblem, readOnlyNotice, preparationError]);
+	const dockHasQuestion = Boolean(pending || pendingPlugin);
+	const dockPlan = useMemo(
+		() => (dockHasQuestion && hasPlan ? <PlanMarginalia messages={messages} /> : undefined),
+		[dockHasQuestion, hasPlan, messages],
+	);
+	const rawCliContextWindow = cliContextWindowOf(nativeMessages);
+	const cliContextModel = rawCliContextWindow?.model;
+	const cliContextTokens = rawCliContextWindow?.tokens;
+	const dockCliContextWindow = useMemo(
+		() => (cliContextModel !== undefined && cliContextTokens !== undefined ? { model: cliContextModel, tokens: cliContextTokens } : null),
+		[cliContextModel, cliContextTokens],
+	);
+	const dockDictationDisabled = pluginOwnsDock && (pluginDismissOnly || !pluginMicAvailable);
+	const dockDictationSlot = useMemo(
+		() => <DictationBar dictation={dictation} disabled={dockDictationDisabled} />,
+		[dictation, dockDictationDisabled],
+	);
+	const dockDictationNotice = useMemo(() => <DictationNotice {...dictation} />, [dictation]);
+	const dockQueuedSteers = useMemo(
+		() => (steerQueue.length === 0 ? EMPTY_QUEUED_STEERS : visibleQueuedSteers(steerQueue, nativeMessages)),
+		[steerQueue, nativeMessages],
+	);
+	const dockSetupCta = useMemo(() => (
+		zeroKeys ? (
+			<ZeroKeysPill onOpen={openSetup} />
+		) : (
+			!configured && (
+				<div className="pointer-events-auto mb-2 flex justify-center">
+					<button
+						type="button"
+						data-testid="setup-cta"
+						onClick={openSetup}
+						className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
+					>
+						Set up your models
+					</button>
+				</div>
+			)
+		)
+	), [zeroKeys, configured, openSetup]);
+	const hasDockOwner = Boolean(pending || pluginOwnsDock || activeProblem);
+	const dockComposer = useMemo(() => {
+		void hasDockOwner;
+		return readOnlyNotice ?? (
+			<ChatSessionComposer
+				// Stop aborts ANY in-flight turn (stream-reattach wave): the
+				// square renders while a reattached/wake turn runs too — the
+				// abort channel kills it server-side; stop() alone would
+				// only detach our view.
+				busy={busy}
+				value={textRef.current}
+				pendingInput={pendingTextInput}
+				clipboard={stableComposerClipboard}
+				revision={composerDraftRevision}
+				onChange={recordComposerText}
+				inputRef={composerInputRef}
+				onSend={onSendStable}
+				onStop={abortInFlightTurn}
+				sendAllowed={sendAllowed}
+				dictationActive={dictation.active}
+				onEscape={dictation.active ? dictation.cancel : undefined}
+				// The pause affordance (owner round 16): the placeholder
+				// IS the hint — empty state, exactly where Enter-on-empty
+				// applies.
+				nextProblem={nextReady}
+				onNext={sendNext}
+				placeholder={nextReady ? "Ask anything, or press Enter for the next one." : shape === "free" ? "Ask anything…" : undefined}
+			/>
+		);
+	}, [
+		hasDockOwner,
+		readOnlyNotice,
+		busy,
+		pendingTextInput,
+		stableComposerClipboard,
+		composerDraftRevision,
+		recordComposerText,
+		onSendStable,
+		abortInFlightTurn,
+		sendAllowed,
+		dictation.active,
+		dictation.cancel,
+		nextReady,
+		sendNext,
+		shape,
+	]);
+	const dockPluginPractice = useMemo(() => {
+		if (!activeProblem?.pluginProblem || !activeProblemOccurrence) return undefined;
+		return {
+			snapshot: activeProblem.pluginProblem,
+			occurrence: activeProblemOccurrence,
+			chatId,
+			draft: pluginProblemDraft(activeProblem.pluginProblem),
+			available: pluginProblemAvailability?.problemId === activeProblem.pluginProblem.problemId && pluginProblemAvailability.status === "available",
+			ready: !pluginReadOnly && !busy && !compacting && reconciliation === "ready",
+			reconciliation: activeProblemOf(canonicalMessages)?.pluginProblem?.problemId === activeProblem.pluginProblem.problemId ? reconciliation : "syncing" as const,
+			prepareSubmission: onPreparePluginProblemStable,
+			send,
+			preparing: submissionRunner.occupied,
+			compactionRunning: compacting,
+			onEscape: dictation.cancel,
+		};
+	}, [
+		activeProblem,
+		activeProblemOccurrence,
+		chatId,
+		pluginProblemDraft,
+		pluginProblemAvailability,
+		pluginReadOnly,
+		busy,
+		compacting,
+		reconciliation,
+		canonicalMessages,
+		onPreparePluginProblemStable,
+		send,
+		submissionRunner.occupied,
+		dictation.cancel,
+	]);
+
 	return (
-		<ChatActionsContext.Provider
-			value={{
-				chatId,
-				syncFromServer,
-				sendText: (t: string) => { void prepareText(t); },
-				openSetup: () => setSetupOpen(true),
-			}}
-		>
-		<SessionMermaidContext.Provider
-			value={{
-				openMermaid: setMermaidFocus,
-				openFigure: (svg, inverted) => setFigureFocus({ svg, inverted }),
-				openImage: image => setFigureFocus({ image }),
-				openTikz: tikz => setFigureFocus({ tikz }),
-			}}
-		>
+		<ChatActionsContext.Provider value={chatActionsValue}>
+		<SessionMermaidContext.Provider value={sessionMermaidValue}>
 		<JobsContext.Provider value={jobs}>
 		<SavedDispatchReturnsContext.Provider value={dispatchReturns}>
 		<CitationActionsContext.Provider value={citationActions}>
@@ -2489,7 +2930,7 @@ export function Chat({
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
 
-				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} history={{ renderFrom, gapStart: gap?.start, loadMore: loadOlder, begin: beginFind, finish: closeFindHistory, loadButton: loadOlderButton, followingButton: loadFollowingButton, restoreLoadFocus }} />
+				<MemoSessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} history={findHistory} />
 				<div ref={sessionFindScopeRef} data-page-main-body="" className="lh-chat-session-layout relative flex min-h-0 flex-1">
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
 					<SessionMessageNavigation onMissingTarget={revealSourceMessage} onJumpScroll={ignoreScrollEventAt} />
@@ -2522,20 +2963,17 @@ export function Chat({
 				<DockOverlay
 					statsPortalHostRef={sessionFindScopeRef}
 					viewReader={inputViewReader}
-					viewTargets={surfaceTarget ? { text: textTarget()!, answer: builtinTarget, thinking: thinkingTarget(), pluginQuestion: pluginQuestionTarget(), pluginProblem: pluginProblemTarget() } : undefined}
+					viewTargets={dockViewTargets}
 					pending={pending}
-					onPrepareBuiltin={prepareBuiltin}
+					onPrepareBuiltin={onPrepareBuiltinStable}
 					answerImageDraft={pending ? questionImageDraft(pending.key) : undefined}
 					practiceDraftKey={activeProblemOccurrence ? nativeSubmissionDraftKey(nativeMessages, activeProblemOccurrence) : undefined}
-					onBuiltinPendingInput={question => { const target = builtinTarget(question); return !!target && !!pluginManager?.hasPendingSubmissionInput(target); }}
-					onPrepareThinking={prepareThinking}
+					onBuiltinPendingInput={onBuiltinPendingInputStable}
+					onPrepareThinking={onPrepareThinkingStable}
 					pendingThinkingInput={pendingThinkingInput}
-					onPreparePluginQuestion={preparePluginQuestion}
+					onPreparePluginQuestion={onPreparePluginQuestionStable}
 					preparing={submissionRunner.occupied}
-					preparationStatus={<>
-						{(pluginOwnsDock || pending || activeProblem) && readOnlyNotice}
-						{preparationError && <p role="alert" className="px-4 py-2 text-sm text-destructive">{preparationError}</p>}
-					</>}
+					preparationStatus={dockPreparationStatus}
 					pluginQuestion={pendingPlugin}
 					pluginDraft={pendingPlugin ? pluginQuestionDraft(pendingPlugin) : undefined}
 					pluginDismissOnly={pluginDismissOnly}
@@ -2544,108 +2982,39 @@ export function Chat({
 					pluginReady={!pluginReadOnly && !busy && !compacting && reconciliation === "ready"}
 					onPluginMicAvailable={setPluginMicAvailable}
 					onPluginSend={send}
-					onPluginDismiss={async () => {
-						if (!canStartModelWork()) return;
-						if (pendingPlugin) await dismissPluginQuestion(pendingPlugin.occurrence, pendingPlugin.questionId);
-						else if (unreadablePlugin) await dismissPluginQuestion(unreadablePlugin.occurrence, unreadablePlugin.annotation.status === "unreadable" ? unreadablePlugin.annotation.identity?.questionId : undefined);
-					}}
+					onPluginDismiss={onPluginDismissStable}
 					unreadablePlugin={!!unreadablePlugin}
 					unavailableOccurrence={unreadablePlugin?.occurrence}
 					reconciliation={reconciliation}
-					onRetrySync={() => { void reconcile(); }}
+					onRetrySync={onRetrySyncStable}
 					initialQuestionDraft={pending ? questionDraft(pending.key)?.form : undefined}
-					onSaveQuestionDraft={(form) => { if (pending) saveQuestionDraft(pending.key, { form }); }}
+					onSaveQuestionDraft={onSaveQuestionDraftStable}
 					workingRef={workingRef}
 					practice={activeProblem}
-					pluginPractice={activeProblem?.pluginProblem && activeProblemOccurrence ? {
-						snapshot: activeProblem.pluginProblem, occurrence: activeProblemOccurrence, chatId, draft: pluginProblemDraft(activeProblem.pluginProblem),
-						available: pluginProblemAvailability?.problemId === activeProblem.pluginProblem.problemId && pluginProblemAvailability.status === "available",
-						ready: !pluginReadOnly && !busy && !compacting && reconciliation === "ready", reconciliation: activeProblemOf(canonicalMessages)?.pluginProblem?.problemId === activeProblem.pluginProblem.problemId ? reconciliation : "syncing",
-						prepareSubmission: preparePluginProblem, send, preparing: submissionRunner.occupied, compactionRunning: compacting, onEscape: dictation.cancel,
-					} : undefined}
+					pluginPractice={dockPluginPractice}
 					compactionRunning={compacting}
 					onSubmitThinking={submitThinking}
 					chatId={chatId}
 					onModelChange={recordSelectedModel}
-					plan={hasPlan ? <PlanMarginalia messages={messages} /> : undefined}
-					onOpenPlan={openPlan}
+					plan={dockPlan}
+					onOpenPlan={onOpenPlanStable}
 					requiresReveal={requiresReveal}
 					readingThinking={readingThinkingSeed.value}
 					readingThinkingRevision={readingThinkingSeed.revision}
-					onReadingThinking={(value) => { applyReadingThinking(value); if (pendingPlugin) pluginQuestionDraft(pendingPlugin).readingThinking = value; }}
+					onReadingThinking={onReadingThinkingStable}
 					phase={phases.at(-1) ?? "probe"}
 					turns={turns}
 					contextTokens={contextTokens}
-					cliContextWindow={cliContextWindowOf(nativeMessages)}
+					cliContextWindow={dockCliContextWindow}
 					pricing={pricing}
 					onReserve={reportDockReserve}
-					dictationSlot={<DictationBar dictation={dictation} disabled={pluginOwnsDock && (pluginDismissOnly || !pluginMicAvailable)} />}
-					dictationNotice={<DictationNotice {...dictation} />}
+					dictationSlot={dockDictationSlot}
+					dictationNotice={dockDictationNotice}
 					dictationCancel={dictation.cancel}
-					queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
-					setupCta={
-						zeroKeys ? (
-							<ZeroKeysPill onOpen={() => setSetupOpen(true)} />
-						) : (
-							!configured && (
-								<div className="pointer-events-auto mb-2 flex justify-center">
-									<button
-										type="button"
-										data-testid="setup-cta"
-										onClick={() => setSetupOpen(true)}
-										className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
-									>
-										Set up your models
-									</button>
-								</div>
-							)
-						)
-					}
-					composer={readOnlyNotice ?? (
-						<ChatSessionComposer
-							// Stop aborts ANY in-flight turn (stream-reattach wave): the
-							// square renders while a reattached/wake turn runs too — the
-							// abort channel kills it server-side; stop() alone would
-							// only detach our view.
-							busy={busy}
-							value={textRef.current}
-							pendingInput={pendingTextInput}
-							clipboard={composerClipboard}
-							revision={composerDraftRevision}
-							onChange={recordComposerText}
-							inputRef={composerInputRef}
-							onSend={onSend}
-							onStop={abortInFlightTurn}
-							sendAllowed={sendAllowed}
-							dictationActive={dictation.active}
-							onEscape={dictation.active ? dictation.cancel : undefined}
-							// The pause affordance (owner round 16): the placeholder
-							// IS the hint — empty state, exactly where Enter-on-empty
-							// applies.
-							nextProblem={nextReady}
-							onNext={sendNext}
-							placeholder={nextReady ? "Ask anything, or press Enter for the next one." : shape === "free" ? "Ask anything…" : undefined}
-						/>
-					)}
-					onSubmitAnswer={(output) => {
-						if (!pending || !canStartModelWork()) return;
-						// THE ANSWER IS THE QUESTION CALL'S TOOL RESULT (fork 1, owner
-						// 2026-09-26): one input event, one turn — the hook appends
-						// the optimistic graded result (the AnsweredCard shows at
-						// once) and the server's write-ahead persists it before the
-						// turn; the teacher's reaction streams below it. Dismissals
-						// ride the same callback (QuestionAnswerData.dismissed). The
-						// reading-thinking draft rides along (owner 2026-10-03) — the
-						// check answer is its only carrier.
-						saveQuestionDraft(pending.key, { readingThinking: readingThinkingRef.current });
-						const reading = readingThinkingRef.current.trim() || undefined;
-						// The pending-id effect clears this only when the question
-						// actually leaves. An offline preflight keeps the draft visible.
-						const send = () => submitAnswer(pending.tool, pending.toolCallId, reading ? { ...output, readingThinking: reading } : output, pending.key);
-						// Never wait for the helper. The server atomically appends new
-						// raw side updates with this main answer.
-						send();
-					}}
+					queuedSteers={dockQueuedSteers}
+					setupCta={dockSetupCta}
+					composer={dockComposer}
+					onSubmitAnswer={onSubmitAnswerStable}
 				/>
 				</Conversation>
 
@@ -2688,7 +3057,7 @@ export function Chat({
 				{planOpen && (surfaceTarget
 					? <SessionPlanPopup pageTarget={surfaceTarget} restored={planRestored} messages={messages} onClose={closePlan} nodeLink={planNodeLink} onFollowNode={followPlanNode} onDockChange={onPlanDockChange} />
 					: <PlanPopup messages={messages} onClose={closePlan} nodeLink={planNodeLink} onFollowNode={followPlanNode} />)}
-				<SelectionToolbar viewport={transcriptElement} pageTarget={surfaceTarget} actions={selectionActions} />
+				<MemoSelectionToolbar viewport={transcriptElement} pageTarget={surfaceTarget} actions={selectionActions} />
 				{citationEdit && (
 					<CitationCommentPopover
 						key={`${citationEdit.start}:${citationEdit.link}`}
@@ -2742,16 +3111,11 @@ export function Chat({
 		    deep-link. Save keeps the draft in the composer — it never sends
 		    (owner ruling 2026-10-09); Esc also keeps it (the dialog is
 		    closable by design — the gate is the server, not this modal). */}
-		<SetupDialog
+		<MemoSetupDialog
 			open={setupOpen}
 			returnFocusFallback={composerInputRef.current ?? undefined}
-			onClose={() => setSetupOpen(false)}
-			onDone={() => {
-				setSetupOpen(false);
-				// Save only saves (owner ruling 2026-10-09): the draft went
-				// home into the composer at refusal time and STAYS there —
-				// the learner sends it themselves.
-			}}
+			onClose={closeSetup}
+			onDone={closeSetup}
 		/>
 		</ChatActionsContext.Provider>
 	);
@@ -2887,7 +3251,7 @@ function TranscriptElementReporter({ onElement }: { onElement: (element: HTMLEle
 }
 
 /** Host-only composition/test seam; never part of the plugin SDK. */
-export function DockOverlay({
+export const DockOverlay = memo(function DockOverlay({
 	viewReader, viewTargets, unavailableOccurrence, statsPortalHostRef,
 	pending,
 	onPrepareBuiltin, onBuiltinPendingInput, onPrepareThinking, pendingThinkingInput, onPreparePluginQuestion, preparing, preparationStatus,
@@ -3257,6 +3621,7 @@ export function DockOverlay({
 	// effect below. Short windows scroll the reading/question/answer body;
 	// the stats/model toolbar remains outside that overflow viewport.
 	const [sbInset, setSbInset] = useState(0);
+	const lastNativeMarginRef = useRef<{ column: HTMLElement; margin: number } | null>(null);
 	const reportScrollbarInset = useCallback((inset: number) => {
 		setSbInset(inset);
 		const scroller = scrollRef.current;
@@ -3264,7 +3629,9 @@ export function DockOverlay({
 		if (!scroller || !column) return;
 		// If a cap leaves space outside the column, center in its padding
 		// alone. Otherwise include the native allowance in the right margin.
-		const margin = column.offsetWidth >= scroller.clientWidth ? inset : 0;
+		const margin = inset > 0 && column.offsetWidth >= scroller.clientWidth ? inset : 0;
+		if (lastNativeMarginRef.current?.column === column && lastNativeMarginRef.current.margin === margin) return;
+		lastNativeMarginRef.current = { column, margin };
 		column.style.setProperty("--lh-transcript-native-margin", `${margin}px`);
 		column.toggleAttribute("data-native-margin", margin > 0);
 	}, [scrollRef]);
@@ -3632,4 +3999,4 @@ export function DockOverlay({
 			</div>
 		</div>
 	);
-}
+});
