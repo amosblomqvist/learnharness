@@ -131,6 +131,9 @@ export function findReadingPosition(column: Element | null, scroller: HTMLElemen
 }
 
 const LOAD_OLDER_DISTANCE = 160;
+// StickToBottom targets one pixel before the physical end.
+const TAIL_TOLERANCE = 1;
+const scrollEnd = (scroller: HTMLElement) => Math.max(0, scroller.scrollHeight - scroller.clientHeight);
 
 const HISTORY_DECORATION = '[data-transcript-anchor], [data-history-load], .lh-transcript-space, [data-testid="transcript-prose-rule"]';
 
@@ -231,6 +234,7 @@ export function useHistoryViewport({
 		anchor: Element | null;
 		contentTop: number;
 		readerInitiated: boolean;
+		findTail: { top: number; escaped: boolean } | null;
 		button: HTMLButtonElement | null;
 		focusedButton: HTMLButtonElement | null;
 		column: Element | null;
@@ -264,14 +268,29 @@ export function useHistoryViewport({
 		pending.current = null;
 		const context = scrollContext.current;
 		const scroller = context?.scrollRef.current ?? scrollElement;
-		const keepBottomFollow = !saved.readerInitiated && context?.isAtBottom;
 		const retained = saved.anchor && scroller?.contains(saved.anchor) ? saved.anchor : null;
-		if (retained && scroller && !keepBottomFollow) {
+		if (retained && scroller) {
+			const sticky = context?.state;
+			const currentTop = scroller.scrollTop;
 			const unpin = pinHistoryInterval(saved.column, saved.measureAfter, saved.measureBefore);
 			const restoreNative = layoutLease.current;
-			const shift = anchorContentTop(scroller, retained) - saved.contentTop;
-			if (Math.abs(shift) > 0.5) {
-				scroller.scrollTop += shift;
+			const anchored = currentTop + anchorContentTop(scroller, retained) - saved.contentTop;
+			let top = anchored;
+			if (!saved.readerInitiated) {
+				// Prepare each Find batch before paint, even at the tail. A smooth
+				// resize must not move this viewport before the actual Find jump.
+				const end = scrollEnd(scroller);
+				const tail = saved.findTail;
+				const keptTail = tail && Math.abs(currentTop - tail.top) <= 0.5
+					&& (!sticky?.escapedFromLock || tail.escaped) && Math.abs(end - anchored) <= TAIL_TOLERANCE;
+				if (keptTail) top = end;
+				else if (sticky?.isAtBottom) context?.stopScroll();
+			}
+			if (Math.abs(top - currentTop) > 0.5) {
+				// Let the library recognize the Find compensation as an owned scroll,
+				// not a user gesture that might release or reacquire its lock.
+				if (!saved.readerInitiated && sticky) sticky.scrollTop = top;
+				else scroller.scrollTop = top;
 				ignoreScrollEventAt(scroller.scrollTop);
 			}
 			// Give the measured prefix one paint. Re-enable the browser's
@@ -323,6 +342,8 @@ export function useHistoryViewport({
 			anchor,
 			contentTop: scroller && anchor ? anchorContentTop(scroller, anchor) : 0,
 			readerInitiated,
+			findTail: !readerInitiated && scroller && Math.abs(scrollEnd(scroller) - scroller.scrollTop) <= TAIL_TOLERANCE
+				? { top: scroller.scrollTop, escaped: context?.state?.escapedFromLock ?? false } : null,
 			button: button ?? null,
 			focusedButton: button && button.ownerDocument.activeElement === button ? button : null,
 			column,

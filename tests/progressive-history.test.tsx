@@ -380,13 +380,15 @@ describe("progressive history", () => {
 		}
 	});
 
-	for (const finalLoad of ["keyboard", "background", "background at bottom"] as const) it(`fills a retained gap in batches and preserves focus on ${finalLoad} removal`, async () => {
+	for (const finalLoad of ["keyboard", "background", "background near bottom"] as const) it(`fills a retained gap in batches and preserves focus on ${finalLoad} removal`, async () => {
 		const messages = Array.from({ length: 60 }, (_, i) => row(`m${i}`, 5));
+		const sticky = { isAtBottom: false, escapedFromLock: true, set scrollTop(top: number) { host.scrollTop = top; } };
+		const stickyContext = { ...scrollContext, state: sticky, get isAtBottom() { return scrollContext.isAtBottom; } } as StickToBottomContext;
 		let defer = false, finishBatch: (() => void) | undefined;
 		function GapProbe() {
 			state = useProgressiveHistory(messages);
 			const control = useRef<HTMLButtonElement>(null), following = useRef<HTMLButtonElement>(null);
-			const context = useRef<StickToBottomContext>(scrollContext);
+			const context = useRef(stickyContext);
 			const gap = state.gap;
 			viewport = useHistoryViewport({ scrollElement: host, scrollContext: context, loadButton: control,
 				renderFrom: state.renderFrom, prepend: state.loadOlder, followingButton: following, gapStart: gap?.start,
@@ -414,8 +416,9 @@ describe("progressive history", () => {
 		Object.defineProperty(proto, "focus", { configurable: true, value(this: HTMLElement) { active = this; } });
 		Object.defineProperty(document, "activeElement", { configurable: true, get: () => active?.isConnected ? active : document.body });
 		Object.defineProperties(host, {
-			clientHeight: { value: 400, configurable: true },
+			clientHeight: { value: 1970, configurable: true },
 			clientTop: { value: 0, configurable: true },
+			scrollHeight: { get: () => (host.firstElementChild?.children.length ?? 0) * 300, configurable: true },
 			getBoundingClientRect: { value: () => ({ top: 0 } as DOMRect), configurable: true },
 		});
 		try {
@@ -441,17 +444,20 @@ describe("progressive history", () => {
 				if (finalLoad !== "keyboard" && last) {
 					(anchor as HTMLElement).focus();
 					defer = true;
+					const nearTail = finalLoad === "background near bottom";
+					if (nearTail) {
+						assert.equal(host.scrollHeight - host.clientHeight - host.scrollTop, 30);
+						scrollContext.isAtBottom = true;
+					}
 					await act(async () => viewport.loadOlder());
 					assert.ok(finishBatch);
 					assert.equal(state.gap?.start, previous, "the final batch is queued, not committed");
 					button.focus();
 					button.dispatchEvent(new window.Event("focusin", { bubbles: true }));
-					if (finalLoad === "background at bottom") scrollContext.isAtBottom = true;
-					const scrollTop = host.scrollTop;
 					await act(async () => finishBatch!());
-					if (scrollContext.isAtBottom) assert.equal(host.scrollTop, scrollTop, "manual compensation leaves bottom-follow in control");
+					if (nearTail) assert.equal(host.scrollHeight - host.clientHeight - host.scrollTop, 30, "near the end is not at the tail");
 				} else await act(async () => { button.click(); });
-				if (!scrollContext.isAtBottom) assert.equal(anchor.getBoundingClientRect().top, top);
+				assert.equal(anchor.getBoundingClientRect().top, top);
 				if (state.gap) {
 					assert.equal(state.gap.start, previous + 2);
 					assert.equal(document.activeElement, button);
@@ -466,6 +472,7 @@ describe("progressive history", () => {
 			else Reflect.deleteProperty(document, "activeElement");
 			Reflect.deleteProperty(host, "clientHeight");
 			Reflect.deleteProperty(host, "clientTop");
+			Reflect.deleteProperty(host, "scrollHeight");
 			Reflect.deleteProperty(host, "getBoundingClientRect");
 		}
 	});
@@ -545,56 +552,58 @@ describe("progressive history", () => {
 		assert.equal(anchor.getBoundingClientRect().top, -200);
 	});
 
-	it("restores the anchor when isAtBottom flips false mid-transition, and keeps bottom-follow when true", async () => {
-		let commitPrepend: (() => void) | null = null;
+	for (const [label, startingGap, interveningScroll] of [
+		["exact tail without giving up follow", 1, 0],
+		["inside the near-bottom zone without snapping to tail", 32, 0],
+		["after the reader moves up during an exact-tail transition", 1, 32],
+	] as const) it(`preserves the Find prepend anchor at ${label}`, async () => {
+		let commitPrepend!: () => void;
+		const sticky = { isAtBottom: true, escapedFromLock: false, set scrollTop(top: number) { host.scrollTop = top; } };
+		const context = { ...scrollContext, isAtBottom: true, state: sticky,
+			stopScroll: () => { releases++; sticky.isAtBottom = false; sticky.escapedFromLock = true; },
+		} as StickToBottomContext;
 		function DeferredProbe({ messages }: { messages: Row[] }) {
 			state = useProgressiveHistory(messages);
 			const control = useRef<HTMLButtonElement>(null);
-			const context = useRef<StickToBottomContext>(scrollContext);
+			const scroll = useRef(context);
 			viewport = useHistoryViewport({
-				scrollElement: host,
-				scrollContext: context,
-				loadButton: control,
-				renderFrom: state.renderFrom,
+				scrollElement: host, scrollContext: scroll, loadButton: control, renderFrom: state.renderFrom,
 				prepend: () => { commitPrepend = state.loadOlder; },
 			});
 			return <>
-				{state.renderFrom > 0 && <button ref={control} onClick={viewport.loadOlderFromScroll}>Load earlier messages</button>}
-				{messages.slice(state.renderFrom).map((m) => <div key={m.id} data-row={m.id} ref={(el) => {
-					if (el) el.getBoundingClientRect = () => ({ top: Array.from(host.children).indexOf(el) * 300 - host.scrollTop } as DOMRect);
+				{state.renderFrom > 0 && <button ref={control}>Load earlier messages</button>}
+				{messages.slice(state.renderFrom).map(m => <div key={m.id} data-row={m.id} ref={el => {
+					if (el) el.getBoundingClientRect = () => {
+						const top = Array.from(host.children).indexOf(el) * 300 - host.scrollTop;
+						return { top, bottom: top + 300 } as DOMRect;
+					};
 				}}>{m.id}</div>)}
 			</>;
 		}
-
-		// Case 1: isAtBottom flips true -> false before commit.
-		scrollContext.isAtBottom = true;
-		host.scrollTop = 900;
-		root = (await import("react-dom/client")).createRoot(host);
-		await act(async () => { root!.render(<DeferredProbe messages={sampleHistory()} />); });
-		const anchor = host.querySelector('[data-row="m4"]')!;
-
-		await act(async () => { viewport.loadOlder(); });
-		scrollContext.isAtBottom = false;
-		host.scrollTop = 400;
-		assert.equal(anchor.getBoundingClientRect().top, -100);
-
-		await act(async () => { commitPrepend!(); });
-		assert.equal(state.renderFrom, 2);
-		assert.equal(host.scrollTop, 1000);
-		assert.equal(anchor.getBoundingClientRect().top, -100);
-
-		// Case 2: isAtBottom stays true throughout transition -> keep bottom-follow.
-		await act(async () => { root!.unmount(); });
-		root = null;
-		commitPrepend = null;
-		scrollContext.isAtBottom = true;
-		host.scrollTop = 900;
-		root = (await import("react-dom/client")).createRoot(host);
-		await act(async () => { root!.render(<DeferredProbe messages={sampleHistory()} />); });
-		await act(async () => { viewport.loadOlder(); });
-		await act(async () => { commitPrepend!(); });
-		assert.equal(state.renderFrom, 2);
-		assert.equal(host.scrollTop, 900);
+		Object.defineProperties(host, {
+			clientTop: { value: 0, configurable: true },
+			clientHeight: { value: 600, configurable: true },
+			scrollHeight: { get: () => host.children.length * 300, configurable: true },
+		});
+		host.getBoundingClientRect = () => ({ top: 0 } as DOMRect);
+		try {
+			root = (await import("react-dom/client")).createRoot(host);
+			await act(async () => { root!.render(<DeferredProbe messages={sampleHistory()} />); });
+			host.scrollTop = host.scrollHeight - host.clientHeight - startingGap;
+			const anchor = host.querySelector('[data-row="m10"]')!;
+			await act(async () => { viewport.loadOlder(); });
+			// The library's public bottom indicator is still true in every case.
+			host.scrollTop -= interveningScroll;
+			const before = anchor.getBoundingClientRect().top;
+			await act(async () => { commitPrepend(); });
+			assert.equal(state.renderFrom, 2);
+			const atTail = startingGap === 1 && interveningScroll === 0;
+			assert.equal(host.scrollHeight - host.clientHeight - host.scrollTop, atTail ? 0 : startingGap + interveningScroll);
+			assert.equal(anchor.getBoundingClientRect().top - before, atTail ? -1 : 0);
+			assert.equal(releases, atTail ? 0 : 1);
+		} finally {
+			for (const property of ["clientTop", "clientHeight", "scrollHeight"]) Reflect.deleteProperty(host, property);
+		}
 	});
 
 	it("reveals unmounted same-session citations and ignores the resulting jump scroll", async () => {
