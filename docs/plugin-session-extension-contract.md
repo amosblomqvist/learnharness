@@ -292,7 +292,8 @@ contract, but does not cover the page. Its nonblank title also appears in the ho
 caption. The host chooses initial placement; the learner may drag and resize it.
 Its focused controls own their keys. Main covers and global modals stay in front.
 The exception is `openSideQuestion` from a control inside a cover: it stays in front of
-that cover without making it inactive, and later covers and global modals still win.
+that cover without making it inactive, also after either is pinned and unpinned. Later
+covers and global modals still win. It closes when its control leaves the page.
 
 `dockable` defaults to false and applies only at open time. The host offers Pin only
 when it can show the exact page's matching companion. Pin moves the live content

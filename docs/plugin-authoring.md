@@ -773,7 +773,7 @@ The plugin owns values and persistence; feed accepted values back through `updat
 | `openDialog` | Accessible `title`, `content`, optional `onClose` |
 | `openSurface` | Accessible `title`, `content`; optional `background`, `onClose`; optional explicit live-view target and `dockable` opening option |
 | `openFloatingWindow` | Accessible `title` and visible caption, `content`, optional `onClose`; optional explicit live-view target and `dockable` opening option |
-| `openSideQuestion` | Controlled `messages`, `draft`, `onDraftChange`, `onAsk`, `onStop`; optional `answering`, `partial`, `error`, `actions`, `onClose` and `dockable` opening option |
+| `openSideQuestion` | Controlled `messages`, `draft`, `onDraftChange`, `onAsk`, `onStop`; optional `title`, `answering`, `partial`, `error`, `onRetry`, `actions`, `readOnlyReason`, `onClose` and `dockable` opening option |
 | `openSidePanel` | Ad hoc entry: accessible `title` (tab label), `content`, optional `onClose`; optional explicit live-view target |
 
 Mount methods take a container before props; `openMenu`, `openPopover` and `openSideQuestion` take an anchor. See the types
@@ -1078,14 +1078,25 @@ on the tab is a real close. Don't add a second copy of the widget or its chrome.
 An ad hoc opening remains temporary even when pinned.
 
 **Side questions.** `ctx.ui.openSideQuestion(anchor, props, {signal})` opens the app's
-own Side question window from a visible control, over a conversation your plugin owns,
-for example a [managed agent](#managed-conversational-agents). It opens at the top right
-of the page, below its controls. The host renders and places
-it; it makes no model call and saves nothing. Update `messages`, `partial` and `answering`
-as the reply arrives. `onAsk` returns `false` to keep the draft; **Retry answer** calls it
-again with the last question. Opened from a control inside a surface, the window stays in
-front of that surface and closes with the content that owns the control. A surface opened
-later covers it.
+own Side question window over a conversation your plugin owns, for example a
+[managed agent](#managed-conversational-agents). The host renders and places the window,
+including dictation. It makes no model call and saves nothing, so update `messages`,
+`partial` and `answering` as the reply arrives, and keep `draft` yourself.
+
+- `anchor` is a visible button on the current page, or an element containing it. A control
+  outside the page throws. Don't use one in a menu or popover: the window closes with it.
+- The window opens at the top right, below the page's controls. Opened from inside a
+  surface, it stays in front of that surface, including when the learner pins or unpins
+  either one. A surface opened later covers it.
+- It closes when the anchor is removed from the page or the content that owns it ends.
+  That and `dispose()` don't call `onClose`. When the learner closes it while dictating,
+  the words reach `onDraftChange` first.
+- `onAsk` returns `false` to keep the draft. **Retry answer** appears only with `onRetry`,
+  while the last question has no reply.
+- `actions` are buttons above the input. Plain **Tab** moves from the input through
+  **Retry answer** and the enabled actions, then back.
+- `readOnlyReason` shows your text instead of the input, dictation, Send and Retry, for a
+  conversation that can't continue. Your `actions` stay.
 
 #### Registered page windows
 

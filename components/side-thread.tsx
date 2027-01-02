@@ -77,14 +77,19 @@ function SideInputMeter({ levelRef }: { levelRef?: { current: number } }) {
 
 /** #451's companion body, rendering the durable raw messages supplied by
  * #487's service. There is no sharing toggle, generated note, or deletion. */
-export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onDraftChange, readOnlyReason, onAsk, onStop, onExpand, onFloat, onClose, onCurrentStep, onDragStart, pin, inputActions, docked = false }: {
+export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onDraftChange, readOnlyReason, onAsk, onStop, onExpand, onFloat, onClose, onCurrentStep, onDragStart, title = "Side question", pin, inputActions, docked = false, retryable = true, viewOnly }: {
 	state: SideThreadState; chatId?: string; onDragStart?: (event: React.PointerEvent<HTMLElement>) => void;
-	/** Replaces the native dock control, for a window with its own pinning. */
+	title?: string;
+	/** A plugin's window: replaces the native dock control, and the window owns pinning and focus. */
 	pin?: ReactNode;
 	inputActions?: ReactNode;
 	/** Another owner's panel already draws the caption. */
 	docked?: boolean;
+	retryable?: boolean;
+	/** Shown instead of the input and its controls. */
+	viewOnly?: string;
 } & SideThreadHandlers) {
+	const native = pin === undefined;
 	const controller = useOptionalInteractionLayers();
 	const panelChrome = useRightPanelChrome();
 	const [question, setQuestion] = useState(draft || state.failedQuestion || "");
@@ -101,7 +106,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 	}, [draft]);
 	const inputRef = useRef<HTMLTextAreaElement>(null);
 	const scrollRef = useRef<HTMLDivElement>(null);
-	useEffect(() => { if (!state.restored && isInteractionScopeEligible(inputRef.current, controller)) inputRef.current?.focus({ preventScroll: true }); }, [state.mode, state.restored, controller]);
+	useEffect(() => { if (native && !state.restored && isInteractionScopeEligible(inputRef.current, controller)) inputRef.current?.focus({ preventScroll: true }); }, [native, state.mode, state.restored, controller]);
 	useEffect(() => {
 		const scroll = scrollRef.current;
 		if (scroll && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 160) scroll.scrollTop = scroll.scrollHeight;
@@ -121,7 +126,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 	};
 	const last = state.messages.at(-1);
 	return (
-		<div className="flex min-h-0 flex-1 flex-col gap-3" data-testid="side-thread" data-dictation-scope="" onKeyDown={(event) => {
+		<div className="flex min-h-0 flex-1 flex-col gap-3" data-testid="side-thread" data-native-side-thread={native ? "" : undefined} data-dictation-scope="" onKeyDown={(event) => {
 				if (!isInteractionScopeEligible(event.currentTarget, controller)) return;
 				if (dictation && !focusKeepsKey(event.nativeEvent) && actionForBinding(eventBinding(event.nativeEvent)) === "toggle-dictation") {
 					event.preventDefault(); event.stopPropagation(); dictation.toggle();
@@ -132,12 +137,12 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 					event.stopPropagation();
 				}
 			}}>
-			{!panelChrome && !docked && <FloatingWindowHeader title="Side question" testId="side-thread-header" startDrag={onDragStart}
+			{!panelChrome && !docked && <FloatingWindowHeader title={title} testId="side-thread-header" startDrag={onDragStart}
 				icon={<MessageCircleQuestion aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />}
-				actions={pin !== undefined ? pin : <FloatingPinButton unpin={state.mode === "panel"} label={state.mode === "popover" ? "Dock side conversation" : "Float side conversation"}
+				actions={!native ? pin : <FloatingPinButton unpin={state.mode === "panel"} label={state.mode === "popover" ? "Dock side conversation" : "Float side conversation"}
 					title={state.mode === "popover" ? "Pin to side" : "Unpin to float"} onClick={state.mode === "popover" ? onExpand : onFloat} />}
 				close={onClose} closeLabel="Close side conversation" />}
-			<div ref={scrollRef} data-side-scroll="" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto font-prose">
+			<div ref={scrollRef} data-side-scroll="" {...(viewOnly === undefined ? {} : { tabIndex: -1, "data-plugin-initial-focus": "" })} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto font-prose outline-none">
 				{state.messages.map((message) => (
 					<div key={message.id} data-testid={message.role === "user" ? "side-learner-message" : "side-helper-message"} className={message.role === "user" ? "ml-auto flex w-fit max-w-[70%] flex-col gap-1.5 rounded-xl bg-muted px-3 py-2 text-sm [overflow-wrap:anywhere]" : "flex flex-col gap-1.5 text-sm"}>
 						{message.quotes?.map((quote, index) => <Passage key={index} text={quote} citation={collectCitations(message.quoteCitations?.[index] ?? "")[0]?.citation} />)}
@@ -152,8 +157,8 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 					{state.streamText ? <MessageResponse streaming>{state.streamText}</MessageResponse> : <BrailleSpinner label="Answering" />}
 				</div>}
 				{state.error && <p role="alert" className="text-xs text-destructive">{state.error}</p>}
-				{!state.answering && (last?.role === "user" || (last?.role === "assistant" && last.error !== undefined)) && (
-					<button type="button" disabled={readOnlyReason != null} className="self-start font-ui text-xs text-muted-foreground enabled:hover:text-foreground disabled:opacity-40" onClick={() => void onAsk("", true)}>Retry answer</button>
+				{retryable && !state.answering && (last?.role === "user" || (last?.role === "assistant" && last.error !== undefined)) && (
+					<button type="button" data-testid="side-retry" disabled={readOnlyReason != null} className="self-start font-ui text-xs text-muted-foreground enabled:hover:text-foreground disabled:opacity-40" onClick={() => void onAsk("", true)}>Retry answer</button>
 				)}
 			</div>
 			<div className="flex flex-col gap-1.5 font-prose">
@@ -161,10 +166,11 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 					Go to current step <ArrowRight aria-hidden="true" className="size-3.5" />
 				</button>}
 				{state.pendingPassage && <Passage text={state.pendingPassage.text} chatId={chatId} sourceMessageId={state.pendingPassage.sourceMessageId} selector={state.pendingPassage.selector} />}
+				{viewOnly !== undefined && <p data-testid="side-view-only" className="font-ui text-xs text-muted-foreground">{viewOnly}</p>}
 				{dictation && <DictationNotice {...dictation} />}
 				{readOnlyReason != null && <p className="font-ui text-xs text-muted-foreground">This session is read-only. {readOnlyReason}</p>}
 				{inputActions}
-				<div className="flex items-end gap-1.5">
+				{viewOnly === undefined && <div className="flex items-end gap-1.5">
 					<div data-testid="side-composer-surface" className="relative min-w-0 flex-1 rounded-[10px] border bg-card focus-within:border-primary/50">
 					<Textarea ref={inputRef} aria-label="Side question" data-testid="side-thread-input" className="min-h-9 resize-none border-0 bg-transparent pr-14 font-prose text-sm shadow-none focus-visible:ring-0 dark:bg-transparent" rows={1}
 						value={question} maxLength={SIDE_QUESTION_MAX_CHARS} placeholder={sideThreadPlaceholder(state)} onChange={(event) => changeDraft(event.target.value)}
@@ -188,7 +194,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 						className={`flex size-9 shrink-0 items-center justify-center rounded-[10px] transition-colors ${state.answering ? "bg-secondary text-foreground hover:bg-accent" : "bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40"}`}>
 						{state.answering ? <Square aria-hidden="true" className="size-4" /> : <CornerDownLeft aria-hidden="true" className="size-5" />}
 					</button>
-				</div>
+				</div>}
 			</div>
 		</div>
 	);

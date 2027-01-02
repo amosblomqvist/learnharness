@@ -275,22 +275,29 @@ export interface PluginSideQuestionMessage {
 /** The app's own Side question window over a conversation the plugin owns. The
  * host renders and places it; it starts no model call and saves nothing. */
 export interface PluginSideQuestionProps {
+	/** Names the window and its right-panel tab. Default "Side question". */
+	title?: string;
 	/** Finished messages, oldest first. */
 	messages: readonly PluginSideQuestionMessage[];
 	/** Shows Stop instead of Send and blocks another question. */
 	answering?: boolean;
 	/** The reply so far, while answering. */
 	partial?: string;
-	/** Inline failure. The host offers Retry answer when a question has no reply. */
+	/** Inline failure. */
 	error?: string;
 	draft: string;
 	onDraftChange: PluginUiCallback<string>;
-	/** Send, or Retry answer with the last question. Resolve false to keep the draft. */
+	/** Send. Return or resolve false to keep the draft. */
 	onAsk: (question: string) => boolean | Promise<boolean>;
+	/** Adds Retry answer while the last question has no reply. */
+	onRetry?: () => void | Promise<void>;
 	onStop: () => void | Promise<void>;
 	/** Quiet buttons above the input, in order. Reusing a key keeps the button's
 	 * focus when its action changes; a disabled button keeps it too. */
 	actions?: readonly { key: string; label: string; title?: string; disabled?: boolean; onSelect: () => void | Promise<void> }[];
+	/** Shows this text instead of the input, dictation, Send and Retry answer.
+	 * `actions` stay. */
+	readOnlyReason?: string;
 	/** User close only, not an asynchronous veto. */
 	onClose?: () => void | Promise<void>;
 }
@@ -460,9 +467,10 @@ export interface PluginUi {
 	openFloatingWindow(props: PluginFloatingWindowProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginFloatingWindowProps>;
 	/** Open a floating window on the exact live page identified by target. */
 	openFloatingWindow(target: PluginSurfaceTarget, props: PluginFloatingWindowProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginFloatingWindowProps>;
-	/** Open the native Side question window from a visible control, at the top right
-	 * of the current page below its controls. Opened from inside a surface, it stays in front of that surface and
-	 * closes with the content that owns the control. */
+	/** Open the native Side question window from a visible control on the current
+	 * page, at the top right below the page's controls. Opened from inside a
+	 * surface, it stays in front of that surface. It closes when the control is
+	 * removed from the page. */
 	openSideQuestion(anchor: HTMLElement, props: PluginSideQuestionProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginSideQuestionProps>;
 	/** Open a nonmodal entry in the current page's shared right panel. Its body
 	 * reflows beside the page; inactive tabs retain mounted content. Page departure,

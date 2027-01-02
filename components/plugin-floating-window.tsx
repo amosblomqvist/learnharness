@@ -5,6 +5,7 @@ import type { PluginFloatingWindowProps } from "@/src/core";
 import { PageWidgetPin, useWidgetDocked, type DockablePageWidget } from "./dockable-page-widget";
 import { FloatingWindow, FloatingWindowHeader } from "./floating-window";
 import { fitFloatingFrame, type FloatingFrame, type FloatingViewport } from "./floating-window-geometry";
+import { closestThroughShadow, containsThroughShadow } from "./focus-origin";
 import { InteractionLayerOwner, isInteractionElementVisible, useInteractionLayer, type CloseOutcome } from "./interaction-layers";
 import type { SurfaceBoundary } from "./plugin-surface-targets";
 import { enterRegion } from "./plugin-surface-shell";
@@ -47,12 +48,13 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 	const controller = boundary.controller;
 	const docked = useWidgetDocked(dock);
 	const initialFrame = useRef<ReturnType<typeof fitFloatingFrame>>(undefined);
-	const [overSurface] = useState(() => !!anchor && !!boundary.stack?.contains(anchor));
+	// Read live: pinning moves the surface that holds the control.
+	const overSurface = useCallback(() => !!anchor && !!boundary.stack && containsThroughShadow(boundary.stack, anchor), [anchor, boundary]);
 	const place = useCallback((_box: HTMLElement, viewport: FloatingViewport) => {
 		if (anchor) {
 			const { top, right } = boundary.body.getBoundingClientRect();
 			// A surface has its own close button in that corner.
-			const close = overSurface ? anchor.closest("[data-plugin-session-surface]")?.querySelector("[data-page-surface-corner-close]")?.getBoundingClientRect().bottom ?? 0 : 0;
+			const close = overSurface() ? closestThroughShadow(anchor, "[data-plugin-session-surface]")?.querySelector("[data-page-surface-corner-close]")?.getBoundingClientRect().bottom ?? 0 : 0;
 			return placeBelowControls(viewport, { top: Math.max(top, close), right });
 		}
 		initialFrame.current ??= defaultPluginFloatingFrame(boundary, viewport);
@@ -66,8 +68,11 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 		try { enterRegion(boundary, box.current, false, true); }
 		finally { entering.current = false; }
 	};
+	// Unpinning the control's surface puts it on top again. Register after it,
+	// so the window stays in front.
+	const [behind, setBehind] = useState(false);
 	const layer = useInteractionLayer({ kind: "view", id, rootRef: root, portalRef: popup,
-		enabled: !docked && !signal.aborted && !boundary.signal.aborted,
+		enabled: !behind && !docked && !signal.aborted && !boundary.signal.aborted,
 		ownerId: controller.ownerOf(boundary.body)?.id ?? null,
 		// A nonmodal float owns keys while focus is in it. It doesn't make a
 		// click into the uncovered page, sidebar, or companion inert.
@@ -76,10 +81,14 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 		isAvailable: () => {
 			if (!isInteractionElementVisible(root.current)) return false;
 			const { activeElement, body } = root.current.ownerDocument;
-			return entering.current || root.current.contains(activeElement) || (overSurface && (!activeElement?.isConnected || activeElement === body));
+			return entering.current || root.current.contains(activeElement) || (overSurface() && (!activeElement?.isConnected || activeElement === body));
 		},
 		focusInitial, onClose: requestClose,
 	});
+	const owner = anchor && controller.ownerOf(anchor);
+	const covered = !!owner && owner.kind === "view" && layer.order > 0 && owner.order > layer.order;
+	useLayoutEffect(() => { setBehind(covered); }, [covered]);
+	const raised = !!anchor && !docked && controller.getSnapshot().some(below => below.coversPage && below.order < layer.order && !!boundary.stack?.contains(below.rootRef.current));
 	useLayoutEffect(() => {
 		beforeDispose.current = () => {
 			if (docked || boundary.signal.aborted || controller.getActiveModal() || !isInteractionElementVisible(root.current) || !root.current.contains(root.current.ownerDocument.activeElement)) return;
@@ -87,17 +96,24 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 			const layers = controller.getSnapshot();
 			queueMicrotask(() => {
 				if (boundary.signal.aborted || controller.getFocusRevision() !== revision || controller.getSnapshot().some(layer => !layers.includes(layer))) return;
-				if (controller.isElementEligible(opener)) opener!.focus({ preventScroll: true });
-				else enterRegion(boundary, boundary.body, true);
+				if (controller.isElementEligible(opener)) {
+					opener!.focus({ preventScroll: true });
+					const active = opener!.ownerDocument.activeElement;
+					if (!anchor || (active && active !== active.ownerDocument.body && containsThroughShadow(active, opener!))) return;
+				}
+				// The control is gone or can't hold focus: keep the keys with its surface.
+				const source = anchor && (closestThroughShadow(anchor, "[data-plugin-session-surface]") ?? controller.getSnapshot()
+					.findLast(layer => layer.id !== id && layer.kind === "view" && !!boundary.stack?.contains(layer.rootRef.current))?.rootRef.current) as HTMLElement | null | undefined;
+				enterRegion(boundary, controller.isElementEligible(source ?? null) ? source! : boundary.body, true);
 			});
 		};
 		return () => { beforeDispose.current = undefined; };
-	}, [beforeDispose, boundary, controller, docked, opener]);
+	}, [anchor, beforeDispose, boundary, controller, docked, id, opener]);
 	const enterWhenPlaced = () => {
 		if (passive || docked || entered.current || controller.getActiveModal() || !isInteractionElementVisible(box.current)) return;
 		const foreground = controller.getTopLayerFor(box.current);
 		if (foreground && foreground.id !== id && !foreground.rootRef.current?.hasAttribute("data-plugin-floating-window")
-			&& !(overSurface && foreground.rootRef.current?.contains(anchor!))) return;
+			&& !(overSurface() && foreground.rootRef.current && containsThroughShadow(foreground.rootRef.current, anchor!))) return;
 		entered.current = true;
 		focusInitial();
 	};
@@ -116,7 +132,7 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 	return <InteractionLayerOwner.Provider value={docked ? null : id}>
 		<div ref={root} data-plugin-floating-window="" data-plugin-shortcut-owner={pluginId} data-plugin-shortcut-view={viewId} data-interaction-layer={docked ? undefined : id}
 			className={docked ? "flex min-h-0 flex-1 flex-col" : "pointer-events-none absolute inset-0 z-[60]"}
-			style={overSurface && !docked ? { zIndex: pageSurfaceRank(layer.order) } : undefined}>
+			style={raised ? { zIndex: pageSurfaceRank(layer.order) } : undefined}>
 			<FloatingWindow boxRef={box} title={title} place={place} zIndex={layer.order} observeAnchor={anchor && observeAnchor} className={anchor && docked ? "pointer-events-auto p-3" : "pointer-events-auto"} avoidWindowControls onPlaced={onPlaced} initialFrame={rememberedFrame} onFrameCommit={onFrameCommit}
 				testId="plugin-floating-window" resizeTestPrefix="plugin-floating-resize" docked={docked}>
 				{drag => typeof children === "function" ? children(drag, docked) : <>

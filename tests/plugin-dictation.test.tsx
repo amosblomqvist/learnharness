@@ -369,8 +369,8 @@ async function sideWindow() {
 	const f = await fixture(), scope = new AbortController(), warmRequests = f.state.tokens;
 	const asked: string[] = [], changes: string[] = [], failures: unknown[] = [];
 	const finishBeforeClose: { current?: () => Promise<void> } = {};
-	const model = { draft: "", write: undefined as ((text: string) => Promise<void>) | undefined, reply: undefined as Promise<boolean> | undefined };
-	const render = () => f.render(<PluginSideQuestion anchor={document.body} docked={false} pin={null} startDrag={() => {}}
+	const model = { draft: "", readOnlyReason: undefined as string | undefined, write: undefined as ((text: string) => Promise<void>) | undefined, reply: undefined as Promise<boolean> | undefined };
+	const render = () => f.render(<PluginSideQuestion title="Side question" readOnlyReason={model.readOnlyReason} anchor={document.body} docked={false} pin={null} startDrag={() => {}}
 		signal={scope.signal} finishBeforeClose={finishBeforeClose} close={() => {}} report={err => failures.push(err)}
 		messages={[]} draft={model.draft} onDraftChange={text => { changes.push(text); return model.write?.(text); }}
 		onAsk={text => { asked.push(text); return model.reply ?? true; }} onStop={() => {}} />);
@@ -438,6 +438,17 @@ test("a side window's card signal discards buffered speech and retires a pending
 	assert.deepEqual(f.asked, []);
 	assert.deepEqual(f.changes, []);
 	assert.deepEqual(f.state.core, []);
+});
+
+test("a side window turning read-only ends its recording and never hands the shortcut to the main mic", async () => {
+	const f = await sideWindow();
+	await act(async () => f.mic().click());
+	assert.equal(isDictationActive(), true);
+	f.model.readOnlyReason = "This card was deleted."; await f.render();
+	assert.equal(isDictationActive(), false); assert.equal(f.state.stops, 1);
+	document.querySelector<HTMLElement>("[data-side-scroll]")!.focus();
+	await f.event("toggle-dictation");
+	assert.equal(f.core.phase, "idle"); assert.equal(isDictationActive(), false);
 });
 
 test("opening more side questions preserves the warmed token without requesting microphone access", async () => {

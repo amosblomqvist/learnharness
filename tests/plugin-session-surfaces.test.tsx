@@ -221,9 +221,9 @@ it("a side question opened from a surface stays in front of it, keeps it active 
 	let icon!: HTMLButtonElement;
 	const review = await f.open("Review", container => { anchor = document.createElement("div"); icon = document.createElement("button"); anchor.append(icon); container.append(anchor); });
 	const asked: string[] = [], drafts: string[] = [];
-	let closed = 0, actions = 0;
+	let closed = 0, actions = 0, retried = 0;
 	const props = { messages: [] as { role: "user" | "assistant"; text: string }[], draft: "Why?", onDraftChange: (text: string) => { drafts.push(text); }, onAsk: (question: string) => { asked.push(question); return true; },
-		onStop() {}, actions: [{ label: "Save it", onSelect: () => { actions++; } }], onClose: () => { closed++; } };
+		onRetry: () => { retried++; }, onStop() {}, actions: [{ key: "save", label: "Save it", onSelect: () => { actions++; } }], onClose: () => { closed++; } };
 	const caller = new AbortController();
 	let handle!: ReturnType<PluginUi["openSideQuestion"]>;
 	const open = () => act(async () => { icon.focus(); handle = f.ui.openSideQuestion(anchor, props, { signal: caller.signal }); });
@@ -244,13 +244,14 @@ it("a side question opened from a surface stays in front of it, keeps it active 
 	const buttons = [...box()!.querySelectorAll<HTMLElement>("button")];
 	await act(async () => { buttons.find(button => button.textContent === "Retry answer")!.click(); });
 	await act(async () => { buttons.find(button => button.textContent === "Save it")!.click(); });
-	assert.deepEqual(asked, ["Why?", "Why?"]); assert.equal(actions, 1);
+	assert.equal(retried, 1); assert.deepEqual(asked, ["Why?"], "Retry is its own callback"); assert.equal(actions, 1);
 	await act(async () => handle.update({ actions: [{ key: "save", label: "Saving…", disabled: true, onSelect: () => { actions++; } }, { key: "discard", label: "Discard", onSelect() {} }] }));
 	const saving = [...box()!.querySelectorAll("button")].find(button => button.textContent === "Saving…")!;
 	await act(async () => { saving.click(); });
 	assert.equal(saving.getAttribute("aria-disabled"), "true"); assert.equal(saving.disabled, false, "a disabled native button would lose focus"); assert.equal(actions, 1);
 	assert.deepEqual([...box()!.querySelectorAll("button")].map(button => button.textContent).filter(label => label === "Saving…" || label === "Discard"), ["Saving…", "Discard"]);
 	assert.throws(() => handle.update({ actions: [{ key: "save", label: " ", onSelect() {} }] }), /nonblank label/);
+	assert.throws(() => handle.update({ actions: ["a", "a"].map(key => ({ key, label: key, onSelect() {} })) }), /keys must be unique/);
 
 	field.focus();
 	let dialog!: { dispose(): void };
@@ -270,6 +271,135 @@ it("a side question opened from a surface stays in front of it, keeps it active 
 	await open();
 	await act(async () => review.dispose());
 	assert.equal(box(), null); assert.equal(closed, 1, "losing its owner is not a user close");
+}));
+
+const sideBox = () => document.querySelector<HTMLElement>("[data-testid='plugin-floating-window']");
+const sideField = () => sideBox()!.querySelector<HTMLTextAreaElement>("[data-testid='side-thread-input']");
+const sideButton = (label: string) => [...sideBox()!.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === label || button.getAttribute("aria-label") === label);
+const sideProps = { messages: [] as { role: "user" | "assistant"; text: string }[], draft: "", onDraftChange() {}, onAsk: () => true, onStop() {} };
+const pressTab = (target: Element) => act(async () => {
+	const event = new window.Event("keydown", { bubbles: true, cancelable: true });
+	target.dispatchEvent(Object.assign(event, { key: "Tab" }));
+});
+/** A surface holding a wrapper with one button, as a plugin's mountButton slot. */
+async function sideSource(f: Fixture, dockable = false) {
+	const slot = document.createElement("div"), button = document.createElement("button"), caller = new AbortController();
+	slot.append(button);
+	await act(async () => { f.ui.openSurface({ title: "Review", content(root) { root.append(document.createElement("input"), slot); } }, { signal: caller.signal, dockable }); });
+	return { slot, button, caller };
+}
+
+it("a side question's title, Retry answer and read-only view follow its props", async () => withFixture(async f => {
+	const { slot, caller } = await sideSource(f);
+	let handle!: ReturnType<PluginUi["openSideQuestion"]>;
+	await act(async () => { handle = f.ui.openSideQuestion(slot, { ...sideProps, messages: [{ role: "user", text: "Why?" }] }, { signal: caller.signal }); });
+	const name = () => sideBox()!.getAttribute("aria-label");
+	assert.equal(name(), "Side question");
+	assert.equal(sideButton("Retry answer"), undefined, "no Retry without onRetry");
+	await act(async () => handle.update({ title: "Ser and estar", onRetry() {} }));
+	assert.equal(name(), "Ser and estar");
+	assert.ok(sideBox()!.querySelector("[data-testid='side-thread-header']")!.textContent!.includes("Ser and estar"));
+	assert.ok(sideButton("Retry answer"));
+	await act(async () => handle.update({ title: undefined, readOnlyReason: "This card was deleted.", actions: [{ key: "open", label: "Open card", onSelect() {} }] }));
+	assert.equal(name(), "Side question");
+	assert.ok(sideBox()!.textContent!.includes("This card was deleted."));
+	assert.ok(sideBox()!.textContent!.includes("Why?"));
+	for (const label of ["Retry answer", "Send side question", "Start side dictation"]) assert.equal(sideButton(label), undefined, label);
+	assert.equal(sideField(), null); assert.ok(sideButton("Open card"));
+	assert.throws(() => handle.update({ title: " " }), /title must be nonblank/);
+	assert.throws(() => handle.update({ readOnlyReason: " " }), /readOnlyReason must be nonblank/);
+	await act(async () => handle.dispose());
+	await act(async () => { handle = f.ui.openSideQuestion(slot, { ...sideProps, readOnlyReason: "This card was deleted." }, { signal: caller.signal }); });
+	assert.equal(document.activeElement, sideBox()!.querySelector("[data-side-scroll]"), "a read-only window takes focus on its messages");
+	await f.escape(document.activeElement as HTMLElement);
+	assert.equal(sideBox(), null); assert.ok(surface("Review"), "one Escape closes only the question");
+}));
+
+it("closing a side question returns focus to the button in its slot, or else to the surface", async () => withFixture(async f => {
+	const { slot, button, caller } = await sideSource(f);
+	const open = () => act(async () => { f.ui.openSideQuestion(slot, sideProps, { signal: caller.signal }); });
+	await open();
+	assert.equal(document.activeElement, sideField());
+	await act(async () => { sideButton("Close side conversation")!.click(); });
+	assert.equal(document.activeElement, button, "Safari doesn't focus a clicked button");
+	await open();
+	button.disabled = true;
+	await f.escape(sideField()!);
+	assert.equal(sideBox(), null);
+	assert.ok(surface("Review").contains(document.activeElement), "the surface keeps its keys");
+}));
+
+it("a side question closes with its control, and only opens from the current page", async () => withFixture(async f => {
+	const { slot, caller } = await sideSource(f);
+	let closed = 0;
+	await act(async () => { f.ui.openSideQuestion(slot, { ...sideProps, onClose: () => { closed++; } }, { signal: caller.signal }); });
+	await act(async () => { slot.remove(); await new Promise(resolve => setTimeout(resolve, 5)); });
+	assert.equal(sideBox(), null); assert.equal(closed, 0);
+	assert.ok(surface("Review").contains(document.activeElement));
+	assert.throws(() => f.ui.openSideQuestion(document.querySelector<HTMLElement>("[data-chrome]")!, sideProps, { signal: caller.signal }), /on the current page/);
+}));
+
+it("plain Tab walks a side question's buttons and returns to the input", async () => withFixture(async f => {
+	const { slot, caller } = await sideSource(f);
+	await act(async () => { f.ui.openSideQuestion(slot, { ...sideProps, messages: [{ role: "user", text: "Why?" }], onRetry() {},
+		actions: [{ key: "a", label: "Save", onSelect() {} }, { key: "b", label: "Busy", disabled: true, onSelect() {} }, { key: "c", label: "Discard", onSelect() {} }] }, { signal: caller.signal }); });
+	for (const label of ["Retry answer", "Save", "Discard"]) {
+		await pressTab(document.activeElement!);
+		assert.equal(document.activeElement, sideButton(label), label);
+	}
+	await pressTab(document.activeElement!);
+	assert.equal(document.activeElement, sideField());
+	sideButton("Close side conversation")!.focus();
+	await pressTab(document.activeElement!);
+	assert.equal(document.activeElement, sideField(), "from elsewhere it enters the input");
+}));
+
+it("pinning a side question keeps the focused button, draft and conversation", async () => withFixture(async f => {
+	const { slot, caller } = await sideSource(f);
+	let closed = 0;
+	let handle!: ReturnType<PluginUi["openSideQuestion"]>;
+	await act(async () => { handle = f.ui.openSideQuestion(slot, { ...sideProps, title: "Ser", draft: "Draft", actions: [{ key: "a", label: "Save", onSelect() {} }], onClose: () => { closed++; } }, { signal: caller.signal, dockable: true }); });
+	const field = sideField(), save = sideButton("Save")!;
+	save.focus();
+	await act(async () => { document.querySelector<HTMLElement>("[aria-label='Pin Ser to right panel']")!.click(); });
+	assert.ok(save.closest("[data-right-panel-entry]")); assert.equal(document.activeElement, save, "Pin doesn't move focus to the input");
+	assert.equal(document.querySelector("[data-testid='side-thread-header']"), null, "the tab is the caption");
+	await act(async () => handle.update({ title: undefined }));
+	assert.equal(document.querySelector("[role='tab'][aria-selected='true']")?.textContent, "Side question");
+	await act(async () => { document.querySelector<HTMLElement>("[aria-label='Unpin Side question']")!.click(); });
+	assert.equal(document.activeElement, save); assert.equal(sideField(), field); assert.equal(field!.value, "Draft");
+	assert.equal(closed, 0);
+}));
+
+it("a side question stays usable in front when its surface is pinned and unpinned", async () => withFixture(async f => {
+	const { slot, caller } = await sideSource(f, true);
+	const open = () => act(async () => { f.ui.openSideQuestion(slot, sideProps, { signal: caller.signal }); });
+	const click = (label: string) => act(async () => { document.querySelector<HTMLElement>(`[aria-label='${label}']`)!.click(); });
+	const inFront = () => {
+		const layers = f.controller.getSnapshot(), question = layers.find(layer => layer.rootRef.current?.hasAttribute("data-plugin-floating-window"))!;
+		assert.ok(question); assert.ok(question.order > layers.find(layer => layer.rootRef.current === surface("Review"))!.order);
+		assert.equal(sideField()!.closest("[inert]"), null);
+		assert.equal(question.rootRef.current!.style.zIndex, String(100 + question.order));
+	};
+	await open(); inFront();
+	await click("Pin Review to right panel");
+	assert.equal(sideField()!.closest("[inert]"), null);
+	await click("Unpin Review"); inFront();
+	await click("Close side conversation");
+	await click("Pin Review to right panel");
+	await open();
+	assert.ok(sideField(), "opens from a control in the panel");
+	await click("Unpin Review"); inFront();
+}));
+
+it("a later surface covers a side question opened from the page itself", async () => withFixture(async f => {
+	const anchor = document.querySelector<HTMLElement>("[data-native-body] button")!;
+	await act(async () => { f.ui.openSideQuestion(anchor, sideProps, { signal: f.lifetime.signal }); });
+	assert.equal(document.querySelector("[data-native-body]")!.hasAttribute("inert"), false);
+	const cover = await f.open("Cover");
+	assert.ok(sideField()!.closest("[inert]"));
+	await act(async () => cover.dispose());
+	assert.equal(sideField()!.closest("[inert]"), null);
 }));
 
 it("a pinned cover follows title and latest dismissal updates without replacing its content", async () => withFixture(async f => {

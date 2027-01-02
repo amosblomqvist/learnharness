@@ -23,12 +23,13 @@ import { MenuShell } from "@/components/menu-shell";
 import { AnchoredPopover } from "./anchored-popover";
 import { anchorContentScope, bindPluginContentScope } from "./plugin-content-scope";
 import { registerEditorTabHandler } from "./plugin-editor-tab";
+import { containsThroughShadow } from "./focus-origin";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { HostDialog } from "@/components/host-dialog";
 import { findCurrentSurfaceBoundary, requireSurfaceBoundary, type SurfaceBoundary } from "./plugin-surface-targets";
 import { PluginSurface } from "./plugin-surface-shell";
 import { PluginFloatingWindow } from "./plugin-floating-window";
-import { PluginSideQuestion, validateSideQuestion } from "./plugin-side-question";
+import { PluginSideQuestion, SIDE_QUESTION_TITLE, validateSideQuestion } from "./plugin-side-question";
 import type { FloatingFrame } from "./floating-window-geometry";
 import type { PanelIntent } from "./right-panel-layout";
 import type { RegisteredPageWindowSource } from "./plugin-manager";
@@ -129,6 +130,7 @@ function validatePopover({ title, content, preferredSide, align, onClose }: Plug
 	if (onClose !== undefined && typeof onClose !== "function") throw new TypeError("Popover onClose must be a callback.");
 }
 
+const FOCUSABLE = "button, a[href], input, select, textarea, [tabindex]";
 const SPACE_KEYS = [" "];
 const RANGE_KEYS = [...SPACE_KEYS, "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
 const OPTION_KEYS = [...SPACE_KEYS, "ArrowUp", "ArrowDown",
@@ -276,9 +278,10 @@ export function createPluginUiStore() {
 				const dockable = options.dockable === true;
 				const props = (explicitOptions ? propsOrOptions : targetOrProps) as Props;
 				const boundary = registered?.boundary ?? requireSurfaceBoundary(explicitOptions ? targetOrProps as PluginSurfaceTarget : findCurrentSurfaceBoundary(document)?.target);
-				const original = kind === "cover" || (anchor && boundary.stack!.contains(anchor)) ? boundary.stack!.querySelector<HTMLElement>("[data-session-surface-mounts]")! : boundary.body;
+				if (anchor && !containsThroughShadow(boundary.frame, anchor)) throw new Error("A side question must be opened from a control on the current page.");
+				const original = kind === "cover" || anchor ? boundary.stack!.querySelector<HTMLElement>("[data-session-surface-mounts]")! : boundary.body;
 				const focused = original.ownerDocument.activeElement;
-				const opener = anchor && !anchor.contains(focused) ? anchor : !registered?.passive && focused instanceof HTMLElement ? focused : null;
+				const opener = anchor && !anchor.contains(focused) ? (anchor.matches(FOCUSABLE) ? anchor : anchor.querySelector<HTMLElement>(FOCUSABLE) ?? anchor) : !registered?.passive && focused instanceof HTMLElement ? focused : null;
 				const beforeDispose = {};
 				const finishSideRecording: { current?: () => Promise<void> } = {};
 				const anchorScope = anchor && anchorContentScope(anchor);
@@ -311,6 +314,12 @@ export function createPluginUiStore() {
 				}, [], (runtime, current) => {
 					runtime.beforeDispose = beforeDispose;
 					runtime.onRenderError = registered?.failed;
+					if (anchor) {
+						// A plugin may remove the control without ending its mount.
+						const observer = new MutationObserver(() => { if (!anchor.isConnected) runtime.dispose(); });
+						for (const node of new Set([anchor.ownerDocument, anchor.getRootNode()])) observer.observe(node, { childList: true, subtree: true });
+						runtime.signal.addEventListener("abort", () => observer.disconnect(), { once: true });
+					}
 					let closing = false;
 					const dismiss = () => {
 						if (runtime.signal.aborted) return;
@@ -491,8 +500,9 @@ export function createPluginUiStore() {
 					openPageWidget<PluginFloatingWindowProps>("floating", args[0], args[1], args[2]),
 				openSideQuestion: (anchor, props, options) => {
 					if (lifetime.aborted || options.signal.aborted || !isInteractionElementVisible(anchor)) return { update() {}, dispose() {} };
-					return openPageWidget<PluginSideQuestionProps & PluginFloatingWindowProps>("side-question",
-						{ ...props, title: "Side question", content: () => {} }, options, undefined, undefined, anchor);
+					const handle = openPageWidget<PluginSideQuestionProps & PluginFloatingWindowProps>("side-question",
+						{ ...props, title: props.title ?? SIDE_QUESTION_TITLE, content: () => {} }, options, undefined, undefined, anchor);
+					return { ...handle, update: next => handle.update("title" in next ? { ...next, title: next.title ?? SIDE_QUESTION_TITLE } : next as Partial<PluginFloatingWindowProps>) };
 				},
 				openSidePanel: (targetOrProps: PluginSurfaceTarget | PluginSidePanelProps, propsOrOptions: PluginSidePanelProps | PluginWidgetOptions, explicitOptions?: PluginWidgetOptions) => {
 					const options = explicitOptions ?? propsOrOptions as PluginWidgetOptions;

@@ -576,7 +576,7 @@ export function Chat({
 			const kindAvailable = canStartModelWork();
 			const pluginQuestion = kindAvailable ? capturePluginQuestionDismissal(pluginDismissal.current.canonicalMessages) : null;
 			const side = sideThreadStateRef.current;
-			const sideRoot = (side?.mode === "panel" ? rightPanelRef.current : sessionFindScopeRef.current)?.querySelector<HTMLElement>('[data-testid="side-thread"]') ?? null;
+			const sideRoot = (side?.mode === "panel" ? rightPanelRef.current : sessionFindScopeRef.current)?.querySelector<HTMLElement>("[data-native-side-thread]") ?? null;
 			const target = escAbortTarget({
 				abortAsk: abortAskRef.current !== null,
 				sideThread: !!side && isShownOnPage(sideRoot, controller) &&
@@ -1267,7 +1267,7 @@ export function Chat({
 		const panel = findSurfaceBoundary(surfaceTarget)?.rightPanel;
 		if (!panel || panel.isShown(NATIVE_SIDE_PANEL) || !panel.getSnapshot().entries.some(entry => entry.id === NATIVE_SIDE_PANEL)) return false;
 		panel.select(NATIVE_SIDE_PANEL);
-		const input = panel.region.querySelector<HTMLElement>('[data-testid="side-thread-input"]');
+		const input = panel.region.querySelector<HTMLElement>('[data-native-side-thread] [data-testid="side-thread-input"]');
 		if (isInteractionScopeEligible(input, controller)) input?.focus({ preventScroll: true });
 		return true;
 	}, [surfaceTarget, controller]);
