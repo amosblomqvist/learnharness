@@ -75,6 +75,7 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 	scrollContextRef: RefObject<SessionScrollContext | null>;
 	history?: {
 		renderFrom: number;
+		gapStart?: number;
 		loadMore: () => void;
 		begin?: () => void;
 		finish?: () => void;
@@ -86,7 +87,7 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 	const [open, setOpen] = useState(false);
 	const [query, setQuery] = useState("");
 	const [ready, setReady] = useState(false);
-	const [result, setResult] = useState({ query: "", index: -1, count: 0, renderFrom: 0 });
+	const [result, setResult] = useState({ query: "", index: -1, count: 0, renderFrom: 0, gapStart: undefined as number | undefined });
 	useEffect(injectFindStyles, []);
 	const inputRef = useRef<HTMLInputElement | null>(null);
 	const findBarRef = useRef<HTMLDivElement | null>(null);
@@ -101,6 +102,8 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 	const refreshSearch = useRef<(() => void) | null>(null);
 	const indexLease = useRef<{ index: ReturnType<typeof createSessionFindIndex>; dispose: () => void } | null>(null);
 	const renderFrom = history?.renderFrom ?? 0;
+	const gapStart = history?.gapStart;
+	const hasMore = renderFrom > 0 || gapStart !== undefined;
 	const loadMore = history?.loadMore;
 	const historyLoadButton = history?.loadButton;
 	const restoreLoadFocus = history?.restoreLoadFocus;
@@ -195,19 +198,19 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 		const finish = (ranges: Range[]) => {
 			// The earliest mounted result is provisional until the whole history
 			// has been scanned. Only a fresh, unnavigated query jumps to its first hit.
-			const selectFirst = renderFrom === 0 && pendingOldestJump.current;
+			const selectFirst = !hasMore && pendingOldestJump.current;
 			if (selectFirst) pendingOldestJump.current = false;
 			let active = selectFirst && ranges.length ? 0 : ranges.findIndex((range) => sameSessionRange(range, identityRef.current));
 			if (active < 0 && ranges.length) active = Math.max(0, Math.min(indexRef.current, ranges.length - 1));
 			rangesRef.current = ranges;
 			indexRef.current = active;
 			identityRef.current = ranges[active] ? sessionRangeIdentity(ranges[active]!) : null;
-			setResult((old) => old.query === query && old.index === active && old.count === ranges.length && old.renderFrom === renderFrom
-				? old : { query, index: active, count: ranges.length, renderFrom });
+			setResult((old) => old.query === query && old.index === active && old.count === ranges.length && old.renderFrom === renderFrom && old.gapStart === gapStart
+				? old : { query, index: active, count: ranges.length, renderFrom, gapStart });
 			setReady(true);
 			publishHighlights(ranges, active);
 			if (selectFirst && ranges[active]) scrollSessionTarget(ranges[active]!, scope, scrollContextRef.current, { revealMathX: true });
-			if (renderFrom > 0 && loadMore && !requestedOlder) {
+			if (hasMore && loadMore && !requestedOlder) {
 				// Finish one batch's DOM work before asking React for another.
 				requestedOlder = true;
 				olderTimer = window.setTimeout(loadMore, 0);
@@ -226,7 +229,7 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 			release();
 			if (cancelSearch.current === release) cancelSearch.current = null;
 		};
-	}, [open, query, renderFrom, loadMore, scopeRef, scrollContextRef]);
+	}, [open, query, renderFrom, gapStart, hasMore, loadMore, scopeRef, scrollContextRef]);
 
 	useEffect(() => {
 		if (query) return;
@@ -252,7 +255,7 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 
 	if (!open) return null;
 	const current = ready && result.query === query;
-	const partial = renderFrom > 0 || result.renderFrom !== renderFrom;
+	const partial = hasMore || result.renderFrom !== renderFrom || result.gapStart !== gapStart;
 	const buttonClass = "flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40";
 	return (
 		<div

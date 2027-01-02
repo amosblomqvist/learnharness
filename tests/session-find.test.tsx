@@ -277,6 +277,8 @@ for (const scenario of ["fresh", "next", "previous", "reopen"] as const) it({
 	}) });
 	function Fixture() {
 		const [renderFrom, setRenderFrom] = useState(2);
+		const [gapStart, setGapStart] = useState<number>();
+		const restoreGap = useCallback(() => { if (scenario === "fresh") setGapStart(1); }, []);
 		const transcript = useRef<HTMLDivElement>(null);
 		const scroll = useRef({ scrollRef: Object.assign(() => {}, { current: null as HTMLElement | null }), stopScroll: () => {} });
 		const reportTranscript = useCallback((element: HTMLDivElement | null) => {
@@ -288,13 +290,13 @@ for (const scenario of ["fresh", "next", "previous", "reopen"] as const) it({
 		}, []);
 		const loadMore = useCallback(() => {
 			requested++;
-			loadOlder = () => setRenderFrom(from => from - 1);
-		}, []);
+			loadOlder = () => gapStart === undefined ? setRenderFrom(from => from - 1) : setGapStart(undefined);
+		}, [gapStart]);
 		return <>
-			<SessionFind scopeRef={transcript} scrollContextRef={scroll} history={{ renderFrom, loadMore }} />
+			<SessionFind scopeRef={transcript} scrollContextRef={scroll} history={{ renderFrom, gapStart, loadMore, finish: restoreGap }} />
 			<div ref={reportTranscript} data-session-find-root="" data-session-find-transcript="">
 				{renderFrom === 0 && <p data-find-top="116">oldest needle oldest-only</p>}
-				{renderFrom <= 1 && <p data-find-top="316">middle needle</p>}
+				{renderFrom <= 1 && gapStart === undefined && <p data-find-top="316">middle needle</p>}
 				<p data-find-top="516">newest needle</p>
 			</div>
 		</>;
@@ -341,9 +343,14 @@ for (const scenario of ["fresh", "next", "previous", "reopen"] as const) it({
 		assert.deepEqual(jumps, expectedJumps, "complete search only scrolls for a fresh, unnavigated query");
 		await close();
 		await open();
+		if (scenario === "fresh") {
+			await until(() => count() === "1/2+" && requested === 3);
+			assert.deepEqual(jumps, expectedJumps, "even a gap with the oldest result mounted is partial");
+			await act(async () => loadOlder());
+		}
 		await until(() => count() === finalCount);
 		assert.deepEqual(jumps, expectedJumps, "reopening does not scroll to the retained match");
-		assert.equal(requested, 2, "reopening does not request complete history again");
+		assert.equal(requested, scenario === "fresh" ? 3 : 2, "reopening only requests unmounted history");
 		if (retained) {
 			await act(async () => {
 				const event = new dom.window.Event("keydown", { bubbles: true, cancelable: true });

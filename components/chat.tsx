@@ -98,7 +98,7 @@ import { questionRendererMatches } from "./plugin-question-slots";
 import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
 import { historyUnits, unitForPart } from "@/components/history-units";
-import { findReadingPosition, historyWindow, useHistoryViewport, useProgressiveHistory } from "@/components/progressive-history";
+import { findReadingPosition, historyWindow, retainDemoRow, useHistoryViewport, useProgressiveHistory } from "@/components/progressive-history";
 import { historyTarget, jumpToSessionTarget, resolveOverviewTarget, scrollSessionTarget, SessionMessageNavigation } from "@/components/session-navigation";
 import type { OverviewDestination } from "./session-overview-model";
 import { SessionStructureTab, useSessionStructureFilters, useSessionStructurePanel } from "./session-structure-panel";
@@ -1207,23 +1207,13 @@ export function Chat({
 	// arrives late (StickToBottom attaches it), so it is reported up.
 	const [transcriptElement, setTranscriptElement] = useState<HTMLElement | null>(null);
 	const loadOlderButton = useRef<HTMLButtonElement | null>(null);
-	const { loadOlder, loadOlderFromButton, ignoreScrollEventAt, cancelPendingAnchor, restoreLoadFocus } = useHistoryViewport({
+	const loadFollowingButton = useRef<HTMLButtonElement | null>(null);
+	const historyGapStart = useRef<HTMLSpanElement | null>(null);
+	const { loadOlder, loadOlderFromButton, loadFollowingFromButton, ignoreScrollEventAt, cancelPendingAnchor, restoreLoadFocus } = useHistoryViewport({
 		scrollElement: transcriptElement, scrollContext: scrollContextRef,
 		loadButton: loadOlderButton, renderFrom, prepend: prependHistory,
+		followingButton: loadFollowingButton, gapMarker: historyGapStart, gapStart: gap?.start, fillFollowing: loadFollowing,
 	});
-	const focusedFollowingButton = useRef<HTMLButtonElement | null>(null);
-	const loadFollowingFromButton = (event: React.MouseEvent<HTMLButtonElement>) => {
-		const button = event.currentTarget;
-		focusedFollowingButton.current = button.ownerDocument.activeElement === button ? button : null;
-		loadFollowing();
-	};
-	useLayoutEffect(() => {
-		const button = focusedFollowingButton.current;
-		focusedFollowingButton.current = null;
-		if (!button || button.isConnected) return;
-		const doc = button.ownerDocument;
-		if (!doc.activeElement || doc.activeElement === doc.body) restoreLoadFocus();
-	}, [gap, restoreLoadFocus]);
 	const closeFindHistory = useCallback(() => {
 		cancelPendingAnchor();
 		const position = findReadingPosition(transcriptColumnRef.current, transcriptElement);
@@ -2298,19 +2288,25 @@ export function Chat({
 	};
 
 	const groups: TranscriptGroup[] = [];
-	let gapButton = false;
+	let gapMarker = false, gapButton = false;
 	for (const row of visibleRows) {
 		const { message, index } = row;
 		if (index === undefined) { groups.push(renderTranscriptMessage(message, index)); continue; }
-		const keep = row.replayAnchor || restoredDemos.has(message.id);
+		const keep = retainDemoRow(row, restoredDemos);
 		const end = layout.offsets[index + 1]!;
 		const teach = transcriptTeachingCut(message, index, phases);
 		for (let unit = keep ? layout.offsets[index]! : Math.max(renderFrom, layout.offsets[index]!); unit < end; unit++) {
+			if (gap && unit >= gap.start && !gapMarker) {
+				gapMarker = true;
+				// A running demo may sit between the insertion point and the button.
+				groups.push({ key: "history:gap-start", entries: [{ key: "start", kind: "anchor", node:
+					<span ref={historyGapStart} hidden data-transcript-anchor="" /> }] });
+			}
 			if (gap && unit >= gap.start && unit < gap.end && !keep) continue;
 			if (gap && unit >= gap.end && !gapButton) {
 				gapButton = true;
 				groups.push({ key: "history:following", entries: [{ key: "load", kind: "cut", node:
-					<button type="button" onClick={loadFollowingFromButton} data-session-find-exclude="" className="self-center rounded-sm px-2 py-1 font-ui text-xs text-muted-foreground hover:text-foreground focus-visible:outline-primary">
+					<button ref={loadFollowingButton} type="button" onClick={loadFollowingFromButton} data-history-load="" data-session-find-exclude="" className="self-center rounded-sm px-2 py-1 font-ui text-xs text-muted-foreground hover:text-foreground focus-visible:outline-primary">
 						Load following messages
 					</button> }] });
 			}
@@ -2486,7 +2482,7 @@ export function Chat({
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
 
-				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} history={{ renderFrom, loadMore: loadOlder, begin: beginFind, finish: closeFindHistory, loadButton: loadOlderButton, restoreLoadFocus }} />
+				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} history={{ renderFrom, gapStart: gap?.start, loadMore: loadOlder, begin: beginFind, finish: closeFindHistory, loadButton: loadOlderButton, restoreLoadFocus }} />
 				<div ref={sessionFindScopeRef} data-page-main-body="" className="lh-chat-session-layout relative flex min-h-0 flex-1">
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
 					<SessionMessageNavigation onMissingTarget={revealSourceMessage} onJumpScroll={ignoreScrollEventAt} />

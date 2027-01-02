@@ -131,7 +131,9 @@ describe("progressive history", () => {
 		await act(async () => { state.loadFollowing(); });
 		assert.equal(state.gap?.start, 14);
 		await act(async () => { state.beginFind(); });
-		assert.equal(state.gap, undefined);
+		assert.deepEqual(state.gap, { start: 14, end: before }, "Find does not mount a retained gap on open");
+		await act(async () => { state.loadFollowing(); });
+		assert.deepEqual(state.gap, { start: 18, end: before });
 		await act(async () => { state.finishFind(2, 5); });
 		assert.deepEqual(state.gap, { start: 14, end: before });
 		assert.deepEqual(afterFind(history, { from: before }, 145, 149), { from: before });
@@ -317,6 +319,81 @@ describe("progressive history", () => {
 			else Reflect.deleteProperty(proto, "focus");
 			if (priorActive) Object.defineProperty(document, "activeElement", priorActive);
 			else Reflect.deleteProperty(document, "activeElement");
+		}
+	});
+
+	it("fills a retained gap one batch at a time above the reader and hands off removed keyboard focus", async () => {
+		const messages = Array.from({ length: 60 }, (_, i) => row(`m${i}`, 5));
+		function GapProbe() {
+			state = useProgressiveHistory(messages);
+			const control = useRef<HTMLButtonElement>(null), following = useRef<HTMLButtonElement>(null);
+			const context = useRef<StickToBottomContext>(scrollContext);
+			const gap = state.gap;
+			viewport = useHistoryViewport({ scrollElement: host, scrollContext: context, loadButton: control,
+				renderFrom: state.renderFrom, prepend: state.loadOlder, followingButton: following, gapStart: gap?.start, fillFollowing: state.loadFollowing });
+			return <div data-session-find-transcript="">
+				{state.renderFrom > 0 && <button ref={control}>Load earlier messages</button>}
+				{messages.map((m, i) => {
+					if (i < state.renderFrom || gap && i >= gap.start && i < gap.end) return null;
+					return <React.Fragment key={m.id}>
+						{gap && i === gap.end && <button ref={following} data-history-load="" onClick={viewport.loadFollowingFromButton}>Load following messages</button>}
+						<p data-row={m.id} ref={el => {
+							if (el) el.getBoundingClientRect = () => {
+								const top = Array.from(el.parentElement!.children).indexOf(el) * 300 - host.scrollTop;
+								return { top, bottom: top + 300 } as DOMRect;
+							};
+						}}>{m.id}</p>
+					</React.Fragment>;
+				})}
+			</div>;
+		}
+		const proto = window.HTMLElement.prototype;
+		const priorFocus = Object.getOwnPropertyDescriptor(proto, "focus");
+		const priorActive = Object.getOwnPropertyDescriptor(document, "activeElement");
+		let active: HTMLElement | null = null;
+		Object.defineProperty(proto, "focus", { configurable: true, value(this: HTMLElement) { active = this; } });
+		Object.defineProperty(document, "activeElement", { configurable: true, get: () => active?.isConnected ? active : document.body });
+		Object.defineProperties(host, {
+			clientHeight: { value: 400, configurable: true },
+			clientTop: { value: 0, configurable: true },
+			getBoundingClientRect: { value: () => ({ top: 0 } as DOMRect), configurable: true },
+		});
+		try {
+			root = (await import("react-dom/client")).createRoot(host);
+			await act(async () => { root!.render(<GapProbe />); });
+			await act(async () => { state.beginFind(); state.revealMessage(0); });
+			await act(async () => { state.finishFind(2, 5); });
+			assert.deepEqual(state.gap, { start: 8, end: 52 });
+			const anchor = host.querySelector('[data-row="m53"]')!;
+			host.scrollTop = 3100;
+			const top = anchor.getBoundingClientRect().top;
+			assert.equal(top, -100);
+			await act(async () => { state.beginFind(); });
+			assert.deepEqual(state.gap, { start: 8, end: 52 });
+			await act(async () => { viewport.loadOlder(); });
+			assert.deepEqual(state.gap, { start: 10, end: 52 });
+			assert.equal(anchor.getBoundingClientRect().top, top, "a gap batch above the recent reader preserves the visible row");
+			const button = host.querySelector<HTMLButtonElement>("[data-history-load]")!;
+			button.focus();
+			while (state.gap) {
+				const previous = state.gap.start;
+				await act(async () => { button.click(); });
+				assert.equal(anchor.getBoundingClientRect().top, top);
+				if (state.gap) {
+					assert.equal(state.gap.start, previous + 2);
+					assert.equal(document.activeElement, button);
+				}
+			}
+			assert.ok(!button.isConnected);
+			assert.equal(document.activeElement, anchor, "focus moves to the reader's row without moving it");
+		} finally {
+			if (priorFocus) Object.defineProperty(proto, "focus", priorFocus);
+			else Reflect.deleteProperty(proto, "focus");
+			if (priorActive) Object.defineProperty(document, "activeElement", priorActive);
+			else Reflect.deleteProperty(document, "activeElement");
+			Reflect.deleteProperty(host, "clientHeight");
+			Reflect.deleteProperty(host, "clientTop");
+			Reflect.deleteProperty(host, "getBoundingClientRect");
 		}
 	});
 
