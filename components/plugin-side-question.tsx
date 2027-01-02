@@ -129,7 +129,9 @@ export function PluginSideQuestion({ title, messages, answering = false, partial
 		}}
 		onStop={() => run(onStop, report)} onClose={close} onExpand={() => {}} onFloat={() => {}}
 		onDragStart={startDrag} docked={docked} pin={pin}
-		inputActions={actions.length > 0 && <div className="flex flex-wrap gap-1.5">{actions.map(action => <Button key={action.key} type="button" data-side-action="" variant="outline" size="xs" className="font-ui aria-disabled:opacity-50"
+		inputActions={actions.length > 0 && <div className="flex flex-wrap gap-1.5">{actions.map(action => <Button key={action.key} type="button" data-side-action="" variant="outline" size="xs"
+			// Not transition-all: it animates visibility, so Tab couldn't reach these as the window appears.
+			className="font-ui transition-[color,background-color,border-color,opacity,box-shadow] aria-disabled:opacity-50"
 			// Not natively disabled: losing focus would send the next Escape to the page below.
 			title={action.title} aria-disabled={action.disabled || undefined} onClick={() => { if (!action.disabled) run(action.onSelect, report); }}>{action.label}</Button>)}</div>} /></div></KeepFocus>;
 }

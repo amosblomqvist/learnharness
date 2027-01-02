@@ -88,20 +88,23 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 		};
 		// The window can take focus before this runs.
 		if (root.current?.contains(doc.activeElement)) lastUsed.current = true;
-		// A surface can hold focus itself, so pressing its scrollbar would take focus from here.
-		const keepFocus = (event: MouseEvent) => {
-			const target = event.target as HTMLElement;
-			if (!root.current?.contains(doc.activeElement) || !boundary.stack?.contains(target) || !target.clientWidth) return;
-			if ((target.scrollHeight > target.clientHeight && event.offsetX >= target.clientWidth)
-				|| (target.scrollWidth > target.clientWidth && event.offsetY >= target.clientHeight)) event.preventDefault();
-		};
 		for (const type of types) doc.addEventListener(type, track, true);
-		doc.addEventListener("mousedown", keepFocus, true);
-		return () => {
-			for (const type of types) doc.removeEventListener(type, track, true);
-			doc.removeEventListener("mousedown", keepFocus, true);
-		};
+		return () => { for (const type of types) doc.removeEventListener(type, track, true); };
 	}, [anchor, boundary, controller]);
+	// A surface's frame can hold focus, so pressing its scrollbar would take focus from a floating side question.
+	useLayoutEffect(() => {
+		if (!anchor || docked) return;
+		const doc = boundary.body.ownerDocument;
+		const keepFocus = (event: MouseEvent) => {
+			const scroller = event.target as HTMLElement;
+			if (event.button !== 0 || !root.current?.contains(doc.activeElement) || !scroller.matches?.("[data-plugin-surface-scroll]") || !boundary.frame.contains(scroller)) return;
+			// It has no border, so the space outside its content is the scrollbar. One drawn over the content takes no space and isn't recognized.
+			if ((scroller.offsetWidth > scroller.clientWidth && event.offsetX >= scroller.clientWidth)
+				|| (scroller.offsetHeight > scroller.clientHeight && event.offsetY >= scroller.clientHeight)) event.preventDefault();
+		};
+		doc.addEventListener("mousedown", keepFocus, true);
+		return () => doc.removeEventListener("mousedown", keepFocus, true);
+	}, [anchor, boundary, docked]);
 	// Unpinning the control's surface puts it on top again. Register after it,
 	// so the window stays in front.
 	const [behind, setBehind] = useState(false);

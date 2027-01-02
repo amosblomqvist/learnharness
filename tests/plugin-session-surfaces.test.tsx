@@ -495,10 +495,12 @@ it("with nothing focused, Escape goes to the surface or side question the learne
 	// A scrollbar takes the click but not the focus.
 	const field = reply("Second")!.querySelector<HTMLElement>("[data-testid='side-thread-input']")!;
 	field.focus();
-	for (const [name, value] of Object.entries({ clientWidth: 100, clientHeight: 100, scrollWidth: 100, scrollHeight: 500 })) Object.defineProperty(text, name, { configurable: true, value });
-	const takesFocus = (offsetX: number) => text.dispatchEvent(Object.assign(new window.Event("mousedown", { bubbles: true, cancelable: true }), { offsetX, offsetY: 50 }));
-	assert.equal(takesFocus(105), false, "pressing the scrollbar keeps focus in the question");
-	assert.equal(takesFocus(50), true, "pressing the surface's content doesn't");
+	const scroller = surface("Review").querySelector<HTMLElement>("[data-plugin-surface-scroll]")!;
+	for (const element of [scroller, text]) for (const [name, value] of Object.entries({ offsetWidth: 110, clientWidth: 100, offsetHeight: 100, clientHeight: 100 })) Object.defineProperty(element, name, { configurable: true, value });
+	const takesFocus = (target: Element, offsetX: number) => target.dispatchEvent(Object.assign(new window.Event("mousedown", { bubbles: true, cancelable: true }), { button: 0, offsetX, offsetY: 50 }));
+	assert.equal(takesFocus(scroller, 105), false, "pressing the surface's scrollbar keeps focus in the question");
+	assert.equal(takesFocus(scroller, 50), true, "pressing the surface doesn't");
+	assert.equal(takesFocus(text, 105), true, "nor does pressing the border of something in it");
 	await act(async () => { text.dispatchEvent(new window.Event("pointerdown", { bubbles: true })); });
 	await act(async () => { field.dispatchEvent(Object.assign(new window.Event("keydown", { bubbles: true }), { key: "a" })); });
 	document.body.focus();

@@ -110,7 +110,7 @@ export function PluginSurface({ pluginId, viewId, title, background = "dimmed", 
 				background={background} className="overflow-hidden outline-none" zIndex={layer.zIndex} docked={docked}
 				cornerClose={{ onClose: requestClose, title: "Close" }}
 				cornerPin={!docked && dock ? <PageWidgetPin dock={dock} title={title} corner /> : undefined}>
-				<div className="min-h-0 w-full flex-1 overflow-y-auto">{children}</div>
+				<div data-plugin-surface-scroll="" className="min-h-0 w-full flex-1 overflow-y-auto">{children}</div>
 			</PageSurfaceFrame>
 			{/* Same INTEGER rank, after the frame: even passive z-50 tooltips
 			    paint above this frame, while the host remains below newer views.
