@@ -157,7 +157,12 @@ function activate(ctx) {
         const b = s.batches.find(b => b.id === batchId), c = b?.chunks.find(c => c.id === chunkId);
         if (!c || c.status === 'applied' || ['failed', 'cancelled', 'interrupted'].includes(c.status)) return;
         if (b.cancelRequested) { c.status = 'cancelled'; finishBatch(s, b); return; }
-        if (task.status !== 'succeeded') { c.status = task.status === 'cancelled' ? 'cancelled' : task.status === 'interrupted' ? 'interrupted' : 'failed'; c.error = `Worker did not return a result (${task.error?.code || task.status}). Check Background agents for details.`; finishBatch(s, b); return; }
+        if (task.status !== 'succeeded') {
+          c.status = task.status === 'cancelled' ? 'cancelled' : task.status === 'interrupted' ? 'interrupted' : 'failed';
+          // For no_result, the host's message says why, such as a reached output limit.
+          const cause = task.error?.code === 'no_result' ? task.error.message : `Worker did not return a result (${task.error?.code || task.status})`;
+          c.error = `${cause}. Check Background agents for details.`; finishBatch(s, b); return;
+        }
         let added = 0;
         if (b.kind === 'file') {
           const source = fileSource(s, b.sourceId), destination = deck(s, source.deckId);

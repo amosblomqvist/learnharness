@@ -260,7 +260,12 @@ export function createPluginWorkerService(deps: PluginWorkerServiceDeps): Plugin
 			if (!terminal(t.record)) {
 				active();
 				const exhausted = t.record.maxTurns !== undefined && t.record.turns >= t.record.maxTurns;
-				finish(t, "failed", { code: exhausted ? "max_turns" : "no_result", message: exhausted ? "Worker exhausted maxTurns without an accepted result" : "Worker finished without submitting a result" });
+				// Reasoning counts toward the output limit, so a model can spend it all before it submits.
+				const last = t.record.messages.findLast(m => m.role === "assistant");
+				const cutOff = last?.role === "assistant" && last.stopReason === "length";
+				finish(t, "failed", exhausted
+					? { code: "max_turns", message: "Worker exhausted maxTurns without an accepted result" }
+					: { code: "no_result", message: cutOff ? "Worker reached its output token limit before submitting a result" : "Worker finished without submitting a result" });
 			}
 		} catch (error) {
 			if (!terminal(t.record) && !t.poisoned && !disposed) {
