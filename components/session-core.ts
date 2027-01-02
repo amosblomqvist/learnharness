@@ -28,7 +28,7 @@ import {
 	newProblemDismissedMarker, newSelectedPracticeDismissedMarker,
 	newThinkingMessage,
 	newUserMessage,
-	projectView,
+	projectViewIncremental,
 	continueTranscriptSource,
 	sendToUserText,
 	writeAheadDismissalConcludeIndex,
@@ -43,7 +43,7 @@ import {
 	type SessionPricing,
 } from "../src/core";
 
-import { copyImmutableData, pendingPluginQuestionOf, pluginQuestionCallsOf } from "../src/core/index.ts";
+import { appendImmutableItem, concatImmutableArrays, copyImmutableData, pendingPluginQuestionOf, pluginQuestionCallsOf, replaceImmutableItem } from "../src/core/index.ts";
 import { pluginQuestionOccurrenceKey, samePluginQuestionOccurrence, type PluginQuestionAnswerState, type PluginSavedQuestionSnapshot, type PluginQuestionOccurrence } from "../src/core/index.ts";
 
 import type { PluginSavedProblemSnapshot, PluginProblemSubmissionState } from "../src/core/index.ts";
@@ -309,6 +309,8 @@ export interface SessionModelOptions extends SessionModelDeps {
 	onReattachSettled?: () => void;
 }
 
+const EMPTY_REPLAY_DEMO_IDS: readonly string[] = Object.freeze([]);
+
 export class SessionModel {
 	readonly chatId: string;
 	/** Injectable fetch (tests); defaults to the global. */
@@ -409,7 +411,7 @@ export class SessionModel {
 	 * identities let all historical question readers share the same analysis. */
 	private nativeHistory(): LhMessage[] {
 		if (this.history?.base === this.base && this.history.tail === this.tail) return this.history.messages;
-		const messages = copyImmutableData([...this.base, ...this.tail]);
+		const messages = concatImmutableArrays(this.base, this.tail);
 		this.history = { base: this.base, tail: this.tail, messages };
 		return messages;
 	}
@@ -429,13 +431,13 @@ export class SessionModel {
 			!this.incompleteUsageIds.has(latest.id) && (!live || latest.id === this.liveFailureId)
 				? { message: latest.errorMessage ?? "An error occurred." }
 				: null;
-		const view = projectView(messages, live, this.pluginRecordBoundPractice);
+		const view = projectViewIncremental(this.base, this.tail, messages, live, this.pluginRecordBoundPractice);
 		bindStoredReadContents(view, this.base);
 		const activeMessage = live && this.streamingMessageId !== null
 			? this.tail.findLast(m => m.id === this.streamingMessageId) : undefined;
 		return {
 			messages: view,
-			replayDemoIds: this.replayDemos?.owner === this.consumeAbort ? this.replayDemos.ids : [],
+			replayDemoIds: this.replayDemos?.owner === this.consumeAbort ? this.replayDemos.ids : EMPTY_REPLAY_DEMO_IDS,
 			activeMarkdownPartId: activeMarkdownPartId(activeMessage, view),
 			nativeMessages: messages,
 			canonicalMessages: this.base,
@@ -712,7 +714,7 @@ export class SessionModel {
 						const idx = this.tail.findIndex((m) => m.id === mid);
 						const update = copyImmutableData(message);
 						if (idx !== -1 && agent.type === "message_end") continueTranscriptSource(this.tail[idx]!, update);
-						this.tail = idx === -1 ? [...this.tail, update] : this.tail.with(idx, update);
+						this.tail = idx === -1 ? appendImmutableItem(this.tail, update) : replaceImmutableItem(this.tail, idx, update);
 					});
 					return true;
 				}
@@ -746,13 +748,13 @@ export class SessionModel {
 					this.streamingMessageId = id;
 					this.streamingIds.add(id);
 					this.mutate(() => {
-						this.tail = [...this.tail, withId];
+						this.tail = appendImmutableItem(this.tail, withId);
 					});
 				} else {
 					this.mutate(() => {
 						const idx = this.tail.findIndex((m) => m.id === id);
 						if (idx !== -1 && (message.id === undefined || this.tail.findLastIndex(m => m.id === id) === idx)) continueTranscriptSource(this.tail[idx]!, withId);
-						this.tail = idx === -1 ? [...this.tail, withId] : this.tail.with(idx, withId);
+						this.tail = idx === -1 ? appendImmutableItem(this.tail, withId) : replaceImmutableItem(this.tail, idx, withId);
 					});
 				}
 				return true; // a message event is view work, even empty content
