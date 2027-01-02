@@ -117,7 +117,7 @@ function fixture(document) {
         for (const key of ['thinkingOverride', 'sideModelOverride', 'sideThinkingOverride']) if (state.settings[key] === null) delete state.settings[key];
       }
       if (operation === 'save-deck') Object.assign(state.decks.find(d => d.id === input.id), input);
-      if (operation === 'save-cue') { Object.assign(state.propositions[0].cues[0], { question: input.question, answer: input.answer }); state.propositions[0].version++; }
+      if (operation === 'save-cue' || operation === 'edit-review') { Object.assign(state.propositions[0].cues[0], { question: input.question, answer: input.answer }); state.propositions[0].version++; }
       if (operation === 'delete-content') {
         const signature = JSON.stringify(input), prior = deletionReceipts.get(input.requestId);
         if (prior) {
@@ -168,6 +168,11 @@ function fixture(document) {
           if (p.iconOnly) button.setAttribute('aria-label', p.label);
           else { button.removeAttribute('aria-label'); button.append(document.createTextNode(p.label)); }
         }); return mount;
+      },
+      mountMarkdownEditor(container, props, { signal }) {
+        const input = document.createElement('textarea'); input.value = props.value; input.setAttribute('aria-label', props.label);
+        input.addEventListener('input', () => { if (!signal.aborted) props.onChange(input.value); }); container.append(input);
+        return { focus() { input.dataset.focused = 'true'; }, update(next) { input.value = next.value; }, dispose() { input.dataset.disposed = String(Number(input.dataset.disposed || 0) + 1); } };
       },
       mountMarkdown(container, props, { signal }) { markdowns.push({ text: props.text, signal }); return handle('markdown', container, props, signal, p => { container.textContent = p.text; }); },
       mountKnowledgePicker(container, props, { signal }) {

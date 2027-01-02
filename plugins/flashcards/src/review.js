@@ -40,7 +40,7 @@ function lifetime(...parents) {
   return controller;
 }
 
-export function createReviewController({ ctx, signal, button, markdown, onRated }) {
+export function createReviewController({ ctx, signal, button, markdown, onRated, onEdit }) {
   const owner = lifetime(signal, ctx.signal);
   let active = null;
   const dispose = () => { owner.abort(); active?.close(); };
@@ -92,7 +92,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
       function reset() {
         // Move focus before removing a currently focused control, never reclaim
         // focus from outside this surface. The permanent heading survives reset.
-        if (card.contains(document.activeElement) || footer.contains(document.activeElement) || title.contains(document.activeElement)) focusOwned();
+        if (card.contains(document.activeElement) || footer.contains(document.activeElement) || bottom.contains(document.activeElement) || title.contains(document.activeElement)) focusOwned();
         clearWait(); cardScope?.abort(); cardScope = lifetime(content.signal);
         revealAction = null; rateAction = null; advanceAction = null; revealed = false;
         title.textContent = ""; title.hidden = true;
@@ -102,12 +102,12 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
       }
       function question(ticket, cs, count) {
         card.hidden = false;
-        markdown(card, ticket.question, cs);
+        const prompt = markdown(card, ticket.question, cs);
         const answer = el("div", "fc-answer"), actions = el("div", "fc-actions"), error = el("p", "fc-error");
         error.setAttribute("role", "alert");
         card.append(answer); footer.append(actions, error);
         if (count !== undefined) bottom.append(el("p", "fc-review-remaining", count));
-        return { answer, actions, error };
+        return { prompt, answer, actions, error };
       }
       function control(parent, label, action, cs, hint, options = {}) {
         const wrapper = el("div", "fc-rating"); parent.append(wrapper);
@@ -161,7 +161,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
             return;
           }
           const ticket = result.ticket;
-          const { answer, actions, error } = question(ticket, cs, result.remaining === undefined ? undefined : `${result.remaining} ready`);
+          const { prompt, answer, actions, error } = question(ticket, cs, result.remaining === undefined ? undefined : `${result.remaining} ready`);
           let revealButton, retryButton, revealBusy = false, ratingBusy = false;
           const requests = new Map();
           const failed = cause => {
@@ -181,15 +181,33 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
               if (cs.aborted) return;
               revealed = true; error.textContent = "";
               title.textContent = ticket.propositionName; title.hidden = false;
-              markdown(answer, result.answer, cs);
+              const solution = markdown(answer, result.answer, cs);
               focusOwned();
               revealButton.dispose(); actions.replaceChildren();
               const ratingButtons = [];
+              let cue = { question: ticket.question, answer: result.answer };
+              // An edit changes which card snapshot a new side question refers to.
+              const sideSlot = el("div"); card.append(sideSlot);
+              let sideScope;
+              const bindSide = () => {
+                sideScope?.abort(); sideSlot.replaceChildren(); sideScope = lifetime(cs);
+                sideQuestions.mountAction(sideSlot, { ...ticket, ...cue }, sideScope.signal);
+              };
+              const editSlot = el("div", "fc-review-edit"); bottom.prepend(editSlot);
+              const editButton = button(editSlot, "Edit", () => {
+                if (ratingBusy || cs.aborted) return;
+                // The dialog returns focus here, keeping the rating keys usable.
+                focusOwned();
+                onEdit(ticket.id, cue, cs, saved => {
+                  if (cs.aborted) return;
+                  cue = saved; prompt.update({ text: saved.question }); solution.update({ text: saved.answer }); bindSide();
+                });
+              }, cs, { variant: "ghost" });
               rateAction = async rating => {
                 if (ratingBusy || cs.aborted) return;
                 focusOwned();
                 ratingBusy = true;
-                ratingButtons.forEach(handle => handle.update({ disabled: true }));
+                [...ratingButtons, editButton].forEach(handle => handle.update({ disabled: true }));
                 retryButton?.update({ disabled: true });
                 if (!requests.has(rating)) requests.set(rating, uuid());
                 let accepted = false;
@@ -204,7 +222,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
                 } finally {
                   ratingBusy = false;
                   if (!cs.aborted && !accepted) {
-                    ratingButtons.forEach(handle => handle.update({ disabled: false }));
+                    [...ratingButtons, editButton].forEach(handle => handle.update({ disabled: false }));
                     retryButton?.update({ disabled: false });
                   }
                 }
@@ -213,7 +231,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
                 if (!cs.aborted) await nextReview();
               };
               ratings.forEach((label, index) => ratingButtons.push(control(actions, `${label} · ${interval(result.intervals[index + 1])}`, () => rateAction?.(index + 1), cs, String(index + 1), ratingOptions(label))));
-              sideQuestions.mountAction(card, { ...ticket, answer: result.answer }, cs);
+              bindSide();
             } catch (cause) { failed(cause); }
             finally {
               revealBusy = false;

@@ -87,8 +87,8 @@ export function activate(ctx) {
     publish(value); return true;
   }
   function field(parent, label, value, type = 'text') {
-    const wrapper = el('label', 'fc-field'), input = el(type === 'textarea' ? 'textarea' : 'input', 'fc-input');
-    if (type !== 'textarea') input.type = type;
+    const wrapper = el('label', 'fc-field'), input = el('input', 'fc-input');
+    input.type = type;
     input.value = String(value ?? ''); wrapper.append(el('span', 'fc-label', label), input); parent.append(wrapper); return input;
   }
   function dialog(title, parentSignal, build, closeLabel = 'Cancel') {
@@ -128,17 +128,31 @@ export function activate(ctx) {
       }), ds, { variant: 'default' });
     });
   }
-  function cueFields(root, cue = {}) {
-    return {
-      question: field(root, 'Question (Markdown)', cue.question, 'textarea'),
-      answer: field(root, 'Answer (Markdown)', cue.answer, 'textarea'),
-    };
+  // Use the host's live editor (the same one as Session Notes), or its plain field on older hosts.
+  function markdownField(parent, label, value, signal) {
+    const wrapper = el('div', 'fc-field'), caption = el('span', 'fc-label', label), slot = el('div', 'fc-editor');
+    wrapper.append(caption, slot); parent.append(wrapper);
+    // Untouched text is saved back exactly as it was loaded.
+    let text = String(value ?? '');
+    const mount = typeof ctx.ui.mountMarkdownEditor === 'function' ? 'mountMarkdownEditor' : 'mountTextarea';
+    const editor = widget(ctx.ui[mount](slot, { label, value: text, onChange: next => { text = next; } }, { signal }), signal);
+    caption.addEventListener('click', () => editor.focus(), { signal });
+    return { get value() { return text; } };
+  }
+  // Laid out like the revealed review card, so a cue reads the same while you edit it.
+  function cueFields(root, signal, cue = {}) {
+    root.classList.add('fc-cue-dialog');
+    const card = el('div', 'fc-review-card fc-cue-card'), answer = el('div', 'fc-answer');
+    root.append(card);
+    const question = markdownField(card, 'Question', cue.question, signal);
+    card.append(answer);
+    return { question, answer: markdownField(answer, 'Answer', cue.answer, signal) };
   }
   function createCard(deck, proposition, signal, onCreated) {
     const requestId = uuid();
     dialog(proposition ? 'Add cue' : 'Create card', signal, ({ root, actions, signal: ds, run, close }) => {
       const name = proposition ? null : field(root, 'Name', '');
-      const { question, answer } = cueFields(root);
+      const { question, answer } = cueFields(root, ds);
       button(actions, 'Save', run(async () => {
         const created = await ctx.call(proposition ? 'create-cue' : 'create-card', {
           ...(proposition ? { propositionId: proposition.id } : { deckId: deck.id, name: name.value }),
@@ -149,12 +163,16 @@ export function activate(ctx) {
       }), ds, { variant: 'default' });
     });
   }
-  function editCue(proposition, cue, signal) {
+  function cueEditor(cue, signal, operation, target, onSaved) {
     dialog('Edit cue', signal, ({ root, actions, signal: ds, run, close }) => {
-      const { question, answer } = cueFields(root, cue);
-      button(actions, 'Save', run(async () => { if (await mutate('save-cue', { propositionId: proposition.id, cueId: cue.id, question: question.value, answer: answer.value, version: proposition.version }, ds)) close(); }), ds, { variant: 'default' });
+      const { question, answer } = cueFields(root, ds, cue);
+      button(actions, 'Save', run(async () => {
+        const saved = { question: question.value, answer: answer.value };
+        if (await mutate(operation, { ...target, ...saved }, ds)) { close(); onSaved?.(saved); }
+      }), ds, { variant: 'default' });
     });
   }
+  function editCue(proposition, cue, signal) { cueEditor(cue, signal, 'save-cue', { propositionId: proposition.id, cueId: cue.id, version: proposition.version }); }
   function deleteContents(scope, signal) {
     const state = snapshot;
     if (!state) return;
@@ -233,7 +251,7 @@ export function activate(ctx) {
     error.setAttribute('role', 'alert');
     const showError = text => { if (!signal.aborted) error.textContent = text; };
     const guarded = action => async () => { try { await action(); } catch (cause) { showError(message(cause)); } };
-    const review = createReviewController({ ctx, signal, button, markdown, onRated: () => { void refresh(); } });
+    const review = createReviewController({ ctx, signal, button, markdown, onRated: () => { void refresh(); }, onEdit: (ticketId, cue, cardSignal, onSaved) => cueEditor(cue, cardSignal, 'edit-review', { ticketId }, onSaved) });
     const practice = scope => review.openPractice(buildPracticeCards(snapshot, scope));
     const pickerSlot = el('div', 'fc-picker'), fileInput = el('input'), fileStatus = el('p', 'fc-muted fc-file-status');
     const canConvertFiles = typeof ctx.documents?.toMarkdown === 'function';

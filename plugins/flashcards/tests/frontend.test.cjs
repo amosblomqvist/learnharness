@@ -28,6 +28,7 @@ function menu(h, key) {
 }
 function closeSurface(h) { const surface = h.handles.findLast(handle => handle.kind === 'surface' && !handle.disposed); assert.ok(surface); click(h, 'Close', surface.container); }
 const surfaceRoot = h => h.handles.findLast(handle => handle.kind === 'surface' && !handle.disposed).container;
+const cardFields = dialog => [...dialog.querySelectorAll('.fc-field input, .fc-field textarea')];
 function change(input, value) { input.value = value; input.dispatchEvent(new document.defaultView.Event('input')); }
 function key(target, value, options = {}) {
   const event = new document.defaultView.Event('keydown', { bubbles: true, cancelable: true });
@@ -117,9 +118,9 @@ test('deck plus creates a named target and first cue together using the existing
   try {
     click(h, 'Create card', rowNode(h, 'deck:d2'));
     const dialog = document.querySelector('[role=dialog]'); assert.equal(dialog.getAttribute('aria-label'), 'Create card');
-    assert.deepEqual([...dialog.querySelectorAll('.fc-label')].map(node => node.textContent), ['Name', 'Question (Markdown)', 'Answer (Markdown)']);
-    assert.equal(dialog.querySelectorAll('textarea.fc-input').length, 2); assert.ok(!dialog.querySelector('select'));
-    const [name, question, answer] = dialog.querySelectorAll('.fc-field .fc-input');
+    assert.deepEqual([...dialog.querySelectorAll('.fc-label')].map(node => node.textContent), ['Name', 'Question', 'Answer']);
+    assert.deepEqual([...dialog.querySelectorAll('.fc-editor textarea')].map(node => node.getAttribute('aria-label')), ['Question', 'Answer']); assert.ok(!dialog.querySelector('select'));
+    const [name, question, answer] = cardFields(dialog);
     change(name, 'My handwritten target'); change(question, 'A **question**?'); change(answer, '$x=1$');
     assert.equal(operationCalls(h, 'create-card').length, 0);
     click(h, 'Save', dialog); await flush();
@@ -144,7 +145,7 @@ test('target plus adds only a question and answer, preserving the target and sho
     const before = structuredClone(h.state.propositions[0]);
     click(h, 'Add cue', rowNode(h, 'deck:d2:p:p1'));
     const dialog = document.querySelector('[role=dialog]'); assert.equal(dialog.getAttribute('aria-label'), 'Add cue');
-    assert.deepEqual([...dialog.querySelectorAll('.fc-label')].map(node => node.textContent), ['Question (Markdown)', 'Answer (Markdown)']);
+    assert.deepEqual([...dialog.querySelectorAll('.fc-label')].map(node => node.textContent), ['Question', 'Answer']);
     const [question, answer] = dialog.querySelectorAll('textarea'); change(question, 'Another question'); change(answer, 'Another answer');
     click(h, 'Save', dialog); await flush();
     const input = operationCalls(h, 'create-cue')[0][1]; assert.equal(input.propositionId, 'p1'); assert.equal(input.name, undefined); assert.ok(input.requestId);
@@ -160,7 +161,7 @@ test('manual editor cancellation creates nothing and rejected blank saves retain
     click(h, 'Create card', rowNode(h, 'deck:d2')); let dialog = document.querySelector('[role=dialog]');
     click(h, 'Cancel', dialog); await flush(); assert.equal(operationCalls(h, 'create-card').length, 0);
     click(h, 'Create card', rowNode(h, 'deck:d2')); dialog = document.querySelector('[role=dialog]');
-    const fields = [...dialog.querySelectorAll('.fc-input')]; change(fields[0], 'Keep my draft');
+    const fields = cardFields(dialog); change(fields[0], 'Keep my draft');
     click(h, 'Save', dialog); await flush();
     assert.ok(dialog.querySelector('[role=alert]').textContent.includes('blank')); assert.equal(fields[0].value, 'Keep my draft');
     assert.equal(h.state.propositions.length, 1); assert.equal(h.state.decks[1].propositionIds.length, 0);
@@ -179,7 +180,7 @@ test('manual save retries reuse their request ID after a lost accepted response 
       return result;
     };
     click(h, 'Create card', rowNode(h, 'deck:d2')); const dialog = document.querySelector('[role=dialog]');
-    const fields = [...dialog.querySelectorAll('.fc-input')]; ['Target', 'Question', 'Answer'].forEach((value, i) => change(fields[i], value));
+    const fields = cardFields(dialog); ['Target', 'Question', 'Answer'].forEach((value, i) => change(fields[i], value));
     click(h, 'Save', dialog); await flush();
     assert.equal(h.state.propositions.length, 2); assert.equal(fields[1].value, 'Question'); assert.ok(dialog.querySelector('[role=alert]').textContent.includes('lost response'));
     click(h, 'Save', dialog); await flush();
@@ -830,12 +831,67 @@ test('host surface close blocks late reveal and next-card responses', async () =
   } finally { h.dispose(); }
 });
 
+test('review Edit saves through the ticket, keeps failed drafts, and stays on the card for rating', async () => {
+  const h = await setup();
+  try {
+    click(h, 'Review all'); await flush();
+    const surface = surfaceRoot(h);
+    click(h, 'Reveal answer', surface); await flush();
+    click(h, 'Edit', surface);
+    const dialog = [...document.querySelectorAll('[role=dialog]')].at(-1);
+    assert.equal(dialog.getAttribute('aria-label'), 'Edit cue');
+    const [question, answer] = dialog.querySelectorAll('textarea');
+    assert.deepEqual([question.value, answer.value], ['Question **one**?', 'SECRET ANSWER']);
+    const card = dialog.querySelector('.fc-review-card');
+    assert.ok(card.contains(question) && card.querySelector('.fc-answer').contains(answer) && !card.querySelector('.fc-answer').contains(question), 'editing uses the review card layout');
+    assert.ok(card.closest('.fc-cue-dialog'), 'the dialog is widened to the review width');
+    dialog.querySelectorAll('.fc-label')[1].click();
+    assert.deepEqual([question.dataset.focused, answer.dataset.focused], [undefined, 'true'], 'a label focuses its own editor');
+    change(question, 'Clear question'); change(answer, 'Clear answer');
+    h.overrides['edit-review'] = async () => { throw new Error('Load the next card.'); };
+    click(h, 'Save', dialog); await flush();
+    assert.ok(dialog.isConnected && dialog.textContent.includes('Load the next card.')); assert.equal(question.value, 'Clear question');
+    delete h.overrides['edit-review'];
+    click(h, 'Save', dialog); await flush();
+    assert.equal(dialog.isConnected, false);
+    assert.deepEqual(operationCalls(h, 'edit-review').at(-1)[1], { ticketId: 't1', question: 'Clear question', answer: 'Clear answer' });
+    assert.ok(surface.textContent.includes('Clear question') && surface.textContent.includes('Clear answer'));
+    click(h, 'Ask a side question', surface);
+    const panel = h.handles.findLast(handle => handle.kind === 'side-question' && !handle.disposed);
+    await panel.props.onAsk('Why?');
+    assert.deepEqual(operationCalls(h, 'ask-side-question').at(-1)[1].shown, { question: 'Clear question', answer: 'Clear answer' });
+    panel.props.onClose();
+    assert.equal(operationCalls(h, 'next-review').length, 1);
+    key(surface.querySelector('.fc-review-surface'), '3'); await flush();
+    assert.equal(operationCalls(h, 'rate-review').length, 1);
+  } finally { h.dispose(); }
+});
+
+test('cue editors save untouched Markdown exactly and are released with their dialog', async () => {
+  const h = await setup();
+  try {
+    const stored = { question: 'Line one  \r\n\r\n* item\n', answer: '\\[ x \\]\n\n```js\nf()\n```\n' };
+    Object.assign(h.state.propositions[0].cues[0], stored); h.state.revision++; h.notify(); await flush(); openAll(h);
+    click(h, 'Edit', menu(h, 'deck:d1:p:p1:cue:c1'));
+    let dialog = document.querySelector('[role=dialog]'), editors = [...dialog.querySelectorAll('.fc-editor textarea')];
+    click(h, 'Save', dialog); await flush();
+    const { question, answer } = operationCalls(h, 'save-cue').at(-1)[1];
+    assert.deepEqual({ question, answer }, stored);
+    assert.deepEqual(editors.map(node => node.dataset.disposed), ['1', '1']);
+    click(h, 'Edit', menu(h, 'deck:d1:p:p1:cue:c1'));
+    dialog = document.querySelector('[role=dialog]'); editors = [...dialog.querySelectorAll('.fc-editor textarea')];
+    change(editors[0], 'Discarded'); click(h, 'Cancel', dialog); await flush();
+    assert.equal(operationCalls(h, 'save-cue').length, 1);
+    assert.deepEqual(editors.map(node => node.dataset.disposed), ['1', '1']);
+  } finally { h.dispose(); }
+});
+
 test('cue menu editor retains failed drafts and sends version; preview and Archive stay distinct', async () => {
   const h = await setup();
   try {
     openAll(h); click(h, 'Edit', menu(h, 'deck:d1:p:p1:cue:c1'));
     const dialog = document.querySelector('[role=dialog]');
-    const question = dialog.querySelector('textarea'); question.value = 'Edited draft';
+    const question = dialog.querySelector('textarea'); change(question, 'Edited draft');
     h.overrides['save-cue'] = async () => { throw new Error('Version conflict'); };
     click(h, 'Save', dialog); await flush();
     assert.equal(question.value, 'Edited draft'); assert.ok(dialog.textContent.includes('Version conflict'));

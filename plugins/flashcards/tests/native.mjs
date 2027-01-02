@@ -147,12 +147,12 @@ try {
   assert.ok(await page.$eval(previewDialog + ' .fc-preview-card', n => { const b = n.getBoundingClientRect(); return b.height >= b.width * 9 / 16 - 1; }), 'Preview has the landscape minimum card shape');
   assert.equal(await page.$eval(previewDialog + ' button[data-variant=destructive]', n => n.textContent.trim()), 'Delete');
   await button(previewDialog, 'Edit');
-  await page.waitForSelector('[role=dialog][aria-label="Edit cue"] textarea');
-  assert.equal(await page.$eval('[role=dialog][aria-label="Edit cue"] textarea', n => n.value), questions[1]);
+  await page.waitForSelector('[role=dialog][aria-label="Edit cue"] .cm-content');
+  assert.equal(await page.$eval('[role=dialog][aria-label="Edit cue"] .cm-content strong', n => n.textContent), 'two', 'The editor formats the stored Markdown');
   await page.keyboard.press('Escape'); await page.waitForSelector('[role=dialog][aria-label="Edit cue"]', { hidden: true });
   assert.equal(await page.$eval(cueOne + ' button[aria-label="Cue actions"]', n => !!n.querySelector('svg') && !n.textContent.trim()), true, 'Native icon-only gear retains its accessible name');
   await button(cueOne, 'Cue actions'); await page.waitForSelector('[role=menu][aria-label="Cue actions"]');
-  await button('[role=menu][aria-label="Cue actions"]', 'Edit'); await page.waitForSelector('[role=dialog][aria-label="Edit cue"] textarea');
+  await button('[role=menu][aria-label="Cue actions"]', 'Edit'); await page.waitForSelector('[role=dialog][aria-label="Edit cue"] .cm-content');
   await page.keyboard.press('Escape'); await page.waitForSelector('[role=dialog][aria-label="Edit cue"]', { hidden: true });
   await button(row('deck:d1'), 'Deck actions'); await page.waitForSelector('[role=menu][aria-label="Deck actions"]');
   await button('[role=menu][aria-label="Deck actions"]', 'Deck settings'); await page.waitForSelector('[role=dialog][aria-label="Deck settings"] input');
