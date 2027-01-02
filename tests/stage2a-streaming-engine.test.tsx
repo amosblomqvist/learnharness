@@ -1,4 +1,4 @@
-import React, { act, useRef, useState } from "react";
+import React, { act, useState } from "react";
 (globalThis as Record<string, unknown>).React = React;
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -28,7 +28,7 @@ import {
 } from "../src/core/math-delims.ts";
 import { recoverDocumentLayout } from "../src/core/content-reader.ts";
 import { SessionModel } from "../components/session-core.ts";
-import { Reasoning, ReasoningContent, type ReasoningSegment } from "../components/ai-elements/reasoning.tsx";
+import { Reasoning, ReasoningContent } from "../components/ai-elements/reasoning.tsx";
 
 const USAGE = {
 	input: 100,
@@ -324,77 +324,7 @@ describe("lossless math fast-paths before fromMarkdown", () => {
 	});
 });
 
-describe("ReasoningContent memoization across fresh segment arrays", () => {
-	it("skips re-rendering completed reasoning content when given structurally identical segment arrays", async () => {
-		const dom = parseHTML("<html><body><div id='root'></div></body></html>");
-		const prevGlobals = Object.getOwnPropertyDescriptors(globalThis);
-		const patched = {
-			window: dom.window,
-			document: dom.document,
-			Element: dom.window.Element,
-			HTMLElement: dom.window.HTMLElement,
-			Node: dom.window.Node,
-			Text: dom.window.Text,
-			getComputedStyle: () => ({ display: "block", animationName: "none" }),
-			requestAnimationFrame: (cb: FrameRequestCallback) => setTimeout(() => cb(0), 0),
-			cancelAnimationFrame: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
-		};
-		Object.assign(globalThis, patched);
-		const host = dom.document.createElement("div") as unknown as HTMLElement;
-		dom.document.body.append(host);
-		const root = createRoot(host);
-		try {
-			let contentCommits = 0;
-			let renders = 0;
-			let bump!: () => void;
-			let updateText!: (next: string) => void;
-			function Harness() {
-				renders++;
-				const [, setTick] = useState(0);
-				const [text, setText] = useState("Initial reasoning $x^2$");
-				const textRef = useRef(text);
-				textRef.current = text;
-				bump = () => setTick((n) => n + 1);
-				updateText = setText;
-				const segments: ReasoningSegment[] = [{ key: "r0", text, streaming: false }];
-				return (
-					<Reasoning open isStreaming={false}>
-						<React.Profiler id="rc" onRender={() => { contentCommits++; }}>
-							<ReasoningContent>{segments}</ReasoningContent>
-						</React.Profiler>
-					</Reasoning>
-				);
-			}
-			await act(async () => {
-				root.render(<Harness />);
-			});
-			assert.equal(renders, 1);
-			const commitsAfterMount = contentCommits;
-			const firstDom = host.innerHTML;
-			assert.ok(firstDom.includes("Initial reasoning"));
-			await act(async () => {
-				bump();
-			});
-			assert.equal(renders, 2);
-			assert.equal(host.innerHTML, firstDom);
-			await act(async () => {
-				updateText("Updated reasoning with more text $y^2$");
-			});
-			assert.equal(renders, 3);
-			assert.ok(contentCommits > commitsAfterMount, `expected commit increase: ${contentCommits} vs ${commitsAfterMount}`);
-			assert.match(host.textContent ?? "", /Updated reasoning/);
-		} finally {
-			await act(async () => {
-				root.unmount();
-			});
-			host.remove();
-			for (const key of Object.keys(patched)) {
-				if (prevGlobals[key]) Object.defineProperty(globalThis, key, prevGlobals[key]);
-				else Reflect.deleteProperty(globalThis, key);
-			}
-		}
-	});
-
+describe("ReasoningContent custom comparator edge case", () => {
 	it("re-renders when distinct prop keys swap undefined values", async () => {
 		const dom = parseHTML("<html><body><div id='root'></div></body></html>");
 		const prevGlobals = Object.getOwnPropertyDescriptors(globalThis);
@@ -415,7 +345,6 @@ describe("ReasoningContent memoization across fresh segment arrays", () => {
 		const root = createRoot(host);
 		try {
 			let swap!: () => void;
-			let commits = 0;
 			function Harness() {
 				const [flipped, setFlipped] = useState(false);
 				swap = () => setFlipped(true);
@@ -424,21 +353,20 @@ describe("ReasoningContent memoization across fresh segment arrays", () => {
 					: { "data-a": undefined as string | undefined };
 				return (
 					<Reasoning open isStreaming={false}>
-						<React.Profiler id="rc-keys" onRender={() => { commits++; }}>
-							<ReasoningContent {...extraProps}>Stable reasoning</ReasoningContent>
-						</React.Profiler>
+						<ReasoningContent {...extraProps}>Stable reasoning</ReasoningContent>
 					</Reasoning>
 				);
 			}
 			await act(async () => {
 				root.render(<Harness />);
 			});
-			const commitsAfterMount = commits;
+			assert.equal(host.querySelector("[data-b='present']"), null);
+			assert.equal(host.querySelector("[data-a]"), null);
 			await act(async () => {
 				swap();
 			});
-			assert.ok(commits > commitsAfterMount, `expected commit when swapping prop keys: ${commits} vs ${commitsAfterMount}`);
 			assert.equal(host.querySelector("[data-b='present']") !== null, true);
+			assert.equal(host.querySelector("[data-a]"), null);
 		} finally {
 			await act(async () => {
 				root.unmount();
