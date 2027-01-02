@@ -1159,6 +1159,30 @@ test('cancellation fences late successful worker results', async t => {
   assert.deepEqual(h.state().decks, []);
 });
 
+test('late cancel preserves completed generation', async t => {
+  const h = harness(t);
+  const [task] = await h.start(['p1']);
+  const running = h.state().batch;
+  assert.equal(running.status, 'running');
+  // Hold delivery of the request built from the visible Cancel button's batch.
+  const request = { batchId: running.id };
+  await h.complete(task, result(cards('p1', 'Saved cue')));
+  const before = h.disk();
+  const completed = before.batches.at(-1);
+  assert.equal(completed.id, request.batchId);
+  assert.equal(completed.status, 'completed');
+  assert.equal(completed.cancelRequested, false);
+  assert.equal(completed.chunks[0].status, 'applied');
+  assert.equal(before.propositions.p1.cues[0].question, 'Saved cue');
+  const returned = await h.call('cancel-generation', request);
+  const after = h.disk(), saved = after.batches.at(-1);
+  const fresh = await h.call('get-state');
+  t.diagnostic(`before=${completed.status}@${before.revision} returned=${returned.batch.status}@${returned.revision} disk=${saved.status}@${after.revision} fresh=${fresh.batch.status} cancelRequested=${saved.cancelRequested} chunk=${saved.chunks[0].status} cues=${after.propositions.p1.cues.length}`);
+  assert.equal(returned.batch.status, 'completed');
+  assert.equal(fresh.batch.status, 'completed');
+  assert.deepEqual(after, before);
+});
+
 test('accepted results survive a save failure and reconcile without another worker run', async t => {
   const h = harness(t);
   const [task] = await h.start(['p1']);

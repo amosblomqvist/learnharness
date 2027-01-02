@@ -16,7 +16,8 @@ const resultSchema = {
 };
 const estimate = (input) => Math.ceil(Buffer.byteLength(instructions + JSON.stringify(resultSchema) + promptFor(input), 'utf8') / 3) + 256;
 const fingerprint = (input) => createHash('sha256').update(JSON.stringify(input)).digest('hex');
-const activeBatch = (s) => s.batches.findLast(b => ['running', 'cancelling'].includes(b.status));
+const isActiveBatch = b => ['running', 'cancelling'].includes(b.status);
+const activeBatch = s => s.batches.findLast(isActiveBatch);
 const memberships = (s, id) => s.decks.filter(d => d.propositionIds.includes(id)).map(d => d.id);
 const isLocal = p => p.origin === 'file' || p.origin === 'manual';
 const reviewConfiguration = s => fingerprint({ retention: s.retention, learningSteps: s.learningSteps, relearningSteps: s.relearningSteps, dayStart: s.dayStart, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
@@ -475,6 +476,7 @@ function activate(ctx) {
   });
   register('cancel-generation', ({ batchId }) => {
     const b = store.get().batches.find(b => b.id === batchId) ?? fail('Batch not found.');
+    if (!isActiveBatch(b)) return view();
     change(s => { const current = s.batches.find(x => x.id === b.id); current.cancelRequested = true; current.status = 'cancelling'; for (const c of current.chunks) if (c.status === 'pending') c.status = 'cancelled'; finishBatch(s, current); }, 'batch-changed');
     for (const c of b.chunks) { const t = ctx.workers.list().find(t => t.requestId === c.requestId); if (t && !['succeeded', 'failed', 'cancelled', 'interrupted'].includes(t.status)) ctx.workers.cancel(t.id); }
     reconcile(); return view();
