@@ -1083,18 +1083,19 @@ own Side question window over a conversation your plugin owns, for example a
 including dictation. It makes no model call and saves nothing, so update `messages`,
 `partial` and `answering` as the reply arrives, and keep `draft` yourself.
 
-- `anchor` is a visible button on the current page, or an element holding only that button.
-  A visible control outside the page throws. A hidden or disabled one, or an element
-  without one, opens nothing. If the button is in a shadow root, pass the button itself.
-  Don't use one in a menu or popover: the window closes with it.
+- `anchor` is a visible focusable control on the current page, usually a button, or an
+  element holding only that control. A visible control outside the page throws. A hidden or
+  disabled one, or an element without one, opens nothing. If the control is in a shadow
+  root, pass the control itself. Don't use one in a menu or popover: the window closes
+  with it.
 - The window opens at the top right, below the page's controls. Opened from inside a
   surface or floating window, it stays in front of it, including when the learner pins or
   unpins a surface. A surface opened later covers it. A floating window opened later is in
   front of it, unless a surface covers the page: that also covers floating windows, so use a
   dialog there instead. Unpinning brings the unpinned window to the front, as it does for
   surfaces.
-- It closes when `anchor` is removed, moved off the page or left without a button, or the
-  content that owns it ends. To show progress on the button once the window is open,
+- It closes when `anchor` is removed, moved off the page or left without a control, or the
+  content that owns it ends. To show progress on the control once the window is open,
   disable it rather than replacing it. Closing this way and `dispose()` don't call
   `onClose`. When the learner closes it while dictating, the words reach `onDraftChange`
   first.
