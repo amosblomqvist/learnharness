@@ -22,6 +22,7 @@ import {
 	createProberTools,
 	type FreeToolContext,
 	createTeacherTools,
+	teacherToolsContextFor,
 	type ProbeDoneContext,
 	type ProberToolContext,
 	type TeacherToolContext,
@@ -37,6 +38,7 @@ import { createQuerySessionsTool } from "./tools/query-sessions.ts";
 import { createGrepSessionsTool, GREP_SESSIONS_TOOL } from "./tools/grep-sessions.ts";
 import type { SessionMemory } from "../core/session-evidence.ts";
 import { makeNarrationGuard, narrationGuardApplies, SEND_TO_USER_DELIVERY_RULE } from "./narration-guard.ts";
+import { makeJobQuestionGuard, type AutomaticDeliveryStatus, type JobQuestionGuardDeps } from "./job-question-guard.ts";
 import { createReadTool, readTool } from "./tools/read.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
 import { QUERY_SESSIONS_TOOL, QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
@@ -221,6 +223,9 @@ export interface AgentBuildOptions {
 	 *  <chatId>.jsonl via providerEventObserver — the GLM-truncation /
 	 *  DeepSeek-id incident layer. Absent or env-off → no observer. */
 	chatId?: string;
+	/** Server-injected seam: ensure pending automatic job steers are handed to
+	 *  the live agent before a question tool checks whether results arrived. */
+	ensureAutomaticDelivery?: () => AutomaticDeliveryStatus;
 }
 
 /**
@@ -375,7 +380,8 @@ function guardEmptyLengthStream(streamFn: StreamFunction): StreamFunction {
 }
 
 function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: AgentTool<any, any>[], nodeExists?: (nodeId: string) => boolean,
-	practice?: { gate: PracticeGate; graphNodes: PracticeToolContext["graphNodes"]; targets?: PracticeTargetLedger }) {
+	practice?: { gate: PracticeGate; graphNodes: PracticeToolContext["graphNodes"]; targets?: PracticeTargetLedger },
+	jobGuard?: Omit<JobQuestionGuardDeps, "questionToolNames">) {
 	// The handler always injects the conversation engine for practice and
 	// free. Free has no dedicated model role for bare test builds.
 	const engine = opts.engine ?? piEngineFor(kind === "free" ? "teacher" : kind as "prober" | "teacher");
@@ -417,6 +423,12 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		: undefined;
 	const questionLedger = contributions?.questionTypes?.length && opts.chatId
 		? new PluginQuestionLedger(contributions.questionTypes, opts.chatId, nodeExists) : undefined;
+	const jobHooks = jobGuard
+		? makeJobQuestionGuard({
+			...jobGuard,
+			questionToolNames: new Set(questionLedger?.tools.map((tool) => tool.name) ?? []),
+		})
+		: undefined;
 	const practiceTargets = practice?.targets;
 	const selectedLedger = selectedPractice ? new SelectedPracticeLedger(engine.model.provider === ANTIGRAVITY_PROVIDER) : undefined;
 	const problemTools = kind === "practice" && practice && opts.chatId
@@ -444,21 +456,24 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		},
 		streamFn: guardEmptyLengthStream(engine.streamFn),
 		...(providerEvents ? { onProviderStreamEvent: providerEvents } : {}),
-		// The policies share the SDK hooks: preserve delivered-prose tracking
-		// and bind exact pose occurrences only after any call refusal.
-		...(questionLedger || narrationHooks || practiceTargets || selectedLedger ? {
+		// The policies share the SDK hooks: preserve delivered-prose tracking,
+		// background-job/question synchronization, and exact pose occurrences.
+		...(questionLedger || narrationHooks || practiceTargets || selectedLedger || jobHooks ? {
 			...narrationHooks,
-			beforeToolCall: async (context: BeforeToolCallContext) => {
-				const guarded = await narrationHooks?.beforeToolCall?.(context);
+			beforeToolCall: async (context: BeforeToolCallContext, signal?: AbortSignal) => {
+				const guarded = await narrationHooks?.beforeToolCall?.(context, signal);
 				if (guarded?.block) return guarded;
+				const jobBlocked = await jobHooks?.beforeToolCall?.(context, signal);
+				if (jobBlocked?.block) return jobBlocked;
 				questionLedger?.validatedCall(context);
 				practiceTargets?.validatedCall(context);
 				selectedLedger?.validatedCall(context);
 				return undefined;
 			},
 		} : {}),
-		...(practiceTargets || selectedLedger ? { afterToolCall: async (context: AfterToolCallContext) => {
-			const replacement = await narrationHooks?.afterToolCall?.(context);
+		...(practiceTargets || selectedLedger || jobHooks?.afterToolCall ? { afterToolCall: async (context: AfterToolCallContext, signal?: AbortSignal) => {
+			const replacement = await narrationHooks?.afterToolCall?.(context, signal);
+			await jobHooks?.afterToolCall?.(context, signal);
 			if (!replacement) {
 				practiceTargets?.finalizedCall(context);
 				selectedLedger?.finalizedCall(context);
@@ -470,7 +485,13 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		// exits BEFORE the steering poll — the parked-marker stranding our
 		// Wave C registerLiveAgent-before-runPiTurn design depends on.
 		// undefined preserves normal scheduling (the old boolean false).
-		finishTurn: (turn) => (turn.toolResults.some(result => questionLedger?.isAcknowledgment(result) || selectedLedger?.isPoseAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result))) || stopper(turn) ? { action: "end" } : undefined),
+		finishTurn: async (turn, signal) => {
+			if (turn.toolResults.some(result => questionLedger?.isAcknowledgment(result) || selectedLedger?.isPoseAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result))) || stopper(turn)) {
+				return { action: "end" };
+			}
+			await jobHooks?.finishTurn?.(turn, signal);
+			return undefined;
+		},
 		// Wave C (2026-09-26, owner correction same day): markers handed to a
 		// live run drain from pi's STEERING queue — the lesson loop is one
 		// continuous teach→quiz→teach run, so delivery must inject at turn
@@ -571,9 +592,15 @@ export function createTeacherAgent(
 	opts: AgentBuildOptions = {},
 ) {
 	const tools = opts.tools ?? (ctx ? createTeacherTools(ctx, opts.toolToggles) : bareQuestionTools());
+	const toolMeta = teacherToolsContextFor(opts.tools);
+	const jobChatId = opts.chatId ?? ctx?.chatId ?? toolMeta?.chatId;
+	const jobStore = ctx?.jobStore ?? toolMeta?.jobStore;
+	const jobGuard = jobChatId && jobStore
+		? { chatId: jobChatId, jobStore, ensureAutomaticDelivery: opts.ensureAutomaticDelivery }
+		: undefined;
 	return baseAgentOptions("teacher", opts, Object.values(tools), ctx
 		? nodeId => ctx.chatStore.getChat(ctx.chatId)?.tree?.nodes.some(node => node.id === nodeId) ?? false
-		: undefined);
+		: undefined, undefined, jobGuard);
 }
 
 /** The bare teach question set (tests, bare agents): quiz with the shared

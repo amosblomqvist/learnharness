@@ -108,15 +108,17 @@ function dispatch(
 	return `Dispatched (job ${job.id}). ${ack}`;
 }
 
+const QUESTION_WAIT_ACK =
+	" Do not pose a question or check until this result arrives (any question called while a research, demo, or visual job is still running or pending delivery will wait for it first).";
 const RESEARCH_ACK =
 	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
-	"The researched brief arrives as a new message when ready and the lesson resumes from it; cite its sources when you use them.";
+	"The researched brief arrives as a new message when ready and the lesson resumes from it; cite its sources when you use them." + QUESTION_WAIT_ACK;
 const DEMO_ACK =
 	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
-	"The tested demo arrives as a new message when ready and is rendered in the lesson; teach with it then.";
+	"The tested demo arrives as a new message when ready and is rendered in the lesson; teach with it then." + QUESTION_WAIT_ACK;
 const VISUAL_ACK =
 	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
-	"The verified figure arrives as a new message when ready and is rendered in the lesson; reference it then.";
+	"The verified figure arrives as a new message when ready and is rendered in the lesson; reference it then." + QUESTION_WAIT_ACK;
 const PDF_ACK =
 	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
 	"The document brief arrives as a new message when ready; weave it into the lesson and cite its pages.";
@@ -125,13 +127,15 @@ const RESEARCH_DESCRIPTION =
 	"Dispatch a background web-research agent: fact verification, current data, or niche specifics you are not certain about. " +
 	"The call is ASYNC and fire-and-forget — it resolves immediately and your turn continues; the research brief arrives later " +
 	"as a new message and the lesson resumes from it. Cite the brief's sources when you use them. " +
+	"Do not pose a question or check in the same response as `research` or before the brief arrives. " +
 	"NEVER use it for things you know cold, internal reasoning, or math.";
 const DEMO_DESCRIPTION =
 	"Dispatch a background sub-agent that BUILDS and headlessly TESTS an interactive teaching instrument — a single-file HTML " +
 	"demo (parameter sweep, simulation, animation, sampling) rendered live in the lesson. Use it when the concept is DYNAMIC: " +
 	"something to sweep, animate, or sample is better experienced than described. " +
 	"The call is ASYNC and fire-and-forget — it resolves immediately and your turn continues; the tested demo arrives later " +
-	"as a new message. Write a precise brief: concept, controls, interactions, style.";
+	"as a new message. Do not pose a question or check in the same response as `demo` or before the demo arrives. " +
+	"Write a precise brief: concept, controls, interactions, style.";
 const VISUAL_DESCRIPTION =
 	"Dispatch a background sub-agent that hand-authors ONE precise SVG figure, renders it, LOOKS at the render, and iterates " +
 	"until correct. Use it for exact spatial pictures auto-layout diagrams can't do: coordinate geometry, number lines, vectors, " +
@@ -141,7 +145,7 @@ const VISUAL_DESCRIPTION =
 	"name the exact page and describe the figure in the brief so the maker can find it. " +
 	"Local image and PDF paths follow File access settings; use ls to discover allowed folders. " +
 	"The call is ASYNC and fire-and-forget — it resolves immediately and your turn continues; the verified figure arrives later " +
-	"as a new message.";
+	"as a new message. Do not pose a question or check in the same response as `visual` or before the figure message arrives.";
 const PDF_DESCRIPTION =
 	"Dispatch a background sub-agent that READS a learner-provided PDF on your behalf (triage, targeted extraction, visual page " +
 	"reading for equations and diagrams) and returns a brief with page citations. Use it when the learner gives you a PDF path " +
