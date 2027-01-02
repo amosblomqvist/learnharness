@@ -61,8 +61,48 @@ test("BR/block fallback never reads visual labels or normalizes ordinary spaces"
 	assert.equal(readPathInput(root), " a  \n\nb");
 	root.innerHTML = "<br>";
 	assert.equal(readPathInput(root), "");
+	// Chromium can leave an empty boundary text node beside its placeholder BR
+	// when Backspace deletes the final character (#1756).
+	root.replaceChildren(root.ownerDocument.createElement("br"), root.ownerDocument.createTextNode(""));
+	assert.equal(readPathInput(root), "");
+	root.replaceChildren(root.ownerDocument.createTextNode(""), root.ownerDocument.createElement("br"));
+	assert.equal(readPathInput(root), "");
+	root.replaceChildren(root.ownerDocument.createTextNode(""), root.ownerDocument.createElement("br"), root.ownerDocument.createTextNode(""));
+	assert.equal(readPathInput(root), "");
+	// Real line breaks beside non-empty text or another BR are preserved.
 	root.innerHTML = "a<br>b";
 	assert.equal(readPathInput(root), "a\nb");
+	root.innerHTML = "<br><br>";
+	assert.equal(readPathInput(root), "\n\n");
+	root.innerHTML = "a<br>";
+	assert.equal(readPathInput(root), "a\n");
+});
+
+test("Backspacing the final character beside an empty boundary node clears the field without inserting a newline", async () => {
+	const f = await fixture("");
+	await f.event("beforeinput", { inputType: "insertText", isComposing: false });
+	const typed = f.doc.createTextNode("x");
+	f.root.prepend(typed);
+	Object.assign(f.selection, { anchorNode: typed, anchorOffset: 1, focusNode: typed, focusOffset: 1 });
+	await f.event("input", { inputType: "insertText" });
+	assert.equal(f.value, "x");
+	assert.equal(f.root.childNodes.length, 2);
+
+	// Chromium replaces the emptied typed node with a placeholder BR while the
+	// trailing empty boundary text node remains.
+	await f.event("beforeinput", { inputType: "deleteContentBackward", isComposing: false });
+	f.root.replaceChild(f.doc.createElement("br"), typed);
+	Object.assign(f.selection, { anchorNode: f.root, anchorOffset: 0, focusNode: f.root, focusOffset: 0 });
+	await f.event("input", { inputType: "deleteContentBackward" });
+
+	assert.equal(f.value, "");
+	assert.equal(readPathInput(f.root), "");
+	assert.equal(f.root.querySelector("br"), null, "placeholder BR is removed after repaint");
+	assert.equal(f.root.dataset.empty, "true");
+	assert.deepEqual(readPathSelection(f.root), { anchor: 0, focus: 0 });
+
+	await f.event("keydown", { key: "z", metaKey: true });
+	assert.equal(f.value, "x");
 });
 
 test("trailing newline caret placeholder is presentation-only and logical end maps before it", () => {

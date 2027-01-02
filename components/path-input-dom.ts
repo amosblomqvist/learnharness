@@ -16,6 +16,18 @@ function childIndex(node: Node): number {
 	return Array.prototype.indexOf.call(node.parentNode!.childNodes, node);
 }
 
+function isEmptyPlaceholderBr(br: Element): boolean {
+	const parent = br.parentNode;
+	if (!parent) return false;
+	for (const sibling of parent.childNodes) {
+		if (sibling === br) continue;
+		if (sibling.nodeType === 3 && (sibling as Text).length === 0) continue;
+		if (sibling.nodeType === 1 && (sibling as Element).hasAttribute(PATH_CARET_ATTRIBUTE)) continue;
+		return false;
+	}
+	return true;
+}
+
 /** Browser editing can leave BR/block nodes; never use innerText (layout/whitespace dependent). */
 function segments(root: HTMLElement): Segment[] {
 	const result: Segment[] = [];
@@ -35,8 +47,9 @@ function segments(root: HTMLElement): Segment[] {
 			return;
 		}
 		if (element.tagName === "BR") {
-			// Chromium's lone BR is an empty editor/paragraph placeholder.
-			if (node.parentNode?.childNodes.length === 1) return;
+			// Chromium leaves a placeholder BR when an editor or paragraph becomes
+			// empty; an adjacent empty boundary text node must not turn it into "\n".
+			if (isEmptyPlaceholderBr(element)) return;
 			const index = childIndex(node);
 			result.push({ text: "\n", start: { node: node.parentNode!, offset: index }, end: { node: node.parentNode!, offset: index + 1 } });
 			return;
