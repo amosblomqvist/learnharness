@@ -1,15 +1,15 @@
 import {
 	clonePluginQuestionJson, freezePluginQuestionValue,
 	type PluginQuestionAnswerState, type PluginQuestionEditorHandle,
-	type PluginQuestionEditorKey, type PluginQuestionEditorProps,
-	type PluginProblemEditorHandle, type PluginProblemEditorProps,
+	type JsonValue, type PluginSavedQuestionSnapshot, type PluginQuestionEditorKey, type PluginQuestionEditorProps,
+	type PluginProblemEditorHandle, type PluginProblemEditorProps, type PluginSavedProblemSnapshot,
 } from "../src/core/index.ts";
 
 export function controlledPluginAnswer(value: PluginQuestionAnswerState): PluginQuestionAnswerState {
 	if (!value || !["empty", "ready", "unready"].includes(value.status)) throw new Error("Invalid answer state");
 	return value.status === "empty" ? Object.freeze({ status: "empty" }) : freezePluginQuestionValue({ status: value.status, value: clonePluginQuestionJson(value.value) });
 }
-type EditorHandle = Pick<PluginQuestionEditorHandle, "focus" | "dispose" | "handleKeyDown" | "appendTranscript"> & { update: unknown };
+type EditorHandle = Pick<PluginQuestionEditorHandle, "focus" | "dispose" | "handleKeyDown" | "appendTranscript" | "getPreferredContentWidth"> & { update: unknown };
 /** Both question and practice editors use one generation/cleanup authority. */
 function createEditorLease<P, H extends EditorHandle>(options: {
 	props(signal: AbortSignal, onChange: (state: PluginQuestionAnswerState) => void): P;
@@ -21,6 +21,8 @@ function createEditorLease<P, H extends EditorHandle>(options: {
 	let current = true;
 	let handle: H | null = null;
 	let publishedReady = false;
+	let widthRequested = false;
+	let preferredContentWidth: number | undefined;
 	const controller = new AbortController();
 	const fail = () => { if (current) { options.failed(); dispose(); } };
 	const props = options.props(controller.signal, state => {
@@ -45,6 +47,18 @@ function createEditorLease<P, H extends EditorHandle>(options: {
 		get ready() { return current && handle !== null && publishedReady; },
 		get mounted() { return current && handle !== null; },
 		get speech() { return current && !!handle?.appendTranscript; },
+		get preferredContentWidth() { return current ? preferredContentWidth : undefined; },
+		async requestPreferredContentWidth() {
+			if (!current || !handle || widthRequested) return;
+			widthRequested = true;
+			try {
+				const width = await handle.getPreferredContentWidth?.();
+				if (current && typeof width === "number" && Number.isFinite(width) && width > 0) {
+					preferredContentWidth = width;
+					options.changed();
+				}
+			} catch { /* Optional geometry must never make the editor unavailable. */ }
+		},
 		update(state: PluginQuestionAnswerState, active: boolean) { if (current && handle) try { options.update(handle, state, active); } catch { fail(); } },
 		focus() { if (current && handle) try { handle.focus(); } catch { fail(); } },
 		key(key: PluginQuestionEditorKey): "handled" | "pass" { if (current && handle?.handleKeyDown) try { return handle.handleKeyDown(key) === "handled" ? "handled" : "pass"; } catch { fail(); } return "pass"; },
@@ -52,24 +66,26 @@ function createEditorLease<P, H extends EditorHandle>(options: {
 		fail, dispose,
 	};
 }
+type HostQuestionEditorProps = PluginQuestionEditorProps<JsonValue, PluginSavedQuestionSnapshot["input"]>;
 export function createQuestionEditorLease(options: {
-	props: PluginQuestionEditorProps;
+	props: HostQuestionEditorProps;
 	publish(state: PluginQuestionAnswerState): void;
 	changed(): void;
 	failed(): void;
 }) {
-	return createEditorLease<PluginQuestionEditorProps, PluginQuestionEditorHandle>({ ...options,
+	return createEditorLease<HostQuestionEditorProps, PluginQuestionEditorHandle>({ ...options,
 		props: (signal, onChange) => Object.freeze({ ...options.props, signal, onChange }),
 		update: (handle, answer, active) => handle.update({ answer, active }),
 	});
 }
+type HostProblemEditorProps = Omit<PluginProblemEditorProps, "input"> & { readonly input: PluginSavedProblemSnapshot["input"] };
 export function createProblemEditorLease(options: {
-	props: PluginProblemEditorProps;
+	props: HostProblemEditorProps;
 	publish(state: PluginQuestionAnswerState): void;
 	changed(): void;
 	failed(): void;
 }) {
-	return createEditorLease<PluginProblemEditorProps, PluginProblemEditorHandle>({ ...options,
+	return createEditorLease<HostProblemEditorProps, PluginProblemEditorHandle>({ ...options,
 		props: (signal, onChange) => Object.freeze({ ...options.props, signal, onChange }),
 		update: (handle, submission, active) => handle.update({ submission, active }),
 	});

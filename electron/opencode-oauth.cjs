@@ -5,7 +5,7 @@
  * The flow mirrors the OpenCode client: start a device authorization, show the
  * public code and verification URL, poll the token endpoint, then read the
  * account and workspace so the saved credential carries display metadata.
- * Access tokens are used as bearer credentials for Go inference.
+ * Pi sends the access token using each Go transport’s native auth header.
  */
 const DEFAULT_SERVER = "https://opencode.ai/console";
 const CLIENT_ID = "opencode-cli";
@@ -26,7 +26,7 @@ function normalizeServer(input = DEFAULT_SERVER) {
 function verificationUrl(server, value) {
 	let url;
 	try { url = new URL(value, `${server}/`); } catch { throw signInFailed("Invalid OpenCode verification URL"); }
-	if (url.protocol !== "https:" || url.origin !== new URL(server).origin) throw signInFailed("Untrusted OpenCode verification URL");
+	if (url.protocol !== "https:" || url.username || url.password || url.origin !== new URL(server).origin) throw signInFailed("Untrusted OpenCode verification URL");
 	return url.href;
 }
 function sleep(milliseconds, signal) {
@@ -43,7 +43,7 @@ async function responseJson(response) {
 }
 async function post(fetchImpl, url, body, signal) {
 	const response = await fetchImpl(url, {
-		method: "POST",
+		method: "POST", redirect: "error",
 		headers: { accept: "application/json", "content-type": "application/json", "user-agent": USER_AGENT },
 		body: JSON.stringify(body),
 		signal,
@@ -52,6 +52,7 @@ async function post(fetchImpl, url, body, signal) {
 }
 async function getJson(fetchImpl, url, access, signal) {
 	const response = await fetchImpl(url, {
+		redirect: "error",
 		headers: { accept: "application/json", authorization: `Bearer ${access}`, "user-agent": USER_AGENT },
 		signal,
 	});
@@ -62,7 +63,7 @@ async function getJson(fetchImpl, url, access, signal) {
 }
 function parseDevice(value) {
 	if (!value || typeof value !== "object" || Array.isArray(value)) throw signInFailed("Invalid OpenCode device response");
-	const expiresIn = Number.isFinite(value.expires_in) && value.expires_in > 0 ? value.expires_in : 600;
+	const expiresIn = Number.isFinite(value.expires_in) && value.expires_in > 0 ? Math.min(value.expires_in, 3600) : 600;
 	const interval = Number.isFinite(value.interval) && value.interval >= 0 ? value.interval : 5;
 	return {
 		deviceCode: nonempty(value.device_code, "device code"),
@@ -139,15 +140,17 @@ function createOpenCodeOAuth(options = {}) {
 			const deadline = Date.now() + device.expiresIn * 1000;
 			let interval = device.interval;
 			for (;;) {
-				await sleep(interval * 1000, signal);
+				await sleep(Math.min(interval * 1000, deadline - Date.now()), signal);
 				if (Date.now() >= deadline) throw signInFailed("OpenCode sign-in expired");
 				const result = await post(fetchImpl, `${server}/auth/device/token`, {
 					grant_type: DEVICE_GRANT,
 					device_code: device.deviceCode,
 					client_id: CLIENT_ID,
 				}, signal);
-				if (result.response.ok) return credentialFor(fetchImpl, server, parseToken(result.value), signal);
+				if (Date.now() >= deadline) throw signInFailed("OpenCode sign-in expired");
+				// Console can report a pending grant in a successful HTTP response.
 				const error = result.value?.error;
+				if (result.response.ok && !error) return credentialFor(fetchImpl, server, parseToken(result.value), signal);
 				if (error === "authorization_pending") continue;
 				if (error === "slow_down") { interval += 5; continue; }
 				throw signInFailed("OpenCode sign-in was rejected");
@@ -155,8 +158,8 @@ function createOpenCodeOAuth(options = {}) {
 		},
 		async refresh(credential, signal) {
 			const metadata = credential.metadata && typeof credential.metadata === "object" && !Array.isArray(credential.metadata) ? credential.metadata : {};
-			const origin = normalizeServer(typeof metadata.server === "string" ? metadata.server : DEFAULT_SERVER);
-			const result = await post(fetchImpl, `${origin}/auth/device/token`, {
+			if (normalizeServer(metadata.server) !== server) throw signInFailed("Invalid OpenCode Console URL");
+			const result = await post(fetchImpl, `${server}/auth/device/token`, {
 				grant_type: "refresh_token",
 				refresh_token: credential.refresh,
 				client_id: CLIENT_ID,
@@ -180,4 +183,4 @@ function createOpenCodeOAuth(options = {}) {
 		},
 	};
 }
-module.exports = { createOpenCodeOAuth, DEFAULT_SERVER };
+module.exports = { createOpenCodeOAuth };

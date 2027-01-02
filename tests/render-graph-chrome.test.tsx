@@ -4,21 +4,25 @@
  * graph, the entry point itself; search + settings render only when the
  * snapshot has nodes (dead controls are lies — the honesty principle).
  * GraphChromeRow is the pure seam (the DeleteNodeBody pattern): SSR of
- * both states pins the ruling. Fetches don't run under renderToStaticMarkup
- * (effects never fire), so these pins exercise the component directly.
+ * both states pins the ruling. A mounted GraphView additionally checks the
+ * transition from an unknown graph to a failed or genuinely empty one.
  */
 
-import React from "react";
+import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { createElement } from "react";
 import { parseHTML } from "linkedom";
 import { renderWithInteractionLayers as renderToStaticMarkup } from "./interaction-layer-render.tsx";
-import { GraphChromeRow, GraphView, NodeCardText, observeNodeCardPosition } from "../components/graph-view.tsx";
+import { GraphChromeRow, GraphEmptyState, GraphView, NodeCardText, observeNodeCardPosition } from "../components/graph-view.tsx";
+import { MinimalHome } from "../components/minimal-home.tsx";
 import type { GraphRenderSettings } from "../components/graph-canvas.ts";
 import { ServerEventsProvider } from "../components/server-events.tsx";
+import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
+import type { GraphSnapshot } from "../src/core/index.ts";
 
 /** Ref doubles — the SSR harness never attaches them. */
 const ref = { current: null };
@@ -50,11 +54,170 @@ describe("GraphChromeRow — the empty-graph ruling (owner, 2026-09-25)", () => 
 		assert.equal(html.split("graph-chrome-fade-in").length - 1, 1, "only the inventory button has the appearance animation");
 	});
 
-	it("empty graph uses the same session-first lead and secondary material guidance as home", () => {
+	it("before the first graph answer, no empty-graph prompt shows (it would flash over a populated graph)", () => {
 		const html = renderToStaticMarkup(createElement(ServerEventsProvider, { children: createElement(GraphView, {}) }));
+		assert.ok(!html.includes("Start a session to begin learning."));
+		assert.ok(html.includes('aria-busy="true"'));
+	});
+
+	it("empty graph uses the same session-first lead and secondary material guidance as home", () => {
+		const html = renderToStaticMarkup(createElement(GraphEmptyState));
 		assert.ok(html.includes("<p>Start a session to begin learning.</p>"));
 		assert.ok(html.includes("Attach your material with the paperclip or drag and drop.</p>"));
 		assert.ok(!html.includes("import notes to build"));
+	});
+
+	it("only a successful empty snapshot shows the empty-graph prompt", async (t) => {
+		const dom = parseHTML("<html><body><div id='root'></div></body></html>");
+		const empty: GraphSnapshot = {
+			nodes: [], propositions: [], edges: [], logicalEdges: [], impLinks: [], chains: [],
+			sessions: {}, fileSources: {}, nodeSessions: {}, clusters: [],
+		};
+		const requests: Array<{ resolve: (response: Response) => void; reject: (error: Error) => void }> = [];
+		const globals = {
+			window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
+			Element: dom.window.Element, Node: dom.window.Node, IS_REACT_ACT_ENVIRONMENT: true,
+			fetch: async (input: unknown) => {
+				switch (String(input)) {
+					case "/api/graph": return new Promise<Response>((resolve, reject) => requests.push({ resolve, reject }));
+					case "/api/graph/render-settings": return Response.json({});
+					case "/api/graph/status": return Response.json({ runs: [] });
+					case "/api/graph/costs": return Response.json(null);
+					case "/api/graph/sources": return new Response(null, { status: 503 });
+					default: throw new Error(`Unexpected fixture fetch: ${input}`);
+				}
+			},
+		};
+		const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+		for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+		t.mock.method(console, "error", () => {});
+		const { createRoot } = await import("react-dom/client");
+		const host = document.getElementById("root")!;
+		const root = createRoot(host);
+		const prompt = "Start a session to begin learning.";
+		const failure = "Unable to load knowledge graph.";
+		const refresh = async () => {
+			await act(async () => window.dispatchEvent(new dom.window.Event("lh:graph-revision")));
+			return requests.at(-1)!;
+		};
+		try {
+			await act(async () => root.render(
+				<InteractionLayersProvider><ServerEventsProvider connect={() => ({ close() {}, onOpen() {}, onEvent() {} })}>
+					<GraphView />
+				</ServerEventsProvider></InteractionLayersProvider>,
+			));
+			assert.equal(requests.length, 1);
+			assert.ok(host.querySelector('[aria-busy="true"]'));
+			assert.ok(!host.textContent?.includes(prompt));
+			await act(async () => requests[0]!.resolve(Response.json({ error: "Unavailable" }, { status: 503 })));
+			assert.ok(host.textContent?.includes(failure));
+			assert.ok(!host.textContent?.includes(prompt));
+			assert.equal(host.querySelector('[aria-busy="true"]'), null);
+
+			const rejected = await refresh();
+			await act(async () => rejected.reject(new Error("Offline")));
+			assert.ok(host.textContent?.includes(failure));
+			assert.ok(!host.textContent?.includes(prompt));
+
+			const recovered = await refresh();
+			await act(async () => recovered.resolve(Response.json(empty)));
+			assert.ok(host.textContent?.includes(prompt));
+			assert.ok(!host.textContent?.includes(failure));
+			assert.equal(host.querySelector('[aria-busy="true"]'), null);
+
+			const refetch = await refresh();
+			assert.ok(host.textContent?.includes(prompt), "keep the known empty snapshot while refreshing");
+			await act(async () => refetch.resolve(Response.json({ error: "Unavailable" }, { status: 503 })));
+			assert.ok(host.textContent?.includes(prompt), "a failed refresh does not discard the last snapshot");
+			assert.ok(!host.textContent?.includes(failure));
+		} finally {
+			await act(async () => root.unmount());
+			t.mock.restoreAll();
+			for (const [key, descriptor] of saved) {
+				if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+			}
+		}
+	});
+
+	it("Graph and quiet Home share one import queue through append, cancellation, completion and dismissal", async () => {
+		const dom = parseHTML("<html><body><div id='root'></div></body></html>");
+		const empty: GraphSnapshot = {
+			nodes: [], propositions: [], edges: [], logicalEdges: [], impLinks: [], chains: [],
+			sessions: {}, fileSources: {}, nodeSessions: {}, clusters: [],
+		};
+		const calls = new Map<string, (response: Response) => void>();
+		const sent: string[] = [], unexpected: string[] = [];
+		let quietReads = 0;
+		const globals = {
+			window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
+			Element: dom.window.Element, IS_REACT_ACT_ENVIRONMENT: true,
+			fetch: async (input: unknown, init?: RequestInit) => {
+				switch (String(input)) {
+					case "/api/graph/import": {
+						const filePath = String((init?.body as FormData).get("paths"));
+						sent.push(filePath);
+						return new Promise<Response>(resolve => calls.set(filePath, resolve));
+					}
+					case "/api/graph": return Response.json(empty);
+					case "/api/graph/render-settings": return Response.json({});
+					case "/api/graph/status": return Response.json({ runs: [] });
+					case "/api/graph/costs": return Response.json(null);
+					case "/api/graph/sources": return new Response(null, { status: 503 });
+					case "/api/chats": quietReads++; return Response.json({ chats: [] });
+					default: unexpected.push(String(input)); return new Response(null, { status: 503 });
+				}
+			},
+		};
+		const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+		Object.assign(globalThis, globals);
+		const { createRoot } = await import("react-dom/client");
+		const host = document.getElementById("root")!;
+		const root = createRoot(host);
+		const connect = () => ({ close() {}, onOpen() {}, onEvent() {} });
+		const show = (quiet: boolean) => act(async () => root.render(
+			<InteractionLayersProvider><ServerEventsProvider connect={connect}>
+				<main data-lh-panel="main">{quiet ? <MinimalHome /> : <GraphView />}</main>
+			</ServerEventsProvider></InteractionLayersProvider>,
+		));
+		const pick = (paths: string[]) => act(async () => {
+			const input = host.querySelector<HTMLInputElement>('input[webkitdirectory]')!;
+			Object.defineProperty(input, "files", { configurable: true, value: paths.map(path => {
+				const file = new File([path], path.split("/").at(-1)!);
+				return Object.defineProperty(file, "webkitRelativePath", { value: path });
+			}) });
+			input.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+		});
+		const settle = (filePath: string, error?: string, notice?: string) => {
+			calls.get(filePath)!(Response.json({ results: [{ requestIndex: 0, filePath, ok: !error,
+				outcome: error ? "partial" : "completed", stats: { nodes: 1 }, error, notice }] }));
+		};
+		const queue = () => host.querySelector('[aria-label="Notes import queue"]');
+		const cancel = (path: string) => queue()?.querySelector<HTMLButtonElement>(`button[aria-label="Cancel ${path}"]`);
+		try {
+			await show(false);
+			await pick(["Vault/a.md", "Vault/b.md", "Vault/c.md", "Vault/A/same.md", "Vault/B/same.md"]);
+			assert.ok(cancel("Vault/A/same.md"), "Graph renders its waiting actions");
+			await show(true);
+			await pick(["Vault/last.md"]);
+			assert.deepEqual(sent, ["Vault/a.md", "Vault/b.md", "Vault/c.md"], "switching views and appending does not start a second uploader");
+			await act(async () => { cancel("Vault/A/same.md")!.click(); });
+			await act(async () => { settle("Vault/a.md", "Some chunks already saved"); settle("Vault/b.md"); });
+			assert.deepEqual(sent, ["Vault/a.md", "Vault/b.md", "Vault/c.md", "Vault/B/same.md", "Vault/last.md"]);
+			assert.equal(quietReads, 1, "cancellation and individual settlements do not refresh quiet Home");
+			await act(async () => { settle("Vault/c.md"); settle("Vault/B/same.md"); settle("Vault/last.md", undefined, "Synthetic notice"); });
+			assert.equal(quietReads, 2, "true completion refreshes the mounted quiet Home");
+			await act(async () => { queue()!.querySelector<HTMLButtonElement>('button[aria-label="Close import list"]')!.click(); });
+			assert.equal(queue(), null);
+			assert.equal(quietReads, 2, "dismissing the list does not refresh quiet Home");
+			assert.match(host.textContent!, /Some chunks already saved/);
+			assert.match(host.textContent!, /Synthetic notice/);
+			assert.deepEqual(unexpected, []);
+		} finally {
+			await act(async () => root.unmount());
+			for (const [key, descriptor] of saved) {
+				if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+			}
+		}
 	});
 
 	it("POPULATED graph: all four render, the gated trio carries the fade", () => {
@@ -129,9 +292,14 @@ describe("node detail card text", () => {
 		for (const line of lines) {
 			assert.ok(line.classList.contains("[&_[data-streamdown=inline-code]]:[font-size:inherit]"));
 			assert.ok(line.classList.contains("[&_[data-streamdown=inline-code]]:[color:inherit]"));
-			const code = line.querySelector('[data-streamdown="inline-code"]')!;
-			for (const token of ["font-mono", "px-1.5", "py-0.5"]) assert.ok(code.classList.contains(token));
+			const code = line.querySelector('code[data-streamdown="inline-code"]');
+			assert.ok(code);
+			assert.equal(code.classList.length, 0, "the element adds no utilities that compete with the card's inheritance rules");
+			assert.equal(code.getAttribute("style"), null);
 		}
+		const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+		assert.match(css, /@layer components\s*\{\s*code\[data-streamdown="inline-code"\]\s*\{\s*@apply rounded px-1\.5 py-0\.5 font-mono text-sm;\s*color:\s*var\(--lh-ink-code\);\s*\}/,
+			"shared mono, padding, size and ink defaults sit below the card's utilities in the cascade");
 	});
 
 	it("keeps the card's own type rather than the chat prose font and size", () => {

@@ -206,9 +206,7 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 		general: {
 			autoUpdate: record?.general?.autoUpdate ?? FACTORY_SETTINGS.general.autoUpdate,
 		},
-		dictation: {
-			language: record?.dictation?.language ?? FACTORY_SETTINGS.dictation.language,
-		},
+		dictation: { ...FACTORY_SETTINGS.dictation, ...record?.dictation },
 		agent: {
 			workerRequestConcurrency: agent.workerRequestConcurrency ?? FACTORY_SETTINGS.agent.workerRequestConcurrency,
 			models,
@@ -275,6 +273,14 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
  */
 export function extractionEnabled(graph: { enabled: boolean }): boolean {
 	return graph.enabled;
+}
+
+/**
+ * A plugin record's extraction switch (stage C, owner q54): host-owned,
+ * default on, independent of graph.enabled. Reads the raw delta record.
+ */
+export function recordExtractionEnabled(settings: { records?: Record<string, { extraction?: boolean }> } | null | undefined, recordKindId: string): boolean {
+	return settings?.records?.[recordKindId]?.extraction !== false;
 }
 
 /**

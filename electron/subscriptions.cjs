@@ -7,6 +7,11 @@ const { PROVIDERS, fileStore, validateCredential, safeHttps, failure } = require
 const { createOpenCodeOAuth } = require("./opencode-oauth.cjs");
 
 const LABELS = { "github-copilot": "GitHub Copilot", xai: "Grok", "opencode-go": "OpenCode Go" };
+const DEFAULT_ENDPOINTS = {
+	"github-copilot": "https://api.individual.githubcopilot.com",
+	xai: "https://api.x.ai/v1",
+	"opencode-go": "https://opencode.ai/inference/go",
+};
 const APIS = new Set(["openai-responses", "openai-completions", "anthropic-messages", "google-generative-ai"]);
 const clone = (value) => value === undefined ? undefined : JSON.parse(JSON.stringify(value));
 const MESSAGES = {
@@ -39,7 +44,7 @@ async function loadSubscriptionSDK(baseDirectory) {
 }
 function validEndpoint(providerId, auth, credential) {
 	if (!auth || (!(typeof auth.apiKey === "string" && auth.apiKey.length > 0) && !Object.entries(auth.headers ?? {}).some(([key, value]) => ["authorization", "x-api-key", "api-key"].includes(key.toLowerCase()) && typeof value === "string" && value.trim().length > 0))) return false;
-	const value = auth.baseUrl ?? (providerId === "xai" ? "https://api.x.ai/v1" : providerId === "opencode-go" ? "https://opencode.ai/inference/go" : "https://api.individual.githubcopilot.com");
+	const value = auth.baseUrl ?? DEFAULT_ENDPOINTS[providerId];
 	if (!safeHttps(value)) return false;
 	const url = new URL(value);
 	if (providerId === "opencode-go") return url.origin === "https://opencode.ai" && url.pathname.replace(/\/$/, "") === "/inference/go" && !url.search && !url.hash;
@@ -50,7 +55,11 @@ function validEndpoint(providerId, auth, credential) {
 /** Main owns durable credentials and refresh. Everything returned by status/snapshot is explicitly projected. */
 function createSubscriptions(options) {
 	let sdk;
-	const opencodeOAuth = createOpenCodeOAuth();
+	const providers = {
+		"github-copilot": () => sdk.githubCopilotProvider(),
+		xai: () => sdk.xaiProvider(),
+		"opencode-go": () => sdk.opencodeGoProvider(),
+	};
 	let closed = false, paused = false;
 	const entries = new Map(PROVIDERS.map((providerId) => [providerId, {
 		providerId, state: { version: 1, allowBackgroundUse: true }, disk: options.stores?.[providerId] ?? fileStore(path.join(options.directory, `${providerId}-credentials.json`), providerId),
@@ -85,7 +94,7 @@ function createSubscriptions(options) {
 		if (entry.state.credential) {
 			const auth = await entry.provider.auth.oauth.toAuth(entry.state.credential);
 			if (!validEndpoint(entry.providerId, auth, entry.state.credential)) throw failure("storage");
-			endpoint = auth.baseUrl ?? (entry.providerId === "xai" ? "https://api.x.ai/v1" : entry.providerId === "opencode-go" ? "https://opencode.ai/inference/go" : "https://api.individual.githubcopilot.com");
+			endpoint = auth.baseUrl ?? DEFAULT_ENDPOINTS[entry.providerId];
 		}
 		if (entry.endpoint !== endpoint) { entry.endpoint = endpoint; entry.authorityRevision++; }
 	}
@@ -102,10 +111,10 @@ function createSubscriptions(options) {
 		await Promise.all([...entries.values()].map(async (entry) => {
 			try {
 				entry.state = clone(await entry.disk.read());
-				const native = entry.providerId === "github-copilot" ? sdk.githubCopilotProvider() : entry.providerId === "opencode-go" ? sdk.opencodeGoProvider() : sdk.xaiProvider();
+				const native = providers[entry.providerId]();
 				// No API-key auth method exists in this collection: ambient keys cannot become a fallback.
 				// OpenCode Go ships API-key auth only, so its device sign-in supplies the OAuth method.
-				const oauth = native.auth.oauth ?? (entry.providerId === "opencode-go" ? opencodeOAuth : undefined);
+				const oauth = native.auth.oauth ?? (entry.providerId === "opencode-go" ? createOpenCodeOAuth() : undefined);
 				if (!oauth) throw new Error("Subscription OAuth method unavailable");
 				entry.provider = { ...native, auth: { oauth } };
 				const store = {

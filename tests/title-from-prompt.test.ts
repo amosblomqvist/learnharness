@@ -47,6 +47,18 @@ describe("titleFromPrompt (smart truncation)", () => {
 		assert.equal(titleFromPrompt(giant), `${"x".repeat(TITLE_MAX_CHARS)}…`);
 	});
 
+	it("a long word splits between whole characters, never inside an emoji", () => {
+		const out = titleFromPrompt(`a${"😀".repeat(40)}`);
+		assert.equal(out, `a${"😀".repeat(35)}…`, "the last emoji that does not fit is dropped whole");
+		assert.ok(out.isWellFormed(), "no lone surrogate");
+		const family = "👨‍👩‍👧‍👦"; // one character, 11 UTF-16 units
+		assert.equal(titleFromPrompt(family.repeat(10)), `${family.repeat(6)}…`);
+	});
+
+	it("a first character longer than the cap leaves an empty title for the caller's default", () => {
+		assert.equal(titleFromPrompt(`a${"\u0301".repeat(TITLE_MAX_CHARS + 10)}`), "");
+	});
+
 	it("the kept title never carries a trailing space", () => {
 		const prompt = `${"c".repeat(60)}  ${"d".repeat(60)}`; // collapses to one space
 		const out = titleFromPrompt(prompt);

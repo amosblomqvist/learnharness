@@ -50,6 +50,7 @@ async function fixture(run: (f: { controller: InteractionLayersController; dismi
 
 test("a citation comment popup respects the current Escape owner and survives keys targeting its covered field", async () => fixture(async f => {
 	assert.equal(f.controller.getTopLayer()?.kind, "popup");
+	assert.equal(document.querySelector("[data-testid='citation-comment-popover']")?.hasAttribute("data-lh-menu-options"), false);
 	const area = document.querySelector<HTMLTextAreaElement>("textarea")!;
 	const uncover = await f.cover();
 	await f.escape(area);
@@ -64,6 +65,7 @@ test("the sent citation quote card has a real Escape owner; a covering modal can
 	await act(async () => document.querySelector<HTMLButtonElement>("[data-testid='citation-chip'] button")!.click());
 	assert.equal(f.controller.getTopLayer()?.kind, "popup");
 	assert.ok(document.querySelector("[data-testid='citation-quote-card']"));
+	assert.equal(document.querySelector("[data-testid='citation-quote-card']")?.hasAttribute("data-lh-menu-options"), false);
 	const uncover = await f.cover();
 	await f.escape();
 	assert.ok(document.querySelector("[data-testid='citation-quote-card']"));

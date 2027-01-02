@@ -89,6 +89,7 @@
 .fc-root.fc-preview-dialog { container-type: inline-size; }
 .fc-root .fc-preview-card { text-align: center; }
 .fc-root .fc-review-card table { margin-inline: auto; }
+.fc-root .fc-review-card pre { text-align: left; }
 .fc-root .fc-answer:not(:empty) { padding-top: 24px; margin-top: 24px; border-top: 1px solid var(--border, #8885); }
 .fc-dialog { min-width: 0; }
 .fc-dialog .fc-dialog-heading { font-size: 16px; font-weight: 600; margin: 0 0 18px; }

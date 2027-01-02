@@ -64,3 +64,14 @@ test("plugin host answer envelope retains independent images outside arbitrary J
 	assert.equal(readPluginQuestionAnswer({ ...withoutReading, images: { readingThinking: [readingImage] } }, { ...snapshot, variant: "probe", input: { question: "What?", payload: {} } }), null);
 	assert.deepEqual(readPluginQuestionAnswer(pluginAnswer, snapshot), pluginAnswer, "legacy absent channels stay absent");
 });
+
+test("reads a saved plugin answer with a large canonical image without changing its bytes", () => {
+	const prefix = "A".repeat(8 * 1024 * 1024 - 4);
+	const saved = (tail: string) => ({ ...pluginAnswer, images: { answer: [image(prefix + tail)] } });
+	const valid = saved("Zg==");
+	const read = readPluginQuestionAnswer(valid, snapshot);
+	assert.ok(read, "a structurally valid saved answer must remain readable");
+	assert.deepEqual(read, valid);
+	assert.equal(readPluginQuestionAnswer(saved("Zg=A"), snapshot), null);
+	assert.equal(readPluginQuestionAnswer(saved("Zh=="), snapshot), null);
+});

@@ -1,22 +1,9 @@
 "use client";
-/**
- * The zero-keys surfaces (zero-keys wave, 2026-09-25, owner-locked over
- * Platform's 66dbea9 key-presence gate): when NO model-provider key
- * exists, chat / home / /chat/new hoist a composer pill — "Add a
- * provider key" — that takes PRECEDENCE over the models setup CTA
- * (keys come first in the chain: the model pickers list only what
- * keys unlock). Click opens the SetupDialog, whose stage derives to
- * the first-key screen on its own.
- *
- * Truth: GET /api/keys — a PROVIDER key present (env or file; tool keys
- * like Deepgram do not count — they unlock no models). Live updates ride
- * the lh:settings-saved "keys" signal (keys-section dispatches after
- * save AND delete; the setup dialog's first-key screen dispatches on
- * its own save), the same re-read pattern chat.tsx uses for "models".
- */
+/** Composer setup entry points follow the shared model catalog. Tool
+ * credentials (such as Deepgram) do not connect a model provider. */
 
 import { useEffect, useState } from "react";
-import { CUSTOM_PROVIDER, MODEL_SLOTS, type AuthKeyStatus, type ModelCatalogResponse } from "@/src/core";
+import { ANTIGRAVITY_PROVIDER, CUSTOM_PROVIDER, MODEL_SLOTS, type AuthKeyStatus, type ModelCatalogHttpResponse, type ModelCatalogResponse } from "@/src/core";
 import { classifyKeys, type ProviderKeyInfo } from "@/components/settings/keys-section";
 import { useModelCatalog } from "@/components/model-catalog";
 
@@ -50,13 +37,14 @@ export function useModelSetup(initialConfigured: boolean) {
 	const [lastConfigured, setLastConfigured] = useState(initialConfigured);
 	const configured = catalog ? savedSlotsConfigured(catalog.slots) : lastConfigured;
 	useEffect(() => { if (catalog) setLastConfigured(savedSlotsConfigured(catalog.slots)); }, [catalog]);
-	return { catalog, configured, zeroKeys: catalog ? !catalog.providers.some((p) => p.keyPresent) : false };
+	return { catalog, configured, zeroKeys: catalog ? !catalog.antigravityDiscoveryNeeded && !catalog.providers.some((p) => p.keyPresent) : false };
 }
 
 /** A known unavailable route needs an explicit replacement, never an
  * automatic provider/model substitution. Unknown metadata defers to the
  * server's admission gate instead of declaring a route disconnected. */
-export function selectedModelUnavailable(catalog: ModelCatalogResponse | undefined, selected: string | undefined): boolean {
+export function selectedModelUnavailable(catalog: ModelCatalogHttpResponse | undefined, selected: string | undefined): boolean {
+	if (catalog?.antigravityDiscoveryNeeded && selected?.startsWith(`${ANTIGRAVITY_PROVIDER}:`)) return false;
 	return !!catalog && !!selected && !catalog.models.some((m) => `${m.provider}:${m.id}` === selected);
 }
 
@@ -72,7 +60,7 @@ export function openModelPicker(): void {
  *  leans on). Re-reads on the keys signal. */
 export function useZeroKeys(): boolean {
 	const { catalog } = useModelCatalog();
-	return catalog ? !catalog.providers.some((provider) => provider.keyPresent) : false;
+	return catalog ? !catalog.antigravityDiscoveryNeeded && !catalog.providers.some((provider) => provider.keyPresent) : false;
 }
 
 /** The pill itself — the models CTA's chrome and placement, the keys
@@ -86,7 +74,7 @@ export function ZeroKeysPill({ onOpen, inline = false }: { onOpen: () => void; i
 			onClick={onOpen}
 			className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
 		>
-			Add a provider key
+			Set up your providers
 		</button>
 	);
 	return inline ? button : <div className="pointer-events-auto mb-2 flex justify-center">{button}</div>;
@@ -99,9 +87,9 @@ export function ZeroKeysPill({ onOpen, inline = false }: { onOpen: () => void; i
  *  (the models guard owns that case — this check only runs when slots ARE
  *  configured) or the catalog hasn't loaded (the server gate remains the
  *  belt). Exported for pins. */
-export function strongKeyless(catalog: ModelCatalogResponse | undefined): boolean {
+export function strongKeyless(catalog: ModelCatalogHttpResponse | undefined): boolean {
 	const strong = catalog?.slots.strong;
-	if (!strong) return false;
+	if (!strong || (catalog?.antigravityDiscoveryNeeded && strong.model.provider === ANTIGRAVITY_PROVIDER)) return false;
 	return !catalog.providers.some((p) => p.id === strong.model.provider && p.keyPresent);
 }
 

@@ -31,6 +31,8 @@ const { SessionFind } = await import("../components/session-find.tsx");
 const { SettingsDialogProvider, useSettingsDialog } = await import("../components/settings/settings-dialog.tsx");
 const { HostContentRootContext, HostRouteLifetimeContext, HostRouteLifetimeProvider } = await import("../components/host-content-root.tsx");
 const { SurfaceRegion, usePageSurfaceBoundary } = await import("../components/plugin-surfaces.tsx");
+const { findSurfaceBoundary } = await import("../components/plugin-surface-targets.ts");
+const { RightPanelRegion, RightPanelRevealButton } = await import("../components/right-panel.tsx");
 
 const graph: GraphSnapshot = {
 	nodes: [], edges: [], logicalEdges: [], impLinks: [], nodeSessions: {}, clusters: [],
@@ -51,7 +53,7 @@ function deferred<T>() {
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 async function fixture(options: { strict?: boolean; activity?: boolean; withSessionFind?: boolean; withKeyboard?: boolean; withSettings?: boolean; missingProvider?: boolean; missingPane?: boolean; value?: readonly string[]; disabled?: boolean; fetch?: typeof fetch } = {}) {
-	const dom = parseHTML("<!doctype html><html><body><div id='root'></div><aside id='sidebar'></aside><main id='content' style='isolation:isolate'><button id='chrome'>Page chrome</button><div id='session-body'><div id='transcript'>Session text</div><input id='background-composer' /><div id='target'>plugin-owned</div><div id='second-target'></div></div></main></body></html>");
+	const dom = parseHTML("<!doctype html><html><body><div id='root'></div><aside id='sidebar'></aside><main id='content' data-page-frame style='isolation:isolate'><button id='chrome'>Page chrome</button><div id='session-body' data-page-main-body><div id='transcript'>Session text</div><input id='background-composer' /><div id='target'>plugin-owned</div><div id='second-target'></div></div></main></body></html>");
 	const nativeSelect = dom.window.HTMLInputElement.prototype.select;
 	dom.window.HTMLInputElement.prototype.select = function () {};
 	const nativeClick = dom.window.HTMLInputElement.prototype.click;
@@ -98,8 +100,10 @@ async function fixture(options: { strict?: boolean; activity?: boolean; withSess
 		openSettings = useSettingsDialog().open;
 		useFieldCycle(() => [document.querySelector<HTMLInputElement>("#background-composer")!]);
 		const body = React.useRef(document.querySelector<HTMLDivElement>("#session-body"));
-		surfaceTarget = usePageSurfaceBoundary({ active: true, viewKey: "fixture", bodyRef: body });
-		return <>{options.withKeyboard && <KeyboardShortcuts />}{createPortal(<SurfaceRegion target={surfaceTarget} />, body.current!)}</>;
+		const frame = React.useRef(content);
+		const panel = React.useRef<HTMLElement>(null);
+		surfaceTarget = usePageSurfaceBoundary({ active: true, viewKey: "fixture", bodyRef: body, frameRef: frame, panelRef: panel });
+		return <>{options.withKeyboard && <KeyboardShortcuts />}{createPortal(<SurfaceRegion target={surfaceTarget} />, body.current!)}{createPortal(<><RightPanelRevealButton target={surfaceTarget} /><RightPanelRegion regionRef={panel} /></>, content)}</>;
 	}
 	const router = { bfcacheId: "fixture", back() {}, forward() {}, refresh() {}, hmrRefresh() {}, push() {}, replace() {}, async prefetch() {} };
 	function Host() {
@@ -161,6 +165,42 @@ async function escape(f: Fixture, target: EventTarget = document) {
 	return event;
 }
 const overlay = () => document.querySelector('[data-testid="chain-table-overlay"]');
+
+for (const pending of [false, true]) it(`a ${pending ? "pending" : "displayed"} whole-pane picker expires when its companion is hidden without disposing the widget`, async () => {
+	const graphRead = deferred<Response>();
+	const f = await fixture({ fetch: async url => url === "/api/graph" ? (pending ? graphRead.promise : Response.json(graph)) : Response.json(directory) });
+	try {
+		let nested!: AbortSignal;
+		await act(async () => f.ui.openSidePanel({ title: "Panel picker", content(container, signal) {
+			nested = signal;
+			f.ui.mountKnowledgePicker(container, { value: [], onChange() {} }, { signal });
+		} }, { signal: f.lifetime.signal }));
+		const state = findSurfaceBoundary(f.surfaceTarget)!.rightPanel!;
+		const entry = state.getSnapshot().entries[0]!;
+		await click(f, "practice-props-chip", entry.root);
+		const request = f.requests.find(request => request.url === "/api/graph")!;
+		assert.ok(request);
+		if (!pending) {
+			assert.ok(overlay());
+			assert.equal(f.controller.getTopLayerFor(entry.root)?.id, "knowledge-picker", "picker owns whole pane");
+			assert.equal(document.activeElement, overlay()!.querySelector('input[aria-label="Search nodes"]'));
+		}
+		await act(async () => state.hide());
+		assert.equal(nested.aborted, false);
+		assert.equal(overlay(), null);
+		assert.equal(f.controller.getLayer("knowledge-picker"), undefined);
+		assert.equal(document.activeElement, document.querySelector("[data-right-panel-reveal]"));
+		if (pending) {
+			assert.equal(request.init?.signal?.aborted, true);
+			await act(async () => graphRead.resolve(Response.json(graph)));
+		}
+		assert.equal(overlay(), null, "late result cannot revive a hidden origin");
+		await act(async () => state.show());
+		assert.equal(entry.root.isConnected, true);
+		assert.ok(entry.root.querySelector('[data-testid="practice-props-chip"]'));
+		assert.equal(overlay(), null, "show is not permission to reopen picker");
+	} finally { await f.dispose(); }
+});
 
 for (const strict of [false, true]) it(`synchronous controlled checkbox acknowledgment retains the accepted picker and selection pill (StrictMode=${strict})`, async () => {
 	const f = await fixture({ strict });

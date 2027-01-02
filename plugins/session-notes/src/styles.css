@@ -1,0 +1,150 @@
+.lh-session-notes {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  color: var(--foreground);
+  background: var(--background);
+}
+
+.lh-session-notes-editor {
+  --lh-notes-find-inset: .65rem;
+  --lh-notes-find-size: 2rem;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.lh-session-notes .cm-editor { height: 100%; isolation: isolate; }
+.lh-session-notes .cm-editor.cm-focused { outline: none; }
+.lh-session-notes .cm-scroller {
+  overflow: auto;
+  font-family: var(--font-prose);
+  font-size: var(--lh-prose-size);
+  line-height: var(--lh-prose-leading);
+}
+/* At the start of the note a scroll margin alone can't uncover text under
+   the magnifier. Keep the same scrolling inset open or closed. */
+.lh-session-notes .cm-editor .cm-content {
+  padding: .75rem;
+  padding-block-start: calc(var(--lh-notes-find-inset) + var(--lh-notes-find-size) + .75rem);
+  caret-color: currentColor;
+}
+.lh-session-notes .cm-line:not(:where([data-lh-md-list], [data-lh-md-quote], [data-lh-md-code])) { padding: 0; }
+.lh-session-notes .lh-notes-delimiter {
+  font-family: var(--font-mono);
+  color: var(--muted-foreground);
+}
+.lh-session-notes .lh-notes-token { color: var(--lh-notes-token-light, inherit); }
+.dark .lh-session-notes .lh-notes-token { color: var(--lh-notes-token-dark, inherit); }
+
+.lh-session-notes .lh-notes-block { min-width: 0; white-space: normal; }
+/* Blank Markdown lines already give separate blocks breathing room. */
+.lh-session-notes .lh-notes-block .lh-prose > :first-child { margin-block-start: 0; }
+.lh-session-notes .lh-notes-block .lh-prose > :last-child { margin-block-end: 0; }
+/* These renderer wells have their own external margins as well. */
+.lh-session-notes .lh-notes-block :is(.katex-display, [data-streamdown="code-block"]) { margin-block: 0; }
+.lh-session-notes .lh-notes-inline {
+  display: inline;
+  white-space: normal;
+}
+/* The SDK owns the wrappers and DOM. Make just the formatting boxes inline;
+   don't detach children, parse their HTML, or make the widget editable. */
+.lh-session-notes .lh-notes-inline > [data-plugin-ui-widget],
+.lh-session-notes .lh-notes-inline > [data-plugin-ui-widget] > .lh-prose,
+.lh-session-notes .lh-notes-inline > [data-plugin-ui-widget] > .lh-prose > p {
+  display: contents;
+}
+
+.lh-session-notes-error:not([hidden]) {
+  display: flex;
+  align-items: start;
+  gap: .5rem;
+  padding: .5rem .75rem;
+  border-bottom: 1px solid var(--border);
+  font-size: .875rem;
+  color: var(--destructive);
+}
+.lh-session-notes-error p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.lh-session-notes-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .25rem; }
+.lh-session-notes-recovery { display: grid; gap: .75rem; padding: 1.25rem; }
+.lh-session-notes-recovery h2 { font-weight: 600; }
+.lh-session-notes-recovery textarea {
+  width: 100%; min-height: 9rem; padding: .5rem; border: 1px solid var(--border);
+  font-family: var(--font-mono); background: var(--background); color: var(--foreground);
+}
+
+/* Like Cheat Sheets, keep the trigger anchored while Find expands left.
+   Neither state reserves a toolbar row or takes width from the editor. */
+.lh-notes-find {
+  position: absolute;
+  inset-block-start: var(--lh-notes-find-inset);
+  inset-inline-end: var(--lh-notes-find-inset);
+  z-index: 3;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  inline-size: var(--lh-notes-find-size);
+  block-size: var(--lh-notes-find-size);
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md, 8px);
+  background: var(--background);
+  color: var(--muted-foreground);
+  font: .875rem/1.35 var(--font-ui, ui-monospace, monospace);
+}
+.lh-notes-find[data-open=true] { inline-size: min(20rem, calc(100% - 2 * var(--lh-notes-find-inset))); }
+.lh-notes-find-field:not([hidden]) {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-inline-size: 0;
+  gap: .375rem;
+  padding-inline-start: .625rem;
+}
+.lh-notes-find input {
+  flex: 1;
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  box-shadow: none;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+}
+.lh-notes-find input::placeholder { color: var(--muted-foreground); }
+.lh-notes-find-count {
+  flex: none;
+  max-inline-size: 8ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: .75rem;
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in oklab, var(--muted-foreground) 72%, var(--foreground));
+}
+.lh-notes-find-count:empty { display: none; }
+.lh-notes-find-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+  border-radius: calc(var(--radius-md, 8px) - 1px);
+  color: var(--muted-foreground);
+}
+.lh-notes-find-button:not(:disabled):hover { background: var(--accent); color: var(--foreground); }
+.lh-notes-find-button:disabled { opacity: .4; }
+.lh-notes-find-button:focus-visible { outline: 1px solid var(--ring); outline-offset: -2px; }
+.lh-notes-find-button svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.lh-notes-find-toggle {
+  inline-size: auto;
+  block-size: 100%;
+  aspect-ratio: 1;
+}
+.lh-notes-find-toggle svg { stroke-width: 1.8; }
+.lh-notes-find-toggle[aria-expanded=true] { color: var(--foreground); }
+.lh-notes-find-match { background: color-mix(in oklab, var(--primary) 25%, transparent); }
+.lh-notes-find-current { background: var(--primary); color: var(--primary-foreground); }

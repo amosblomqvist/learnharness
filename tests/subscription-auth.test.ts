@@ -45,6 +45,31 @@ test("main loader resolves Pi's import-only PUBLIC package exports and native OA
 		const resolved = await models.getAuth(provider.getModels()[0]); assert.equal(resolved.auth.apiKey, credential(id).access);
 	}
 });
+test("opencode-go leases the stored OAuth token, never an ambient OPENCODE_API_KEY", async () => {
+	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "lh-opencode-no-fallback-"));
+	const sdk = await loadSubscriptionSDK(path.resolve(import.meta.dirname, ".."));
+	const previous = process.env.OPENCODE_API_KEY, ambient = "private-ambient-opencode-key";
+	process.env.OPENCODE_API_KEY = ambient;
+	const value = credential("opencode-go");
+	const state = { version: 1, allowBackgroundUse: true, connectionId: "b5ac22b7-dfe3-4e52-ae0a-6da2990d4aef", credential: value };
+	const stores = { "opencode-go": { read: async () => state, write: async () => {} } };
+	const controller = createSubscriptions({ directory, sdk, stores, openExternal: async () => {} });
+	try {
+		await controller.ready;
+		const snapshot = await controller.snapshot();
+		const status = snapshot.statuses.find((entry: any) => entry.providerId === "opencode-go");
+		const model = snapshot.models["opencode-go"]![0]!;
+		assert(status?.connected);
+		const scope: NativeSubscriptionScope = { providerId: "opencode-go", connectionId: state.connectionId, epoch: status.epoch, authorityRevision: status.authorityRevision, selectedModelId: model.id };
+		const lease = await controller.lease(scope, false);
+		assert.equal(lease.auth.apiKey, value.access);
+		assert.notEqual(lease.auth.apiKey, ambient);
+	} finally {
+		controller.close();
+		if (previous === undefined) delete process.env.OPENCODE_API_KEY; else process.env.OPENCODE_API_KEY = previous;
+		await fs.rm(directory, { recursive: true, force: true });
+	}
+});
 for (const id of ids) test(`${id}: independent default-ON file, restart, explicit OAuth lease and local disconnect`, async () => {
 	const f = await fixture();
 	try {

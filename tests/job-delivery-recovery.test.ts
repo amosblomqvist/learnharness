@@ -21,7 +21,7 @@ const { isJobLive } = await import("../src/agent/subagents/aborts.ts");
 const { beginTurn, endTurn } = await import("../src/server/turn-liveness.ts");
 const {
 	deliverJobResult, discardChatDeliveries, noteSteersDurable, recoverStaleJobs,
-	registerLiveAgent, unregisterLiveAgent, settleSteers, setTurnRunner,
+	registerLiveAgent, unregisterLiveAgent, settleSteers, setJobRespawn, setTurnRunner,
 } = await import("../src/server/jobs.ts");
 const { activityFeed } = await import("../src/server/observability.ts");
 const { deleteChatSession } = await import("../src/server/chats.ts");
@@ -76,7 +76,7 @@ for (const [kind, input] of Object.entries({
 	research: { question: "Saved research question", context: "Saved context" },
 	demo: { title: "Fixture", brief: "Saved demo brief" },
 	visual: { brief: "Saved figure brief" },
-	pdf: { path: "fixture.pdf", question: "Saved PDF question" },
+	pdf: { path: path.join(import.meta.dirname, "fixtures", "sample-3page.pdf"), question: "Saved PDF question" },
 })) test(`${kind}: dispatch saves input before spawn and does not overwrite it on repeated dispatch`, async () => {
 	const owner = chat();
 	let spawns = 0;
@@ -127,6 +127,50 @@ test("missing or blank research question records an honest failure without invok
 		assert.match(steers[0]!.content, /^Research failed: the research question is unavailable\./);
 		assert.equal(stores.jobStore.getJob(job.id)!.delivery?.status, "pending");
 	}
+});
+
+test("a sweep with no recoverable work scans the job store once across lessons", (t) => {
+	const owners = [chat(), chat(), chat()];
+	for (const owner of owners) {
+		const job = stores.jobStore.createJob({ kind: "research", chatId: owner.id, toolCallId: "completed-call" });
+		stores.jobStore.updateJob(job.id, { status: "done", result, delivery: { kind: "result", status: "delivered" } });
+	}
+	const grouped = t.mock.method(stores.jobStore, "listJobsByChat");
+	const scoped = t.mock.method(stores.jobStore, "listJobs");
+	sweep();
+	assert.equal(grouped.mock.callCount(), 1);
+	assert.deepEqual(new Set(grouped.mock.calls[0]!.arguments[0]), new Set(owners.map((owner) => owner.id)));
+	assert.equal(scoped.mock.callCount(), 0);
+});
+
+test("recovery delivers a result saved after candidate collection and skips a deleted job", async (t) => {
+	const owner = chat();
+	const finished = stores.jobStore.createJob({ kind: "research", chatId: owner.id, toolCallId: "finished-after-scan" });
+	const deleted = stores.jobStore.createJob({ kind: "research", chatId: owner.id, toolCallId: "deleted-after-scan" });
+	const listJobsByChat = stores.jobStore.listJobsByChat;
+	t.mock.method(stores.jobStore, "listJobsByChat", (ids: readonly string[]) => {
+		const snapshot = listJobsByChat(ids);
+		stores.jobStore.updateJob(finished.id, { status: "done", result, delivery: { kind: "result", status: "pending" } });
+		fs.unlinkSync(path.join(directory, "data", "jobs", `${deleted.id}.json`));
+		return snapshot;
+	});
+	const respawned: string[] = [];
+	setJobRespawn((id) => { respawned.push(id); });
+	const handed: string[] = [];
+	setTurnRunner(async (id, input) => {
+		if (id !== owner.id || input.type !== "steers") return 500;
+		handed.push(...input.steers.map((steer) => steer.id));
+		persist(id, input.steers);
+		return 200;
+	});
+	try { sweep(); }
+	finally { setJobRespawn(() => {}); }
+	assert.deepEqual(respawned, [], "neither out-of-date running record can authorize a respawn");
+	await until(() => stores.jobStore.getJob(finished.id)?.delivery?.status === "delivered");
+	const marker = `steer_${finished.id}`;
+	assert.deepEqual(handed, [marker]);
+	assert.equal(stores.chatStore.getChat(owner.id)!.messages.filter((message) => message.id === marker).length, 1);
+	assert.equal(stores.jobStore.getJob(deleted.id), null);
 });
 
 test("repeated recovery behind a question yields one handed and one durable marker", async () => {
@@ -273,47 +317,105 @@ test("old running results become finished pending work; old terminal records are
 	unregisterLiveAgent(owner.id); endTurn(owner.id);
 });
 
-test("fresh process restores a pending delivery on registration without a jobs poll", () => {
-	const owner = chat(true); const { job, steer } = pending(owner.id);
+function registerAfterRestart(chatId: string): string[] {
 	const script = `
 		const { stores } = await import('./src/server/stores.ts');
 		const { registerLiveAgent, noteSteersDurable, unregisterLiveAgent } = await import('./src/server/jobs.ts');
 		const { beginTurn, endTurn } = await import('./src/server/turn-liveness.ts');
-		const handed = []; beginTurn(${JSON.stringify(owner.id)});
-		registerLiveAgent(${JSON.stringify(owner.id)}, { steer: marker => handed.push(marker) });
-		const record = stores.chatStore.getChat(${JSON.stringify(owner.id)});
+		const chatId = ${JSON.stringify(chatId)};
+		const handed = []; beginTurn(chatId);
+		registerLiveAgent(chatId, { steer: marker => handed.push(marker) });
+		const record = stores.chatStore.getChat(chatId);
 		stores.chatStore.saveMessages(record.id, [...record.messages, ...handed]);
 		noteSteersDurable(record.id, handed); unregisterLiveAgent(record.id); endTurn(record.id);
 		console.log(JSON.stringify(handed.map(marker => marker.id)));
 	`;
+	const tmp = path.join(directory, "restart-tmp");
+	fs.mkdirSync(tmp, { recursive: true });
 	const child = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], {
 		cwd: process.cwd(), encoding: "utf8", timeout: 15000,
-		env: { PATH: process.env.PATH, HOME: path.join(directory, "home"), NODE_ENV: "test", LH_DATA_DIR: process.env.LH_DATA_DIR, LH_AUTH_FILE: process.env.LH_AUTH_FILE },
+		env: {
+			PATH: process.env.PATH, HOME: path.join(directory, "home"), TMPDIR: tmp, TMP: tmp, TEMP: tmp,
+			NODE_ENV: "test", LH_DATA_DIR: process.env.LH_DATA_DIR, LH_AUTH_FILE: process.env.LH_AUTH_FILE,
+		},
 	});
 	assert.equal(child.status, 0, child.stderr);
-	assert.deepEqual(JSON.parse(child.stdout.trim()), [steer.id]);
+	return JSON.parse(child.stdout.trim()) as string[];
+}
+
+test("fresh process restores a pending delivery on registration without a jobs poll", () => {
+	const owner = chat(true); const { job, steer } = pending(owner.id);
+	assert.deepEqual(registerAfterRestart(owner.id), [steer.id]);
 	assert.equal(stores.jobStore.getJob(job.id)!.delivery?.status, "delivered");
 	assert.equal(stores.chatStore.getChat(owner.id)!.messages.filter((message) => message.id === steer.id).length, 1);
+});
+
+test("recovery delivers saved pending work before an immediate redispatch refusal, with no replay on restart", async () => {
+	const owner = chat(true);
+	const { job: saved, steer } = pending(owner.id);
+	const orphan = stores.jobStore.createJob({ kind: "research", chatId: owner.id, toolCallId: "orphan-call" });
+	stores.jobStore.updateJob(orphan.id, { updatedAt: "2026-01-01T00:00:00.000Z" });
+	stores.jobStore.updateJob(saved.id, { updatedAt: "2026-01-02T00:00:00.000Z" });
+
+	// No engine: the native runner saves and queues its refusal before the
+	// sweep continues. A sweep that postpones restoration reverses the order.
+	const runner = createJobRunner({ ...stores, deliver: deliverJobResult });
+	let respawn: Promise<void> | undefined;
+	setJobRespawn((id) => { respawn = runner.runJob(id); });
+	try {
+		sweep();
+		assert.equal(stores.jobStore.getJob(orphan.id)?.status, "error", "redispatch refused synchronously");
+		assert.ok(respawn);
+		await respawn;
+	} finally { setJobRespawn(() => {}); }
+	assert.ok(!activityFeed().jobs.some((job) => job.chatId === owner.id));
+
+	const expected = [steer.id, `steer_${orphan.id}`];
+	const next = agent(); assert(beginTurn(owner.id)); registerLiveAgent(owner.id, next.value);
+	assert.deepEqual(next.handed.map((message) => message.id), expected);
+	persist(owner.id, next.handed); unregisterLiveAgent(owner.id); settleSteers(owner.id, next.handed); endTurn(owner.id);
+
+	assert.deepEqual(registerAfterRestart(owner.id), [], "durable results do not replay");
+	assert.deepEqual(stores.chatStore.getChat(owner.id)!.messages.filter((message) => expected.includes(message.id)).map((message) => message.id), expected);
+	for (const id of [saved.id, orphan.id]) assert.equal(stores.jobStore.getJob(id)?.delivery?.status, "delivered");
 });
 
 test("deleting legacy completed work needs no preceding recovery poll", async () => {
 	const owner = chat(true);
 	const old = stores.jobStore.createJob({ kind: "research", chatId: owner.id, toolCallId: "legacy-delete" });
 	stores.jobStore.updateJob(old.id, { result });
-	const outcome = await deleteChatSession(owner.id, "preserve-graph");
+	const outcome = await deleteChatSession(owner.id, "preserve");
 	assert(outcome.ok);
 	assert.equal(stores.jobStore.getJob(old.id), null);
 	assert.equal(stores.chatStore.getChat(owner.id), null);
 });
 
+test("a saved computing job without updatedAt appears in the feed, blocks deletion, and is recovered", async () => {
+	const owner = chat();
+	const { updatedAt: _updatedAt, ...job } = stores.jobStore.createJob({ kind: "research", chatId: owner.id, toolCallId: "no-timestamp" });
+	fs.writeFileSync(path.join(directory, "data", "jobs", `${job.id}.json`), JSON.stringify(job));
+	assert.ok(activityFeed().jobs.some((item) => item.id === job.id));
+
+	const outcome = await deleteChatSession(owner.id, "preserve");
+	assert(!outcome.ok && outcome.code === "jobs_running");
+	assert.equal(stores.jobStore.getJob(job.id)?.status, "running");
+	assert.ok(stores.chatStore.getChat(owner.id));
+
+	const respawned: string[] = [];
+	setJobRespawn((id) => { respawned.push(id); });
+	try { sweep(); }
+	finally { setJobRespawn(() => {}); }
+	assert.deepEqual(respawned, [job.id]);
+});
+
 test("deletion still refuses a computing worker or a live turn", async () => {
 	const owner = chat();
 	const computing = stores.jobStore.createJob({ kind: "research", chatId: owner.id, toolCallId: "computing-delete" });
-	const blocked = await deleteChatSession(owner.id, "preserve-graph");
+	const blocked = await deleteChatSession(owner.id, "preserve");
 	assert(!blocked.ok && blocked.code === "jobs_running");
 	stores.jobStore.updateJob(computing.id, { status: "done" });
 	assert(beginTurn(owner.id));
-	const live = await deleteChatSession(owner.id, "preserve-graph");
+	const live = await deleteChatSession(owner.id, "preserve");
 	assert(!live.ok && live.code === "turn_in_flight");
 	endTurn(owner.id);
 });
@@ -322,7 +424,7 @@ test("deleting a session discards its pending deliveries without starting a turn
 	const owner = chat(true); const { job, steer } = pending(owner.id);
 	let wakes = 0; setTurnRunner(async () => { wakes++; return 500; });
 	const delivery = deliverJobResult(steer);
-	const outcome = await deleteChatSession(owner.id, "preserve-graph");
+	const outcome = await deleteChatSession(owner.id, "preserve");
 	assert(outcome.ok);
 	await delivery; await delay(450);
 	assert.equal(stores.jobStore.getJob(job.id), null);

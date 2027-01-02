@@ -5,6 +5,7 @@
  *
  * node scripts/smoke-demo-runtime.mjs --standalone <dir> --runtime <electron binary> [--browser]
  * --runtime defaults to host Node for the import-only gate.
+ * --pdf also exercises the packaged PDF decoder and native canvas offline.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -47,25 +48,70 @@ export function formatProbeError(error, depth = 0) {
 	return lines.join("\n");
 }
 
-export function verifyDemoRuntime(standalone, runtime = process.execPath, browser = false) {
+export function verifyDemoRuntime(standalone, runtime = process.execPath, browser = false, { pdf = false } = {}) {
 	const home = fs.mkdtempSync(path.join(os.tmpdir(), "lh-demo-runtime-"));
+	const payload = path.resolve(standalone);
 	try {
 		fs.writeFileSync(path.join(home, "auth.json"), "{}\n", { mode: 0o600 });
-		const result = spawnSync(runtime, [fileURLToPath(import.meta.url), "--probe", path.resolve(standalone), ...(browser ? ["--browser"] : [])], {
-			cwd: home,
+		const result = spawnSync(runtime, [fileURLToPath(import.meta.url), "--probe", payload, ...(browser ? ["--browser"] : []), ...(pdf ? ["--pdf"] : [])], {
+			cwd: pdf ? payload : home,
 			env: { ...probeEnv(process.env, home), ELECTRON_RUN_AS_NODE: "1" },
 			encoding: "utf8", timeout: 60_000, maxBuffer: 128 * 1024,
 		});
 		if (result.status !== 0 || result.error) {
 			throw new Error(`demo runtime probe failed (${result.error?.message ?? result.status}):\n${result.stdout ?? ""}${result.stderr ?? ""}`);
 		}
+		if (pdf) assert.match(result.stdout, /packaged PDF render passed/, "PDF runtime probe exited without proof");
 		process.stdout.write(result.stdout);
 	} finally {
 		fs.rmSync(home, { recursive: true, force: true });
 	}
 }
 
-async function importPayload(standalone) {
+// Exercise the real PDF.js legacy entry and its lazy relative worker from
+// the curated payload, not the source checkout or the package's default main.
+async function renderPayloadPdf(root, { pdfEntry, worker, canvasEntry }, inside, loaded, require) {
+	assert.equal(fs.realpathSync(process.cwd()), root, "PDF runtime must use the payload cwd");
+	assert.equal(process.env.NODE_PATH, undefined, "PDF runtime must not inherit NODE_PATH");
+	const fonts = path.join(root, "node_modules", "pdfjs-dist", "standard_fonts");
+	const wasm = path.join(root, "node_modules", "pdfjs-dist", "wasm");
+	inside(fonts);
+	inside(wasm);
+	inside(path.join(wasm, "jbig2.wasm"));
+	let networkAttempts = 0;
+	const fetch = globalThis.fetch;
+	globalThis.fetch = async () => {
+		networkAttempts++;
+		throw new Error("PDF runtime probe must not fetch from the network");
+	};
+	let task;
+	try {
+		const pdfjs = await import(pathToFileURL(pdfEntry).href);
+		const { createCanvas } = require(canvasEntry);
+		// The input is the existing synthetic 64×64 CCITT G4 test fixture;
+		// only its bytes (not any checkout modules) enter the payload probe.
+		const data = new Uint8Array(fs.readFileSync(new URL("../tests/fixtures/scanned-ccitt.pdf", import.meta.url)));
+		task = pdfjs.getDocument({ data, standardFontDataUrl: fonts + "/", wasmUrl: wasm + "/", verbosity: 0 });
+		const doc = await task.promise;
+		assert.equal(doc.numPages, 1);
+		const page = await doc.getPage(1);
+		const viewport = page.getViewport({ scale: 1 });
+		assert.equal(viewport.width, 64);
+		assert.equal(viewport.height, 64);
+		const canvas = createCanvas(viewport.width, viewport.height);
+		const context = canvas.getContext("2d");
+		await page.render({ canvas, canvasContext: context, viewport }).promise;
+		assert.ok(loaded.has(pathToFileURL(worker).href), "PDF.js did not load its payload fake worker");
+		assert.ok(context.getImageData(32, 32, 1, 1).data[0] < 20, "scanned black square missing from packaged PDF render");
+		assert.ok(context.getImageData(2, 2, 1, 1).data[0] > 240, "packaged PDF page margin is not white");
+		assert.equal(networkAttempts, 0, "PDF runtime attempted a network fetch");
+	} finally {
+		try { await task?.destroy(); } finally { globalThis.fetch = fetch; }
+	}
+	console.log("[smoke-demo-runtime] packaged PDF render passed: legacy entry, fake worker and native canvas confined to payload; scan pixels verified offline");
+}
+
+async function importPayload(standalone, pdf = false) {
 	const root = fs.realpathSync(standalone);
 	const inside = (file) => {
 		const relative = path.relative(root, fs.realpathSync(file));
@@ -75,6 +121,14 @@ async function importPayload(standalone) {
 	const require = createRequire(path.join(root, "server.js"));
 	const entry = require.resolve("puppeteer-core");
 	inside(entry); // require.resolve must not silently fall back to checkout node_modules.
+	const pdfEntries = pdf ? {
+		pdfEntry: require.resolve("pdfjs-dist/legacy/build/pdf.mjs"),
+		worker: require.resolve("pdfjs-dist/legacy/build/pdf.worker.mjs"),
+		canvasEntry: require.resolve("@napi-rs/canvas"),
+	} : null;
+	if (pdfEntries) for (const file of Object.values(pdfEntries)) inside(file);
+	// Install the hooks after the entry lookups, so loaded includes the
+	// actual evaluation of the lazily imported PDF worker.
 	const loaded = new Set();
 	const hooks = registerHooks({
 		resolve(specifier, context, nextResolve) {
@@ -92,6 +146,7 @@ async function importPayload(standalone) {
 		const { default: puppeteer } = await import(pathToFileURL(entry).href);
 		assert.equal(typeof puppeteer.connect, "function");
 		console.log(`[smoke-demo-runtime] puppeteer-core import ok; ${loaded.size} modules confined to ${root}`);
+		if (pdfEntries) await renderPayloadPdf(root, pdfEntries, inside, loaded, require);
 		return { puppeteer, hooks };
 	} catch (error) {
 		hooks.deregister();
@@ -250,7 +305,7 @@ async function browserProbe(puppeteer) {
 async function main() {
 	const args = process.argv.slice(2);
 	if (args[0] === "--probe") {
-		const { puppeteer, hooks } = await importPayload(args[1]);
+		const { puppeteer, hooks } = await importPayload(args[1], args.includes("--pdf"));
 		hooks.deregister();
 		if (args.includes("--browser")) await browserProbe(puppeteer);
 		return;
@@ -261,7 +316,7 @@ async function main() {
 		assert.ok(args[index + 1] && !args[index + 1].startsWith("--"), `${name} requires a path`);
 		return path.resolve(args[index + 1]);
 	};
-	verifyDemoRuntime(value("--standalone", path.resolve(import.meta.dirname, "../.next/standalone")), value("--runtime", process.execPath), args.includes("--browser"));
+	verifyDemoRuntime(value("--standalone", path.resolve(import.meta.dirname, "../.next/standalone")), value("--runtime", process.execPath), args.includes("--browser"), { pdf: args.includes("--pdf") });
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -217,20 +217,33 @@ export function createTextSelector(text: string, rawStart: number, rawEnd: numbe
 	};
 }
 
-/** Normalised offsets of the quote, or null when it is gone or ambiguous. */
-export function findCitationText(text: string, selector: TextSelector): { start: number; end: number } | null {
+/** All normalized quote matches, retaining context evidence for DOM projection. */
+export function* citationTextMatches(text: string, selector: TextSelector) {
 	const normalized = normalize(text);
 	const quote = normalize(selector.text);
 	const prefix = normalize(selector.prefix);
 	const suffix = normalize(selector.suffix);
-	if (!quote.trim()) return null;
-	const matches: number[] = [];
-	for (let index = normalized.indexOf(quote); index !== -1; index = normalized.indexOf(quote, index + 1)) matches.push(index);
-	const inContext = matches.filter((index) =>
-		normalized.slice(index - prefix.length, index) === prefix
-		&& index - prefix.length >= 0
-		&& normalized.slice(index + quote.length, index + quote.length + suffix.length) === suffix);
-	if (inContext.length > 1) return null; // ambiguous: never guess
-	const index = inContext.length === 1 ? inContext[0]! : matches.length === 1 ? matches[0]! : null;
-	return index === null ? null : { start: index, end: index + quote.length };
+	if (!quote.trim()) return;
+	for (let start = normalized.indexOf(quote); start !== -1; start = normalized.indexOf(quote, start + 1)) {
+		const end = start + quote.length;
+		const exact = start >= prefix.length && normalized.slice(start - prefix.length, start) === prefix
+			&& normalized.slice(end, end + suffix.length) === suffix;
+		yield { start, end, exact };
+	}
+}
+
+/** Normalised offsets of the quote, or null when it is gone or ambiguous. */
+export function findCitationText(text: string, selector: TextSelector): { start: number; end: number } | null {
+	let first: { start: number; end: number } | null = null;
+	let inContext: { start: number; end: number } | null = null;
+	let count = 0;
+	for (const { start, end, exact } of citationTextMatches(text, selector)) {
+		first ??= { start, end };
+		count++;
+		if (exact) {
+			if (inContext) return null;
+			inContext = { start, end };
+		}
+	}
+	return inContext ?? (count === 1 ? first : null);
 }

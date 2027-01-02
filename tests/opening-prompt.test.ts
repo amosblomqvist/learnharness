@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { clearOpeningPrompt, readOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt } from "../components/opening-prompt.ts";
+import { clearOpeningPrompt, readOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, updateOpeningPromptAfterImageRemoval } from "../components/opening-prompt.ts";
+import { ClipboardImageDraft } from "../components/clipboard-images.ts";
 import { SessionStarter } from "../components/start-session.ts";
 
 const original = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
@@ -33,6 +34,58 @@ describe("opening message storage", () => {
 		assert.deepEqual(readOpeningPromptEntry("c1"), { text, attempted: true });
 		assert.equal(clearOpeningPrompt("c1"), true);
 		assert.equal(readOpeningPrompt("c1"), undefined);
+	});
+
+	it("reads a count-only image handoff as incomplete even without opening text", () => {
+		data.set("lh.openingPrompt.c1", JSON.stringify({ text: "", attempted: true, imageCount: 2 }));
+		assert.deepEqual(readOpeningPromptEntry("c1"), { text: "", attempted: true, imageCount: 2 });
+	});
+
+	it("updates the fallback only for the live owner and keeps the remaining text", () => {
+		const draft = new ClipboardImageDraft();
+		const image = new File([Uint8Array.from(Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64"))], "diagram.gif", { type: "image/gif" });
+		draft.add([image, image]);
+		const [first, second] = draft.images;
+		assert.ok(first && second);
+		assert.equal(stashOpeningPrompt("c1", "old text", false, draft), true);
+		updateOpeningPromptAfterImageRemoval("c1", "", new ClipboardImageDraft());
+		assert.deepEqual(JSON.parse(data.get("lh.openingPrompt.c1")!), { text: "old text", attempted: true, imageCount: 2 });
+		draft.remove(new Set([first.id]));
+		updateOpeningPromptAfterImageRemoval("c1", "edited text", draft);
+		assert.deepEqual(JSON.parse(data.get("lh.openingPrompt.c1")!), { text: "edited text", attempted: true, imageCount: 1 });
+		draft.remove(new Set([second.id]));
+		updateOpeningPromptAfterImageRemoval("c1", "edited text", draft);
+		assert.deepEqual(JSON.parse(data.get("lh.openingPrompt.c1")!), { text: "edited text", attempted: true });
+		assert.equal(clearOpeningPrompt("c1"), true);
+		updateOpeningPromptAfterImageRemoval("c1", "edited text", draft);
+		assert.equal(readOpeningPromptEntry("c1"), undefined, "a deleted handoff cannot be recreated by a stale owner");
+	});
+
+	it("at quota, removal saves the lower count without replacing the recoverable text", () => {
+		const draft = new ClipboardImageDraft();
+		const image = new File(["fixture"], "diagram.png", { type: "image/png" });
+		draft.add([image, image]);
+		const [first, second] = draft.images;
+		assert.ok(first && second);
+		const key = "lh.openingPrompt.c1";
+		const text = "recoverable text";
+		const latest = "a longer edited opening text ".repeat(8).trim();
+		assert.equal(stashOpeningPrompt("c1", text, true, draft), true);
+		try {
+			storage.setItem = (key, value) => {
+				if (value.length > (data.get(key)?.length ?? 0)) throw new DOMException("fixture quota", "QuotaExceededError");
+				data.set(key, value);
+			};
+			draft.remove(new Set([first.id]));
+			updateOpeningPromptAfterImageRemoval("c1", latest, draft);
+			assert.deepEqual(JSON.parse(data.get(key)!), { text, attempted: true, imageCount: 1 });
+			draft.remove(new Set([second.id]));
+			updateOpeningPromptAfterImageRemoval("c1", latest, draft);
+			assert.deepEqual(JSON.parse(data.get(key)!), { text, attempted: true });
+			assert.equal(readOpeningPrompt("c1"), latest, "the latest text remains in the same-document handoff");
+		} finally {
+			clearOpeningPrompt("c1");
+		}
 	});
 
 	it("treats a legacy raw-text stash conservatively as a possibly attempted send", () => {
@@ -112,6 +165,20 @@ describe("new-session create and handover", () => {
 		await starter.start(picked, fetchLike, "model-b");
 		assert.equal(bodies.length, 5);
 		assert.equal(readOpeningPrompt("chat_1"), undefined);
+	});
+	it("does not hand off a late creation after its composer has left", async () => {
+		const controller = new AbortController();
+		const starter = new SessionStarter();
+		let release!: (response: Response) => void;
+		const fetchLike: typeof fetch = async (_url, init) => {
+			assert.equal(init?.signal, controller.signal);
+			return new Promise(resolve => { release = resolve; });
+		};
+		const start = starter.start({ title: "old opening" }, fetchLike, undefined, [], controller.signal);
+		controller.abort();
+		release(Response.json({ id: "chat_abandoned" }));
+		await assert.rejects(start, { name: "AbortError" });
+		assert.equal(readOpeningPromptEntry("chat_abandoned"), undefined);
 	});
 	it("does not stash or navigate on a refused creation or invalid ID", async () => {
 		for (const response of [new Response("unavailable", { status: 503 }), Response.json({}), Response.json({ id: "../bad?prompt=leak" })]) {

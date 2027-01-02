@@ -2,9 +2,8 @@
  * The P2 tool-toggle bridge (2026-09-19): AgentBuildOptions.toolToggles is
  * first-class — the agent constructors thread it to the factories' enabled?
  * param (an explicit opts.tools registry is never filtered), and the
- * settings write side rejects unknown tool keys against TOGGLEABLE_TOOLS
- * (the definitive adjudicated list — a persisted `quiz: false` would
- * genuinely drop the quiz once the bridge honors the delta).
+ * settings write side rejects unknown tool keys against WRITABLE_TOOL_KEYS
+ * (a persisted `quiz: false` would drop the quiz outside the mechanics switch).
  *
  * Parser tests are PURE (no fs — parallel-test discipline); the agent
  * construction tests use an in-memory chat fixture like
@@ -87,10 +86,17 @@ describe("parseAgentSettingsBody: tool keys validate at write time", () => {
 		assert.deepEqual(r.ok && r.settings.tools, { explain: true });
 	});
 
+	it("the main-session memory switch is writable in the same delta", () => {
+		const r = parse({ query_sessions: false, explain: true });
+		assert.equal(r.ok, true);
+		assert.deepEqual(r.ok && r.settings.tools, { query_sessions: false, explain: true });
+		assert.equal(parse({ grep_sessions: false }).ok, false, "both retrieval tools share query_sessions, not a second switch");
+	});
+
 	it("unknown keys are rejected with the supported list (the quiz wedge never persists)", () => {
 		const r = parse({ quiz: false });
 		assert.equal(r.ok, false);
-		assert.match(!r.ok && r.error, /unknown tool "quiz" \(supported: research, demo, visual, pdf, explain\)/);
+		assert.match(!r.ok && r.error, /unknown tool "quiz" \(supported: research, demo, visual, pdf, explain, query_sessions\)/);
 		const typo = parse({ reasearch: false });
 		assert.equal(typo.ok, false);
 		assert.match(!typo.ok && typo.error, /unknown tool "reasearch"/);

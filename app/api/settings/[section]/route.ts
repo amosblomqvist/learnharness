@@ -15,7 +15,9 @@
  *   levels never reject a write (owner, interlude 2026-09-22): a pinned
  *   level CLAMPS to the named model's nearest supported level and the
  *   clamped value is stored — model swaps just work, same as the
- *   defaults route. The agent section additionally validates prompt
+ *   defaults route. An unchanged Custom model+level pair survives other
+ *   tier edits so its original preference can return after reconnect.
+ *   The agent section additionally validates prompt
  *   switches — under the orphan-heal contract (interlude 2026-09-26): an
  *   ON switch with its override file present is valid as-is; an ON whose
  *   file is gone (deleted outside the app, a disk wipe, or a record from
@@ -30,12 +32,13 @@
  * lands here.
  */
 
-import { isBuiltinThemeId, type AgentSettings, type AppearanceSettings, type ChatSettings, type ModelsSettings } from "@/src/core";
+import { isBuiltinThemeId, type AgentSettings, type AppearanceSettings, type ChatSettings, type DictationSettings, type ModelsSettings } from "@/src/core";
 import {
 	SETTINGS_SECTIONS,
 	allSegmentPaths,
 	clampChatLevel,
 	clampModelsLevels,
+	clearCustomSttKey,
 	effectiveSettings,
 	fileAccessConfigurationError,
 	promptOverrides,
@@ -136,7 +139,7 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 		section === "chat"
 			? clampChatLevel(parsed.settings as ChatSettings, effectiveSettings().models.strong)
 			: section === "models"
-				? clampModelsLevels(parsed.settings as ModelsSettings)
+				? clampModelsLevels(parsed.settings as ModelsSettings, record.models)
 				: section === "agent" && agentHealed
 					? agentHealed
 					: parsed.settings;
@@ -144,6 +147,15 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 	// Read-modify-write ONE section of the record; everything else rides
 	// along untouched (other sections, unknown keys — sanitize preserves).
 	const next = { ...record, [section]: sectionOut };
+	if (section === "dictation" && (record.dictation?.customBaseUrl ?? "") !== ((sectionOut as DictationSettings).customBaseUrl ?? "")) {
+		try {
+			// Rebinding must not retain a usable credential even if a later
+			// settings write fails or the old URL is subsequently restored.
+			clearCustomSttKey();
+		} catch {
+			return Response.json({ error: "Unable to clear the previous custom transcription credential." }, { status: 500 });
+		}
+	}
 	const stored = writeSettingsRecord(next);
 	// Only a successful durable write changes admission. Increasing the
 	// limit immediately drains queued requests; decreasing never cancels active work.

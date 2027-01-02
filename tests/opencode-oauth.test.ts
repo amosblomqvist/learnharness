@@ -77,3 +77,51 @@ test("cancellation aborts a pending device poll without completing sign-in", asy
 	controller.abort(new Error("cancelled by test"));
 	await assert.rejects(pending);
 });
+test("a pending JSON grant on HTTP 200 is polled again without exposing private data", async () => {
+	let polls = 0;
+	const events: unknown[] = [];
+	const authentication = createOpenCodeOAuth({
+		server: SERVER,
+		fetch: async (url: string, init: RequestInit) => {
+			assert.equal(init.redirect, "error");
+			if (url.endsWith("/auth/device/code")) return Response.json({ device_code: "private-device", user_code: "PUBLIC", verification_uri: "/console/device", expires_in: 60, interval: 0 });
+			if (url.endsWith("/auth/device/token")) {
+				assert.deepEqual(JSON.parse(String(init.body)), { grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: "private-device", client_id: "opencode-cli" });
+				return ++polls === 1 ? Response.json({ error: "authorization_pending" }) : tokenResponse();
+			}
+			assert.equal(new Headers(init.headers).get("authorization"), "Bearer access");
+			if (url.endsWith("/api/user")) return Response.json({ id: "fixture", email: "fixture@example.invalid" });
+			return Response.json([{ id: "org-1", name: "One" }]);
+		},
+	});
+	const credential = await authentication.login(interaction(undefined, events));
+	assert.equal(polls, 2);
+	assert.equal(credential.metadata.orgID, "org-1");
+	assert.doesNotMatch(JSON.stringify(events), /private-device|fixture@example|access|refresh/);
+});
+test("refresh cannot be redirected by credential metadata", async () => {
+	let requests = 0;
+	const authentication = createOpenCodeOAuth({ server: SERVER, fetch: async () => { requests++; return tokenResponse(); } });
+	await assert.rejects(authentication.refresh({ refresh: "fixture", metadata: { server: "https://other.invalid/console" } }), /Invalid OpenCode Console URL/);
+	assert.equal(requests, 0);
+});
+test("slow_down waits only for the remaining lifetime, then stops polling", async (t) => {
+	t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
+	let polls = 0;
+	const authentication = createOpenCodeOAuth({
+		server: SERVER,
+		fetch: async (url: string) => {
+			if (url.endsWith("/auth/device/code")) return Response.json({ device_code: "private", user_code: "PUBLIC", verification_uri: "/console/device", expires_in: 3, interval: 1 });
+			polls++;
+			return Response.json({ error: "slow_down" }, { status: 400 });
+		},
+	});
+	const expired = assert.rejects(authentication.login(interaction()), /sign-in expired/);
+	await new Promise((resolve) => setImmediate(resolve));
+	t.mock.timers.tick(1000);
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(polls, 1);
+	t.mock.timers.tick(2000);
+	await expired;
+	assert.equal(polls, 1);
+});

@@ -20,7 +20,7 @@ export function PluginWorkerResultSurface({ label, status, text, children, prese
 			: <CircleX aria-hidden="true" className="size-3.5" />;
 	const tooltip = `${label}: ${status}`;
 	const heading = <>
-		<span className="font-medium tracking-wide text-foreground">{label}</span>
+		<span className={presentation === "collapsed" ? "truncate font-medium tracking-wide" : "font-medium tracking-wide text-foreground"}>{label}</span>
 		<span className="sr-only"> {status}</span>
 	</>;
 	const body = children ?? <div className="text-sm [&_p:first-child]:mt-0 [&_p:last-child]:mb-0"><MessageResponse>{text}</MessageResponse></div>;
@@ -43,7 +43,6 @@ export function PluginWorkerResultSurface({ label, status, text, children, prese
 			heading={heading}
 			icon={icon}
 			headerTooltip={tooltip}
-			disclosure="chevron"
 		>
 			{body}
 		</WorkerResultDetails>

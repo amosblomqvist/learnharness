@@ -14,6 +14,7 @@ function fixture(t: TestContext) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "plugin-question-registration-"));
 	const directory = path.join(root, "plugins");
 	fs.mkdirSync(directory);
+	fs.writeFileSync(path.join(root, "plugins-state.json"), JSON.stringify({ version: 1, enabled: {}, communityEnabled: true }));
 	const host = createPluginHost({ directory, appVersion: "0.4.1", createServices: () => ({
 		learning: {} as PluginLearningData, inference: {} as PluginInference,
 		agents: { dispose: async () => {} } as PluginAgentService,
@@ -33,7 +34,7 @@ function fixture(t: TestContext) {
 	}
 	return { host, plugin, context };
 }
-const turn = (agent: "prober" | "teacher" | "practice" = "teacher") => ({ chatId: "question-chat", agent });
+const turn = (agent: "prober" | "teacher" | "practice" = "teacher") => ({ chatId: "question-chat", agent, sessionKindId: agent === "practice" ? "practice" as const : "teach" as const });
 function definition(overrides: Partial<PluginQuestionTypeDefinition> = {}): PluginQuestionTypeDefinition {
 	return { id: "format", label: "A question", contractVersion: 1, showThinking: true,
 		questionSchema: Type.Object({ instruction: Type.String() }), answerSchema: Type.String(),

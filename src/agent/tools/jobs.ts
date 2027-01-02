@@ -1,10 +1,11 @@
+import * as fs from "node:fs/promises";
 import { Type, type Static } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute } from "../tool-execute.ts";
 import type { JobRecord } from "../../core/contracts.ts";
 import type { JobStore } from "../../core/ports.ts";
 import { checkLearnerImage } from "./learner-image.ts";
-import { checkPdfPage } from "./pdf-figure.ts";
+import { checkPdfPage, MissingPdfFigureFileError } from "./pdf-figure.ts";
 import { resolveSourcePath } from "./fs-shared.ts";
 
 /**
@@ -148,6 +149,16 @@ const PDF_DESCRIPTION =
 	"continues; the brief arrives later as a new message. For quick looks at plain text or image files, use the read tool " +
 	"directly instead of dispatching. Local PDF paths follow File access settings; use ls to discover allowed folders.";
 
+/** Admission check for the pdf tool: the resolved path must be a file. */
+async function checkPdfPath(absolute: string): Promise<void> {
+	try {
+		if (!(await fs.stat(absolute)).isFile()) throw new Error("it is not a regular file");
+	} catch (error) {
+		const reason = (error as NodeJS.ErrnoException).code === "ENOENT" ? "no such file" : error instanceof Error ? error.message : String(error);
+		throw new Error(`Cannot open PDF ${absolute}: ${reason}`);
+	}
+}
+
 /**
  * Per-request job tool registry: each tool closes over the composition root's
  * context (chatId + jobStore + the spawn seam), so concurrent chats never
@@ -180,12 +191,24 @@ export function jobTools(ctx: JobToolContext): Record<string, AgentTool<any>> {
 			description: VISUAL_DESCRIPTION,
 			parameters: visualInputSchema,
 			// An unusable image path, PDF or page fails the CALL (no job is
-			// created), so the teacher corrects it in the same turn.
-			execute: serverExecute("visual", visualInputSchema, async (input, { toolCallId, signal }) => {
+			// created), so the teacher corrects it in the same turn. A blank
+			// image path means no image: models fill optional fields with "".
+			execute: serverExecute("visual", visualInputSchema, async ({ image, ...rest }, { toolCallId, signal }) => {
+				const input: VisualInput = image?.trim() ? { ...rest, image } : rest;
 				if (!ctx.jobStore.findJobByToolCallId(ctx.chatId, toolCallId)) {
 					if (input.image !== undefined && input.pdf !== undefined) throw new Error("Pass either image or pdf, not both.");
 					if (input.image !== undefined) await checkLearnerImage(input.image);
-					if (input.pdf !== undefined) await checkPdfPage(input.pdf.path, input.pdf.page, signal);
+					if (input.pdf !== undefined) {
+						const { path, page } = input.pdf;
+						try {
+							await checkPdfPage(path, page, signal);
+						} catch (error) {
+							// #1359's exact omission marker can also name a real file.
+							// Only a missing source after the access check means omission.
+							if (path !== " /" || page !== 1 || !(error instanceof MissingPdfFigureFileError)) throw error;
+							delete input.pdf;
+						}
+					}
 				}
 				signal?.throwIfAborted();
 				return dispatch(ctx, "visual", toolCallId, VISUAL_ACK, input);
@@ -196,10 +219,14 @@ export function jobTools(ctx: JobToolContext): Record<string, AgentTool<any>> {
 			label: "pdf",
 			description: PDF_DESCRIPTION,
 			parameters: pdfInputSchema,
-			execute: serverExecute("pdf", pdfInputSchema, (input, { toolCallId }) => {
+			execute: serverExecute("pdf", pdfInputSchema, async (input, { toolCallId, signal }) => {
 				// Admission uses the current boundary; the queued reader checks
 				// again at job start. Preserve raw args/history and replay IDs.
-				if (!ctx.jobStore.findJobByToolCallId(ctx.chatId, toolCallId)) resolveSourcePath(input.path);
+				// A missing file or a folder fails the CALL, like visual's PDF
+				// check, so the teacher corrects the path in the same turn. The
+				// path is trimmed as the job runner trims it.
+				if (!ctx.jobStore.findJobByToolCallId(ctx.chatId, toolCallId)) await checkPdfPath(resolveSourcePath(input.path.trim()));
+				signal?.throwIfAborted();
 				return dispatch(ctx, "pdf", toolCallId, PDF_ACK, input);
 			}),
 		},
