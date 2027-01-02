@@ -2,6 +2,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } 
 import { EditorSelection, EditorState, StateEffect, StateField, Text, Transaction, type Range } from "@codemirror/state";
 import { Decoration, EditorView, keymap, runScopeHandlers, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type { PluginUi } from "learnharness-plugin-api";
+import { activeNoteMatch, mountNoteFind, noteFindExtensions, noteFindField } from "./find.ts";
 import { codeHighlighting, type CodeSource } from "./highlighting.ts";
 import { projectMarkdown, type CaretText, type RenderSpan } from "./markdown.ts";
 
@@ -188,15 +189,17 @@ function liveMarkdown(ui: EditorUi, signal: AbortSignal) {
   function decorate(state: EditorState, { lines, spans }: Projection, focused: boolean) {
     const ranges: Range<Decoration>[] = [], atoms: Range<Decoration>[] = [];
     const caret = state.selection.main;
+    const hit = activeNoteMatch(state);
+    const finds = (from: number, to: number) => hit !== undefined && hit.from < to && from < hit.to;
     const at = (from: number, to: number) => focused && caret.empty && from <= caret.head && caret.head <= to;
     let revealedDiagram: number | undefined;
     for (const line of lines) {
       const attrs: Record<string, string> = {};
       if (line.heading) attrs["data-lh-md-heading"] = String(line.heading);
       const code = line.code;
-      if (code && (!code.reveal || at(code.reveal.from, code.reveal.to))) {
+      if (code && (!code.reveal || (at(code.reveal.from, code.reveal.to) || finds(code.reveal.from, code.reveal.to)))) {
         attrs["data-lh-md-code"] = code.part;
-        if (code.marker && !at(line.from, line.from + line.text.length)) {
+        if (code.marker && !at(line.from, line.from + line.text.length) && !finds(line.from, line.from + line.text.length)) {
           attrs["data-lh-md-code-fence"] = "";
           ranges.push(hidden.range(line.from, line.from + line.text.length));
         }
@@ -205,7 +208,7 @@ function liveMarkdown(ui: EditorUi, signal: AbortSignal) {
       if (line.list) attrs["data-lh-md-list"] = "";
       if (line.gap) attrs["data-lh-md-gap"] = line.gap;
       if (line.list || line.quote) attrs.style = `--lh-md-list-depth:${line.list};--lh-md-quote-depth:${line.quote};--lh-md-item-start:${line.top};--lh-md-item-end:${line.bottom}`;
-      const reveal = at(line.from, line.from + line.prefix) || !!line.heading && at(line.from, line.from + line.text.length);
+      const reveal = at(line.from, line.from + line.prefix) || finds(line.from, line.from + line.prefix) || !!line.heading && at(line.from, line.from + line.text.length);
       if (line.marker && !reveal) attrs["data-lh-md-marker"] = line.marker;
       if (Object.keys(attrs).length) ranges.push(Decoration.line({ attributes: attrs }).range(line.from));
       if (line.prefix) ranges.push((reveal ? delimiter : hidden).range(line.from, line.from + line.prefix));
@@ -215,7 +218,7 @@ function liveMarkdown(ui: EditorUi, signal: AbortSignal) {
       if (kind === "heading" || kind === "list" || kind === "blockquote" || kind === "code") {
         const closing = delimiters?.[1];
         if (kind === "heading" && closing && /^ {0,3}#/.test(span.source)) {
-          ranges.push((at(from, to) ? delimiter : hidden).range(closing.from, closing.to));
+          ranges.push((at(from, to) || finds(closing.from, closing.to) ? delimiter : hidden).range(closing.from, closing.to));
         } else if (kind === "code") {
           for (const { from, to } of delimiters ?? []) ranges.push(delimiter.range(from, to));
         }
@@ -225,13 +228,16 @@ function liveMarkdown(ui: EditorUi, signal: AbortSignal) {
       const mark = kind && textMark[kind];
       const [left, right] = delimiters ?? [];
       if (mark && left && right && !span.source.includes("\n")) {
-        const syntax = at(from, to) ? delimiter : hidden;
-        ranges.push(syntax.range(left.from, left.to), syntax.range(right.from, right.to));
+        for (const marker of [left, right]) {
+          ranges.push((at(from, to) || finds(marker.from, marker.to) ? delimiter : hidden).range(marker.from, marker.to));
+        }
         if (left.to < right.from) ranges.push(mark.range(left.to, right.from));
         span.children.forEach(visit);
         return;
       }
-      if (at(from, to)) {
+      // A rendered replacement can hide a document match. Temporarily
+      // expose just the hit's source, without moving the editor selection.
+      if (at(from, to) || finds(from, to)) {
         if (kind === "diagram") revealedDiagram = from;
         for (const { from, to } of delimiters ?? []) ranges.push(delimiter.range(from, to));
         span.children.forEach(visit);
@@ -259,7 +265,9 @@ function liveMarkdown(ui: EditorUi, signal: AbortSignal) {
       const holding = transaction.effects.find(effect => effect.is(pointer))?.value ?? previous.holding;
       if (!transaction.docChanged) {
         if (holding) return { ...previous, focused, holding };
-        if (!transaction.selection && focused === previous.focused && holding === previous.holding) return previous;
+        const before = activeNoteMatch(transaction.startState);
+        const after = activeNoteMatch(transaction.state);
+        if (!transaction.selection && focused === previous.focused && holding === previous.holding && before === after) return previous;
       }
       const projection = transaction.docChanged ? projectMarkdown(transaction.newDoc.toString()) : previous.projection;
       return { projection, focused, holding, ...decorate(transaction.state, projection, focused) };
@@ -320,6 +328,7 @@ function syntaxMarks(highlight: PluginUi["highlightCode"], signal: AbortSignal,
 export function mountEditor(container: HTMLElement, ui: EditorUi, text: string, signal: AbortSignal, onEdit: (text: string) => void) {
   let external = false;
   let blurredSelection: EditorSelection | undefined;
+  let find: ReturnType<typeof mountNoteFind> | undefined;
   const registerTab = typeof ui.registerEditorTabHandler === "function" ? ui.registerEditorTabHandler.bind(ui) : undefined;
   const doc = Text.of(text.split(/\r\n?|\n/));
   const view = new EditorView({ parent: container, state: EditorState.create({ doc, selection: { anchor: doc.length }, extensions: [
@@ -346,13 +355,15 @@ export function mountEditor(container: HTMLElement, ui: EditorUi, text: string, 
         }
       });
     } }),
-    liveMarkdown(ui, signal),
+    noteFindExtensions, liveMarkdown(ui, signal),
     EditorView.updateListener.of(update => {
+      if (update.startState.field(noteFindField) !== update.state.field(noteFindField)) find?.refresh();
       if (!update.docChanged) return;
       blurredSelection = undefined;
       if (!external && !signal.aborted) onEdit(update.state.doc.toString());
     }),
   ] }) });
+  find = mountNoteFind(container, view);
   const tab = registerTab?.(view.contentDOM, event => runScopeHandlers(view, event, "editor"), { signal });
   return {
     focus() {
@@ -374,6 +385,6 @@ export function mountEditor(container: HTMLElement, ui: EditorUi, text: string, 
         });
       } finally { external = false; }
     },
-    dispose() { tab?.dispose(); view.destroy(); },
+    dispose() { find?.dispose(); tab?.dispose(); view.destroy(); },
   };
 }
