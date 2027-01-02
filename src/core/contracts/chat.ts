@@ -8,8 +8,10 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { LhMessage, PracticeTargetAnnotation } from "../native-messages.ts";
 import type { Phase3 } from "../phases.ts";
-import type { PlanNodeStatus, PlanTree } from "./plan.ts";
+import type { PlanNodeStatus, PlanOpening, PlanTree } from "./plan.ts";
 import type { EmissionStats } from "./graph.ts";
+import type { ModelCatalogEntry } from "./models.ts";
+import type { SessionPricing } from "../prices.ts";
 
 // ─── Chat records (the session store's on-disk format) ───────────────────────
 
@@ -32,6 +34,46 @@ export interface ChatSessionKindBinding {
 	readonly recordKindId?: string;
 	/** Selected lifecycle tools are opt-in in teaching and practice only. */
 	readonly lifecycle?: "selected";
+}
+
+export interface ChatDockUsage {
+	contextTokens: number | null;
+	cliContextWindow: { model: string; tokens: number } | null;
+}
+
+/** First-render values. Per-turn details still come from the usage refresh. */
+export interface ChatDockSeed extends ChatDockUsage {
+	model: {
+		settings?: ChatSettings;
+		strong?: ChatSettings;
+		entry?: ModelCatalogEntry;
+	};
+	pricing: Omit<SessionPricing, "turnCosts">;
+	turnCount: number;
+	cliBilled: boolean;
+	cacheHitRate?: number | null;
+}
+
+export interface ChatOpeningPresentation {
+	phaseBeforeTail: Phase3;
+	plan: PlanOpening | null;
+	sideHistoryIds: string[];
+}
+
+export interface SessionCoverage {
+	totalMessages: number;
+	coveredCount: number;
+	uncoveredCount: number;
+	coveredTokens: number;
+	uncoveredTokens: number;
+	/** True while extraction is registered or starting for this session. */
+	running: boolean;
+	lastFoldedAt: string | null;
+	record?: { id: string | null; label: string | null; chunkTokens: number | null; available: boolean; extraction?: boolean };
+	/** Last sanitized extraction failure, or null when clear. */
+	lastError?: string | null;
+	/** Current local setup blocker for a full, idle Graph ring; not a run outcome. */
+	setupHint?: string;
 }
 
 /** One persisted native session under data/chats/<id>.json. Messages retain

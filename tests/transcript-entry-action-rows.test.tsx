@@ -615,6 +615,13 @@ test("production Chat admits real transcript rows and isolates a scoped refresh 
 				const height = this.matches(".lh-transcript-action-rail") && index >= 0 ? 15 : 24;
 				return { x: 605, y: bottom - height, width: 24, height, left: 605, top: bottom - height, right: 629, bottom };
 			} });
+			// LinkeDOM has no viewport measurements. Give the virtual scroller
+			// enough space to cover every row in this plugin/action fixture.
+			const isScroller = (node: HTMLElement) => node.firstElementChild?.firstElementChild?.hasAttribute("data-session-find-root");
+			set(dom.window.HTMLElement.prototype, "clientHeight", { get(this: HTMLElement) { return isScroller(this) ? 1_200 : this.offsetHeight; } });
+			set(dom.window.HTMLElement.prototype, "clientWidth", { get(this: HTMLElement) { return isScroller(this) ? 900 : 64; } });
+			set(dom.window.HTMLElement.prototype, "scrollHeight", { get(this: HTMLElement) { return this.clientHeight; } });
+			set(dom.window.HTMLElement.prototype, "scrollTop", { value: 0, writable: true });
 			set(dom.window.HTMLElement.prototype, "offsetWidth", { get(this: HTMLElement) { return this.clientWidth; } });
 			set(dom.window.HTMLElement.prototype, "getAnimations", { value: () => [] });
 			set(globalThis, "ResizeObserver", { value: class {

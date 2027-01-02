@@ -8,7 +8,8 @@ import { useServerEvent, useServerResync } from "@/components/server-events";
 import { formatTokens } from "@/components/usage-format";
 import { Hint } from "@/components/ui/hint";
 import { timeAgo } from "@/components/sidebar";
-import { resolveSettings } from "@/src/core";
+import { resolveSettings, type SessionCoverage } from "@/src/core";
+export type { SessionCoverage } from "@/src/core";
 
 /**
  * The extraction-coverage surfaces (extraction-UX redesign, owner-locked
@@ -29,22 +30,6 @@ import { resolveSettings } from "@/src/core";
  * (409 = already running, BENIGN — the trigger raced us; the dock's
  * start-site nudge seam refreshes either way).
  */
-
-/** Client-safe mirror of the server's SessionCoverage (src/server/chats.ts
- *  — the GET /api/chats/[id] `coverage` block). */
-export interface SessionCoverage {
-	totalMessages: number;
-	coveredCount: number;
-	uncoveredCount: number;
-	coveredTokens: number;
-	uncoveredTokens: number;
-	running: boolean;
-	lastFoldedAt: string | null;
-	lastError?: string | null;
-	setupHint?: string;
-	/** Plugin session kinds only: the record the session extracts into. */
-	record?: { id: string | null; label: string | null; chunkTokens: number | null; available: boolean; extraction?: boolean };
-}
 
 /** What the ring measures against (stage C, owner C4): a plugin record's own
  *  chunk budget and switch, or the graph's. "unavailable" = the record's
@@ -362,13 +347,20 @@ function fullRingSetupHint(coverage: SessionCoverage, fill: number): string | un
  * (resets as the fold drains coverage) + the settings signal (threshold,
  * kill-switch, and model/key setup re-read live).
  */
-export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refreshKey?: number }) {
-	return <SessionCoverageRing key={chatId} chatId={chatId} refreshKey={refreshKey} />;
+interface CoverageRingProps {
+	chatId: string;
+	refreshKey?: number;
+	initialGraph?: GraphRead | null;
+	initialCoverage?: SessionCoverage | null;
 }
 
-function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKey: number }) {
-	const [graph, setGraph] = useState<GraphRead | null>(null);
-	const [coverage, setCoverage] = useState<SessionCoverage | null>(null);
+export function CoverageRing(props: CoverageRingProps) {
+	return <SessionCoverageRing key={props.chatId} {...props} />;
+}
+
+function SessionCoverageRing({ chatId, refreshKey = 0, initialGraph = null, initialCoverage = null }: CoverageRingProps) {
+	const [graph, setGraph] = useState(initialGraph);
+	const [coverage, setCoverage] = useState(initialCoverage);
 	const [open, setOpen] = useState(false);
 	const [nonce, setNonce] = useState(0);
 	const rootRef = useRef<HTMLDivElement>(null);
@@ -403,7 +395,7 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 
 	useEffect(() => {
 		let alive = true;
-		void fetchGraphRead().then((g) => alive && setGraph(g));
+		void fetchGraphRead().then((g) => { if (alive && g !== null) setGraph(g); });
 		return () => {
 			alive = false;
 		};
@@ -420,10 +412,10 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 	// and the events channel is per phase — that granularity gap is why
 	// this bounded, run-scoped poll stays.
 	useEffect(() => {
-		if (coverage?.running !== true) return;
+		if (basis?.status !== "ready" || coverage?.running !== true) return;
 		const timer = setInterval(() => void load(), 2000);
 		return () => clearInterval(timer);
-	}, [load, coverage?.running]);
+	}, [load, coverage?.running, basis?.status]);
 
 	// Vanishes entirely when the record's extraction is off, or before the
 	// first honest read (no fake zeros — the doctrine).

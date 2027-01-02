@@ -381,7 +381,7 @@ for (const chatId of [undefined, "fixture"] as const) test(`${chatId ? "session"
 	const requestsOnly = globalThis.fetch;
 	globalThis.fetch = async (input, init) => {
 		if (input === "/api/settings") return Response.json({ settings: { models: { strong } } });
-		if (input === "/api/chats/fixture") return Response.json({ settings: strong });
+		if (input === "/api/chats/fixture/settings") return Response.json({ settings: strong });
 		return requestsOnly(input, init);
 	};
 	await warm(body);
@@ -409,7 +409,7 @@ test("custom reconnect shows the level Pi will run without rewriting a session o
 	const sessionWrites: unknown[] = [];
 	globalThis.fetch = async (input, init) => {
 		if (input === "/api/settings") return Response.json({ settings: { models } });
-		if (input === "/api/chats/fixture") return Response.json({ settings: strong });
+		if (input === "/api/chats/fixture/settings" && (!init?.method || init.method === "GET")) return Response.json({ settings: strong });
 		if (input === "/api/chats/fixture/settings") { sessionWrites.push(init?.body); return Response.json({ settings: strong }); }
 		return requestsOnly(input, init);
 	};
@@ -445,7 +445,7 @@ test("the composer seed displays effective effort through delayed and failed cat
 	const sessionWrites: unknown[] = [];
 	globalThis.fetch = async (input, init) => {
 		if (input === "/api/settings") return Response.json({ settings: null });
-		if (input === "/api/chats/fixture") return session.promise;
+		if (input === "/api/chats/fixture/settings" && (!init?.method || init.method === "GET")) return session.promise;
 		if (input === "/api/chats/fixture/settings") { sessionWrites.push(init?.body); return Response.json({ settings: stored }); }
 		return requestsOnly(input, init);
 	};
@@ -523,13 +523,22 @@ test("the mounted plugin thinking picker projects explicit Custom effort without
 
 test("saved completeness follows ordinary repairs and survives temporary connection invalidation", async () => {
 	installFetch(); let state: ReturnType<typeof useModelSetup>;
-	function StateReader() { state = useModelSetup(false); return null; }
-	await render(<StateReader />); await answer(0, catalog());
+	function StateReader() { state = useModelSetup(false, true); return null; }
+	// A prior picker can leave a warm catalog. Invalidate it before mounting
+	// the seeded reader so this test exercises an actual cold session.
+	await render(<Reader />);
+	await act(async () => notifySettingsSaved("keys"));
+	await render(<StateReader />);
+	const first = requests.length - 1;
+	assert.equal(state!.catalog, undefined);
+	assert.equal(state!.zeroKeys, true, "the provider-key CTA shows before the catalog arrives");
+	await answer(first, catalog());
 	assert.equal(state!.configured, true);
+	assert.equal(state!.zeroKeys, false);
 	await act(async () => notifySettingsSaved("keys")); assert.equal(state!.configured, true);
 	const partial = catalog(false); partial.slots.vision = null;
-	await answer(1, partial); assert.equal(state!.configured, false); assert.equal(state!.zeroKeys, true);
-	await act(async () => notifySettingsSaved("models")); await answer(2, catalog(false));
+	await answer(first + 1, partial); assert.equal(state!.configured, false); assert.equal(state!.zeroKeys, true);
+	await act(async () => notifySettingsSaved("models")); await answer(first + 2, catalog(false));
 	assert.equal(state!.configured, true); assert.equal(state!.zeroKeys, true, "saved is not connected");
 });
 
@@ -542,8 +551,10 @@ test("blocked session recovery opens its ordinary picker, never changes Strong o
 	const requestsOnly = globalThis.fetch; const sessionWrites: unknown[] = [];
 	globalThis.fetch = async (input, init) => {
 		if (input === "/api/settings") return Response.json({ settings: { models: globals } });
-		if (input === "/api/chats/fixture") return Response.json({ settings: session });
-		if (input === "/api/chats/fixture/settings") { const next = JSON.parse(String(init?.body)); sessionWrites.push(next); return Response.json({ settings: next }); }
+		if (input === "/api/chats/fixture/settings") {
+			if (init?.method !== "PUT") return Response.json({ settings: session });
+			const next = JSON.parse(String(init.body)); sessionWrites.push(next); return Response.json({ settings: next });
+		}
 		return requestsOnly(input, init);
 	};
 	await warm(body); let selected: string | undefined;
@@ -571,7 +582,7 @@ for (const result of ["override", "legacy", "http-failure", "network-failure"] a
 	const requestsOnly = globalThis.fetch;
 	globalThis.fetch = async (input, init) => {
 		if (input === "/api/settings") return Response.json({ settings: { models: globals } });
-		if (input === "/api/chats/fixture") return sessionRead;
+		if (input === "/api/chats/fixture/settings") return sessionRead;
 		return requestsOnly(input, init);
 	};
 	await warm(body); const identities: Array<string | undefined> = [];

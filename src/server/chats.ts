@@ -1,12 +1,13 @@
 import { extractionError, isChatExtractionRunning } from "../agent/subagents/extraction.ts";
-import { coverageOf, rawCoverageSlots } from "../core/coverage.ts";
+import { coveredSet, summarizeCoverage, type CoverageBasis, coverageOf, rawCoverageSlots } from "../core/coverage.ts";
 import { captureRecordTranscript, recordExtractionCoverage } from "../core/record-extraction-plan.ts";
-import { titleFromPrompt, type SavedChatRecord } from "../core/contracts.ts";
+import { titleFromPrompt, type SavedChatRecord, type SessionCoverage } from "../core/contracts.ts";
 import { extractionEnabled } from "../core/settings-resolution.ts";
 import { chatDeletionReserved } from "./chat-deletion-reservation.ts";
 import { extraction } from "./chat-handler.ts";
 import { chatRecordTarget, pluginRecordExtractionEnabled, type ChatRecordTarget } from "./record-kinds.ts";
 import { classifyChatSessionKind, sessionKindHost } from "./session-kinds.ts";
+import { getChatCoverageBasis } from "../store/chats.ts";
 import { effectiveSettings, stores } from "./stores.ts";
 import { projectNativePoseMessages } from "./antigravity-pose.ts";
 
@@ -18,31 +19,26 @@ export type { ChatDeleteMode, ChatDeletionStats } from "../core/graph-deletion.t
 
 /** The per-session ring and popover read. Uncovered stays derived from the
  * fingerprinted transcript and its coverage ledger, never dual-tracked. */
-export interface SessionCoverage {
-	totalMessages: number;
-	coveredCount: number;
-	uncoveredCount: number;
-	coveredTokens: number;
-	uncoveredTokens: number;
-	/** True while a chat-kind extraction run is registered or starting for this session. */
-	running: boolean;
-	/** ISO of the newest fold in this session's coverage rows; null before any. */
-	lastFoldedAt: string | null;
-	/** Plugin session kinds only (stage B): the record the session extracts
-	 *  into. Counts are over the RAW transcript; available false = the kind or
-	 *  record plugin is disabled/missing (counts read as nothing covered). */
-	record?: { id: string | null; label: string | null; chunkTokens: number | null; available: boolean;
-		/** Plugin records only (stage C, q54): the record's host-owned extraction switch. */
-		extraction?: boolean };
-	/** Last sanitized extraction failure for this session; null when clear. */
-	lastError: string | null;
-	/** Current local setup blocker for a full, idle Graph ring; not a run outcome. */
-	setupHint?: string;
+export type { SessionCoverage } from "../core/contracts.ts";
+
+/** Check live settings for both indexed openings and canonical Graph reads. */
+function graphSetupHint(uncoveredTokens: number): string | null {
+	const graph = effectiveSettings().graph;
+	return extractionEnabled(graph) && uncoveredTokens >= graph.extractionChunkTokens
+		? extraction.readSetupHint() : null;
+}
+
+/** Only return a snapshot when a refresh can skip the canonical route. */
+export function readIndexedSessionCoverage(chatId: string): SessionCoverage | undefined {
+	const basis = getChatCoverageBasis(chatId);
+	return basis && indexedSessionCoverage(chatId, basis);
 }
 
 /** The per-session coverage block (see SessionCoverage). Null when the
  *  chat doesn't exist — callers own the 404. */
 export async function sessionCoverage(chatId: string): Promise<SessionCoverage | null> {
+	const indexed = readIndexedSessionCoverage(chatId);
+	if (indexed) return indexed;
 	const initial = stores.chatStore.getChat(chatId);
 	if (!initial) return null;
 	const host = initial.kind === undefined || initial.kind === "teach" || initial.kind === "practice" ? null : await sessionKindHost();
@@ -80,11 +76,9 @@ export function sessionCoverageOf(record: SavedChatRecord, target: ChatRecordTar
 		if (lastFoldedAt === null || entry.foldedAt > lastFoldedAt) lastFoldedAt = entry.foldedAt;
 	}
 	const running = isChatExtractionRunning(chatId);
-	const graph = target.status === "graph" && !running && !chatDeletionReserved(chatId)
+	const setupHint = target.status === "graph" && !running && !chatDeletionReserved(chatId)
 		&& !target.sessionSignal?.aborted && target.isCurrent?.(record) !== false
-		? effectiveSettings().graph : null;
-	const setupHint = graph && extractionEnabled(graph) && cov.uncoveredTokens >= graph.extractionChunkTokens
-		? extraction.readSetupHint() : null;
+		? graphSetupHint(cov.uncoveredTokens) : null;
 	return {
 		totalMessages,
 		coveredCount: cov.coveredCount,
@@ -100,6 +94,23 @@ export function sessionCoverageOf(record: SavedChatRecord, target: ChatRecordTar
 					? { id: target.recordKindId, label: target.label, chunkTokens: null, available: true, extraction: stores.settingsStore.readSettings()?.graph?.enabled !== false }
 					: { id: target.status === "unavailable" ? target.recordKindId : null, label: null, chunkTokens: null, available: false },
 		} : {}),
+		lastError: extractionError(chatId),
+		...(setupHint ? { setupHint } : {}),
+	};
+}
+
+/** Only native teaching sessions use the index; plugin bindings stay canonical. */
+export function indexedSessionCoverage(chatId: string, basis: CoverageBasis): SessionCoverage {
+	const entries = stores.coverage.read();
+	const cov = summarizeCoverage(basis.slots, coveredSet(entries, chatId));
+	const running = isChatExtractionRunning(chatId);
+	const setupHint = !running && !chatDeletionReserved(chatId) ? graphSetupHint(cov.uncoveredTokens) : null;
+	return {
+		totalMessages: basis.totalMessages,
+		...cov,
+		running,
+		lastFoldedAt: entries.reduce<string | null>((latest, entry) =>
+			entry.chatId === chatId && (latest === null || entry.foldedAt > latest) ? entry.foldedAt : latest, null),
 		lastError: extractionError(chatId),
 		...(setupHint ? { setupHint } : {}),
 	};

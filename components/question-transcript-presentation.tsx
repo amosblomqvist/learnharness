@@ -28,8 +28,8 @@ export function QuestionTranscriptPrompt({ question, details, questionRef, detai
 }
 
 /** Why and Answer share the same presentation and disclosure setting. */
-export function QuestionDisclosure({ label, text }: { label: "Why" | "Answer"; text: string }) {
-	const [open, setOpen] = useDisclosure("why");
+export function QuestionDisclosure({ label, text, stateKey }: { label: "Why" | "Answer"; text: string; stateKey?: string }) {
+	const [open, setOpen] = useDisclosure("why", `${label}:${stateKey ?? text}`);
 	return (
 		<div className="mt-2" data-testid={label === "Why" ? "tucked-explanation" : "tucked-answer"}>
 			<button

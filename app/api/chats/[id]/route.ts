@@ -1,4 +1,4 @@
-import { chatRecordTarget, classifyChatSessionKind, compactionInFlight, deleteChatSession, getChat, getPluginHost, isTurnRunning, sessionCoverageOf, sessionCost, sessionKindStatus, stores, turnFailure, type ChatDeleteMode, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, pluginProblemAvailabilityOf, projectChatClientMessages, projectNativePoseMessages, sideChats } from "@/src/server";
+import { chatRecordTarget, classifyChatSessionKind, compactionInFlight, deleteChatSession, getChat, getPluginHost, isTurnRunning, readIndexedSessionCoverage, sessionCoverageOf, sessionCost, sessionKindStatus, stores, turnFailure, type ChatDeleteMode, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, pluginProblemAvailabilityOf, projectChatClientMessages, projectNativePoseMessages, sideChats } from "@/src/server";
 import { pendingPluginQuestionOf, activeProblemOf } from "@/src/core";
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -10,6 +10,11 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 		return chat ? Response.json({ turns: chat.turns, pricing: sessionCost(chat) })
 			: Response.json({ error: "Not found" }, { status: 404 });
 	}
+	if (view === "coverage") {
+		// Only skip compatibility checks when the index rules out pending plugin questions.
+		const coverage = readIndexedSessionCoverage(id);
+		if (coverage) return Response.json({ coverage }, { headers: { "Cache-Control": "no-store" } });
+	}
 	const notFound = () => Response.json({ error: "Not found" }, {
 		status: 404,
 		...(view === "coverage" && { headers: { "Cache-Control": "no-store" } }),
@@ -17,6 +22,19 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 	await reconcilePluginQuestionCompatibility(stores.chatStore, id);
 	let chat = getChat(id);
 	if (!chat) return notFound();
+	if (view === "bootstrap") {
+		// Same native seed as the chat page's direct open. No plan, usage
+		// ledger, snapshots, or side-thread bodies are needed to mount Chat.
+		return Response.json({
+			chatId: chat.id,
+			title: chat.title,
+			kind: chat.kind ?? "teach",
+			initialMessages: projectChatClientMessages(chat).messages,
+			initialError: turnFailure(id),
+			initiallyInFlight: isTurnRunning(id),
+			initiallyCompacting: compactionInFlight(id),
+		});
+	}
 	let host: Awaited<ReturnType<typeof getPluginHost>> | null = null;
 	const initialMessages = view === "coverage" ? undefined : projectNativePoseMessages(chat);
 	if ((chat.kind !== undefined && chat.kind !== "teach" && chat.kind !== "practice") || (initialMessages && (pendingPluginQuestionOf(initialMessages) || activeProblemOf(initialMessages)?.pluginProblem))) {
