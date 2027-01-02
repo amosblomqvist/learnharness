@@ -79,7 +79,9 @@ export const LEDGER_FILES = {
  * log. Read-modify-write like a chat file, not append-only like the ledgers.
  */
 export const SOURCES_FILE = path.join(/* turbopackIgnore: true */ PATHS.graph, "sources.json");
-/** Presentation-only source names/folder placement; never extraction identity. */
+/** Source names and folder placement: source identity never changes, while
+ *  root folder membership serves as a read-time derived boundary for audit-time
+ *  identity linking (no JSONL ledger schema changes). */
 export const SOURCE_ORGANIZATION_FILE = path.join(/* turbopackIgnore: true */ PATHS.graph, "source-organization.json");
 /** The layout ledger (read-modify-write like sources.json): nodeId →
  *  {x,y} resting positions from the incremental settle (core/layout.ts).

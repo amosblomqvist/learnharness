@@ -20,7 +20,7 @@
  * healthy. The dock's chips + graph refetch track progress live through
  * /api/graph/status, as with session runs.
  */
-import { convertPdf, extraction, joinPages, NotesImportError, sourceDirectory } from "@/src/server";
+import { convertPdf, extraction, FolderDeletionPendingError, joinPages, NotesImportError, sourceDirectory, SourceOrganizationInputError } from "@/src/server";
 import { IMPORT_EXTENSIONS, MAX_IMPORT_BODY_BYTES, MAX_IMPORT_BYTES, UNSUPPORTED_TYPE_MESSAGE, validNotesPath } from "@/lib/notes-import-limits.ts";
 import { FormBodyLimitError, readBoundedFormData } from "@/lib/bounded-form-data.ts";
 import {
@@ -43,7 +43,7 @@ interface ImportResult {
 	/** The machine discriminator when ok:false is a config refusal — the
 	 * BYOK models refusal (owner, 2026-09-22) or the provider-key refusal
 	 * (2026-09-25); the client can open the setup/keys flow off it. */
-	code?: "models_not_configured" | (typeof PROVIDER_KEY_MISSING_CODE);
+	code?: "models_not_configured" | (typeof PROVIDER_KEY_MISSING_CODE) | "folder_deletion_pending";
 	missing?: string[];
 	/** The key-refusal specifics (provider_key_missing only). */
 	provider?: string;
@@ -109,7 +109,34 @@ export async function POST(request: Request) {
 	if (files.some((file, i) => !validNotesPath(paths[i]!, file.name))) {
 		return Response.json({ results: [], error: "Import contains an unsafe or mismatched relative path" }, { status: 400 });
 	}
+	const suppliedFolderIds = form.getAll("folderId");
+	let targetFolderId: string | undefined;
+	if (suppliedFolderIds.length > 1) {
+		return Response.json({ results: [], error: "Invalid folderId" }, { status: 400 });
+	}
+	if (suppliedFolderIds.length === 1) {
+		const rawFolderId = suppliedFolderIds[0];
+		if (typeof rawFolderId !== "string" || !rawFolderId.trim()) {
+			return Response.json({ results: [], error: "Invalid folderId" }, { status: 400 });
+		}
+		try {
+			sourceDirectory.validateImportFolder(rawFolderId);
+		} catch (err) {
+			if (err instanceof SourceOrganizationInputError) {
+				return Response.json({ results: [], error: err.message }, { status: 400 });
+			}
+			if (err instanceof FolderDeletionPendingError) {
+				return Response.json({ results: [], error: err.message, code: err.code }, { status: err.status });
+			}
+			return Response.json(
+				{ results: [], error: err instanceof Error ? err.message : "Could not read source organization." },
+				{ status: 500 },
+			);
+		}
+		targetFolderId = rawFolderId;
+	}
 	const results: ImportResult[] = [];
+	let folderDeletionError: FolderDeletionPendingError | undefined;
 	const queue = files.map((file, requestIndex) => ({ file, requestIndex, filePath: paths[requestIndex]! }));
 	const workers = Array.from({ length: Math.min(3, files.length) }, async () => {
 		for (;;) {
@@ -122,7 +149,7 @@ export async function POST(request: Request) {
 					results.push({ filePath, requestIndex, outcome: "failed", ok: false, error: notes.error });
 					continue;
 				}
-				const stats = await extraction.importNotes({ filePath, text: notes.text }, () => sourceDirectory.registerImport(filePath));
+				const stats = await extraction.importNotes({ filePath, text: notes.text }, () => sourceDirectory.registerImport(filePath, targetFolderId));
 				results.push({ filePath, requestIndex, outcome: "completed", ok: true, stats, ...(notes.notice ? { notice: notes.notice } : {}) });
 			} catch (err) {
 				if (err instanceof ModelsNotConfiguredError) {
@@ -131,6 +158,9 @@ export async function POST(request: Request) {
 				} else if (err instanceof ProviderKeyMissingError) {
 					results.push({ filePath, ok: false, requestIndex, outcome: "failed", error: err.envelope.error,
 						code: PROVIDER_KEY_MISSING_CODE, provider: err.envelope.provider, slots: err.envelope.slots });
+				} else if (err instanceof FolderDeletionPendingError) {
+					folderDeletionError ??= err;
+					results.push({ filePath, ok: false, requestIndex, outcome: "failed", error: err.message, code: err.code });
 				} else {
 					results.push({ filePath, requestIndex, ok: false,
 						outcome: err instanceof NotesImportError ? err.outcome : "failed",
@@ -141,5 +171,11 @@ export async function POST(request: Request) {
 		}
 	});
 	await Promise.all(workers);
+	if (folderDeletionError && !results.some((r) => r.ok)) {
+		return Response.json(
+			{ results, error: folderDeletionError.message, code: folderDeletionError.code },
+			{ status: folderDeletionError.status },
+		);
+	}
 	return Response.json({ results });
 }
