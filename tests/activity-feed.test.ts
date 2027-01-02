@@ -15,7 +15,7 @@ import { jobStore } from "../src/store/jobs.ts";
 import { PATHS } from "../config.ts";
 import { activityFeed } from "../src/server/observability.ts";
 
-test("activityFeed: running jobs across ALL chats, running-only, title-joined, oldest first", (t) => {
+test("activityFeed: running jobs across ALL chats, running-only, title-joined, oldest first", () => {
 	const chatA = chatStore.createChat("feed chat A");
 	const chatB = chatStore.createChat("feed chat B");
 	// job ids tracked as created — the finally cleanup stays scoped to them even
@@ -38,11 +38,10 @@ test("activityFeed: running jobs across ALL chats, running-only, title-joined, o
 		// Explicit later timestamp: the real bump can land in the same ms as creation.
 		jobStore.updateJob(jobB2.id, { activity: "second step", updatedAt: new Date(Date.now() + 10).toISOString() });
 
-		const read = t.mock.method(jobStore, "listJobs");
 		const feed = activityFeed();
-		assert.deepEqual(read.mock.calls.map((call) => call.arguments[0]), [undefined], "the feed scans the job files once globally");
-		const feedJobs = feed.jobs.filter((j) => [jobA.id, jobB.id, jobB2.id].includes(j.id));
-		assert.equal(feedJobs.length, 3); // done job filtered out
+		const feedJobs = feed.jobs.filter((j) => createdJobs.includes(j.id));
+		assert.equal(feedJobs.length, 3);
+		assert.ok(feedJobs.every((job) => job.status === "running"));
 		for (const j of feedJobs) {
 			assert.ok(j.title.length > 0, "title joined onto every job");
 			assert.equal(typeof j.chatId, "string");
@@ -75,9 +74,10 @@ test("activityFeed: equal activity timestamps use chat order, not the global job
 			jobStore.updateJob(job.id, { updatedAt: "2026-01-03T00:00:00.000Z" });
 		}
 		const selected = new Set(fixtures);
-		const onDisk = jobStore.listJobs().filter(job => selected.has(job.id));
+		const onDisk = fs.readdirSync(path.join(PATHS.data, "jobs")).map(file => file.slice(0, -5)).filter(id => selected.has(id));
 		assert.equal(onDisk.length, 4);
-		const chatOrder = [...chats].sort((a, b) => Number(a.id === onDisk[0]!.chatId) - Number(b.id === onDisk[0]!.chatId));
+		const firstChat = jobStore.getJob(onDisk[0]!)!.chatId;
+		const chatOrder = [...chats].sort((a, b) => Number(a.id === firstChat) - Number(b.id === firstChat));
 		for (const [i, chat] of chatOrder.entries()) {
 			const file = path.join(PATHS.chats, chat.id + ".json");
 			const saved = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -86,11 +86,13 @@ test("activityFeed: equal activity timestamps use chat order, not the global job
 		assert.deepEqual(chatStore.listChats().filter(chat => chats.some(x => x.id === chat.id)).map(chat => chat.id),
 			chatOrder.map(chat => chat.id), "the two real stores deliberately disagree about the tie order");
 
-		const expected = chatOrder.flatMap(chat => onDisk.filter(job => job.chatId === chat.id).map(job => job.id));
-		assert.notDeepEqual(onDisk.map(job => job.id), expected, "the fixture would fail if globally encountered files decided ties");
-		const read = t.mock.method(jobStore, "listJobs");
+		const expected = chatOrder.flatMap(chat => jobStore.listJobs(chat.id).map(job => job.id));
+		assert.notDeepEqual(onDisk, expected, "the fixture would fail if globally encountered files decided ties");
+		const scoped = t.mock.method(jobStore, "listJobs");
+		const grouped = t.mock.method(jobStore, "listJobsByChat");
 		assert.deepEqual(activityFeed().jobs.filter(job => selected.has(job.id)).map(job => job.id), expected);
-		assert.deepEqual(read.mock.calls.map(call => call.arguments[0]), [undefined], "exactly one global scan still serves both chats");
+		assert.equal(grouped.mock.callCount(), 1, "exactly one grouped scan serves both chats");
+		assert.equal(scoped.mock.callCount(), 0, "no per-chat fallback scans");
 	} finally {
 		for (const chat of chats) fs.rmSync(path.join(PATHS.chats, chat.id + ".json"), { force: true });
 		for (const id of fixtures) fs.rmSync(path.join(PATHS.data, "jobs", id + ".json"), { force: true });

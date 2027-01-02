@@ -797,11 +797,11 @@ function normalizeLegacyResult(job: JobRecord): JobRecord {
 }
 
 /** Restore known obligations only; old terminal records are never replayed. */
-function restorePendingDeliveries(chatId: string, jobs?: JobRecord[]): void {
+function restorePendingDeliveries(chatId: string): void {
 	const record = stores.chatStore.getChat(chatId);
 	if (!record) return;
 	noteSteersDurable(chatId, record.messages);
-	for (const stored of jobs ?? stores.jobStore.listJobs(chatId)) {
+	for (const stored of stores.jobStore.listJobs(chatId)) {
 		const live = isJobLive(stored.id);
 		// Do not compete with a live worker creating its queue entry: the
 		// original binding must come from that worker, not a fresh restoration.
@@ -875,25 +875,16 @@ export function recoverStaleJobs(): void {
 	if (now - s.lastSweepAt < SWEEP_THROTTLE_MS) return;
 	s.lastSweepAt = now;
 	try {
-		const jobsByChat = new Map<string, JobRecord[]>();
-		for (const job of stores.jobStore.listJobs()) {
-			const jobs = jobsByChat.get(job.chatId);
-			if (jobs) jobs.push(job);
-			else jobsByChat.set(job.chatId, [job]);
-		}
 		for (const chat of stores.chatStore.listChats()) {
-			const jobs = jobsByChat.get(chat.id);
-			if (!jobs || isTurnRunning(chat.id)) continue;
-			let hasPending = false;
-			for (const [index, job] of jobs.entries()) {
+			for (const job of stores.jobStore.listJobs(chat.id)) {
 				if (isJobLive(job.id)) continue; // never re-run beside live computation
-				if (job.status !== "running" && job.delivery?.status !== "pending") continue;
 				const saved = stores.chatStore.getChat(job.chatId);
-				if (!saved || isTurnRunning(job.chatId)) break;
+				if (!saved) continue;
+				if (isTurnRunning(job.chatId)) continue;
 				const recovered = normalizeLegacyResult(job);
-				jobs[index] = recovered;
 				if (recovered.delivery?.status === "pending") {
-					hasPending = true;
+					restorePendingDeliveries(job.chatId);
+					void pump(job.chatId);
 				} else if (job.status === "running" && !job.result) {
 					if (job.kind === "plugin") {
 						// Canonical task reads only; never respawn plugin tools/code.
@@ -914,10 +905,6 @@ export function recoverStaleJobs(): void {
 					stores.jobStore.updateJob(job.id, { activity: "recovering: re-running" });
 					s.respawn(job.id);
 				}
-			}
-			if (hasPending) {
-				restorePendingDeliveries(chat.id, jobs);
-				void pump(chat.id);
 			}
 		}
 	} catch (err) {

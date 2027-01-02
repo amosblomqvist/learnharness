@@ -93,28 +93,33 @@ export function activityFeed(): {
 	extractions: ActivityExtraction[];
 	graphRevision: number;
 } {
-	const chats = new Map(chatStore.listChats().map((chat, order) => [chat.id, { chat, order }]));
-	let limits: ReturnType<typeof catalogContextLimits> | undefined;
-	const contextLimit = (job: Pick<JobRecord, "usage">) => job.usage
-		? ((limits ??= catalogContextLimits()).get(job.usage.model) ?? null)
-		: null;
+	const chats = chatStore.listChats();
+	const limits = catalogContextLimits();
 	const jobs: ActivityJob[] = [];
 	if (process.env.NODE_ENV !== "test") recoverStaleJobs();
-	for (const job of chats.size ? stores.jobStore.listJobs() : []) {
-		const chat = chats.get(job.chatId)?.chat;
-		if (!chat || job.status !== "running") continue;
-		jobs.push({ ...job, costUsd: jobCost(job), title: chat.title ?? chat.id, contextLimit: contextLimit(job) });
+	const jobsByChat = stores.jobStore.listJobsByChat(chats.map((chat) => chat.id));
+	for (const chat of chats) {
+		for (const job of jobsByChat.get(chat.id) ?? []) {
+			if (job.status === "running") {
+				jobs.push({
+					...job,
+					costUsd: jobCost(job),
+					title: chat.title ?? chat.id,
+					contextLimit: job.usage ? (limits.get(job.usage.model) ?? null) : null,
+				});
+			}
+		}
 	}
 	const extractions: ActivityExtraction[] = extractionStatuses().map((run) => ({
 		id: run.part ? `${run.chatId}#${run.part.i}` : run.chatId,
 		chatId: run.chatId,
-		...(run.kind === "chat" && chats.has(run.chatId) ? { sessionId: run.chatId } : {}),
+		...(run.kind === "chat" && chats.some(chat => chat.id === run.chatId) ? { sessionId: run.chatId } : {}),
 		part: run.part,
 		// The run's own label never reaches this feed (unlike the graph
 		// status route) — the chat store's title, or the bare id for notes
 		// sources, plus the chunk suffix when the source fanned out.
 		title:
-			(run.label ?? chats.get(run.chatId)?.chat.title ?? run.chatId) +
+			(run.label ?? chatStore.getChat(run.chatId)?.title ?? run.chatId) +
 			(run.part ? ` · ${run.part.i}/${run.part.n}` : ""),
 		phase: run.phase,
 		startedAt: run.startedAt,
@@ -126,11 +131,11 @@ export function activityFeed(): {
 		? [`${job.plugin.pluginId}:${job.plugin.taskId}`] : []));
 	const pluginWorkers: ActivityPluginWorker[] = pluginWorkerActivities()
 		.filter(task => !linked.has(task.id))
-		.map(task => ({ ...task, costUsd: jobCost(task), contextLimit: contextLimit(task) }))
+		.map(task => ({ ...task, costUsd: jobCost(task),
+			contextLimit: task.usage ? (limits.get(task.usage.model) ?? null) : null }))
 		.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-	// A stable time sort used to start from chat order, then that chat's
-	// own file order. A global job scan must not change ties across chats.
-	jobs.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt) || chats.get(a.chatId)!.order - chats.get(b.chatId)!.order);
+	// oldest-first on last activity: the stable blob order (ISO strings sort chronologically)
+	jobs.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
 	return {
 		jobs,
 		pluginWorkers,

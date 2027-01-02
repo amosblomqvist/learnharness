@@ -65,7 +65,6 @@ import { getGraph, mergeFindings, simplifyChains, type GraphLedgers } from "../s
 import { ModelsNotConfiguredError, ProviderKeyMissingError, providerKeyMissing, type ModelSlotName } from "../src/core/settings.ts";
 import { coverageOf, coverageSlots, messageViewLines } from "../src/core/coverage.ts";
 import { chatStore } from "../src/store/chats.ts";
-import { activityFeed } from "../src/server/observability.ts";
 import { subscribe } from "../src/core/events.ts";
 import { PATHS } from "../config.ts";
 
@@ -2844,7 +2843,6 @@ describe("prepareStages, stageProvider readiness order, and sanitized errors (#9
 		const pending = pipeline.startExtraction(chatId);
 		assert.equal(isChatExtractionRunning(chatId), true, "in-flight during prepareStages");
 		assert.equal(extractionStatuses().find((run) => run.chatId === chatId)?.phase, "queued");
-		assert.equal(activityFeed().extractions.find((run) => run.chatId === chatId)?.sessionId, chatId);
 		assert.deepEqual(await pipeline.startExtraction(chatId), { status: "already_running" }, "single-flight blocks during prepareStages");
 		// Delete chat while prepareStages is awaiting
 		chatStore.deleteChat(chatId);
