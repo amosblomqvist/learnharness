@@ -129,6 +129,26 @@ describe("incrementalLayout", () => {
 			assert.ok(d < 12, `${to} seeded ${d.toFixed(1)} away from its neighbor ${from}`);
 		}
 	});
+
+	it("re-seeds old orphans when their first links go to a new node", () => {
+		const core = ["a", "b", "c", "d", "e"].map(node);
+		const coreEdges = [edge("a", "b"), edge("b", "c"), edge("c", "d"), edge("d", "e"), edge("a", "e")];
+		const orphans = ["p", "q", "alone"].map(node);
+		const previous = incrementalLayout([...core, ...orphans], coreEdges, incrementalLayout(core, coreEdges, new Map()));
+		// The next merge links "p" and "q" to the core through a new node.
+		const freshEdges = [edge("p", "imp"), edge("q", "imp"), edge("imp", "a")];
+		const seeds = incrementalLayout(
+			[...core, ...orphans, node("imp")], [...coreEdges, ...freshEdges], previous, { ticks: 0 },
+		);
+		for (const { from, to } of freshEdges) {
+			const a = seeds.get(from)!;
+			const b = seeds.get(to)!;
+			const d = Math.hypot(a.x - b.x, a.y - b.y);
+			assert.ok(d < 12, `${from} seeded ${d.toFixed(1)} away from its neighbor ${to}`);
+		}
+		// Everything else keeps its saved position.
+		for (const { id } of [...core, node("alone")]) assert.deepEqual(seeds.get(id), previous.get(id), `${id} did not move`);
+	});
 });
 
 describe("settleGraphLayout", () => {

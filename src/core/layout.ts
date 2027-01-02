@@ -12,6 +12,7 @@
  * from the positions ledger and spring-ties every previously-positioned
  * node toward its anchor. When there are anchors, new nodes seed near their
  * positioned neighbors, including neighbors seeded in an earlier wave.
+ * An old orphan whose first links all go to new nodes seeds the same way.
  * Detached linked groups start together on the rim and are free to settle;
  * only edgeless orphans get rim anchors.
  *
@@ -549,11 +550,34 @@ export function incrementalLayout(
 	const ticks = options.ticks ?? 300;
 	const retention = options.anchorRetention ?? ANCHOR_RETENTION;
 
+	// Adjacency for neighbor seeding (undirected: edges include assertions).
+	const adjacency = new Map<string, string[]>();
+	const linkTo = (a: string, b: string): void => {
+		if (a === b) return;
+		let list = adjacency.get(a);
+		if (!list) adjacency.set(a, (list = []));
+		list.push(b);
+	};
+	for (const e of edges) {
+		linkTo(e.from, e.to);
+		linkTo(e.to, e.from);
+	}
+
 	// Anchors: the warm-start set (the previous rest state).
 	const anchors = new Map<string, Position>();
+	const firstLinked: string[] = [];
 	for (const node of nodes) {
 		const prev = previous.get(node.id);
-		if (prev) anchors.set(node.id, { x: prev.x, y: prev.y });
+		if (!prev) continue;
+		anchors.set(node.id, { x: prev.x, y: prev.y });
+		const neighbors = adjacency.get(node.id);
+		if (neighbors && !neighbors.some((id) => previous.has(id))) firstLinked.push(node.id);
+	}
+	// A linked node with no neighbor in `previous` was an edgeless orphan
+	// until now. Its rim spot only meant "no links yet", so seed it like a
+	// newcomer, unless that would leave no anchors at all.
+	if (firstLinked.length < anchors.size) {
+		for (const id of firstLinked) anchors.delete(id);
 	}
 
 	// The anchored core's bounding box + centroid, for rim seeds.
@@ -577,19 +601,6 @@ export function incrementalLayout(
 		cy /= anchors.size;
 	}
 	const coreRadius = hasCore ? Math.max(maxX - minX, maxY - minY) / 2 : 1;
-
-	// Adjacency for neighbor seeding (undirected: edges include assertions).
-	const adjacency = new Map<string, string[]>();
-	const linkTo = (a: string, b: string): void => {
-		if (a === b) return;
-		let list = adjacency.get(a);
-		if (!list) adjacency.set(a, (list = []));
-		list.push(b);
-	};
-	for (const e of edges) {
-		linkTo(e.from, e.to);
-		linkTo(e.to, e.from);
-	}
 
 	// The rim radius derives from the CONNECTED core's mean radius — orphans
 	// never inflate it (a max-span-based radius feeds back: each batch's
