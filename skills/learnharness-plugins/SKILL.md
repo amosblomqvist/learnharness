@@ -40,7 +40,7 @@ official source manifests remain unchanged. Older targets need capability verifi
 Begin with [Hello](../../examples/plugins/hello-plugin/README.md) for the smallest
 view/settings plugin. The [example reading routes](../../docs/plugin-examples.md)
 lead to the canonical UI Showcase, Drawing Pad, Coding Questions, Flashcards, Rich
-Code Blocks and Session Notes source projects included in the skill. Use them as
+Code Blocks, MCP Servers and Session Notes source projects included in the skill. Use them as
 real-world public-API references, not private host APIs. Core project IDs are reserved: do not install unchanged
 Community copies. The example guide distinguishes standalone build prerequisites from
 checkout-dependent tests. Managed Agent and Teaching Extension are focused recipes,

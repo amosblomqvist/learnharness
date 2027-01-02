@@ -63,7 +63,7 @@ forward compatibility or change the host's compatibility rules.
 - `examples/plugins/`: Hello as the starter; Managed Agent and Teaching Extension as
   focused recipes with no-build distributions.
 - `plugins/`: the actual Flashcards, Coding Questions, Drawing Pad, Rich Code Blocks,
-  Session Notes and UI Showcase source projects, including build configuration, tests and licenses.
+  MCP Servers, Session Notes and UI Showcase source projects, including build configuration, tests and licenses.
   Generated builds, dependencies, local SDK copies and learner data are excluded.
 - `types/`: the local `learnharness-plugin-api` type-only package. It has no runtime
   exports; TypeScript projects must supply its declared peer dependencies during
