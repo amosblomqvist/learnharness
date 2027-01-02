@@ -8,6 +8,7 @@ import type { QuestionRendererRegistration } from "./plugin-manager";
 import { useEditorWidthPreference, type EditorWidthPreference } from "./plugin-editor-width";
 import { QuestionDockBar } from "./question-dock";
 import { PathInput } from "./path-input";
+import { useAttachmentUploading } from "./attachment-upload";
 import { finishDictation, joinDictation, usePluginQuestionDictationTarget } from "./dictation";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible, isShownOnPage } from "./plugin-input-focus";
@@ -107,7 +108,9 @@ export function PluginQuestionDockContent({ viewReader, widthPreference, snapsho
 		} catch { /* Failed transcript delivery must never submit a stale answer. */ }
 		finally { latch.current = false; setSubmitting(false); }
 	}, [controller, send, prepareSubmission]);
-	const latestSubmit = useRef(submit); latestSubmit.current = submit;
+	const uploading = useAttachmentUploading();
+	const submitUnlessUploading = async () => { if (!uploading) await submit(); };
+	const latestSubmit = useRef(submitUnlessUploading); latestSubmit.current = submitUnlessUploading;
 	useEnterSubmits(() => { void latestSubmit.current(); }, root);
 	useEffect(() => ownPluginQuestionKeys({
 		eligible: key => current.current.expanded && !current.current.reveal && current.current.reconciliation === "ready" && current.current.ready && isInteractionScopeEligible(root.current, controller)
@@ -150,7 +153,7 @@ export function PluginQuestionDockContent({ viewReader, widthPreference, snapsho
 	// GET masks answer availability when the saved kind is read-only. Report
 	// the session's reason, not a question error, for a matching renderer.
 	const showUnavailable = unavailable && (!readOnly || !registration || failed);
-	const canSubmit = canonicalReady && ready && available && !!registration && leaseRegistration.current === registration && leaseKey.current === key && !failed && !!lease.current?.ready && draft.answer.status === "ready" && !submitting;
+	const canSubmit = canonicalReady && ready && available && !!registration && leaseRegistration.current === registration && leaseKey.current === key && !failed && !!lease.current?.ready && draft.answer.status === "ready" && !submitting && !uploading;
 	return <div ref={root} data-testid="plugin-question-dock">
 		{!expanded && <QuestionDockBar toolName="explain" question={snapshot.input.question} toolLabel={snapshot.label} variant={reveal ? "reveal" : "collapsed"} onExpand={() => { void finishDictation().then(onExpand, () => {}); }} />}
 		<div className={expanded ? "dock-variant" : "invisible h-0 overflow-hidden"}>
@@ -162,7 +165,7 @@ export function PluginQuestionDockContent({ viewReader, widthPreference, snapsho
 				<div ref={editor} data-lh-flash-box="" className={unavailable || failed ? "hidden" : "min-w-0"} />
 			</div>
 			{/* Plugin DOM is intentionally outside the footer's native form. */}
-			<form onSubmit={event => { event.preventDefault(); void submit(); }} className="border-t border-border/60 p-1.5">
+			<form onSubmit={event => { event.preventDefault(); void submitUnlessUploading(); }} className="border-t border-border/60 p-1.5">
 				<div data-testid={snapshot.showThinking && !dismissOnly ? "thinking-field" : undefined} data-lh-flash-box={snapshot.showThinking && !dismissOnly ? "" : undefined}
 					className={snapshot.showThinking && !dismissOnly ? "rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50" : undefined}>
 					{snapshot.showThinking && !dismissOnly && <>
@@ -170,7 +173,7 @@ export function PluginQuestionDockContent({ viewReader, widthPreference, snapsho
 						<PathInput ref={thinking} value={draft.thinking} onValueChange={value => { draft.thinking = value; render(); }} onKeyDown={event => {
 							if (composingQuestionKey(event) || pluginQuestionKeySuppressed(event)) return;
 							if (!isInteractionScopeEligible(event.currentTarget, controller)) return;
-							if (event.key === "Enter" && !event.altKey && (!event.shiftKey || event.metaKey || event.ctrlKey)) { event.preventDefault(); void submit(); }
+							if (event.key === "Enter" && !event.altKey && (!event.shiftKey || event.metaKey || event.ctrlKey)) { event.preventDefault(); void submitUnlessUploading(); }
 						}} className="field-sizing-content lh-input max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground/70" placeholder="Your thinking" />
 					</>}
 					<div className="flex items-center justify-between gap-2 p-1">

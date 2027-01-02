@@ -16,6 +16,7 @@ import { claimHeldKey } from "./held-keys";
 import { usePlugins } from "./plugins";
 import { dispatchPluginActionShortcut } from "./plugin-shortcuts";
 import { PathInput, pathInputClassName } from "@/components/path-input";
+import { useAttachmentUploading } from "@/components/attachment-upload";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { QuestionPreview } from "@/components/question-preview";
@@ -525,6 +526,7 @@ function QuestionDockForm({
 			? text.trim().length > 0 || clipboard.images.length > 0
 			: sel.dontKnow || (sel.otherSelected && other.trim().length > 0) || sel.selected.size > 0;
 
+	const uploading = useAttachmentUploading();
 	const canSubmit = nativeCanSubmit || hasPendingInput?.(qd) === true;
 	const currentQuestion = useRef(qd); currentQuestion.current = qd;
 	const mounted = useRef(true);
@@ -545,7 +547,7 @@ function QuestionDockForm({
 	const viewPresentationKey = JSON.stringify({ ...toClientQuestion(qd), questionType: qd.questionType });
 	useLayoutEffect(() => { viewReader?.changed?.(); }, [viewReader, sel, other, text, thinking, confIdx, viewPresentationKey]);
 	const submit = () => {
-		if (!canSubmit || compactionRunning || preparing) return;
+		if (!canSubmit || compactionRunning || preparing || uploading) return;
 		if (onPrepareSubmission) {
 			onPrepareSubmission({ question: qd, isCurrent: () => mounted.current && currentQuestion.current === qd && isShownOnPage(rootRef.current, controller), capture: captureRequest, captureImages: clipboard.capture });
 			return;
@@ -1178,7 +1180,7 @@ function QuestionDockForm({
 						</span>
 						<Button
 							type="submit"
-							disabled={!canSubmit || compactionRunning || preparing}
+							disabled={!canSubmit || compactionRunning || preparing || uploading}
 							className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium"
 						>
 							Submit answer

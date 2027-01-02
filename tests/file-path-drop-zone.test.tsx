@@ -153,24 +153,27 @@ test("unfocused drop uses the dictation target registry, not the last focused ed
 	f.assertPathOnly();
 });
 
-test("browser drop prevents navigation, explains desktop-only local paths and never infers File.name", async () => {
+test("browser drop uploads files and whole folders without hidden files, and chips the server paths", async () => {
 	const f = await fixture({ desktop: false });
-	const transfer = f.transfer([f.file("/not/a/backing/path.pdf")]);
-	const enter = await f.event("dragenter", transfer);
-	assert.equal(enter.defaultPrevented, true);
-	assert.match(f.doc.querySelector('[data-testid="file-path-drop-indicator"]')!.textContent!, /desktop app/);
-	const over = await f.event("dragover", transfer);
-	assert.equal(over.defaultPrevented, true);
-	assert.equal(transfer.dropEffect, "copy");
-	const drop = await f.event("drop", transfer);
-	assert.equal(drop.defaultPrevented, true);
-	assert.match(f.status, /Local file paths can only be attached in the desktop app/);
-	assert.match(f.status, /paste a full path instead/);
-	assert.equal(f.doc.querySelector('[data-testid="file-path-drop-indicator"]'), null);
-	assert.equal(f.value, "readthis");
-	assert.deepEqual(f.appends, []);
-	assert.deepEqual(f.resolved, []);
-	f.assertPathOnly();
+	const leaf = (fullPath: string) => ({ isFile: true, isDirectory: false, fullPath, file: (done: (file: File) => void) => done(new File(["x"], fullPath.split("/").at(-1)!)) });
+	const folder = (fullPath: string, batches: unknown[][]) => ({ isFile: false, isDirectory: true, fullPath, createReader: () => ({ readEntries: (done: (entries: unknown[]) => void) => done(batches.shift() ?? []) }) });
+	const entries = [
+		{ isFile: true, isDirectory: false, fullPath: "/loose.pdf" },
+		folder("/course", [[leaf("/course/a.md"), leaf("/course/.DS_Store")], [folder("/course/.git", [[leaf("/course/.git/config")]]), folder("/course/w1", [[leaf("/course/w1/b.md")]])]]),
+	];
+	const transfer = f.transfer([new File(["x"], "loose.pdf"), new File([], "course")]);
+	transfer.items.forEach((item, index) => { Object.assign(item, { webkitGetAsEntry: () => entries[index] }); });
+	let sent: string[] = [];
+	globalThis.fetch = (async (_url: string, init: RequestInit) => {
+		sent = JSON.parse(String((init.body as FormData).get("paths"))) as string[];
+		return Response.json({ paths: ["/data/up/loose.pdf", "/data/up/course/"], skipped: 0 });
+	}) as typeof fetch;
+	assert.equal((await f.event("dragenter", transfer)).defaultPrevented, true);
+	assert.match(f.doc.querySelector('[data-testid="file-path-drop-indicator"]')!.textContent!, /Drop to upload files/);
+	assert.equal((await f.event("drop", transfer)).defaultPrevented, true);
+	assert.deepEqual(sent, ["loose.pdf", "course/a.md", "course/w1/b.md"]);
+	assert.deepEqual(f.appends, ["`/data/up/loose.pdf` `/data/up/course/`"]);
+	assert.equal(f.status, "");
 });
 
 test("mixed files and directories retain one original path each in drop order; invalid paths are skipped", async () => {
@@ -237,7 +240,7 @@ test("non-file drags stay native; sidebar file drops prevent navigation without 
 });
 
 test("nested enter/leave depth keeps the drop overlay until the zone is left; notice is dismissible", async () => {
-	const f = await fixture({ desktop: false });
+	const f = await fixture();
 	const transfer = f.transfer([f.file("notes.pdf")]);
 	await f.event("dragenter", transfer);
 	await f.event("dragenter", transfer);
