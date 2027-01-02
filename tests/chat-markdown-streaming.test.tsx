@@ -429,3 +429,16 @@ test("admitting and refreshing a Thinking action leaves the open disclosure and 
 		});
 	} });
 });
+
+test("a diagram is drawn when its fence closes, not while it is being written", async () => {
+	await withStreamingTranscript(earlierProse, async (document, emit) => {
+		const fence = (body: string, end = "") => ({ ...fauxAssistantMessage(`Look:\n\n\`\`\`mermaid\n${body}${end}`), id: "active" });
+		const seen = () => ({ busy: !!document.querySelector('[data-testid="md-mermaid"][aria-busy="true"]'), drawn: !!document.querySelector('[data-testid="md-mermaid"] svg'), failed: !!document.querySelector('[data-streamdown="mermaid-error"]') });
+		await emit({ type: "message_start", message: fence("flowchart LR\nA[one") });
+		assert.deepEqual(seen(), { busy: true, drawn: false, failed: false });
+		await emit({ type: "message_update", message: fence("flowchart LR\nA[one] --> B", "\n```\n\nMore") });
+		assert.deepEqual(seen(), { busy: false, drawn: true, failed: false }, "drawn before the answer ends");
+		await emit({ type: "message_update", message: fence("flowchart LR\nA[one", "\n```\n") });
+		assert.deepEqual(seen(), { busy: false, drawn: false, failed: true }, "a finished broken diagram still says so");
+	});
+});

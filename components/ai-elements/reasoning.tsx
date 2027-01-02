@@ -162,7 +162,7 @@ function ReasoningMarkdown({ children, streaming }: { children: string; streamin
   const context = useReasoning();
   const isStreaming = streaming ?? context.isStreaming;
   return (
-    <Streamdown components={mdComponents} plugins={streamdownPlugins} rehypePlugins={streamdownRehypePlugins} remend={streamdownRemend} mode={isStreaming ? "streaming" : "static"} parseIncompleteMarkdown={isStreaming}>
+    <Streamdown components={mdComponents} plugins={streamdownPlugins} rehypePlugins={streamdownRehypePlugins} remend={streamdownRemend} mode={isStreaming ? "streaming" : "static"} isAnimating={isStreaming} parseIncompleteMarkdown={isStreaming}>
       {transformMathDelimiters(children)}
     </Streamdown>
   );
