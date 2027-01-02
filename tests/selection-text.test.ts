@@ -84,17 +84,18 @@ function endpoints(range: Range | null) {
 	return [range.startContainer, range.startOffset, range.endContainer, range.endOffset];
 }
 
-it("selects and resolves complete Markdown blocks even when endpoints touch only part of them", () => {
-	const { v, select, quote, before, afterTable, diagramLabel, preview, end, tableNode, pluginNode } = blockFixture();
+it("selects partial table text and preserves complete Mermaid and plugin blocks", () => {
+	const { v, select, quote, before, afterTable, diagramLabel, preview, end, pluginNode } = blockFixture();
 	const all = select(before, end, 2, 3, quote, afterTable, diagramLabel, preview)!;
 	assert.equal(all.selector.text, ["ening", table, following, diagram, plugin, "End"].join("\n\n"));
 	assert.deepEqual(endpoints(resolveCitationRange(v, "m", all.selector)), [before, 2, end, 3]);
 	const partial = select(quote, preview, 2, 4, afterTable, diagramLabel)!;
-	assert.equal(partial.selector.text, [table, following, diagram, plugin].join("\n\n"));
+	const expanded = ["Opening", "Key | Value\nentry | highlight", following, diagram, plugin, lastLine].join("\n\n");
+	assert.deepEqual(partial.selector, createTextSelector(expanded, expanded.indexOf("highlight") + 2, expanded.indexOf(plugin) + plugin.length));
 	assert.deepEqual(endpoints(resolveCitationRange(v, "m", partial.selector)), endpoints(partial.range));
-	assert.equal(partial.range.startContainer, tableNode.parentNode);
+	assert.equal(partial.range.startContainer, quote);
 	assert.equal(partial.range.endContainer!.childNodes[partial.range.endOffset - 1], pluginNode);
-	assert.equal(select(quote, quote, 1, 3)?.selector.text, table);
+	assert.equal(select(quote, quote, 1, 3)?.selector.text, "ig");
 	assert.equal(select(diagramLabel, diagramLabel, 1, 3), null, "SVG-only selection remains ineligible");
 });
 

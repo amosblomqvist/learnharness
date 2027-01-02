@@ -1,5 +1,5 @@
 import TurndownService from "turndown";
-import { excludesSelectionMarkdown, selectedContent, type CapturedSelection } from "./selection-text";
+import { excludesSelectionMarkdown, selectedContent, tableRows, type CapturedSelection } from "./selection-text";
 
 const BLOCK_STRUCTURE = /^(P|DIV|SECTION|H[1-6]|UL|OL|LI|PRE|BR|HR|BLOCKQUOTE)$/;
 const INLINE_STRUCTURE = /^(CODE|EM|I|STRONG|B|DEL|S)$/;
@@ -9,7 +9,7 @@ const INLINE_STRUCTURE = /^(CODE|EM|I|STRONG|B|DEL|S)$/;
 function selectedHtml(capture: CapturedSelection): HTMLElement | undefined {
 	const content = selectedContent(capture);
 	if (!content) return;
-	const { sources, parts } = content;
+	const { sources, parts, expanded } = content;
 	const doc = capture.viewport.ownerDocument;
 	const roots = new Set(sources);
 	const included = new Set<Node>();
@@ -20,15 +20,23 @@ function selectedHtml(capture: CapturedSelection): HTMLElement | undefined {
 			if (node.nodeType === 1 && roots.has(node as Element)) break;
 		}
 	}
-	const clone = (node: Node): Node | null => {
+	const clone = (node: Node, flattenCell = false): Node | null => {
 		const part = byNode.get(node);
 		if (part?.kind === "text") return doc.createTextNode(part.value);
 		if (node.nodeType !== 1) return null;
 		const element = node as Element;
 		if (!included.has(node)) {
 			// These breaks have no text chunk but may be inside the quote.
-			return /^(BR|HR)$/.test(element.tagName) && capture.range.intersectsNode(node) && !excludesSelectionMarkdown(element)
-				? doc.createElement(element.tagName.toLowerCase()) : null;
+			if (!/^(BR|HR)$/.test(element.tagName) || !capture.range.intersectsNode(node) || excludesSelectionMarkdown(element)) return null;
+			if (flattenCell) {
+				if (element.tagName === "BR") return doc.createTextNode(" ");
+				throw new Error("Block structure inside a table slice");
+			}
+			return doc.createElement(element.tagName.toLowerCase());
+		}
+		if (flattenCell && (BLOCK_STRUCTURE.test(element.tagName) || element.tagName === "TABLE" ||
+			part?.kind === "markdown-block" || (part?.kind === "formula" && part.display) || element.matches(".katex-display"))) {
+			throw new Error("Block structure inside a table slice");
 		}
 		if (part?.kind === "formula") {
 			const formula = doc.createElement("span");
@@ -43,13 +51,32 @@ function selectedHtml(capture: CapturedSelection): HTMLElement | undefined {
 			block.textContent = "block";
 			return block;
 		}
-		// Tables belong to the shared atomic projection. Do not invent a
-		// partial GFM table if the host didn't supply its Markdown source.
-		if (element.tagName === "TABLE") throw new Error("No Markdown source for table");
+		if (element.tagName === "TABLE") {
+			const breaks = expanded.get(element);
+			if (!breaks) throw new Error("No Markdown source for table");
+			const slice = doc.createElement("div");
+			let gap = "";
+			for (const [index, row] of tableRows(element).entries()) {
+				if (index && slice.firstChild) gap += "\n";
+				for (const [column, cell] of row.entries()) {
+					if (column && slice.firstChild) gap += " | ";
+					if (!included.has(cell)) continue;
+					if (gap) {
+						const separator = doc.createElement("span");
+						separator.setAttribute("data-selection-cell-gap", gap);
+						separator.textContent = "separator";
+						slice.append(separator);
+					}
+					slice.append(clone(cell, breaks === " ")!);
+					gap = "";
+				}
+			}
+			return slice;
+		}
 		const copy = doc.createElement(BLOCK_STRUCTURE.test(element.tagName) || INLINE_STRUCTURE.test(element.tagName) ? element.tagName.toLowerCase() : "span");
 		let beforeFirstItem = 0;
 		for (const child of Array.from(element.childNodes)) {
-			const selected = clone(child);
+			const selected = clone(child, flattenCell);
 			if (selected) copy.append(selected);
 			else if (element.tagName === "OL" && !copy.firstElementChild && (child as Element).tagName === "LI") beforeFirstItem++;
 		}
@@ -97,7 +124,7 @@ function checkInlineBoundaries(root: HTMLElement): void {
 		if (node.nodeType === 3 && node.nodeValue) { closing = ""; return; }
 		if (node.nodeType !== 1) return;
 		const element = node as Element;
-		if (element.hasAttribute("data-selection-markdown") || element.hasAttribute("data-selection-display") || element.matches("pre, br, hr")) {
+		if (element.hasAttribute("data-selection-markdown") || element.hasAttribute("data-selection-display") || element.matches("pre, br, hr, [data-selection-cell-gap]")) {
 			closing = "";
 			return;
 		}
@@ -125,7 +152,7 @@ function coalesceProseRuns(root: HTMLElement): void {
 	const visit = (parent: Element) => {
 		for (const child of Array.from(parent.children)) {
 			// These subtrees carry literal source or internal converter markers.
-			if (child.matches("pre, code, [data-selection-markdown], [data-selection-tex], [data-selection-task]")) continue;
+			if (child.matches("pre, code, [data-selection-markdown], [data-selection-tex], [data-selection-task], [data-selection-cell-gap]")) continue;
 			visit(child);
 			if (child.matches("span, a")) child.replaceWith(...child.childNodes);
 		}
@@ -140,6 +167,7 @@ export function selectedHtmlToMarkdown(root: HTMLElement): string {
 	checkInlineBoundaries(root);
 	const converter = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fenced", bulletListMarker: "-", emDelimiter: "*", preformattedCode: true });
 	const escape = converter.escape.bind(converter);
+	const hasCellGaps = !!root.querySelector("[data-selection-cell-gap]");
 	const entity = (character: string) => `&#${character.charCodeAt(0)};`;
 	// Turndown calls escape only for literal prose, not generated delimiters
 	// or code. Encode its escapes as entities too: both Streamdown and the
@@ -148,9 +176,14 @@ export function selectedHtmlToMarkdown(root: HTMLElement): string {
 		.replace(/&(?=(?:#\d+|#x[\da-f]+|[a-z][\da-z]+);)/gi, entity)
 		.replace(/\\([!-\/:-@[-`{-~])/g, (_match, character) => entity(character))
 		.replace(/[$~<|]/g, entity)
+		.replace(/^[ \t]*:?-+:?[ \t]*$/gm, delimiter => hasCellGaps ? delimiter.replace(/-/g, entity) : delimiter)
 		// Turndown escapes the period form, but CommonMark also accepts 7).
 		.replace(/^( {0,3}\d{1,9})\)(?=[ \t]|$)/gm, (_match, number) => number + entity(")"));
 	converter.addRule("label-only", { filter: "a", replacement: content => content });
+	converter.addRule("table-cell-gap", {
+		filter: node => node.hasAttribute("data-selection-cell-gap"),
+		replacement: (_content, node) => node.getAttribute("data-selection-cell-gap")!.replace(/\n/g, "  \n"),
+	});
 	converter.addRule("omit-image", { filter: "img", replacement: () => "" });
 	converter.addRule("atomic-markdown", {
 		filter: node => node.hasAttribute("data-selection-markdown"),
