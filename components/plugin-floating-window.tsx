@@ -88,8 +88,19 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 		};
 		// The window can take focus before this runs.
 		if (root.current?.contains(doc.activeElement)) lastUsed.current = true;
+		// A surface can hold focus itself, so pressing its scrollbar would take focus from here.
+		const keepFocus = (event: MouseEvent) => {
+			const target = event.target as HTMLElement;
+			if (!root.current?.contains(doc.activeElement) || !boundary.stack?.contains(target) || !target.clientWidth) return;
+			if ((target.scrollHeight > target.clientHeight && event.offsetX >= target.clientWidth)
+				|| (target.scrollWidth > target.clientWidth && event.offsetY >= target.clientHeight)) event.preventDefault();
+		};
 		for (const type of types) doc.addEventListener(type, track, true);
-		return () => { for (const type of types) doc.removeEventListener(type, track, true); };
+		doc.addEventListener("mousedown", keepFocus, true);
+		return () => {
+			for (const type of types) doc.removeEventListener(type, track, true);
+			doc.removeEventListener("mousedown", keepFocus, true);
+		};
 	}, [anchor, boundary, controller]);
 	// Unpinning the control's surface puts it on top again. Register after it,
 	// so the window stays in front.
