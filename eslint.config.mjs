@@ -22,7 +22,7 @@ import importPlugin from "eslint-plugin-import";
 export default defineConfig([
 	// electron/** — the desktop shell: plain Node, no framework, outside the
 // import law (same rationale as scripts/).
-	globalIgnores([".next/**", "node_modules/**", "data/**", "next-env.d.ts", "scripts/**", "electron/**", "dist/**"]),
+	globalIgnores([".next/**", ".claude/**", "node_modules/**", "data/**", "next-env.d.ts", "scripts/**", "electron/**", "dist/**"]),
 	{
 		files: ["**/*.{js,mjs,ts,tsx}"],
 		languageOptions: {
@@ -66,7 +66,70 @@ export default defineConfig([
 							message:
 								"The agent layer receives its dependencies (storage ports via factories/closures) — it never imports the server layer or store adapters (architecture: docs/architecture.md).",
 						},
-					],
+				],
+			},
+		],
+	},
+},
+	{
+		// #403 crash-safe replacement: canonical store adapters must route JSON/JSONL writes through writeFileAtomicSync (appendFileSync stays allowed for append-only ledgers).
+		files: [
+			"src/store/chats.ts",
+			"src/store/jobs.ts",
+			"src/store/graph.ts",
+			"src/store/settings.ts",
+			"src/store/auth.ts",
+			"src/store/jsonl.ts",
+			"src/store/source-organization.ts",
+			"src/store/render-settings.ts",
+			"src/store/themes.ts",
+			"src/store/graph-format.ts",
+			"src/store/prompt-overrides.ts",
+		],
+		rules: {
+			"no-restricted-syntax": [
+				"error",
+				{
+					selector: "CallExpression[callee.property.name='writeFileSync']",
+					message: "Use writeFileAtomicSync from src/store/atomic-write.ts instead of direct writeFileSync (#403).",
+				},
+				{
+					selector: "CallExpression[callee.property.name='writeFile']",
+					message: "Use writeFileAtomicSync from src/store/atomic-write.ts instead of direct writeFile (#403).",
+				},
+			],
+		},
+	},
+	{
+		// Windows sharing-violation fence: libuv async readFile holds Win32 handles open concurrently with main-thread renameSync (Atomics.wait stalls).
+		files: ["src/store/chats.ts", "src/store/jobs.ts"],
+		rules: {
+			"no-restricted-syntax": [
+				"error",
+				{
+					selector: "CallExpression[callee.property.name='writeFileSync']",
+					message: "Use writeFileAtomicSync from src/store/atomic-write.ts instead of direct writeFileSync (#403).",
+				},
+				{
+					selector: "CallExpression[callee.property.name='writeFile']",
+					message: "Use writeFileAtomicSync from src/store/atomic-write.ts instead of direct writeFile (#403).",
+				},
+				{
+					selector: "CallExpression[callee.property.name='readFile']",
+					message: "Use fs.readFileSync on cache misses in chat/job stores to avoid Windows libuv sharing-violation stalls against renameSync.",
+				},
+			],
+		},
+	},
+	{
+		// Activity feed O(C*J) fence: scan jobs once via listMatchingJobsAsync / listJobsByChat, never listJobs(chatId) in a loop.
+		files: ["src/server/observability.ts"],
+		rules: {
+			"no-restricted-syntax": [
+				"error",
+				{
+					selector: "CallExpression[callee.property.name='listJobs']",
+					message: "Use listMatchingJobsAsync / listJobsByChat instead of per-chat listJobs(chatId) loops in observability.ts.",
 				},
 			],
 		},
