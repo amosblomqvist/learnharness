@@ -141,8 +141,10 @@ function createSideQuestions({ agents, cleanup, resolveModel, link }) {
       const session = readSession(sessionId, conversationId);
       if (!session.linked) return null;
       const snapshot = agents.get(session.id);
+      if (!snapshot.acceptedInputs.length) return null;
       return { ...transcript(snapshot, true), conversationId: session.id,
-        acceptedRequestId: snapshot.acceptedInputs.includes(requestId) ? requestId : null };
+        acceptedRequestId: snapshot.acceptedInputs.includes(requestId) ? requestId : null,
+        runningRequestId: snapshot.status === 'running' ? snapshot.acceptedInputs.at(-1) : null };
     },
     stop(sessionId, conversationId) { stop(readSession(sessionId, conversationId).id); },
     close,

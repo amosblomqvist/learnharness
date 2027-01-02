@@ -9,7 +9,7 @@ const message = error => error instanceof Error ? error.message : String(error);
 function createConversation({ ctx, signal, card, keepAlive }) {
   const listeners = new Set();
   let sessionId, id = null, draft = '', draftRevision = 0, view = { messages: [], answering: false };
-  let request = null, submittedDraft = null, sending = false, stopRequested = false, askError = '', loadError = '', refreshing = null, refreshAgain = false;
+  let request = null, submittedDraft = null, sending = null, stopRequestId = null, askError = '', loadError = '', refreshing = null, refreshAgain = false;
   const changed = () => { for (const listener of listeners) listener(); };
   const halt = () => ctx.call('stop-side-question', { sessionId, conversationId: id });
   const close = () => ctx.call('close-side-question', { sessionId });
@@ -17,6 +17,14 @@ function createConversation({ ctx, signal, card, keepAlive }) {
     if (submittedDraft?.revision === draftRevision && draft.trim() === request.question) draft = '';
     submittedDraft = null;
     request = null;
+  }
+  function takeStop(requestId) {
+    if (!requestId || stopRequestId !== requestId) return false;
+    stopRequestId = null;
+    return true;
+  }
+  function stopRecoveredRun() {
+    if (!signal.aborted && !sending && takeStop(view.runningRequestId)) void stop();
   }
   // Resolves only once the view is as new as this call.
   function refresh() {
@@ -30,13 +38,13 @@ function createConversation({ ctx, signal, card, keepAlive }) {
             sessionId, ...(id ? { conversationId: id } : {}), ...(request ? { requestId: request.requestId } : {}),
           });
           if (next) {
-            view = next;
-            if (request && next.acceptedRequestId === request.requestId) {
-              id = next.conversationId;
-              // A later resync can recover acceptance when the connection was
-              // still down during the original Send and its fallback read.
-              if (!sending) { clearAcceptedDraft(); askError = ''; }
+            view = next; id = next.conversationId;
+            // A later resync can recover acceptance when the connection was
+            // still down during the original Send and its fallback read.
+            if (!sending && request && next.acceptedRequestId === request.requestId) {
+              clearAcceptedDraft(); askError = '';
             }
+            stopRecoveredRun();
           }
           loadError = '';
         } catch (cause) { loadError = message(cause); }
@@ -47,8 +55,10 @@ function createConversation({ ctx, signal, card, keepAlive }) {
     return refreshing = load();
   }
   async function stop() {
-    // Before the question is accepted there is no reply to stop yet.
-    if (sending) { stopRequested = true; return; }
+    // Before a question is accepted, remember which send the learner stopped.
+    if (sending) { stopRequestId = sending; return; }
+    if (!id || signal.aborted) return;
+    stopRequestId = null;
     try { await halt(); askError = ''; } catch (cause) { askError = message(cause); changed(); }
     await refresh();
   }
@@ -60,7 +70,7 @@ function createConversation({ ctx, signal, card, keepAlive }) {
     const submitted = request;
     submittedDraft = fromDraft ? { revision: draftRevision } : null;
     if (!sessionId) { sessionId = uuid(); keepAlive(); }
-    sending = true; stopRequested = false; askError = ''; changed();
+    sending = submitted.requestId; askError = ''; changed();
     try {
       try {
         ({ conversationId: id } = await ctx.call('ask-side-question', {
@@ -76,14 +86,14 @@ function createConversation({ ctx, signal, card, keepAlive }) {
       // The host window may be gone by now. Don't erase a newer draft, or one
       // that was never submitted when the learner used Retry answer instead.
       clearAcceptedDraft();
-      if (!signal.aborted && stopRequested) await halt().catch(cause => { askError = message(cause); });
+      if (!signal.aborted && takeStop(submitted.requestId)) await halt().catch(cause => { askError = message(cause); });
       await refresh();
       return true;
     } finally {
       // The request may have reached the backend after the close RPC, or the
       // acceptance response may have been lost. The session ID is still known.
       if (signal.aborted) await close().catch(() => {});
-      sending = false; changed();
+      sending = null; stopRecoveredRun(); changed();
     }
   }
   async function retry() {
@@ -97,7 +107,7 @@ function createConversation({ ctx, signal, card, keepAlive }) {
     subscribe(listener, until) { listeners.add(listener); until.addEventListener('abort', () => listeners.delete(listener), { once: true }); },
     refresh,
     props: () => ({
-      messages: view.messages, partial: view.partial, answering: sending || view.answering, error: askError || loadError || view.error, draft,
+      messages: view.messages, partial: view.partial, answering: !!sending || view.answering, error: askError || loadError || view.error, draft,
       onDraftChange: text => { draft = text; draftRevision++; changed(); }, onAsk: ask, onRetry: retry, onStop: stop,
     }),
   };

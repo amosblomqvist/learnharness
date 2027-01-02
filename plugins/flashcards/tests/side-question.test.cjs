@@ -245,6 +245,45 @@ test('a later update recovers lost first acceptance without another Send and can
   assert.equal(h.agents.records.size, 1, 'a reused request cannot refer to a different card');
 });
 
+test('a Stop pressed before a lost acceptance is honored once the run can be read', async t => {
+  const h = await setup(t);
+  h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask');
+  let release;
+  const settled = new Promise(resolve => { release = resolve; });
+  h.overrides['ask-side-question'] = async input => {
+    delete h.overrides['ask-side-question'];
+    await h.call('ask-side-question', input); await settled;
+    throw new Error('Connection lost');
+  };
+  h.overrides['get-side-question'] = async () => { throw new Error('Connection lost'); };
+  const asking = h.ask('Why?'); await flush();
+  await h.panel.props.onStop(); release(); await asking;
+  assert.equal(h.conversation.status, 'running');
+  delete h.overrides['get-side-question']; h.agents.notify(); await flush();
+  assert.equal(h.conversation.status, 'interrupted');
+  assert.equal(h.panel.props.answering, false);
+  assert.equal(h.conversation.messages.length, 1);
+  assert.equal(h.calls.filter(([operation]) => operation === 'stop-side-question').length, 1);
+});
+
+test('a busy response for a different draft still recovers and can stop the existing run', async t => {
+  const h = await setup(t);
+  h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask');
+  h.overrides['ask-side-question'] = async input => {
+    delete h.overrides['ask-side-question']; await h.call('ask-side-question', input);
+    throw new Error('Connection lost');
+  };
+  h.overrides['get-side-question'] = async () => { throw new Error('Connection lost'); };
+  await h.ask('Why?');
+  delete h.overrides['get-side-question'];
+  await h.ask('Different question?');
+  assert.equal(h.panel.props.draft, 'Different question?');
+  assert.equal(h.panel.props.answering, true);
+  await h.panel.props.onStop(); await flush();
+  assert.equal(h.conversation.status, 'interrupted');
+  assert.deepEqual(h.rows, ['Why?']);
+});
+
 test('an unavailable model is reported without starting a conversation', async t => {
   const h = await setup(t);
   h.catalog.models = [];
