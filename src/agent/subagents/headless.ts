@@ -2,8 +2,9 @@ import * as fs from "node:fs";
 import { createRequire } from "node:module";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import * as zlib from "node:zlib";
 import type { PDFPageProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
-import { pdfWasmDir, standardFontsDir } from "./pdf-ops";
+import { openPdfBytes, WORKER_PDF_PAGE_SYMBOL, type WorkerPdfPageHandle } from "./pdf-ops";
 import { svgImageSource } from "../../../lib/svg-image-source";
 
 /**
@@ -378,12 +379,27 @@ export async function runDemoOnPage(page: import("puppeteer-core").Page, html: s
 	const failedRequests: string[] = [];
 	let probeResult: unknown;
 	let probed = false;
+	let failedEarly = false;
+	let wakeSettle: (() => void) | undefined;
+	const triggerFailFast = () => {
+		failedEarly = true;
+		wakeSettle?.();
+	};
 
 	const onConsole = (msg: import("puppeteer-core").ConsoleMessage) => {
-		if (msg.type() === "error") consoleErrors.push(msg.text());
+		if (msg.type() === "error") {
+			consoleErrors.push(msg.text());
+			triggerFailFast();
+		}
 	};
-	const onError = (err: unknown) => pageErrors.push(err instanceof Error ? err.message : String(err));
-	const onFailed = (req: import("puppeteer-core").HTTPRequest) => failedRequests.push(`${req.url()} (${req.failure()?.errorText ?? "failed"})`);
+	const onError = (err: unknown) => {
+		pageErrors.push(err instanceof Error ? err.message : String(err));
+		triggerFailFast();
+	};
+	const onFailed = (req: import("puppeteer-core").HTTPRequest) => {
+		failedRequests.push(`${req.url()} (${req.failure()?.errorText ?? "failed"})`);
+		triggerFailFast();
+	};
 	page.on("console", onConsole);
 	page.on("pageerror", onError);
 	page.on("requestfailed", onFailed);
@@ -391,7 +407,17 @@ export async function runDemoOnPage(page: import("puppeteer-core").Page, html: s
 		let cleanup: (() => Promise<void>) | undefined;
 		try {
 			cleanup = await loadIsolatedPage(page, html);
-			await new Promise((resolve) => setTimeout(resolve, settleMs));
+			if (!failedEarly && settleMs > 0) {
+				await new Promise<void>((resolve) => {
+					const done = () => {
+						clearTimeout(timer);
+						wakeSettle = undefined;
+						resolve();
+					};
+					const timer = setTimeout(done, settleMs);
+					wakeSettle = done;
+				});
+			}
 			if (opts.probe) {
 				try {
 					probeResult = await page.evaluate(opts.probe);
@@ -487,18 +513,8 @@ function chunk(type: string, data: Buffer): Buffer {
 	out.writeUInt32BE(data.length, 0);
 	out.write(type, 4, "ascii");
 	data.copy(out, 8);
-	out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)), 8 + data.length);
+	out.writeUInt32BE(zlib.crc32(out.subarray(4, 8 + data.length)), 8 + data.length);
 	return out;
-}
-
-/** CRC-32 (PNG's polynomial, table-less) for chunk checksums. */
-function crc32(buf: Buffer): number {
-	let c = ~0;
-	for (const byte of buf) {
-		c ^= byte;
-		for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
-	}
-	return ~c >>> 0;
 }
 
 async function renderSvg(svg: string, opts: RenderSvgOptions = {}): Promise<Buffer> {
@@ -507,13 +523,17 @@ async function renderSvg(svg: string, opts: RenderSvgOptions = {}): Promise<Buff
 	// Native errors propagate to the existing visual-maker revision/failure
 	// handling, never executable browser markup or a system Chrome fallback.
 	const { width } = svgViewport(svg, opts);
-	const { Resvg } = await import("@resvg/resvg-js");
-	const resvg = new Resvg(opts.nativeOnly ? svg : svgImageSource(svg), {
+	const input = opts.nativeOnly ? svg : svgImageSource(svg);
+	const mod = (await import("@resvg/resvg-js")) as typeof import("@resvg/resvg-js") & {
+		default?: typeof import("@resvg/resvg-js");
+	};
+	const renderAsync = (mod.default ?? mod).renderAsync;
+	const rendered = await renderAsync(input, {
 		fitTo: { mode: "width", value: width },
 		font: { loadSystemFonts: true },
 		background: "#ffffff",
 	});
-	return providerSafePng(resvg.render().asPng());
+	return providerSafePng(rendered.asPng());
 }
 
 // ─── PDF page rasterization (pdfjs paints, Skia hosts) ─────────────────
@@ -590,7 +610,12 @@ function pdfRenderOptions(opts: RenderPdfOptions) {
 /** Render an already-open page without reopening its source. The caller owns
  * the document. Cancellation waits for the render task to settle. */
 export async function renderOpenPdfPage(page: PDFPageProxy, opts: RenderPdfOptions = {}, signal?: AbortSignal): Promise<Buffer> {
-	return paintPdfPage(page, pdfRenderOptions(opts), signal);
+	const renderOpts = pdfRenderOptions(opts);
+	const workerPage = (page as unknown as Record<symbol, WorkerPdfPageHandle | undefined>)[WORKER_PDF_PAGE_SYMBOL];
+	if (workerPage) {
+		return workerPage.render(renderOpts, signal);
+	}
+	return paintPdfPage(page, renderOpts, signal);
 }
 
 async function paintPdfPage(page: PDFPageProxy, { dpi, crop, fitLongSide }: ReturnType<typeof pdfRenderOptions>, signal?: AbortSignal): Promise<Buffer> {
@@ -646,29 +671,20 @@ async function renderPdfPages(
 ): Promise<RenderedPdfPage[]> {
 	const renderOpts = pdfRenderOptions(opts);
 	// NATIVE CANVAS (Wave E, owner 2026-10-10): pdfjs paints into
-	// @napi-rs/canvas in this process — no browser involved. pdfjs-dist v6's
-	// own Node integration IS @napi-rs/canvas (its optionalDependency: the
-	// NodeCanvasFactory requires it), so the paint engine is the exact code
-	// that used to run in the Chrome shim tab; only the canvas host changed
-	// (Skia in-process instead of a DOM canvas). Text-side pdf tools never
-	// needed a browser; now renders don't either.
-	const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-	const data = new Uint8Array(fs.readFileSync(path.resolve(pdfPath)));
-	// Standard-font data as a directory path (live-smoke finding 2026-09-19:
-	// without it pdfjs renders non-embedded standard fonts via fallback);
-	// verbosity 0 = errors only (JBIG2 noise on scanned PDFs).
-	const loadingTask = pdfjs.getDocument({ data, standardFontDataUrl: standardFontsDir(), wasmUrl: pdfWasmDir(), verbosity: 0 });
-	const doc = await loadingTask.promise;
+	// @napi-rs/canvas inside the PDF worker thread — no browser involved and
+	// no main-thread blocking.
+	const data = new Uint8Array(await fs.promises.readFile(path.resolve(pdfPath)));
+	const { doc, task } = await openPdfBytes(data);
 	try {
 		const out: RenderedPdfPage[] = [];
 		for (const pageNo of pages) {
 			if (pageNo < 1 || pageNo > doc.numPages) continue;
 			const page = await doc.getPage(pageNo);
-			out.push({ page: pageNo, png: await paintPdfPage(page, renderOpts) });
+			out.push({ page: pageNo, png: await renderOpenPdfPage(page, renderOpts) });
 		}
 		return out;
 	} finally {
-		await loadingTask.destroy().catch(() => {});
+		await task.destroy().catch(() => {});
 	}
 }
 

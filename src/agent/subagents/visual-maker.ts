@@ -3,7 +3,7 @@ import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-age
 import { createAppAgent } from "../app-agent.ts";
 import type { AssistantMessage, Message, Tool, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
 import { normalizeContext } from "@earendil-works/pi-ai";
-import { processImage, type ProcessImageResult } from "../image-processing/index.ts";
+import { processImage, type ModelImageResizeOptions, type ProcessImageResult } from "../image-processing/index.ts";
 import { Type } from "typebox";
 import { APP_IDENTITY, piEngineFor, type PiEngine, type ThinkingLevel } from "../models.ts";
 import { ANTIGRAVITY_PROVIDER } from "../antigravity/constants.ts";
@@ -209,6 +209,32 @@ const cropLookMessage = (width: number, height: number) =>
 const UNLOOKED_FINISH_MESSAGE =
 	"You finished without looking at a render of your final SVG. Above is its render. If it is correct and clean, reply with just your notes; otherwise call write_svg with fixes and render again.";
 
+const DEFAULT_PREVIEW_MAX_WIDTH = 2000;
+const DEFAULT_PREVIEW_MAX_HEIGHT = 2000;
+const DEFAULT_PREVIEW_MAX_BYTES = 4.5 * 1024 * 1024;
+
+/** Already-normalized learner snapshots skip base64 decoding + Photon when they already fit the model's limits. */
+async function previewLearnerImage(
+	image: LearnerImage | PdfFigureImage,
+	resizeOptions?: ModelImageResizeOptions,
+): Promise<ProcessImageResult> {
+	const maxWidth = resizeOptions?.maxWidth ?? DEFAULT_PREVIEW_MAX_WIDTH;
+	const maxHeight = resizeOptions?.maxHeight ?? DEFAULT_PREVIEW_MAX_HEIGHT;
+	const maxBytes = resizeOptions?.maxBytes ?? DEFAULT_PREVIEW_MAX_BYTES;
+	if (
+		(image.mimeType === "image/png" || image.mimeType === "image/jpeg") &&
+		image.width > 0 &&
+		image.height > 0 &&
+		image.width <= maxWidth &&
+		image.height <= maxHeight &&
+		image.data.length > 0 &&
+		image.data.length < maxBytes
+	) {
+		return { ok: true, data: image.data, mimeType: image.mimeType, hints: [] };
+	}
+	return processImage(Buffer.from(image.data, "base64"), image.mimeType, { resizeOptions });
+}
+
 export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerOptions = {}): Promise<VisualResult> {
 	const headless = opts.headless ?? getHeadless();
 	const brief = input.brief.trim() || "(no brief)";
@@ -257,9 +283,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 
 	let messages: Message[] = [{ role: "user", content: prompt, timestamp: Date.now() }];
 	if (learnerImage) {
-		const shown = await processImage(Buffer.from(learnerImage.data, "base64"), learnerImage.mimeType, {
-			resizeOptions: engine.model.inputLimits?.images?.resize,
-		});
+		const shown = await previewLearnerImage(learnerImage, engine.model.inputLimits?.images?.resize);
 		if (!shown.ok) return { svg: "", notes: `FAILED: showing the learner's image to the maker failed — ${shown.message}` };
 		messages = [
 			{
@@ -355,7 +379,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 			try {
 				const cropped = await pdf.crop({ x, y, width, height }, opts.abortSignal, assertCurrent);
 				assertCurrent?.();
-				const shown = await processImage(Buffer.from(cropped.data, "base64"), cropped.mimeType, { resizeOptions: engine.model.inputLimits?.images?.resize });
+				const shown = await previewLearnerImage(cropped, engine.model.inputLimits?.images?.resize);
 				opts.abortSignal?.throwIfAborted();
 				assertCurrent?.();
 				if (!shown.ok) throw new Error(shown.message);

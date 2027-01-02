@@ -3,7 +3,7 @@ import * as path from "node:path";
 import { Type } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute } from "../tool-execute.ts";
-import { pdfExtract, pdfInfo, pdfProbe, pdfSearch } from "../subagents/pdf-ops.ts";
+import { pdfExtract, pdfInfo, pdfInfoFromBytes, pdfSearch } from "../subagents/pdf-ops.ts";
 import { safeFetch } from "./safe-fetch.ts";
 
 /**
@@ -134,14 +134,13 @@ export function createPdfReadTools(dir: string, assertCurrent?: () => void): Rec
 					assertCurrent?.();
 					await fs.writeFile(filePath, bytes);
 					assertCurrent?.();
+					let info: Awaited<ReturnType<typeof pdfInfo>>;
 					try {
-						await pdfProbe(filePath);
+						info = await pdfInfoFromBytes(bytes, filePath);
 					} catch {
 						await fs.rm(filePath, { force: true });
 						throw new Error("The download is not a readable PDF");
 					}
-					assertCurrent?.();
-					const info = await pdfInfo(filePath);
 					const summary: PdfFetchSummary = {
 						path: filePath,
 						url,

@@ -14,14 +14,10 @@ const DEFAULT_OPTIONS = {
     maxHeight: 2000,
     maxBytes: DEFAULT_MAX_BYTES,
     jpegQuality: 80,
+    forceReencode: false,
 };
-function encodeCandidate(buffer, mimeType) {
-    const data = Buffer.from(buffer).toString("base64");
-    return {
-        data,
-        encodedSize: Buffer.byteLength(data, "utf-8"),
-        mimeType,
-    };
+function base64Size(rawByteLength) {
+    return Math.ceil(rawByteLength / 3) * 4;
 }
 /**
  * Resize an image to fit within the specified max dimensions and encoded file size.
@@ -53,16 +49,36 @@ export async function resizeImageInProcess(inputBytes, mimeType, options) {
         const originalHeight = image.get_height();
         const format = mimeType.split("/")[1] ?? "png";
         // Check if already within all limits (dimensions AND encoded size)
-        if (originalWidth <= opts.maxWidth && originalHeight <= opts.maxHeight && inputBase64Size < opts.maxBytes) {
-            return {
-                data: Buffer.from(inputBytes).toString("base64"),
-                mimeType: mimeType || `image/${format}`,
-                originalWidth,
-                originalHeight,
-                width: originalWidth,
-                height: originalHeight,
-                wasResized: false,
-            };
+        let triedOriginalPng = false;
+        if (originalWidth <= opts.maxWidth && originalHeight <= opts.maxHeight) {
+            if (!opts.forceReencode) {
+                if (inputBase64Size < opts.maxBytes) {
+                    return {
+                        data: Buffer.from(inputBytes).toString("base64"),
+                        mimeType: mimeType || `image/${format}`,
+                        originalWidth,
+                        originalHeight,
+                        width: originalWidth,
+                        height: originalHeight,
+                        wasResized: false,
+                    };
+                }
+            }
+            else {
+                const pngBytes = image.get_bytes();
+                triedOriginalPng = true;
+                if (base64Size(pngBytes.byteLength) < opts.maxBytes) {
+                    return {
+                        data: Buffer.from(pngBytes).toString("base64"),
+                        mimeType: "image/png",
+                        originalWidth,
+                        originalHeight,
+                        width: originalWidth,
+                        height: originalHeight,
+                        wasResized: false,
+                    };
+                }
+            }
         }
         // Calculate initial dimensions respecting max limits
         let targetWidth = originalWidth;
@@ -75,36 +91,54 @@ export async function resizeImageInProcess(inputBytes, mimeType, options) {
             targetWidth = Math.round((targetWidth * opts.maxHeight) / targetHeight);
             targetHeight = opts.maxHeight;
         }
-        function tryEncodings(width, height, jpegQualities) {
-            const resized = photon.resize(image, width, height, photon.SamplingFilter.Lanczos3);
+        function tryEncodings(width, height, jpegQualities, skipPng) {
+            const needsResize = width !== originalWidth || height !== originalHeight;
+            const target = needsResize
+                ? photon.resize(image, width, height, photon.SamplingFilter.Lanczos3)
+                : image;
             try {
-                const candidates = [encodeCandidate(resized.get_bytes(), "image/png")];
-                for (const quality of jpegQualities) {
-                    candidates.push(encodeCandidate(resized.get_bytes_jpeg(quality), "image/jpeg"));
+                if (!skipPng) {
+                    const pngBytes = target.get_bytes();
+                    if (base64Size(pngBytes.byteLength) < opts.maxBytes) {
+                        return {
+                            data: Buffer.from(pngBytes).toString("base64"),
+                            mimeType: "image/png",
+                        };
+                    }
                 }
-                return candidates;
+                for (const quality of jpegQualities) {
+                    const jpegBytes = target.get_bytes_jpeg(quality);
+                    if (base64Size(jpegBytes.byteLength) < opts.maxBytes) {
+                        return {
+                            data: Buffer.from(jpegBytes).toString("base64"),
+                            mimeType: "image/jpeg",
+                        };
+                    }
+                }
+                return null;
             }
             finally {
-                resized.free();
+                if (needsResize) {
+                    target.free();
+                }
             }
         }
         const qualitySteps = Array.from(new Set([opts.jpegQuality, 85, 70, 55, 40]));
         let currentWidth = targetWidth;
         let currentHeight = targetHeight;
         while (true) {
-            const candidates = tryEncodings(currentWidth, currentHeight, qualitySteps);
-            for (const candidate of candidates) {
-                if (candidate.encodedSize < opts.maxBytes) {
-                    return {
-                        data: candidate.data,
-                        mimeType: candidate.mimeType,
-                        originalWidth,
-                        originalHeight,
-                        width: currentWidth,
-                        height: currentHeight,
-                        wasResized: true,
-                    };
-                }
+            const skipPng = triedOriginalPng && currentWidth === originalWidth && currentHeight === originalHeight;
+            const fit = tryEncodings(currentWidth, currentHeight, qualitySteps, skipPng);
+            if (fit) {
+                return {
+                    data: fit.data,
+                    mimeType: fit.mimeType,
+                    originalWidth,
+                    originalHeight,
+                    width: currentWidth,
+                    height: currentHeight,
+                    wasResized: true,
+                };
             }
             if (currentWidth === 1 && currentHeight === 1) {
                 break;

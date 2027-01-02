@@ -14,8 +14,8 @@ import { backgroundCaptureStream, createBackgroundCapture, type BackgroundCaptur
 import { acquireNativeWorkerRequest, createWorkerRequestScope } from "../worker-request-admission.ts";
 import { guardSavedWorkStream, savedWorkAvailable, savedWorkRevoked } from "../saved-work-consumption.ts";
 import type { PdfResult, PdfToolInput } from "../../core/contracts.ts";
-import { getHeadless, type HeadlessApi } from "./headless.ts";
-import { pdfExtract, pdfInfo, pdfProbe, pdfSearch, type PdfSearchHit } from "./pdf-ops.ts";
+import { getHeadless, realHeadless, renderOpenPdfPage, type HeadlessApi } from "./headless.ts";
+import { openPdfSession, type PdfDocumentSession } from "./pdf-ops.ts";
 
 /**
  * The pdf-reader sub-agent (sources v0, 2026-09): reads a learner-provided
@@ -132,8 +132,8 @@ export function createPdfTools(_pdfPath: string): Record<string, Tool> {
 }
 
 /** pdf_info's body (the loop's dispatch target): the triage readout. */
-async function pdfInfoText(pdfPath: string): Promise<string> {
-	const info = await pdfInfo(pdfPath);
+async function pdfInfoText(session: PdfDocumentSession): Promise<string> {
+	const info = await session.info();
 	const lines = [
 		`File: ${info.path}`,
 		`Pages: ${info.page_count} (mean text length/page: ${info.mean_text_length})`,
@@ -146,8 +146,8 @@ async function pdfInfoText(pdfPath: string): Promise<string> {
 }
 
 /** pdf_extract's body: capped text extraction with the narrow-the-spec notice. */
-async function pdfExtractText(pdfPath: string, pages: string): Promise<string> {
-	const text = await pdfExtract(pdfPath, pages);
+async function pdfExtractText(session: PdfDocumentSession, pages: string): Promise<string> {
+	const text = await session.extract(pages);
 	if (text.length > EXTRACT_CAP) {
 		return `${text.slice(0, EXTRACT_CAP)}\n\n[Output truncated at ${EXTRACT_CAP} chars — narrow the page spec and extract in smaller batches.]`;
 	}
@@ -177,18 +177,31 @@ export async function runPdfReaderAgent(
 ): Promise<PdfResult> {
 	const maxIterations = opts.maxIterations;
 	let pdfPath = input.path;
-	let openError: string | null;
+	let openError: string | null = null;
+	let pdfSession: PdfDocumentSession | null = null;
 	// Source denial is an ordinary upfront PDF failure, before parsing,
 	// rendering or any model request (including direct reader invocations).
+	// Open the job-scoped PDF document session once here so triage/extract/
+	// search/render reuse the same parsed document without reopening.
+	if (opts.abortSignal?.aborted) {
+		return { path: pdfPath, question: input.question, brief: "PDF failed: the reader crashed — aborted", pagesRead: [], pagesConsulted: [] };
+	}
 	try {
 		pdfPath = resolveSourcePath(input.path);
-		openError = await probeReadable(pdfPath);
+		const opened = await openReadableSession(pdfPath, opts.abortSignal);
+		if (typeof opened === "string") openError = opened;
+		else pdfSession = opened;
 	} catch (err) {
 		openError = err instanceof Error ? err.message : String(err);
 	}
-	if (openError) {
-		return { path: pdfPath, question: input.question, brief: `PDF failed: ${openError}`, pagesRead: [], pagesConsulted: [] };
+	if (openError || !pdfSession) {
+		const brief = opts.abortSignal?.aborted
+			? "PDF failed: the reader crashed — aborted"
+			: `PDF failed: ${openError ?? "unreadable PDF"}`;
+		return { path: pdfPath, question: input.question, brief, pagesRead: [], pagesConsulted: [] };
 	}
+	const session = pdfSession;
+	try {
 	const headless = opts.headless ?? getHeadless();
 	// No Chrome gate (Wave E, 2026-10-10): pdf_render is native now
 	// (pdfjs paints into @napi-rs/canvas in-process) — the whole pdf-reader
@@ -239,13 +252,13 @@ export async function runPdfReaderAgent(
 			case "pdf_info": {
 				opts.onActivity?.("pdf_info: triaging");
 				assertCurrent?.();
-				return { kind: "text", text: await pdfInfoText(pdfPath) };
+				return { kind: "text", text: await pdfInfoText(session) };
 			}
 			case "pdf_extract": {
 				const spec = String(args.pages ?? "all");
 				opts.onActivity?.(`pdf_extract: ${spec}`);
 				assertCurrent?.();
-				const text = await pdfExtractText(pdfPath, spec);
+				const text = await pdfExtractText(session, spec);
 				assertCurrent?.();
 				for (const page of specNumbers(spec, Infinity)) {
 					consulted.add(page);
@@ -260,7 +273,7 @@ export async function runPdfReaderAgent(
 				opts.onActivity?.(`pdf_search: "${query}"`);
 				// Search-hit context lines count as consultation, not reading.
 				assertCurrent?.();
-				const { hits } = await pdfSearch(pdfPath, query, { contextLines, literal });
+				const { hits } = await session.search(query, { contextLines, literal });
 				assertCurrent?.();
 				for (const h of hits) consulted.add(h.page);
 				const cap = hits.slice(0, 40);
@@ -281,7 +294,17 @@ export async function runPdfReaderAgent(
 				// model's individual width, height and byte constraints afterward.
 				const fitLongSide = Number.isFinite(rawFit) && rawFit > 0 ? Math.min(2048, rawFit) : 2000;
 				assertCurrent?.();
-				const pages = await headless.renderPdfPages(pdfPath, wanted, { dpi, fitLongSide });
+				let pages: { page: number; png: Buffer }[];
+				if (headless === realHeadless) {
+					pages = [];
+					for (const pageNo of wanted) {
+						if (pageNo < 1 || pageNo > session.numPages) continue;
+						const page = await session.getPage(pageNo);
+						pages.push({ page: pageNo, png: await renderOpenPdfPage(page, { dpi, fitLongSide }, opts.abortSignal) });
+					}
+				} else {
+					pages = await headless.renderPdfPages(pdfPath, wanted, { dpi, fitLongSide });
+				}
 				assertCurrent?.();
 				if (pages.length === 0) return { kind: "text", text: "ERROR: no pages rendered (spec matched nothing?)" };
 				const images: RenderedPage[] = [];
@@ -520,6 +543,9 @@ export async function runPdfReaderAgent(
 		pagesRead: [...read].sort((a, b) => a - b),
 		pagesConsulted: [...consulted].sort((a, b) => a - b),
 	};
+	} finally {
+		await session.close();
+	}
 }
 
 // ─── small helpers ───────────────────────────────────────────────────────────
@@ -550,16 +576,15 @@ function numOr(v: unknown, dflt: number): number {
 	return typeof v === "number" && Number.isFinite(v) ? v : dflt;
 }
 
-/** Cheap upfront readability probe — real parsing happens inside the tools. */
-async function probeReadable(pdfPath: string): Promise<string | null> {
+/** Upfront readability gate + single job-scoped PDF session open. */
+async function openReadableSession(pdfPath: string, signal?: AbortSignal): Promise<PdfDocumentSession | string> {
 	try {
+		signal?.throwIfAborted();
 		const fs = await import("node:fs/promises");
 		const stat = await fs.stat(pdfPath);
 		if (!stat.isFile()) return "not a regular file";
 		if (stat.size === 0) return "file is empty";
-		// parse probe: pdfProbe throws pdfjs's precise error for garbage files
-		await pdfProbe(pdfPath);
-		return null;
+		return await openPdfSession(pdfPath, signal);
 	} catch (err) {
 		return err instanceof Error ? err.message : String(err);
 	}
