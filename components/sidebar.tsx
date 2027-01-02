@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
@@ -331,6 +331,7 @@ function sessionMeta(chat: ChatListItem, kind?: CatalogSessionKind): string {
 export function SessionRow({
 	chat,
 	active,
+	opening = false,
 	onOpen,
 	kbdSelected = false,
 	onContextMenu,
@@ -345,6 +346,7 @@ export function SessionRow({
 	 *  plugin is inactive shows the puzzle fallback. */
 	kind?: CatalogSessionKind;
 	active: boolean;
+	opening?: boolean;
 	onOpen: () => void;
 	/** Folder depth in the sidebar tree (0 = unfiled). */
 	depth?: number;
@@ -354,6 +356,13 @@ export function SessionRow({
 	/** Right-click opens the context menu (wave 6: Rename / Delete). */
 	onContextMenu?: (e: React.MouseEvent<HTMLButtonElement>) => void;
 }) {
+	const kindBadge = chat.kind === "practice"
+		? <DumbbellIcon className="size-3.5 shrink-0 text-muted-foreground/70" aria-label="Practice session" />
+		: isPluginSessionKindId(chat.kind) ? <SessionKindIcon
+			icon={kind?.icon}
+			label={kind ? `${kind.label} session` : "Plugin session (plugin unavailable)"}
+			className="size-3.5 text-muted-foreground/70"
+		/> : null;
 	return (
 		<button
 			type="button"
@@ -377,16 +386,7 @@ export function SessionRow({
 			{/* The dumbbell rides the FAR RIGHT (owner round 6, 2026-10-05) —
 			    was left of the name; right-aligned keeps the titles flush with
 			    the teaching rows and reads cleaner. */}
-			{(chat.kind ?? "teach") === "practice" && (
-				<DumbbellIcon className="size-3.5 shrink-0 text-muted-foreground/70" aria-label="Practice session" />
-			)}
-			{isPluginSessionKindId(chat.kind) && (
-				<SessionKindIcon
-					icon={kind?.icon}
-					label={kind ? `${kind.label} session` : "Plugin session (plugin unavailable)"}
-					className="size-3.5 text-muted-foreground/70"
-				/>
-			)}
+			{opening ? <OpeningChatStatus key={chat.id} fallback={kindBadge} /> : kindBadge}
 		</button>
 	);
 }
@@ -452,6 +452,19 @@ export function RenameRow({ chat, onCommit, onCancel, depth = 0, compact = false
 export type SessionKindFilter = SessionFilter;
 const KIND_FILTER_KEY = "lh:session-kind-filter";
 
+function OpeningChatStatus({ fallback }: { fallback: React.ReactNode }) {
+	const [visible, setVisible] = useState(false);
+	useEffect(() => {
+		const timer = window.setTimeout(() => setVisible(true), 150);
+		return () => window.clearTimeout(timer);
+	}, []);
+	return visible ? (
+		<span className="flex size-3.5 shrink-0 items-center justify-center">
+			<BrailleSpinner label="Opening chat" />
+		</span>
+	) : fallback;
+}
+
 /** The sidebar's logo: the link home, named for what home shows (#1076).
  *  With graph rendering on and no active plugin records after discovery,
  *  the hint and accessible name say "Knowledge graph". Otherwise the logo
@@ -505,6 +518,12 @@ function SessionsSidebar() {
 	}, []);
 	const pathname = usePathname();
 	const router = useRouter();
+	const [openingChat, startOpeningChat] = useTransition();
+	const [openingChatId, setOpeningChatId] = useState<string | null>(null);
+	const openChat = (chatId: string) => {
+		setOpeningChatId(chatId);
+		startOpeningChat(() => router.push(`/chat/${chatId}`));
+	};
 	const { open: openSettings } = useSettingsDialog();
 	// graph.rendering decides the logo's label. Factory default (on) until
 	// the read lands; re-read when the graph section is saved.
@@ -950,10 +969,11 @@ function SessionsSidebar() {
 							compact={compactSessionList}
 							kind={sessionKindOf(catalog, c.kind)}
 							active={pathname === `/chat/${c.id}`}
+							opening={openingChat && openingChatId === c.id && pathname !== `/chat/${c.id}`}
 							kbdSelected={kbdId === c.id}
 							onOpen={() => {
 								setKbdIndex(null);
-								router.push(`/chat/${c.id}`);
+								openChat(c.id);
 							}}
 							onContextMenu={(e) => openContext(e, c)}
 						/>
@@ -1121,7 +1141,7 @@ function SessionsSidebar() {
 									const target = shown![kbdIndex !== null && kbdIndex < n ? kbdIndex : 0];
 									if (!target) return;
 									e.preventDefault();
-									router.push(`/chat/${target.id}`);
+									openChat(target.id);
 									setKbdIndex(null);
 									e.currentTarget.blur();
 								}
