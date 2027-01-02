@@ -20,7 +20,64 @@ import { sameAntigravityResume, validAntigravityResume, type AntigravityResumeRe
 import type { LhMessage } from "../core/native-messages.ts";
 import { activeProblemOf, danglingQuestionOf } from "../core/native-messages.ts";
 import { phaseAt3Lh } from "../core/phases.ts";
+import type { CoverageSlot } from "../core/coverage.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
+import { getGlobalMap, stampMatches, statFileAsync, statFileSync, type FileStamp } from "./stat-cache.ts";
+
+interface CachedChatMeta {
+	stamp: FileStamp;
+	id: string;
+	title: string;
+	summary: ChatSummary | null;
+	extractions?: ExtractionRunUsage[];
+}
+
+interface CachedFullChat {
+	stamp: FileStamp;
+	record: StoredChatWithSideResume;
+	coverageSlots?: CoverageSlot[];
+}
+
+const MAX_FULL_CHAT_CACHE = 16;
+const chatMetaCache = getGlobalMap<CachedChatMeta>(Symbol.for("lh.cache.chatMeta"));
+const chatFullCache = getGlobalMap<CachedFullChat>(Symbol.for("lh.cache.chatFull"));
+
+const stampMapHost = globalThis as typeof globalThis & { __lhChatRecordStamps?: WeakMap<object, { file: string; stamp: FileStamp }> };
+const recordStamps = (stampMapHost.__lhChatRecordStamps ??= new WeakMap());
+
+function deepFreeze<T>(value: T): T {
+	if (value === null || typeof value !== "object" || Object.isFrozen(value)) return value;
+	Object.freeze(value);
+	for (const key of Object.keys(value as Record<string, unknown>)) {
+		deepFreeze((value as Record<string, unknown>)[key]);
+	}
+	return value;
+}
+
+function evictChatCache(file: string): void {
+	chatMetaCache.delete(file);
+	chatFullCache.delete(file);
+}
+
+function setFullChatCache(file: string, entry: CachedFullChat): void {
+	chatFullCache.delete(file);
+	chatFullCache.set(file, entry);
+	while (chatFullCache.size > MAX_FULL_CHAT_CACHE) {
+		const oldest = chatFullCache.keys().next().value;
+		if (oldest === undefined) break;
+		chatFullCache.delete(oldest);
+	}
+}
+
+function pruneDeletedChatCache(liveFiles: Set<string>): void {
+	const prefix = `${PATHS.chats}${path.sep}`;
+	for (const key of chatMetaCache.keys()) {
+		if (key.startsWith(prefix) && !liveFiles.has(key)) {
+			chatMetaCache.delete(key);
+			chatFullCache.delete(key);
+		}
+	}
+}
 
 function chatFile(id: string): string {
 	if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error(`Invalid chat id: ${id}`);
@@ -118,7 +175,9 @@ function writeChat(record: StoredChatWithSideResume, mutation: "transcript" | "m
 	try {
 		wire = JSON.stringify(saved, null, "\t");
 		writeFileAtomicSync(file, wire, { allowInPlaceFallback: !requireAtomic });
+		evictChatCache(file);
 	} catch (error) {
+		evictChatCache(file);
 		// The Windows fallback can fail after truncating the destination.
 		invalidateChatObservers(observers);
 		throw error;
@@ -139,10 +198,10 @@ function isJsonObject(value: unknown): value is object {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function getStoredChat(id: string): StoredChatWithSideResume | null {
+function parseStoredChat(id: string, raw: string): StoredChatWithSideResume | null {
 	let parsed: unknown;
 	try {
-		parsed = JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ chatFile(id), "utf-8"));
+		parsed = JSON.parse(raw);
 	} catch {
 		return null;
 	}
@@ -173,9 +232,254 @@ function getStoredChat(id: string): StoredChatWithSideResume | null {
 	return record;
 }
 
+function buildSummary(id: string, record: StoredChatRecord, projectMessages?: (record: StoredChatRecord) => readonly LhMessage[]): ChatSummary | null {
+	if (typeof record.updatedAt !== "string") {
+		console.error(`[chat ${id}] expected updatedAt to be a string — skipping summary`);
+		return null;
+	}
+	const { messages, tree: _tree, turns: _turns, extractions: _extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, sessionKindBinding: _sessionKindBinding, antigravityResume: _antigravityResume, hasRecord: _hasRecord, ...summary } = record as StoredChatRecord & { hasRecord?: unknown };
+	const projected = projectMessages?.(record) ?? messages;
+	return {
+		...summary,
+		kind: summary.kind ?? "teach",
+		...(hasNoBoundRecord(record) ? { hasRecord: false as const } : {}),
+		messageCount: messages.length,
+		phase: phaseAt3Lh(messages),
+		pendingQuestion: danglingQuestionOf(projected) !== null,
+		pendingProblem: activeProblemOf(projected) !== null,
+	};
+}
+
+function buildChatMeta(id: string, record: StoredChatWithSideResume, stamp: FileStamp): CachedChatMeta {
+	let summary: ChatSummary | null = null;
+	try {
+		summary = buildSummary(id, publicChat(record));
+	} catch (err) {
+		console.error(`[chat ${id}] summary read or projection failed:`, err);
+	}
+	return {
+		stamp,
+		id,
+		title: record.title,
+		summary,
+		...(record.extractions?.length ? { extractions: structuredClone(record.extractions) } : {}),
+	};
+}
+
+function getStoredChat(id: string): StoredChatWithSideResume | null {
+	let raw: string;
+	try {
+		raw = fs.readFileSync(/* turbopackIgnore: true */ chatFile(id), "utf-8");
+	} catch {
+		return null;
+	}
+	return parseStoredChat(id, raw);
+}
+
+function getStoredChatCached(id: string): { file: string; stamp: FileStamp; record: StoredChatWithSideResume } | null {
+	let file: string;
+	try {
+		file = chatFile(id);
+	} catch {
+		return null;
+	}
+	const live = statFileSync(file);
+	if (!live) {
+		evictChatCache(file);
+		return null;
+	}
+	const cached = chatFullCache.get(file);
+	if (cached && stampMatches(cached.stamp, live)) {
+		// Refresh LRU position.
+		setFullChatCache(file, cached);
+		return { file, stamp: cached.stamp, record: cached.record };
+	}
+	let raw: string;
+	try {
+		raw = fs.readFileSync(/* turbopackIgnore: true */ file, "utf-8");
+	} catch {
+		evictChatCache(file);
+		return null;
+	}
+	const record = parseStoredChat(id, raw);
+	if (!record) {
+		evictChatCache(file);
+		return null;
+	}
+	chatMetaCache.set(file, buildChatMeta(id, record, live));
+	if (process.env.NODE_ENV !== "production") deepFreeze(record);
+	const entry: CachedFullChat = { stamp: live, record };
+	setFullChatCache(file, entry);
+	return { file, stamp: live, record };
+}
+
 function getChat(id: string): StoredChatRecord | null {
-	const record = getStoredChat(id);
-	return record && publicChat(record);
+	const found = getStoredChatCached(id);
+	if (!found) return null;
+	const cloned = structuredClone(publicChat(found.record));
+	recordStamps.set(cloned, { file: found.file, stamp: found.stamp });
+	return cloned;
+}
+
+/** Read-only stat-validated chat lookup for HTTP GET / preflight reads that
+ *  do not mutate nested messages or imageSnapshots. Avoids deep-cloning large
+ *  message arrays and base64 image pools while keeping public projection exact. */
+export function getChatForRead(id: string): Readonly<StoredChatRecord> | null {
+	const found = getStoredChatCached(id);
+	if (!found) return null;
+	const pub = publicChat(found.record);
+	if (process.env.NODE_ENV !== "production") Object.freeze(pub);
+	recordStamps.set(pub, { file: found.file, stamp: found.stamp });
+	return pub;
+}
+
+/** Reuse precomputed coverage slots for an unchanged cached chat record. */
+export function getCachedCoverageSlots(
+	record: SavedChatRecord,
+	compute: (messages: readonly LhMessage[]) => CoverageSlot[],
+): CoverageSlot[] {
+	const tag = recordStamps.get(record);
+	if (tag) {
+		const cached = chatFullCache.get(tag.file);
+		if (cached && cached.stamp === tag.stamp && cached.record.messages.length === record.messages.length) {
+			if (!cached.coverageSlots) cached.coverageSlots = compute(record.messages);
+			return cached.coverageSlots;
+		}
+	}
+	return compute(record.messages);
+}
+
+function getChatMetaSync(id: string, file: string, nowMs: number): CachedChatMeta | null {
+	const live = statFileSync(file);
+	if (!live) {
+		evictChatCache(file);
+		return null;
+	}
+	const cached = chatMetaCache.get(file);
+	if (cached && stampMatches(cached.stamp, live, nowMs)) return cached;
+	let raw: string;
+	try {
+		raw = fs.readFileSync(/* turbopackIgnore: true */ file, "utf-8");
+	} catch {
+		evictChatCache(file);
+		return null;
+	}
+	const record = parseStoredChat(id, raw);
+	if (!record) {
+		evictChatCache(file);
+		return null;
+	}
+	const meta = buildChatMeta(id, record, live);
+	chatMetaCache.set(file, meta);
+	return meta;
+}
+
+async function getChatMetaAsync(id: string, file: string, nowMs: number): Promise<CachedChatMeta | null> {
+	const live = await statFileAsync(file);
+	if (!live) {
+		evictChatCache(file);
+		return null;
+	}
+	const cached = chatMetaCache.get(file);
+	if (cached && stampMatches(cached.stamp, live, nowMs)) return cached;
+	let raw: string;
+	try {
+		raw = fs.readFileSync(/* turbopackIgnore: true */ file, "utf-8");
+	} catch {
+		evictChatCache(file);
+		return null;
+	}
+	const record = parseStoredChat(id, raw);
+	if (!record) {
+		evictChatCache(file);
+		return null;
+	}
+	const meta = buildChatMeta(id, record, live);
+	chatMetaCache.set(file, meta);
+	return meta;
+}
+
+/** Lightweight stat-validated title lookup (avoids full record cloning/parsing). */
+export function getChatTitleSync(id: string): string | null {
+	let file: string;
+	try {
+		file = chatFile(id);
+	} catch {
+		return null;
+	}
+	const meta = getChatMetaSync(id, file, Date.now());
+	return meta ? meta.title : null;
+}
+
+/** Parallel async stat-validated title lookup across a set of candidate IDs. */
+export async function getChatTitlesAsync(ids: Iterable<string>): Promise<Map<string, string>> {
+	const nowMs = Date.now();
+	const candidates: Array<{ id: string; file: string }> = [];
+	for (const id of ids) {
+		if (!/^[A-Za-z0-9_-]+$/.test(id)) continue;
+		candidates.push({ id, file: path.join(/* turbopackIgnore: true */ PATHS.chats, `${id}.json`) });
+	}
+	const metas = await Promise.all(candidates.map(({ id, file }) => getChatMetaAsync(id, file, nowMs)));
+	const out = new Map<string, string>();
+	for (let i = 0; i < candidates.length; i++) {
+		const meta = metas[i];
+		if (meta) out.set(candidates[i]!.id, meta.title);
+	}
+	return out;
+}
+
+/** Lightweight extraction-usage projection across all chats without full record reads. */
+export function listChatExtractions(): Array<{ title: string; extractions: ExtractionRunUsage[] }> {
+	try {
+		const names = fs.readdirSync(/* turbopackIgnore: true */ PATHS.chats);
+		const nowMs = Date.now();
+		const liveFiles = new Set<string>();
+		const out: Array<{ title: string; extractions: ExtractionRunUsage[] }> = [];
+		for (const name of names) {
+			if (!name.endsWith(".json")) continue;
+			const id = name.slice(0, -5);
+			if (!/^[A-Za-z0-9_-]+$/.test(id)) continue;
+			const file = path.join(/* turbopackIgnore: true */ PATHS.chats, name);
+			liveFiles.add(file);
+			const meta = getChatMetaSync(id, file, nowMs);
+			if (meta?.summary && meta.extractions?.length) {
+				out.push({ title: meta.title ?? id, extractions: structuredClone(meta.extractions) });
+			}
+		}
+		pruneDeletedChatCache(liveFiles);
+		return out;
+	} catch {
+		return [];
+	}
+}
+
+export async function listChatExtractionsAsync(): Promise<Array<{ title: string; extractions: ExtractionRunUsage[] }>> {
+	try {
+		const names = await fs.promises.readdir(/* turbopackIgnore: true */ PATHS.chats);
+		const nowMs = Date.now();
+		const entries: Array<{ id: string; file: string }> = [];
+		const liveFiles = new Set<string>();
+		for (const name of names) {
+			if (!name.endsWith(".json")) continue;
+			const id = name.slice(0, -5);
+			if (!/^[A-Za-z0-9_-]+$/.test(id)) continue;
+			const file = path.join(/* turbopackIgnore: true */ PATHS.chats, name);
+			liveFiles.add(file);
+			entries.push({ id, file });
+		}
+		const metas = await Promise.all(entries.map(({ id, file }) => getChatMetaAsync(id, file, nowMs)));
+		pruneDeletedChatCache(liveFiles);
+		const out: Array<{ title: string; extractions: ExtractionRunUsage[] }> = [];
+		for (let i = 0; i < entries.length; i++) {
+			const meta = metas[i];
+			if (meta?.summary && meta.extractions?.length) {
+				out.push({ title: meta.title ?? entries[i]!.id, extractions: structuredClone(meta.extractions) });
+			}
+		}
+		return out;
+	} catch {
+		return [];
+	}
 }
 
 /** Read canonical saved records for session evidence, without the list view's
@@ -249,9 +553,24 @@ async function readEvidenceFile(id: string, maxFileBytes: number, signal: AbortS
 
 function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMessage[]): ChatSummary[] {
 	try {
-		fs.mkdirSync(PATHS.chats, { recursive: true });
-		return fs
-			.readdirSync(/* turbopackIgnore: true */ PATHS.chats)
+		const names = fs.readdirSync(/* turbopackIgnore: true */ PATHS.chats);
+		const nowMs = Date.now();
+		if (!projectMessages) {
+			const liveFiles = new Set<string>();
+			const out: ChatSummary[] = [];
+			for (const f of names) {
+				if (!f.endsWith(".json")) continue;
+				const id = f.slice(0, -5);
+				if (!/^[A-Za-z0-9_-]+$/.test(id)) continue;
+				const file = path.join(/* turbopackIgnore: true */ PATHS.chats, f);
+				liveFiles.add(file);
+				const meta = getChatMetaSync(id, file, nowMs);
+				if (meta?.summary) out.push({ ...meta.summary });
+			}
+			pruneDeletedChatCache(liveFiles);
+			return out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+		}
+		return names
 			.filter((f) => f.endsWith(".json"))
 			.map((f) => {
 				const id = f.slice(0, -5);
@@ -260,35 +579,7 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 				try {
 					const record = getChat(id);
 					if (!record) return null;
-					if (typeof record.updatedAt !== "string") {
-						console.error(`[chat ${id}] expected updatedAt to be a string — skipping summary`);
-						return null;
-					}
-					const { messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, sessionKindBinding: _sessionKindBinding, antigravityResume: _antigravityResume, hasRecord: _hasRecord, ...summary } = record as StoredChatRecord & { hasRecord?: unknown };
-					const projected = projectMessages?.(record) ?? messages;
-					return {
-						// turns and extractions stay out of the list payload (list =
-						// summaries; usage aggregates ride the full record, the picker
-						// never needs them).
-						...summary,
-						// Normalized kind: absent record field reads as teach.
-						kind: summary.kind ?? "teach",
-						...(hasNoBoundRecord(record) ? { hasRecord: false as const } : {}),
-						messageCount: messages.length,
-						// Record-derived status for the session picker: phase from the
-						// transcript's explicit events (probe_done concluded / verdict
-						// accepted — docs/archive/probe-teach-split.md §4), pending question
-						// from the native dangling-call scan. Wave D: both folds read
-						// the NATIVE record (core/phases.ts phaseAt3Lh +
-						// native-messages.ts danglingQuestionOf). Liveness (busy) is
-						// NOT record-derived — the API route merges it (ChatListItem).
-						phase: phaseAt3Lh(messages),
-						pendingQuestion: danglingQuestionOf(projected) !== null,
-						// Practice: a posed problem with no conclude (the sidebar's
-						// "Problem waiting"); false on teaching sessions, which
-						// have no problem tool.
-						pendingProblem: activeProblemOf(projected) !== null,
-					};
+					return buildSummary(id, record, projectMessages);
 				} catch (err) {
 					console.error(`[chat ${id}] summary read or projection failed:`, err);
 					return null;
@@ -296,6 +587,33 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 			})
 			.filter((s) => s !== null)
 			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+	} catch {
+		return [];
+	}
+}
+
+export async function listChatsAsync(projectMessages?: (record: StoredChatRecord) => readonly LhMessage[]): Promise<ChatSummary[]> {
+	if (projectMessages) return listChats(projectMessages);
+	try {
+		const names = await fs.promises.readdir(/* turbopackIgnore: true */ PATHS.chats);
+		const nowMs = Date.now();
+		const entries: Array<{ id: string; file: string }> = [];
+		const liveFiles = new Set<string>();
+		for (const f of names) {
+			if (!f.endsWith(".json")) continue;
+			const id = f.slice(0, -5);
+			if (!/^[A-Za-z0-9_-]+$/.test(id)) continue;
+			const file = path.join(/* turbopackIgnore: true */ PATHS.chats, f);
+			liveFiles.add(file);
+			entries.push({ id, file });
+		}
+		const metas = await Promise.all(entries.map(({ id, file }) => getChatMetaAsync(id, file, nowMs)));
+		pruneDeletedChatCache(liveFiles);
+		const out: ChatSummary[] = [];
+		for (const meta of metas) {
+			if (meta?.summary) out.push({ ...meta.summary });
+		}
+		return out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 	} catch {
 		return [];
 	}
@@ -419,6 +737,7 @@ function deleteChat(id: string): boolean {
 	try {
 		const file = chatFile(id);
 		fs.unlinkSync(file);
+		evictChatCache(file);
 		invalidateChatObservers(writeObservers.byFile.get(file));
 		removeLeftoverTemps(file);
 		emit("chats-changed", {}); // only a real removal — the present-entry law

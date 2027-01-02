@@ -23,20 +23,40 @@ import path from "node:path";
 import { GRAPH_FORMAT_FILE } from "../../config.ts";
 import { CURRENT_GRAPH_FORMAT_VERSION } from "../core/contracts/graph.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
+import { getGlobalMap, stampMatches, statFileSync, type FileStamp } from "./stat-cache.ts";
+
+interface CachedFormatVersion {
+	stamp: FileStamp;
+	version: number | null;
+}
+
+const formatCache = getGlobalMap<CachedFormatVersion>(Symbol.for("lh.cache.graphFormat"));
 
 function stampedVersion(): number | null {
+	const live = statFileSync(GRAPH_FORMAT_FILE);
+	if (!live) {
+		formatCache.delete(GRAPH_FORMAT_FILE);
+		return null; // no sidecar — the lazy-v1 pre-stamp world
+	}
+	const cached = formatCache.get(GRAPH_FORMAT_FILE);
+	if (cached && stampMatches(cached.stamp, live)) return cached.version;
+
 	let raw: string;
 	try {
 		raw = fs.readFileSync(GRAPH_FORMAT_FILE, "utf-8");
 	} catch {
+		formatCache.delete(GRAPH_FORMAT_FILE);
 		return null; // no sidecar — the lazy-v1 pre-stamp world
 	}
+	let version: number | null = null;
 	try {
 		const parsed = JSON.parse(raw) as { version?: unknown };
-		return typeof parsed.version === "number" && Number.isInteger(parsed.version) ? parsed.version : null;
+		version = typeof parsed.version === "number" && Number.isInteger(parsed.version) ? parsed.version : null;
 	} catch {
-		return null; // corrupt sidecar reads as unstamped (v1), not fatal
+		version = null; // corrupt sidecar reads as unstamped (v1), not fatal
 	}
+	formatCache.set(GRAPH_FORMAT_FILE, { stamp: live, version });
+	return version;
 }
 
 /** READ-SIDE GUARD: throws when the data dir was written by a NEWER build.

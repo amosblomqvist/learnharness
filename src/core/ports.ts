@@ -155,6 +155,10 @@ export interface GraphStore {
 	readPositions(): Record<string, Position>;
 	/** Replace the whole ledger (the settle is a full-graph computation). */
 	writePositions(positions: Record<string, Position>): void;
+	/** Optional monotonic version covering positions writes and external edits. */
+	getPositionsVersion?(): string;
+	/** Optional version covering node/chain ledgers for async settle CAS checks. */
+	getGraphLedgerVersion?(): string;
 
 	/** THE DESTRUCTIVE SEAM (session-deletion wave 6, owner 2026-09-22 —
 	 *  the first non-append operation on these ledgers): atomically
@@ -223,6 +227,8 @@ export interface JobStore {
 	updateJob(id: string, patch: JobPatch): JobRecord | null;
 	/** All jobs for a chat, newest activity first. */
 	listJobs(chatId: string): JobRecord[];
+	/** One scan for several chats, with the same ordering and read policy as listJobs. */
+	listJobsByChat?(chatIds: readonly string[]): Map<string, JobRecord[]>;
 	/** The job fulfilling a given tool part, if any (spawn-hook dedup). */
 	findJobByToolCallId(chatId: string, toolCallId: string): JobRecord | null;
 	/** Delete every job record for a chat — running or finished (session-

@@ -2,8 +2,8 @@
  * The AuthStore adapter (auth-keys wave, 2026-09-19): the flat {VAR: value}
  * auth.json map at config.AUTH_FILE — the SAME file the Electron app has
  * always hand-edited (owner decision: option A — same file, env-located,
- * zero migration). 0600, atomic writes, hand-edits keep working (the file
- * is re-read from disk on every access). Reserved endpoint-bound metadata
+ * zero migration). 0600, atomic writes, hand-edits keep working (stat-validated
+ * cache with racy-stat guard in stat-cache.ts). Reserved endpoint-bound metadata
  * is kept in the same record but excluded from ordinary env-key projection.
  *
  * The server applies shape validation before ordinary key writes and env
@@ -24,6 +24,14 @@ import type { AuthStore } from "../core/ports.ts";
 import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { CUSTOM_AUTH_BINDING, parseCustomAuthBinding, type CustomAuthBinding } from "../core/custom-provider-auth.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
+import { getGlobalMap, stampMatches, statFileSync, type FileStamp } from "./stat-cache.ts";
+
+interface CachedAuthFile {
+	stamp: FileStamp;
+	raw: Record<string, unknown>;
+	vars: Record<string, string>;
+}
+const authCache = getGlobalMap<CachedAuthFile>(Symbol.for("lh.cache.auth"));
 
 /** Custom transcription credentials are private to their one API base URL.
  * Never project the record into the ordinary key inventory or environment. */
@@ -84,10 +92,27 @@ function stringVars(raw: Record<string, unknown>): Record<string, string> {
 	);
 }
 
+/** Stat-validated read cache for read-only auth queries. Writes always call
+ *  readStoredMap() uncached so unreadable/corrupt files are never overwritten. */
+function readStoredMapCached(): CachedAuthFile | null {
+	const live = statFileSync(AUTH_FILE);
+	if (!live) {
+		authCache.delete(AUTH_FILE);
+		return null;
+	}
+	const cached = authCache.get(AUTH_FILE);
+	if (cached && stampMatches(cached.stamp, live)) return cached;
+	const raw = readStoredMap();
+	const entry: CachedAuthFile = { stamp: live, raw, vars: stringVars(raw) };
+	authCache.set(AUTH_FILE, entry);
+	return entry;
+}
+
 /** The flat string→string map, or {} for absent/corrupt/non-object. */
 function readMap(): Record<string, string> {
 	try {
-		return stringVars(readStoredMap());
+		const cached = readStoredMapCached();
+		return cached ? { ...cached.vars } : stringVars(readStoredMap());
 	} catch {
 		return {}; // absent or corrupt — the documented state is "no keys yet"
 	}
@@ -97,7 +122,8 @@ function readMap(): Record<string, string> {
  * known absence. The forgiving env/admission read above stays unchanged. */
 export function readStoredAuthPresence(ids: readonly string[]): boolean | null {
 	try {
-		const vars = stringVars(readStoredMap());
+		const cached = readStoredMapCached();
+		const vars = cached ? cached.vars : stringVars(readStoredMap());
 		return ids.some(id => Object.hasOwn(vars, id));
 	} catch {
 		return null;
@@ -112,7 +138,9 @@ function writeMap(map: Record<string, unknown>): void {
 	try {
 		fs.mkdirSync(path.dirname(AUTH_FILE), { recursive: true });
 		writeFileAtomicSync(AUTH_FILE, `${JSON.stringify(map, null, "\t")}\n`, { mode: 0o600 });
+		authCache.delete(AUTH_FILE);
 	} catch (error) {
+		authCache.delete(AUTH_FILE);
 		throw new AuthStorageError((error as NodeJS.ErrnoException).code);
 	}
 }
@@ -137,18 +165,21 @@ export const authStore: AuthStore = {
 };
 
 /** Custom reads/writes additionally validate the reserved credential pair. */
-function readCustomMap(): Record<string, unknown> {
-	const map = readStoredMap();
+function validateCustomMap(map: Record<string, unknown>): Record<string, unknown> {
 	if (Object.hasOwn(map, CUSTOM_AUTH_BINDING) && !parseCustomAuthBinding(map[CUSTOM_AUTH_BINDING])) throw new Error("Invalid custom authorization record");
 	if (Object.hasOwn(map, CUSTOM_PROVIDER.envVar) && typeof map[CUSTOM_PROVIDER.envVar] !== "string") throw new Error("Invalid custom credential record");
 	return map;
+}
+function readCustomMap(): Record<string, unknown> {
+	return validateCustomMap(readStoredMap());
 }
 function assertOrdinaryVar(name: string): void {
 	if (name === CUSTOM_AUTH_BINDING || name === CUSTOM_PROVIDER.envVar || name === CUSTOM_STT_AUTH) throw new Error("Use the custom endpoint editor");
 }
 /** One immutable file snapshot. Keyless callers never invoke fileKey(). */
 export function readCustomAuth() {
-	const map = readCustomMap();
+	const cached = readStoredMapCached();
+	const map = validateCustomMap(cached ? cached.raw : readStoredMap());
 	return { binding: parseCustomAuthBinding(map[CUSTOM_AUTH_BINDING]), fileKey: () => map[CUSTOM_PROVIDER.envVar] as string | undefined };
 }
 /** Replace just the custom pair in ONE existing atomic record write. */
@@ -166,7 +197,8 @@ export function writeCustomAuth(binding: CustomAuthBinding | undefined, fileKey:
  * unusable. Strict writes preserve unrelated entries in the auth file. */
 export function readCustomSttAuth(): CustomSttAuth | undefined {
 	try {
-		const raw = readStoredMap()[CUSTOM_STT_AUTH];
+		const cached = readStoredMapCached();
+		const raw = (cached ? cached.raw : readStoredMap())[CUSTOM_STT_AUTH];
 		if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
 		const { baseUrl, key } = raw as Record<string, unknown>;
 		if (typeof baseUrl !== "string" || typeof key !== "string" || !/^[!-~]{1,8192}$/.test(key)) return undefined;
