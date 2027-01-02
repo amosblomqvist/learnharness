@@ -142,6 +142,8 @@ describe("progressive history", () => {
 		const checkpoint = { from: 0, gap: { start: 24, end: 52 } };
 		assert.deepEqual(afterFind(units, checkpoint, 23, 24), { from: 0, gap: { start: 27, end: 52 } },
 			"closing at a newly filled gap edge extends the older island rather than discarding it");
+		assert.deepEqual(afterFind(units, { from: 25, gap: { start: 40, end: 52 } }, 22, 23),
+			{ from: 20, gap: { start: 40, end: 52 } }, "extending the top of an older island preserves its end");
 	});
 
 	it("keeps the initial window until explicit demand", async () => {
@@ -378,7 +380,7 @@ describe("progressive history", () => {
 		}
 	});
 
-	for (const finalLoad of ["keyboard", "background"] as const) it(`fills a retained gap in batches and preserves focus on ${finalLoad} removal`, async () => {
+	for (const finalLoad of ["keyboard", "background", "background at bottom"] as const) it(`fills a retained gap in batches and preserves focus on ${finalLoad} removal`, async () => {
 		const messages = Array.from({ length: 60 }, (_, i) => row(`m${i}`, 5));
 		let defer = false, finishBatch: (() => void) | undefined;
 		function GapProbe() {
@@ -435,7 +437,8 @@ describe("progressive history", () => {
 			button.focus();
 			while (state.gap) {
 				const previous: number = state.gap.start;
-				if (finalLoad === "background" && previous + 2 === state.gap.end) {
+				const last = previous + 2 === state.gap.end;
+				if (finalLoad !== "keyboard" && last) {
 					(anchor as HTMLElement).focus();
 					defer = true;
 					await act(async () => viewport.loadOlder());
@@ -443,16 +446,19 @@ describe("progressive history", () => {
 					assert.equal(state.gap?.start, previous, "the final batch is queued, not committed");
 					button.focus();
 					button.dispatchEvent(new window.Event("focusin", { bubbles: true }));
+					if (finalLoad === "background at bottom") scrollContext.isAtBottom = true;
+					const scrollTop = host.scrollTop;
 					await act(async () => finishBatch!());
+					if (scrollContext.isAtBottom) assert.equal(host.scrollTop, scrollTop, "manual compensation leaves bottom-follow in control");
 				} else await act(async () => { button.click(); });
-				assert.equal(anchor.getBoundingClientRect().top, top);
+				if (!scrollContext.isAtBottom) assert.equal(anchor.getBoundingClientRect().top, top);
 				if (state.gap) {
 					assert.equal(state.gap.start, previous + 2);
 					assert.equal(document.activeElement, button);
 				}
 			}
 			assert.ok(!button.isConnected);
-			assert.equal(document.activeElement, anchor, "focus moves to the reader's row without moving it");
+			assert.equal(document.activeElement, anchor, "focus moves to the reader's row without asking focus to scroll");
 		} finally {
 			if (priorFocus) Object.defineProperty(proto, "focus", priorFocus);
 			else Reflect.deleteProperty(proto, "focus");

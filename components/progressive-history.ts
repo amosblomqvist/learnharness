@@ -62,10 +62,12 @@ export function afterFind(units: readonly Weighted[], before: Window, first: num
 		&& !(before.gap && first < before.gap.start && last >= before.gap.end))) return before;
 	const tail = before.gap?.end ?? before.from;
 	const start = walkBack(units, first, FILL_BATCH_PARTS);
-	const end = walkForward(units, last + 1, FILL_BATCH_PARTS);
+	const stop = walkForward(units, last + 1, FILL_BATCH_PARTS);
 	// If this viewport overlaps the saved older island, extend it rather
 	// than evicting rows which were already mounted before Find.
-	const from = before.gap && start <= before.gap.start && end >= before.from ? Math.min(start, before.from) : start;
+	const join = before.gap && start <= before.gap.start && stop >= before.from ? before.gap : undefined;
+	const from = join ? Math.min(start, before.from) : start;
+	const end = join ? Math.max(stop, join.start) : stop;
 	return end < tail ? { from, gap: { start: end, end: tail } } : { from: Math.min(from, tail) };
 }
 
@@ -262,9 +264,9 @@ export function useHistoryViewport({
 		pending.current = null;
 		const context = scrollContext.current;
 		const scroller = context?.scrollRef.current ?? scrollElement;
-		if (!saved.readerInitiated && context?.isAtBottom) { releaseLayout(); return; }
+		const keepBottomFollow = !saved.readerInitiated && context?.isAtBottom;
 		const retained = saved.anchor && scroller?.contains(saved.anchor) ? saved.anchor : null;
-		if (retained && scroller) {
+		if (retained && scroller && !keepBottomFollow) {
 			const unpin = pinHistoryInterval(saved.column, saved.measureAfter, saved.measureBefore);
 			const restoreNative = layoutLease.current;
 			const shift = anchorContentTop(scroller, retained) - saved.contentTop;
