@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, type Key, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, type ReactNode } from "react";
 import { useStickToBottomContext, type StickToBottomContext } from "use-stick-to-bottom";
 import { anchorIdFromHash, toolCallAnchorId } from "@/src/core";
 import type { OverviewDestination } from "./session-overview-model";
@@ -12,13 +12,12 @@ export function ToolCallAnchor({ toolCallId, children }: { toolCallId: string; c
 	return <div id={toolCallAnchorId(toolCallId)} className="lh-source-passage empty:hidden">{children}</div>;
 }
 
-/** Renders a transcript part, inside its tool call's anchor when it is one.
+/** Puts a transcript part's node inside its tool call's anchor when it is one.
  * Wrapping every tool part in one place gives each card kind (questions,
  * problems, plugin and built-in cards) a target without per-branch changes. */
-export function withToolCallAnchor(part: { type: string; toolCallId?: string }, key: Key, render: () => ReactNode): ReactNode {
-	const rendered = render();
-	if (!part.type.startsWith("tool-") || !part.toolCallId) return rendered;
-	return <ToolCallAnchor key={key} toolCallId={part.toolCallId}>{rendered}</ToolCallAnchor>;
+export function withToolCallAnchor(part: { type: string; toolCallId?: string }, node: ReactNode): ReactNode {
+	if (!part.type.startsWith("tool-") || !part.toolCallId) return node;
+	return <ToolCallAnchor toolCallId={part.toolCallId}>{node}</ToolCallAnchor>;
 }
 
 export type SessionScrollContext = Pick<StickToBottomContext, "scrollRef" | "stopScroll">;

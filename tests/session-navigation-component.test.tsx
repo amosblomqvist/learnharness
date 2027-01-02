@@ -139,7 +139,7 @@ describe("session links land on their target", () => {
 
 describe("every tool part gets its call's anchor", () => {
 	const html = (part: { type: string; toolCallId?: string }, card: React.ReactNode) =>
-		renderToStaticMarkup(<>{withToolCallAnchor(part, 0, () => card)}</>);
+		renderToStaticMarkup(<>{withToolCallAnchor(part, card)}</>);
 
 	it("wraps each kind of tool card the transcript renders", () => {
 		for (const type of ["tool-propose_mistake", "tool-conclude", "tool-problem", "tool-quiz", "tool-plugin_question"]) {

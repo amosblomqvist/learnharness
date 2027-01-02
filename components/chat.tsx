@@ -1995,7 +1995,7 @@ export function Chat({
 	const renderAssistantPart = (part: LhViewPart, key: TranscriptEntry["key"]): TranscriptEntry[] => {
 		const streaming = part.state === "input-streaming" || (part.id !== undefined && part.id === activeMarkdownPartId);
 		const entry = (node: ReactNode, kind: TranscriptEntryKind, actionKind?: PluginTranscriptEntry["kind"], before?: TranscriptEntry | null): TranscriptEntry[] => {
-			const item = { key, kind, node: withToolCallAnchor(part, key, () => node), rail: actionKind !== undefined, descriptor: actionKind
+			const item = { key, kind, node: withToolCallAnchor(part, node), rail: actionKind !== undefined, descriptor: actionKind
 				? describeEntry(part, actionKind, "part", streaming, actionKind === "message" ? "tutor" : undefined) : undefined,
 				overviewId: kind === "prose" || actionKind === "question" ? overviewId(part) : undefined };
 			return before ? [{ ...before, rail: true, descriptor: describeEntry(part, "thinking", "reading", false, "learner") }, item] : [item];
