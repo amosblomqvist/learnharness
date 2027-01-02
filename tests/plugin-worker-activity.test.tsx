@@ -288,3 +288,63 @@ test("ActivityProvider refreshes worker rows from activity-changed without polli
 		for (const [key, descriptor] of saved) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); }
 	}
 });
+
+for (const mode of ["uncertain-success", "double-save-failure"] as const) {
+	test(`poisoned worker storage (${mode}) retires live activity rows and clears timeout timer (PH-2)`, async t => {
+		const activation = new AbortController();
+		const baseStore = createPluginTaskRecordStore(join(directory, `poison-${mode}`, "tasks"));
+		const observed: PluginWorkerActivityMetadata[] = [];
+		const onActivity = registerPluginWorkerActivity({ pluginId: `poison-${mode}`, pluginName: "Poison fixture", signal: activation.signal, cancel: id => service.cancel(id) });
+		let timeoutFired = 0;
+		const store = {
+			...baseStore,
+			save(record: Parameters<typeof baseStore.save>[0]) {
+				if (mode === "uncertain-success") {
+					baseStore.save(record);
+					if (record.status === "succeeded") throw new Error("directory fsync uncertain");
+					return;
+				}
+				if (record.status !== "queued") throw new Error("storage offline");
+				baseStore.save(record);
+			},
+		};
+		const base: AssistantMessage = { role: "assistant", provider: pin.provider, model: pin.id, api: "fixture" as never,
+			content: [{ type: "toolCall", id: "submit_1", name: "submit_result", arguments: { result: "ok" } }], stopReason: "toolUse", timestamp: 1,
+			usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+		const service = createPluginWorkerService({ store, signal: activation.signal,
+			onChange: value => { observed.push(value); onActivity(value); },
+			engineFor: () => ({ model: { api: "fixture", provider: pin.provider, id: pin.id } as never,
+				streamFn: () => {
+					const stream = new AssistantMessageEventStream();
+					queueMicrotask(() => { stream.push({ type: "done", reason: "toolUse", message: base }); stream.end(base); });
+					return stream;
+				} }),
+		});
+		t.after(async () => { activation.abort(); await service.dispose().catch(() => {}); });
+		service.register({ id: "worker", instructions: "Submit result", resultSchema: Type.String() });
+		const realSetTimeout = globalThis.setTimeout;
+		const activeTimers = new Set<unknown>();
+		t.mock.method(globalThis, "setTimeout", ((fn: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
+			const handle = realSetTimeout(() => { activeTimers.delete(handle); timeoutFired++; fn(...args); }, delay, ...args);
+			activeTimers.add(handle);
+			return handle;
+		}) as typeof setTimeout);
+		const realClearTimeout = globalThis.clearTimeout;
+		t.mock.method(globalThis, "clearTimeout", ((handle: Parameters<typeof clearTimeout>[0]) => {
+			if (handle !== undefined) activeTimers.delete(handle);
+			return realClearTimeout(handle);
+		}) as typeof clearTimeout);
+		const task = service.start("worker", { requestId: `req-${mode}`, input: null, prompt: "Go", model: pin, purpose: "user", timeoutMs: 60_000 });
+		assert.equal(activityFeed().pluginWorkers.some(row => row.taskId === task.id), true);
+		await assert.rejects(service.wait(task.id), /storage failed/);
+		await tick();
+		assert.equal(activityFeed().pluginWorkers.some(row => row.taskId === task.id), false, "poisoned task must never leak a live running/queued row");
+		assert.equal(abortPluginWorkerActivity(`poison-${mode}:${task.id}`), false, "retired row must not remain abortable");
+		const terminalChanges = observed.filter(entry => entry.id === task.id && entry.status !== "queued" && entry.status !== "running");
+		assert.equal(terminalChanges.length, 1, "terminal activity transition emits exactly once");
+		assert.equal(terminalChanges[0]!.status, "failed");
+		assert.equal(activeTimers.size, 0, "task timeout timer must be cleared when execution poisons/closes");
+		assert.equal(timeoutFired, 0);
+		if (mode === "uncertain-success") assert.equal(baseStore.get(task.id)?.status, "succeeded", "durable disk success stays intact");
+	});
+}

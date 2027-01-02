@@ -534,3 +534,90 @@ test("identifier guards cover operations and store paths; corrupt records fail v
 	assert.throws(() => f.store.list(), /Unable to read/);
 	writeFileSync(join(f.directory, "agents", `${id}.json`), saved);
 });
+
+test("unregister cancels, clears resume, and notifies sibling sessions even when an earlier session is poisoned (PH-6)", async (t) => {
+	const gate = deferred<PiEngine>();
+	const f = fixture(t, [], { engineFor: () => gate.promise });
+	let failId: string | undefined;
+	const service = createPluginAgentService({
+		...f.deps,
+		store: {
+			...f.store,
+			save(record) {
+				if (failId && record.id === failId) throw new Error(`poisoned save for ${record.id}`);
+				f.store.save(record);
+			},
+		},
+	});
+	t.after(() => service.dispose().catch(() => {}));
+	const unregister = service.register(f.definition);
+	const s1 = service.create("helper");
+	const s2 = service.create("helper");
+	const s3 = service.create("helper");
+	await service.send(s1.id, "First", { requestId: "r1" });
+	await service.send(s2.id, "Second", { requestId: "r2" });
+	await service.send(s3.id, "Third", { requestId: "r3" });
+	const observed2: string[] = [];
+	const observed3: string[] = [];
+	const unsub2 = service.subscribe(s2.id, s => observed2.push(s.status));
+	const unsub3 = service.subscribe(s3.id, s => observed3.push(s.status));
+	failId = s1.id;
+	assert.throws(unregister, /poisoned save/);
+	await tick();
+	unsub2(); unsub3();
+	assert.equal(service.get(s2.id).status, "interrupted", "sibling s2 must still be cancelled after s1 throws");
+	assert.equal(service.get(s3.id).status, "interrupted", "sibling s3 must still be cancelled after s1 throws");
+	assert.equal(f.store.get(s2.id)?.status, "interrupted");
+	assert.equal(f.store.get(s3.id)?.status, "interrupted");
+	assert.equal(observed2.at(-1), "interrupted");
+	assert.equal(observed3.at(-1), "interrupted");
+	gate.resolve(f.engine);
+	await tick(); await tick();
+	assert.deepEqual(f.contexts, [], "no sibling may launch late inference after unregister");
+});
+
+test("unregister isolates clearResume storage failures so sibling native sessions still cancel, clear resume, and notify (PH-6)", async (t) => {
+	const f = fixture(t, []);
+	const nativeDef: PluginAgentDefinition = { ...f.definition, model: { ...spec, provider: ANTIGRAVITY_PROVIDER } };
+	f.service.register(nativeDef);
+	const s1 = f.service.create("helper");
+	const s2 = f.service.create("helper");
+	const s3 = f.service.create("helper");
+	await f.service.dispose();
+	const resume = { sessionId: "fixture", messageCount: 1, fingerprint: "b".repeat(64) };
+	f.store.save({ ...s1, messages: [{ role: "user", content: "One", timestamp: 1 }], antigravityResume: resume });
+	f.store.save({ ...s2, messages: [{ role: "user", content: "Two", timestamp: 1 }], antigravityResume: resume });
+	f.store.save({ ...s3, messages: [{ role: "user", content: "Three", timestamp: 1 }, { ...output(), provider: ANTIGRAVITY_PROVIDER }], antigravityResume: resume });
+	const gate = deferred<PiEngine>();
+	let failClearFor: string | undefined;
+	const service = createPluginAgentService({
+		...f.deps,
+		engineFor: () => gate.promise,
+		store: {
+			...f.store,
+			save(record) {
+				if (failClearFor && record.id === failClearFor && record.antigravityResume === undefined) throw new Error("clearResume disk error");
+				f.store.save(record);
+			},
+		},
+	});
+	t.after(() => service.dispose().catch(() => {}));
+	const unregister = service.register(nativeDef);
+	await service.send(s2.id, "Running sibling", { requestId: "run2" });
+	const seen2: string[] = [];
+	const seen3: string[] = [];
+	const unsub2 = service.subscribe(s2.id, snap => seen2.push(snap.status));
+	const unsub3 = service.subscribe(s3.id, snap => seen3.push(snap.status));
+	failClearFor = s1.id;
+	assert.throws(unregister, /clearResume disk error/);
+	await tick();
+	unsub2(); unsub3();
+	assert.equal(f.store.get(s2.id)?.status, "interrupted");
+	assert.equal(f.store.get(s2.id)?.antigravityResume, undefined, "sibling s2 resume must be cleared despite earlier clearResume failure");
+	assert.equal(f.store.get(s3.id)?.antigravityResume, undefined, "idle sibling s3 resume must be cleared despite earlier clearResume failure");
+	assert.equal(seen2.at(-1), "interrupted", "running sibling subscriber notified of cancellation");
+	assert.equal(seen3.at(-1), "error", "idle native sibling subscriber notified of unavailable definition after unregister");
+	gate.resolve(f.engine);
+	await tick();
+	assert.deepEqual(f.contexts, []);
+});

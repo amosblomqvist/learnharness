@@ -195,6 +195,73 @@ test("Plugin standard composer keeps its draft and does not report transcription
 	} finally { await f.close(); }
 });
 
+test("PluginStandardComposer latches in-flight send during async dictation.finish() and releases latch afterward (PH-5)", async () => {
+	const sent: string[] = [], reported: unknown[] = [];
+	function Draft() {
+		const [value, setValue] = useState("typed message");
+		return <PluginStandardComposer
+			composer={{ value, onChange: setValue, onSend: () => { sent.push(value); } }}
+			dictation={{ onTranscript: text => setValue(prev => `${prev} ${text}`) }}
+			model={{ value: undefined, onChange() {} }}
+			thinking={{ model: undefined, value: "off", onChange() {} }}
+			onError={error => reported.push(error)}
+		/>;
+	}
+	const f = await fixture("/plugins/fixture/overview", <Draft />);
+	try {
+		await f.dictate();
+		const send = () => document.querySelector<HTMLButtonElement>('[aria-label="Send"]')!;
+		// Rapid double-submit while dictation.finish() is awaiting batch transcription.
+		await submitForm(send());
+		await submitForm(send());
+		assert.deepEqual(sent, []);
+		await f.settle(Response.json({ text: "spoken tail" }));
+		assert.equal(sent.length, 1, "double submit during stopping must invoke onSend once");
+		assert.deepEqual(reported, []);
+		// Latch must be released in finally so subsequent sends work normally.
+		await submitForm(send());
+		assert.equal(sent.length, 2);
+	} finally { await f.close(); }
+});
+
+for (const cancelVia of ["global-cancel", "signal-abort"] as const) {
+	test(`PluginStandardComposer never triggers onSend when dictation is cancelled mid-stop via ${cancelVia} (PH-5)`, async () => {
+		const sent: string[] = [], reported: unknown[] = [];
+		const scope = new AbortController();
+		function Draft() {
+			const [value, setValue] = useState("typed draft");
+			return <PluginStandardComposer
+				composer={{ value, onChange: setValue, onSend: () => { sent.push(value); } }}
+				dictation={{ onTranscript: text => setValue(prev => `${prev} ${text}`) }}
+				model={{ value: undefined, onChange() {} }}
+				thinking={{ model: undefined, value: "off", onChange() {} }}
+				onError={error => reported.push(error)}
+				signal={scope.signal}
+			/>;
+		}
+		const f = await fixture("/plugins/fixture/overview", <Draft />);
+		try {
+			await f.dictate();
+			const send = () => document.querySelector<HTMLButtonElement>('[aria-label="Send"]')!;
+			await submitForm(send());
+			assert.deepEqual(sent, []);
+			await act(async () => {
+				if (cancelVia === "global-cancel") window.dispatchEvent(new window.CustomEvent("lh:kbd-cancel-dictation"));
+				else scope.abort();
+			});
+			assert.deepEqual(sent, [], "cancelling dictation mid-stop must never invoke composer.onSend");
+			assert.deepEqual(reported, [], "dictation cancellation must not be reported as a plugin callback failure");
+			assert.equal(document.querySelector("[data-dictation-error]"), null, "explicit cancellation must not show a dictation error");
+			assert.equal(field('[role="textbox"]').textContent, "typed draft");
+			if (cancelVia === "global-cancel") {
+				// Latch must be released so an explicit subsequent send succeeds.
+				await submitForm(send());
+				assert.deepEqual(sent, ["typed draft"]);
+			}
+		} finally { await f.close(); }
+	});
+}
+
 test("side send, close and navigation leave the companion and draft intact on failed speech", async () => {
 	const messages: LhMessage[] = [
 		{ ...lesson[0]!, id: "earlier", content: [{ type: "text", text: "Earlier lesson." }], stopReason: "stop" } as LhMessage,

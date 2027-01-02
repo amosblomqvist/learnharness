@@ -9,6 +9,9 @@ import type { PluginQuestionTypeDefinition } from "../src/core/plugin-questions.
 import type { PluginAgentService } from "../src/core/plugin-agents.ts";
 import type { PluginWorkerService } from "../src/core/plugin-workers.ts";
 import { createPluginHost } from "../src/server/plugin-host.ts";
+import { PluginQuestionLedger } from "../src/agent/plugin-question-tools.ts";
+import type { AssistantMessage, ToolCall } from "@earendil-works/pi-ai";
+import type { Agent, AgentEvent } from "@earendil-works/pi-agent-core";
 
 function fixture(t: TestContext) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "plugin-question-registration-"));
@@ -116,29 +119,33 @@ test("question registrations are frozen before any package factory can replace t
 	assert.equal(f.host.agentContributions(turn(), []).questionTypes?.[0]?.definition.label, "Next turn");
 });
 
-test("unregister affects future turns, disable invalidates accepted descriptors, and stale cleanup cannot remove replacements", async t => {
+test("unregister invalidates accepted pose descriptors and resolutions, and stale cleanup cannot remove replacements", async t => {
 	const f = fixture(t); f.plugin(); const ctx = await f.context();
 	const off = ctx.registerQuestionType(definition());
 	const accepted = f.host.agentContributions(turn(), []).questionTypes![0]!;
 	const resolved = f.host.resolveQuestionType("example", "format", 1);
 	assert.equal(resolved.status, "available");
 	off(); off();
-	assert.equal(accepted.signal.aborted, false, "accepted pose tools remain activation-owned after unregister");
+	assert.equal(accepted.signal.aborted, true, "unregister cancels accepted pose descriptors matching problemTypes");
 	if (resolved.status === "available") assert.ok(resolved.signal.aborted, "unregister cancels captured resolution work");
-	accepted.requireActive();
+	assert.throws(() => accepted.requireActive(), /disabled or unavailable/);
 	assert.deepEqual(f.host.agentContributions(turn(), []), { instructions: [], tools: [] });
 	if (resolved.status === "available") assert.throws(() => resolved.requireActive(), /unavailable/);
 	ctx.registerQuestionType(definition({ label: "Replacement" }));
 	off();
-	assert.equal(f.host.agentContributions(turn(), []).questionTypes?.[0]?.definition.label, "Replacement");
+	const replacement = f.host.agentContributions(turn(), []).questionTypes?.[0];
+	assert.equal(replacement?.definition.label, "Replacement");
+	assert.equal(replacement?.signal.aborted, false);
+	replacement?.requireActive();
+	assert.throws(() => accepted.requireActive(), /disabled or unavailable/, "replacement never revives an unregistered descriptor");
 	await f.host.setEnabled("example", false);
-	assert.ok(accepted.signal.aborted);
-	assert.throws(() => accepted.requireActive(), /disabled or unavailable/);
+	assert.ok(replacement?.signal.aborted);
+	assert.throws(() => replacement!.requireActive(), /disabled or unavailable/);
 	assert.equal(f.host.resolveQuestionType("example", "format", 1).status, "unavailable");
 	assert.throws(() => ctx.registerQuestionType(definition()), /no longer active/);
 });
 
-test("unregister aborts cooperative graders on captured registration signals without cancelling replacements", async t => {
+test("unregister aborts cooperative graders and accepted pose signals without cancelling replacements", async t => {
 	const f = fixture(t); f.plugin(); const ctx = await f.context();
 	let aborted = 0;
 	const authored = definition({ gradeAnswer: ({ signal }) => new Promise(resolve => {
@@ -153,8 +160,8 @@ test("unregister aborts cooperative graders on captured registration signals wit
 		input: { question: "Question?", payload: { instruction: "instruction" } }, answer: "answer" };
 	const job = resolved.definition.gradeAnswer!({ ...context, signal: resolved.signal });
 	off();
-	assert.equal(contribution.signal.aborted, false, "accepted pose tools survive unregister");
-	contribution.requireActive();
+	assert.equal(contribution.signal.aborted, true, "unregister aborts accepted pose descriptors");
+	assert.throws(() => contribution.requireActive(), /disabled or unavailable/);
 	assert.ok(resolved.signal.aborted);
 	assert.equal(aborted, 1, "the resolved cooperative grader receives cancellation synchronously");
 	assert.equal(await job, null);
@@ -170,12 +177,55 @@ test("unregister aborts cooperative graders on captured registration signals wit
 	off();
 	assert.equal(replacement.signal.aborted, false, "old cleanup cannot cancel a re-registration");
 	assert.equal(replacementContribution.signal.aborted, false);
-	assert.ok(resolved.signal.aborted); assert.equal(contribution.signal.aborted, false);
+	assert.ok(resolved.signal.aborted); assert.equal(contribution.signal.aborted, true);
 	assert.throws(() => resolved.requireActive(), /unavailable/);
+	assert.throws(() => contribution.requireActive(), /disabled or unavailable/);
 	replacement.requireActive();
+	replacementContribution.requireActive();
 	await f.host.setEnabled("example", false);
 	assert.ok(replacement.signal.aborted); assert.ok(replacementContribution.signal.aborted);
-	assert.ok(contribution.signal.aborted, "activation disable still aborts accepted pose tools");
+	assert.ok(contribution.signal.aborted);
+});
+
+test("unregistered or replaced question type cannot pose a question or attest an ACK mid-turn (PH-1)", async t => {
+	const f = fixture(t); f.plugin(); const ctx = await f.context();
+	const args = { type: "check", nodeId: "node-1", question: "Prompt?", payload: { instruction: "Solve" } };
+	const makeCall = (id: string): ToolCall => ({ type: "toolCall", id, name: "plugin_question", arguments: args });
+	const makeAssistant = (toolCall: ToolCall): AssistantMessage => ({
+		role: "assistant", api: "fixture" as never, provider: "fixture", model: "fixture", timestamp: 1,
+		stopReason: "toolUse", content: [toolCall],
+		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+	});
+	const bindLedger = (contributions: NonNullable<ReturnType<typeof f.host.agentContributions>["questionTypes"]>) => {
+		const ledger = new PluginQuestionLedger(contributions, "question-chat", id => id === "node-1");
+		const listeners: Array<(event: AgentEvent) => void> = [];
+		ledger.bind({ subscribe: (listener: (event: AgentEvent) => void) => { listeners.push(listener); return () => {}; } } as unknown as Agent);
+		return { ledger, emit: (event: AgentEvent) => { for (const l of listeners) l(event); } };
+	};
+
+	// Unregister mid-turn blocks execute() before posing.
+	const off1 = ctx.registerQuestionType(definition());
+	const first = bindLedger(f.host.agentContributions(turn(), []).questionTypes!);
+	const call1 = makeCall("call-1");
+	const assistant1 = makeAssistant(call1);
+	first.emit({ type: "message_start", message: assistant1 });
+	first.ledger.validatedCall({ toolCall: call1, assistantMessage: assistant1, args, tool: first.ledger.tools[0]! } as never);
+	off1();
+	await assert.rejects(first.ledger.tools[0]!.execute("call-1", args), /disabled or unavailable/);
+
+	// Replace with same ID after execute() blocks attestNativeAck() mid-turn.
+	const off2 = ctx.registerQuestionType(definition({ label: "Original" }));
+	const second = bindLedger(f.host.agentContributions(turn(), []).questionTypes!);
+	const call2 = makeCall("call-2");
+	const assistant2 = makeAssistant(call2);
+	second.emit({ type: "message_start", message: assistant2 });
+	second.ledger.validatedCall({ toolCall: call2, assistantMessage: assistant2, args, tool: second.ledger.tools[0]! } as never);
+	const ack = await second.ledger.tools[0]!.execute("call-2", args);
+	assert.equal(second.ledger.isAcknowledgment(ack), true, "pose before replacement must produce a genuine ledger ACK");
+	assert.ok(second.ledger.attestNativeAck(assistant2, call2, ack), "active registration attests ACK");
+	off2();
+	ctx.registerQuestionType(definition({ label: "Replacement" }));
+	assert.throws(() => second.ledger.attestNativeAck(assistant2, call2, ack), /disabled or unavailable/);
 });
 
 test("contract numbers alone preserve unavailable pending semantics; only explicit active-owner incompatibility authorizes cancellation", async t => {

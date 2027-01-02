@@ -354,6 +354,26 @@ test("core cancel before transcript delivery still resolves finish and discards 
 	assert.equal(isDictationActive(), false);
 });
 
+test("explicit plugin cancel before transcript delivery rejects finish without surfacing an error (PH-5)", async () => {
+	const f = await fixture();
+	await act(async () => { f.plugin.toggle(); });
+	const socket = Socket.all[0]!;
+	await act(async () => { socket.open(); socket.final("discard me"); });
+	let failure: unknown;
+	let sent = false;
+	await act(async () => {
+		const finish = f.plugin.finish().then(() => { sent = true; }, (error: unknown) => { failure = error; });
+		f.plugin.cancel();
+		await finish;
+	});
+	assert.equal(sent, false, "explicit cancel mid-stop must reject pending finish waiters");
+	assert.ok(failure instanceof DOMException && failure.name === "AbortError");
+	assert.equal(f.plugin.error, null, "explicit cancel must stay quiet without setting dictation.error");
+	assert.deepEqual(f.state.plugin, []);
+	assert.equal(isDictationActive(), false);
+	await f.plugin.finish();
+});
+
 test("stop without a finish waiter safely consumes async transcript rejection", async () => {
 	const f = await fixture();
 	f.state.append = async () => { throw new Error("delivery failed"); };

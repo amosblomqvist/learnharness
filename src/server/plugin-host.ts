@@ -276,11 +276,11 @@ export function createPluginHost(deps: PluginHostDependencies) {
 	const stateFile = path.resolve(/* turbopackIgnore: true */ directory, "..", "plugins-state.json");
 	const updates = createCommunityUpdateStore(directory);
 	const bootUpdateHolds = new Set<string>();
-	const updatesInFlight = new Map<string, AbortSignal>();
+	interface InFlightUpdate { controller: AbortController; signal: AbortSignal; automatic: boolean }
+	const updatesInFlight = new Map<string, InFlightUpdate>();
 	const updateFailures = new Map<string, string>();
 	const waitingUpdates = new Map<string, { identity: string; reason: string }>();
 	const automaticEpochs = new Map<string, AbortController>();
-	const automaticDownloads = new Map<string, AbortSignal>();
 	const failedReceiptWrites = new Set<string>();
 	const clock = deps.automaticUpdateClock ?? automaticUpdateClock;
 	let nextAutomaticPass = 0, automaticPassRunning = false, bootUpdatesSettled = false;
@@ -743,7 +743,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		bootUpdatesSettled = true;
 		cancelAutomaticTimer?.(); cancelAutomaticTimer = undefined;
 		bootUpdateHolds.clear();
-		updatesInFlight.clear();
+		for (const id of [...updatesInFlight.keys()]) cancelInFlightUpdate(id);
 		// Abort every generation before invoking any registered cleanup. Each
 		// package owns its retirement; a stuck cleanup cannot hold the queue.
 		for (const pkg of community) pkg.activation?.controller.abort();
@@ -971,12 +971,16 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		if (!controller) { controller = new AbortController(); automaticEpochs.set(id, controller); }
 		return controller.signal;
 	}
+	function cancelInFlightUpdate(id: string) {
+		const current = updatesInFlight.get(id);
+		if (!current) return;
+		updatesInFlight.delete(id);
+		current.controller.abort();
+	}
 	function cancelOptIn(id: string) {
 		automaticEpochs.get(id)?.abort();
 		automaticEpochs.delete(id);
-		const automatic = automaticDownloads.get(id);
-		if (automatic && updatesInFlight.get(id) === automatic) updatesInFlight.delete(id);
-		automaticDownloads.delete(id);
+		if (updatesInFlight.get(id)?.automatic) cancelInFlightUpdate(id);
 	}
 
 	function scheduleAutomaticPass(bootCatalog?: { feed?: CommunityFeed }) {
@@ -1020,7 +1024,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				const state = readState(stateFile), current = attestedUpdate(pkg, state);
 				return state.communityEnabled && state.automaticUpdates[id] === install.repository && !!current && bindsInstalled(original, current) && !updates.identity(id);
 			};
-			const release = await enqueue(async () => {
+			const started = await enqueue(async () => {
 				if (signal.aborted || updatesInFlight.has(id)) return;
 				try {
 					if (!stillEligible()) return;
@@ -1028,22 +1032,24 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					const excluded = failure && bindsInstalled(failure, install) ? failure.version : undefined;
 					const target = compatibleCommunityRelease({ ...listing, releases: listing.releases.filter(release => release.version !== excluded) }, deps.appVersion, PLUGIN_API_VERSION);
 					if (!target || compareCommunityVersions(target.version, pkg.info.manifest!.version) <= 0) return;
-					updatesInFlight.set(id, signal);
-					automaticDownloads.set(id, signal);
+					const controller = new AbortController();
+					const inFlight: InFlightUpdate = { controller, signal: AbortSignal.any([signal, controller.signal]), automatic: true };
+					updatesInFlight.set(id, inFlight);
 					updateFailures.delete(id);
 					change();
-					return target;
+					return { release: target, inFlight };
 				} catch { return; }
 			});
-			if (!release) continue;
+			if (!started) continue;
+			const { release, inFlight } = started;
 			const binding = stageBinding(id, install, release);
 			try {
-				const zip = await deps.downloadCommunityUpdate!(listing, release, signal);
-				if (signal.aborted) continue;
+				const zip = await deps.downloadCommunityUpdate!(listing, release, inFlight.signal);
+				if (inFlight.signal.aborted) continue;
 				try { verifyCommunityUpdate(zip, id, release, deps.appVersion); }
 				catch (error) {
 					await enqueue(async () => {
-						if (!stillEligible() || updatesInFlight.get(id) !== signal) return;
+						if (!stillEligible() || updatesInFlight.get(id) !== inFlight) return;
 						recordTerminalFailure(binding);
 						updateFailures.set(id, `Cannot stage the automatic update: ${errorText(error)}.`);
 					});
@@ -1051,7 +1057,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				}
 				await enqueue(async () => {
 					const admit = () => {
-						if (updatesInFlight.get(id) !== signal || !stillEligible()) throw new Error("The automatic update was cancelled");
+						if (updatesInFlight.get(id) !== inFlight || inFlight.signal.aborted || !stillEligible()) throw new Error("The automatic update was cancelled");
 					};
 					admit();
 					saveStagedUpdate(binding, zip, admit);
@@ -1060,10 +1066,9 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			} catch (error) {
 				// Network errors, cancellations and staging I/O are not terminal
 				// release outcomes. Never replace an existing receipt for them.
-				if (!signal.aborted && packages.get(id) === pkg && updatesInFlight.get(id) === signal) updateFailures.set(id, `Could not download or stage the automatic update: ${errorText(error)}.`);
+				if (!inFlight.signal.aborted && packages.get(id) === pkg && updatesInFlight.get(id) === inFlight) updateFailures.set(id, `Could not download or stage the automatic update: ${errorText(error)}.`);
 			} finally {
-				if (automaticDownloads.get(id) === signal) automaticDownloads.delete(id);
-				if (updatesInFlight.get(id) === signal) { updatesInFlight.delete(id); change(); }
+				if (updatesInFlight.get(id) === inFlight) { updatesInFlight.delete(id); change(); }
 			}
 		}
 	}
@@ -1222,9 +1227,12 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					const isSelected = definition.availability === "selected";
 					questionTypes.push(Object.freeze({
 						pluginId: pkg.info.id, definition, variant,
-						signal: isSelected ? AbortSignal.any([sessionKindSignals.get(selectedKind!)!.signal, questionControllers.get(definition)!.signal]) : activation.controller.signal,
+						signal: AbortSignal.any([
+							isSelected ? sessionKindSignals.get(selectedKind!)!.signal : activation.controller.signal,
+							questionControllers.get(definition)!.signal,
+						]),
 						requireActive() {
-							if (!live(pkg, activation) || (isSelected && (activation.questions.get(definition.id) !== definition || activation.sessionKinds.get(selectedKind!.localId) !== selectedKind))) {
+							if (!live(pkg, activation) || activation.questions.get(definition.id) !== definition || (isSelected && activation.sessionKinds.get(selectedKind!.localId) !== selectedKind)) {
 								throw new PluginHostError(409, `Plugin ${pkg.info.id} is disabled or unavailable`);
 							}
 						},
@@ -1419,7 +1427,8 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		async stageCatalogUpdate(id: string, sha256: string, requestSignal: AbortSignal, load: (installed: { repository: string; version: string }, signal: AbortSignal) => Promise<{ listing: CommunityListing; release: CommunityRelease; zip: Buffer }>): Promise<void> {
 			const admitted = await enqueue(async () => {
 				assertOpen(); await initializeInternal();
-				const signal = AbortSignal.any([updateGeneration(), requestSignal]);
+				const controller = new AbortController();
+				const signal = AbortSignal.any([updateGeneration(), requestSignal, controller.signal]);
 				if (signal.aborted) throw new PluginHostError(409, "The plugin update was cancelled.");
 				const recoveryFailure = catalogRecoveryIssue(id);
 				if (recoveryFailure) throw new PluginHostError(409, recoveryFailure);
@@ -1428,14 +1437,16 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				if (updatesInFlight.has(id)) throw new PluginHostError(409, "An update is already downloading for this plugin.");
 				updates.discardFailure(id); // Explicit retry resets suppression, independent of opt-in.
 				failedReceiptWrites.delete(id);
-				updatesInFlight.set(id, signal);
+				const inFlight: InFlightUpdate = { controller, signal, automatic: false };
+				updatesInFlight.set(id, inFlight);
 				updateFailures.delete(id);
 				change();
-				return { pkg, install, version: pkg.info.manifest!.version, signal };
+				return { pkg, install, version: pkg.info.manifest!.version, inFlight };
 			});
-			const { pkg, install, version, signal } = admitted;
+			const { pkg, install, version, inFlight } = admitted;
+			const { signal } = inFlight;
 			const requireInstalled = () => {
-				if (signal.aborted || !communityEnabled || disposed) throw new PluginHostError(409, "The plugin update was cancelled.");
+				if (signal.aborted || updatesInFlight.get(id) !== inFlight || !communityEnabled || disposed) throw new PluginHostError(409, "The plugin update was cancelled.");
 				const state = readState(stateFile), current = packages.get(id);
 				const live = state.communityEnabled && current === pkg && attestedUpdate(pkg, state);
 				if (!live || live.repository !== install.repository || live.revision !== install.revision || live.tree !== install.tree) throw new PluginHostError(409, "The installed plugin changed while checking for updates.");
@@ -1467,7 +1478,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				if (packages.get(id) === pkg) updateFailures.set(id, failure);
 				throw isPluginHostError(error) ? error : new PluginHostError(500, failure);
 			} finally {
-				if (updatesInFlight.get(id) === signal) { updatesInFlight.delete(id); change(); }
+				if (updatesInFlight.get(id) === inFlight) { updatesInFlight.delete(id); change(); }
 			}
 		},
 		catalogUninstallableIds(): string[] {
@@ -1512,6 +1523,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					const pkg = packages.get(listing.id);
 					if (error instanceof CatalogRollbackError && pkg) {
 						pkg.blocked = true; pkg.info.status = "error"; pkg.info.error = error.message;
+						cancelInFlightUpdate(listing.id);
 						change();
 					}
 					throw new PluginHostError(500, `Could not publish the plugin build: ${errorText(error)}`);
@@ -1520,6 +1532,8 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				if (update || retiredCatalogIds.has(listing.id)) requireCatalogRestart(candidate!, `Restart required before enabling this ${update ? "updated" : "reinstalled"} version`);
 				packages.set(listing.id, candidate!);
 				clearStaleReceipt(listing.id, state.catalog[listing.id]!);
+				cancelInFlightUpdate(listing.id);
+				if (!update) cancelOptIn(listing.id);
 				updateFailures.delete(listing.id);
 				waitingUpdates.delete(listing.id);
 				change(); // Deliberately no discovery or activation here.
@@ -1541,6 +1555,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 						if (Object.hasOwn(state.automaticUpdates, id)) { delete state.automaticUpdates[id]; writeState(stateFile, state); }
 					});
 				} catch (error) { throw new PluginHostError(500, `Could not uninstall the plugin build: ${errorText(error)}`); }
+				cancelInFlightUpdate(id);
 				cancelOptIn(id);
 				failedReceiptWrites.delete(id);
 				if (pkg.everActivated || pkg.restart) retiredCatalogIds.add(id);
@@ -1666,6 +1681,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			if (disposing) return disposing;
 			disposed = true; // Immediately fence callers, including queued work.
 			communityGeneration.abort();
+			for (const id of [...updatesInFlight.keys()]) cancelInFlightUpdate(id);
 			cancelAutomaticTimer?.(); cancelAutomaticTimer = undefined;
 			for (const pkg of packages.values()) pkg.activation?.controller.abort();
 			const stopped = [...packages.values()].filter(pkg => pkg.info.origin === "community").map(pkg => stopCommunity(pkg));
