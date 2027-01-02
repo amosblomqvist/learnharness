@@ -14,7 +14,7 @@ export function claudeCodeStatusLabel(status: ClaudeCodeStatus | null): string {
 	}
 }
 
-export function ClaudeCodeInstallationStatus() {
+export function ClaudeCodeInstallationStatus({ onReadyChange }: { onReadyChange?: (ready: boolean) => void } = {}) {
 	const [enabled, setEnabled] = useState(false);
 	const [loaded, setLoaded] = useState(false);
 	const [saving, setSaving] = useState(false);
@@ -97,6 +97,11 @@ export function ClaudeCodeInstallationStatus() {
 		else { request.current?.abort(); setStatus(null); setBusy(false); }
 		return () => request.current?.abort();
 	}, [enabled, refresh]);
+	// The catalog has a static alias list as soon as the executable is found.
+	// Setup must wait for this check, which says nothing about sign-in.
+	const ready = enabled && loaded && !saving && !busy && status?.state === "meets-minimum";
+	useEffect(() => { onReadyChange?.(ready); }, [onReadyChange, ready]);
+	useEffect(() => () => onReadyChange?.(false), [onReadyChange]);
 
 	return <div className="space-y-2" data-testid="claude-code-installation">
 		<div className="flex items-center gap-3">

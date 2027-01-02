@@ -225,11 +225,85 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 		await request(base, "/api/settings/graph", "PUT", { enabled: false, rendering: false });
 		browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 			env: childEnv, userDataDir: path.join(home, "browser"), headless: true, args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"] });
-		await t.test("narrow composer controls", async child => {
+		const smokeCase = process.env.LH_SCROLL_SMOKE_CASE;
+		if (smokeCase !== "sticky-thinking") await t.test("narrow composer controls", async child => {
 			try { await checkNarrowComposer({ browser, base, data, request, child, customModel: model, quiz }); }
 			finally { await request(base, "/api/settings/appearance", "PUT", {}); }
 		});
-		if (process.env.LH_SCROLL_SMOKE_CASE === "narrow-composer") return;
+		if (smokeCase === "narrow-composer") return;
+		await t.test("long Thinking pins within its block, behind the dock, and collapses back to its start", async child => {
+			const id = "chat_sticky_thinking";
+			const at = new Date().toISOString();
+			// Keep the reasoning in the latest turn, with enough prose below it
+			// that the browser need not clamp the return after collapse.
+			const messages = [user("before", "Try an example."), reply("prior", 30),
+				assistant("thought", [{ type: "thinking", thinking: prose(60) }]), reply("after", 30)];
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Sticky Thinking", createdAt: at, updatedAt: at, messages }));
+			const page = await browser.newPage();
+			const trigger = `${columnSelector} [data-slot="collapsible-trigger"]`;
+			const place = (edge, location) => page.$eval(trigger, (button, { edge, location, column }) => {
+				const scroll = button.closest(column).parentElement.parentElement;
+				const viewport = scroll.getBoundingClientRect();
+				const dock = document.querySelector("[data-dock-viewport]").getBoundingClientRect();
+				const rect = button.parentElement.getBoundingClientRect();
+				const y = location === "dock" ? (dock.top + dock.bottom) / 2 : viewport.top + location;
+				scroll.scrollTo({ top: scroll.scrollTop + rect[edge] - y, behavior: "instant" });
+			}, { edge, location, column: columnSelector });
+			const geometry = () => page.$eval(trigger, (button, column) => {
+				const viewport = button.closest(column).parentElement.parentElement.getBoundingClientRect();
+				const rect = button.getBoundingClientRect();
+				const dock = document.querySelector("[data-dock-viewport]").getBoundingClientRect();
+				const x = (Math.max(rect.left, dock.left) + Math.min(rect.right, dock.right)) / 2;
+				const y = (rect.top + rect.bottom) / 2;
+				const hit = document.elementFromPoint(x, y);
+				return { top: rect.top - viewport.top, bottom: rect.bottom - viewport.top, x, y,
+					buttonHit: button.contains(hit), dockHit: !!hit?.closest("[data-dock-viewport]"), pageX: scrollX, pageY: scrollY };
+			}, columnSelector);
+			try {
+				await page.setViewport({ width: 1200, height: 800 });
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				const load = { timeout: 45_000 };
+				const [response] = await Promise.all([
+					page.goto(`${base}/chat/${id}`, { ...load, waitUntil: "domcontentloaded" }),
+					page.waitForResponse(`${base}/api/chats/${id}?view=stats`, load),
+				]);
+				assert.equal(response?.status(), 200, serverOutput);
+				await assertAppFonts(page, child);
+				await page.waitForSelector(`${trigger}[aria-expanded="false"]`);
+				await page.waitForFunction(selector => {
+					const scroll = document.querySelector(selector).parentElement.parentElement;
+					return scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 4;
+				}, {}, columnSelector);
+				await wheelTranscriptPadding(page, -260, "leave the transcript's bottom-follow lock");
+				await place("top", 120);
+				const closed = await geometry();
+				assert.ok(closed.buttonHit, `closed heading is reachable: ${JSON.stringify(closed)}`);
+				await page.mouse.click(closed.x, closed.y);
+				await page.waitForSelector(`${trigger}[aria-expanded="true"]`);
+				await place("top", "dock");
+				const behindDock = await geometry();
+				assert.ok(behindDock.dockHit && !behindDock.buttonHit, `the dock keeps its hit area: ${JSON.stringify(behindDock)}`);
+				await place("bottom", -24);
+				assert.ok((await geometry()).bottom < 0, "the toggle leaves with the end of the block");
+				await place("top", -240);
+				const pinned = await geometry();
+				assert.ok(Math.abs(pinned.top) < 2 && pinned.buttonHit, `the toggle pins at the transcript edge: ${JSON.stringify(pinned)}`);
+				const contentId = await page.$eval(trigger, button => button.getAttribute("aria-controls"));
+				assert.ok(contentId, "the open toggle controls the Thinking text");
+				await page.mouse.click(pinned.x, pinned.y);
+				await page.waitForSelector(`${trigger}[aria-expanded="false"]`);
+				// Radix removes aria-controls on close, before the CSS exit finishes.
+				await page.waitForFunction(id => !document.getElementById(id)?.getClientRects().length, {}, contentId);
+				await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+				const returned = await geometry();
+				assert.ok(returned.top >= 0 && returned.top < 32 && returned.buttonHit, `collapse leaves the block start reachable: ${JSON.stringify(returned)}`);
+				assert.deepEqual([returned.pageX, returned.pageY], [pinned.pageX, pinned.pageY], "collapse doesn't scroll the page");
+			} finally {
+				await page.close();
+			}
+		});
+		if (smokeCase === "sticky-thinking") return;
 		await t.test("plan marginalia stays inside the log on resize and still opens the plan", async child => {
 			const id = "chat_scroll_plan";
 			const tree = { nodes: [{ id: "a", title: "Short paths" }, { id: "b", title: "Vector spaces" }], edges: [{ from: "a", to: "b" }], version: 1 };
@@ -1303,7 +1377,9 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				}
 			} finally { await page.close(); }
 		});
-		await t.test("narrow transcript wraps long words and scrolls wide math, code, and tables locally", async child => {
+		for (const forceMathFallback of [false, true]) await t.test(forceMathFallback
+			? "inline math stays aligned and reachable without baseline-source"
+			: "narrow transcript wraps long words and scrolls wide math, code, and tables locally", async child => {
 			const id = "chat_narrow_wrapping";
 			const word = "sampletoken".repeat(32);
 			const tableWords = ["thermodynamics", "electrochemistry", "crystallographic", "bioluminescence"];
@@ -1311,7 +1387,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 			const label = String.raw`\text{${"a long synthetic diagram label ".repeat(4).trim()}}`;
 			const brace = String.raw`\overbrace{${label}}^{t}`;
 			const findFormula = String.raw`a = \overbrace{\text{findstart ${"sample diagram label ".repeat(6)} findending}}^{n} + b`;
-			const text = [`A sample token:\n\n${word}`, `A small formula ($x+y$), stays with the text.`, `A bare formula $x = ${label} + y$ follows.`,
+			const text = [`A sample token:\n\n${word}`, `A small formula ($x+y$), stays with the text.`, `A plain formula $x$ stays with the text.`, `A bare formula $x = ${label} + y$ follows.`,
 				`A formula with punctuation ($w = ${brace} + z$), follows.`, `> [!NOTE]\n> A callout with $r = ${brace} + s$ as an example.`, `$$\nw = ${brace} + z\n$$`,
 				`Find either end of this formula (**$${findFormula}$**), using Session Find.`,
 				`\`\`\`js\n  const sample = "${word}";\n\`\`\``, table, prose(12)].join("\n\n");
@@ -1330,6 +1406,61 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.setViewport({ width: 640, height: 1100 });
 				assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
 				await page.waitForFunction(() => document.querySelector('aside.sidebar-motion[aria-hidden="false"]')?.getBoundingClientRect().width >= 288, { timeout: 5000 });
+				if (forceMathFallback) {
+					// Run the shipped fallback in the Chrome harness, not a second copy of
+					// the CSS. This simulates the missing feature, not Safari's engine.
+					const fallbackCss = await page.evaluate(() => {
+						const fallback = [...document.styleSheets]
+							.filter(sheet => !sheet.href || new URL(sheet.href).origin === location.origin)
+							.flatMap(sheet => [...sheet.cssRules])
+							.find(rule => rule instanceof CSSSupportsRule && rule.conditionText.replace(/\s/g, '') === 'not(baseline-source:first)');
+						if (!fallback) throw new Error('Missing inline math baseline fallback in the app stylesheet');
+						const style = document.createElement('style');
+						style.textContent = '.lh-transcript-column * { baseline-source: auto !important; }';
+						document.head.append(style);
+						return [...fallback.cssRules].map(rule => rule.cssText).join('\n');
+					});
+					await assertAppFonts(page, child);
+					await page.evaluate(() => document.fonts.ready.then(() => undefined));
+					const geometry = () => page.$eval(columnSelector, column => {
+						const prose = prefix => [...column.querySelectorAll('p')].find(p => p.textContent.startsWith(prefix));
+						const marker = () => {
+							const span = document.createElement('span');
+							span.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+							return span;
+						};
+						const compare = (insertFirst, insertSecond) => {
+							const first = marker(), second = marker();
+							insertFirst(first);
+							insertSecond(second);
+							const dy = second.getBoundingClientRect().top - first.getBoundingClientRect().top;
+							first.remove();
+							second.remove();
+							return dy;
+						};
+						const bare = prose('A plain formula').querySelector('.katex');
+						const group = prose('A small formula').querySelector('.lh-nobreak');
+						const short = group.querySelector('.katex');
+						const wide = prose('A formula with punctuation').querySelector('.katex');
+						const bases = wide.querySelectorAll('.katex-html > .katex-base');
+						const markFirst = mark => bases[0].prepend(mark);
+						const markLast = mark => bases[bases.length - 1].append(mark);
+						return {
+							bare: compare(mark => bare.before(mark), mark => bare.querySelector('.katex-base').prepend(mark)),
+							group: compare(mark => group.before(mark), mark => short.before(mark)),
+							wrap: compare(markFirst, markLast),
+							closing: compare(markLast, mark => wide.parentNode.append(mark)),
+						};
+					});
+					const before = await geometry();
+					assert.ok(before.bare < -1 && before.group < -1, `without the fallback both formulas sit too high: ${JSON.stringify(before)}`);
+					await page.addStyleTag({ content: fallbackCss });
+					const lines = await geometry();
+					assert.ok(Math.abs(lines.bare) <= 1, `bare inline formula shares the prose baseline: ${lines.bare}px`);
+					assert.ok(Math.abs(lines.group) <= 1, `punctuated inline formula shares the prose baseline: ${lines.group}px`);
+					assert.ok(lines.wrap > 1, 'overwide multi-piece math still wraps before scrolling');
+					assert.ok(Math.abs(lines.closing) <= 1, `closing punctuation stays on the last line: ${lines.closing}px`);
+				}
 				const sizes = await page.$eval(columnSelector, async (column, word) => {
 					await document.fonts.ready;
 					const scroller = column.parentElement.parentElement;
@@ -1370,9 +1501,29 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					wrappedMathScrolls: true, displayMathScrolls: true, calloutMathScrolls: true, optionMathScrolls: true, excess: [0, 0, 0] });
 
 				await page.evaluate(() => window.dispatchEvent(new Event('lh:kbd-find')));
-				const find = page.locator('[aria-label="Find in session"]');
+				const findSelector = '[aria-label="Find in session"]';
+				await page.waitForSelector(findSelector, { visible: true });
+				const typeFindQuery = async query => {
+					// Replace via normal input events; Locator.fill can clear a controlled field silently.
+					await page.$eval(findSelector, input => {
+						input.focus({ preventScroll: true });
+						input.select();
+					});
+					await page.keyboard.type(query);
+					assert.equal(await page.$eval(findSelector, input => input.value), query, "Find input contains the exact query");
+				};
+				for (const phrase of ['formula x stays', 'formula (x+y), stays']) {
+					await typeFindQuery(phrase);
+					await page.waitForFunction(query => {
+						const range = [...(CSS.highlights.get('lh-session-find-active') ?? [])][0];
+						return document.querySelector('[aria-label="Find in session"]')?.value === query &&
+							range?.startContainer.textContent?.slice(range.startOffset) === 'formula ' &&
+							range.endContainer.textContent?.slice(0, range.endOffset) === ' stays' &&
+							range.startContainer.parentElement?.textContent?.startsWith(query.includes('(') ? 'A small formula ' : 'A plain formula ');
+					}, { timeout: 5000 }, phrase);
+				}
 				const ensureVisible = async word => {
-					await find.fill(word);
+					await typeFindQuery(word);
 					try {
 						await page.waitForFunction(query => [...(CSS.highlights.get('lh-session-find-active') ?? [])][0]?.toString() === query, { timeout: 5000 }, word);
 					} catch (error) {

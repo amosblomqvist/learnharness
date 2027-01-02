@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
 import { usePlugins } from "./plugins";
@@ -33,7 +33,7 @@ import {
 	ConversationEmptyState,
 	ConversationScrollButton,
 } from "@/components/ai-elements/conversation";
-import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
+import { Message as UiMessage, MessageContent as UiMessageContent, MessageResponse, type MessageProps, type MessageContentProps } from "@/components/ai-elements/message";
 import { PathText } from "@/components/file-path-chip";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
 import { ToolPartRenderer, transcriptToolPresentation } from "@/components/plugin-renderers";
@@ -51,6 +51,7 @@ import { useAppearance } from "@/components/settings/appearance";
 import { dockContainerMax, layoutFontKey, questionCardGeometry, rootRem, type QuestionLayout } from "@/components/question-layout";
 import { QueuedSteersBody, type QueuedSteerLine } from "@/components/queued-steers";
 import { DictationBar, finishDictation, joinDictation, useDictation, type Dictation } from "@/components/dictation";
+import { DictationNotice } from "@/components/dictation-notice";
 import { TopBarRecordingSign } from "@/components/recording-sign";
 import { useFieldCycle } from "@/components/field-cycle";
 import { useOptionalInteractionLayers } from "./interaction-layers";
@@ -82,7 +83,7 @@ import {
 import { PlanBlock, PlanPopup, SessionPlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { useSessionPlanOpening } from "./session-plan-opening";
-import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
+import { MermaidOverlay, SessionMermaidContext, type SessionImage, type TikzFocus } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
 import { ArrowRightIcon, ListTreeIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
 import type { PlanBlockData } from "@/src/core";
@@ -96,7 +97,9 @@ import { pluginQuestionNeedsReveal, pluginQuestionOccurrenceKey, type PluginSave
 import { questionRendererMatches } from "./plugin-question-slots";
 import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
-import { jumpToSessionTarget, resolveOverviewTarget, SessionMessageNavigation } from "@/components/session-navigation";
+import { historyUnits, unitForPart } from "@/components/history-units";
+import { findReadingPosition, historyWindow, retainDemoRow, TRANSCRIPT_TAIL_TOLERANCE, transcriptScrollEnd, useHistoryViewport, useProgressiveHistory } from "@/components/progressive-history";
+import { historyTarget, jumpToSessionTarget, resolveOverviewTarget, scrollSessionTarget, SessionMessageNavigation } from "@/components/session-navigation";
 import type { OverviewDestination } from "./session-overview-model";
 import { SessionStructureTab, useSessionStructureFilters, useSessionStructurePanel } from "./session-structure-panel";
 import { SelectionToolbar } from "@/components/selection-toolbar";
@@ -104,7 +107,7 @@ import { selectionActionsFor } from "@/components/selection-action-registry";
 import { createCiteAction, type CitationEditTarget } from "@/components/citation-actions";
 import { CitationActionsContext, type CitationActions } from "@/components/citation-chip";
 import { CitationCommentPopover } from "@/components/citation-comment-popover";
-import { revealCitationSource } from "@/components/citation-source";
+import { useCitationSourceReveal } from "@/components/citation-source";
 import { createSideQuestionActions, SideThreadBody, SideThreadPanel, SideThreadPopover } from "@/components/side-thread";
 import { useSideThread, type SideThreadOpenArgs } from "@/components/use-side-thread";
 import type { SlashCommand } from "./slash-commands";
@@ -155,6 +158,10 @@ import {
 } from "@/src/core";
 import { ReadingThinkingField } from "@/components/reading-thinking";
 import { toggleAllDisclosures } from "@/components/disclosure-store";
+
+// Keep Find markers on the existing transcript containers.
+const Message = (props: MessageProps) => <UiMessage {...props} data-session-find-group="" />;
+const MessageContent = (props: MessageContentProps) => <UiMessageContent {...props} data-session-find-group="" />;
 
 /**
  * Width tokens (wave-5 reskin, owner decision): the teaching PROSE spans the
@@ -444,9 +451,16 @@ export function Chat({
 	};
 	const textTarget = (): Extract<PluginSubmissionTarget, { type: "text" }> | undefined => surfaceTarget ? { type: "text", sessionId: chatId, sessionKind: shape, sessionKindId: kind, surfaceTarget, channels: ["content"] } : undefined;
 	const scrollContextRef = useRef<StickToBottomContext | null>(null);
+	const returnToThinkingStart = useCallback((block: HTMLElement) => {
+		const context = scrollContextRef.current;
+		const scroller = context?.scrollRef.current;
+		if (scroller?.contains(block)) scrollSessionTarget(block, scroller, context);
+	}, []);
 	const sourceTextParts = useMemo(() => firstSourceTextParts(messages), [messages]);
 	const newestTurnFrom = newestLearnerTurnFrom(messages);
 	const sideEntries = useMemo(() => sideEntryPoints(nativeMessages, messages), [nativeMessages, messages]);
+	const layout = useMemo(() => historyUnits(messages, sideEntries), [messages, sideEntries]);
+	const { renderFrom, gap, loadOlder: prependHistory, loadFollowing, revealMessage, beginFind, finishFind } = useProgressiveHistory(layout.units);
 
 	// The reattach settled terminal → the sync-and-continue seam (below).
 	setReattachSettled(() => reattachSettledRef.current());
@@ -460,6 +474,7 @@ export function Chat({
 	const [turnInFlight, setTurnInFlight] = useState(initiallyInFlight ?? false);
 	const restoredDemos = useRestoredDemoPanels(canonicalMessages, nativeMessages,
 		!turnInFlight && status === "ready" && reconciliation === "ready", surfaceTarget);
+	const { rows: visibleRows, totalCount } = historyWindow(transcriptRows, layout.units[renderFrom]?.index ?? 0, messages.length, restoredDemos);
 
 	// Session title: click-to-rename (owner, 2026-09-17). Clicking the header
 	// title opens edit mode with everything selected — typing replaces, arrows
@@ -571,7 +586,7 @@ export function Chat({
 			const kindAvailable = canStartModelWork();
 			const pluginQuestion = kindAvailable ? capturePluginQuestionDismissal(pluginDismissal.current.canonicalMessages) : null;
 			const side = sideThreadStateRef.current;
-			const sideRoot = (side?.mode === "panel" ? rightPanelRef.current : sessionFindScopeRef.current)?.querySelector<HTMLElement>('[data-testid="side-thread"]') ?? null;
+			const sideRoot = (side?.mode === "panel" ? rightPanelRef.current : sessionFindScopeRef.current)?.querySelector<HTMLElement>("[data-native-side-thread]") ?? null;
 			const target = escAbortTarget({
 				abortAsk: abortAskRef.current !== null,
 				sideThread: !!side && isShownOnPage(sideRoot, controller) &&
@@ -1175,6 +1190,7 @@ export function Chat({
 		phase: recording.destinationId === "main" ? recording.phase : "idle",
 		active: recording.destinationId === "main" && recording.active,
 		error: recording.destinationId === "main" ? recording.error : null,
+		setupRequest: recording.destinationId === "main" ? recording.setupRequest : null,
 		blocked: recording.destinationId !== "main" && recording.active,
 	};
 	/* When a dictation run ends, the bare composer takes focus (owner
@@ -1191,6 +1207,33 @@ export function Chat({
 	// composer, then its comment popover. The transcript's scroll element
 	// arrives late (StickToBottom attaches it), so it is reported up.
 	const [transcriptElement, setTranscriptElement] = useState<HTMLElement | null>(null);
+	const loadOlderButton = useRef<HTMLButtonElement | null>(null);
+	const loadFollowingButton = useRef<HTMLButtonElement | null>(null);
+	const historyGapStart = useRef<HTMLSpanElement | null>(null);
+	const historyStart = useRef<HTMLSpanElement | null>(null);
+	const { loadOlder, loadOlderFromButton, loadFollowingFromButton, rememberLoadFocus, ignoreScrollEventAt, cancelPendingAnchor, restoreLoadFocus } = useHistoryViewport({
+		scrollElement: transcriptElement, scrollContext: scrollContextRef,
+		loadButton: loadOlderButton, renderFrom, prepend: prependHistory, historyStart,
+		followingButton: loadFollowingButton, gapMarker: historyGapStart, gapStart: gap?.start, fillFollowing: loadFollowing,
+	});
+	const closeFindHistory = useCallback(() => {
+		cancelPendingAnchor();
+		const position = findReadingPosition(transcriptColumnRef.current, transcriptElement);
+		flushSync(() => finishFind(position?.first ?? -1, position?.last ?? -1));
+		if (position?.anchor.isConnected && transcriptElement) {
+			transcriptElement.scrollTop += position.anchor.getBoundingClientRect().top - position.top;
+			ignoreScrollEventAt(transcriptElement.scrollTop);
+		}
+	}, [cancelPendingAnchor, finishFind, transcriptElement, ignoreScrollEventAt]);
+	const revealSourceMessage = useCallback((sourceId: string): boolean => {
+		const target = historyTarget(messages, sourceTextParts, sourceId);
+		if (!target) return false;
+		const unit = unitForPart(layout, target.index, target.part);
+		if (unit >= renderFrom && (!gap || unit < gap.start || unit >= gap.end)) return false;
+		cancelPendingAnchor();
+		revealMessage(unit);
+		return true;
+	}, [messages, sourceTextParts, layout, renderFrom, gap, cancelPendingAnchor, revealMessage]);
 	const [citationEdit, setCitationEdit] = useState<CitationEditTarget | null>(null);
 	const lastCiteInputRef = useRef<HTMLElement | null>(null);
 	const citeInput = useCallback(() => {
@@ -1259,9 +1302,9 @@ export function Chat({
 	const floatSideThread = () => { sideNavigation.current++; floatSideThreadView(); };
 	const revealDockedSideThread = useCallback(() => {
 		const panel = findSurfaceBoundary(surfaceTarget)?.rightPanel;
-		if (!panel || (panel.getSnapshot().active === NATIVE_SIDE_PANEL && panel.getSnapshot().visible) || !panel.getSnapshot().entries.some(entry => entry.id === NATIVE_SIDE_PANEL)) return false;
+		if (!panel || panel.isShown(NATIVE_SIDE_PANEL) || !panel.getSnapshot().entries.some(entry => entry.id === NATIVE_SIDE_PANEL)) return false;
 		panel.select(NATIVE_SIDE_PANEL);
-		const input = panel.region.querySelector<HTMLElement>('[data-testid="side-thread-input"]');
+		const input = panel.region.querySelector<HTMLElement>('[data-native-side-thread] [data-testid="side-thread-input"]');
 		if (isInteractionScopeEligible(input, controller)) input?.focus({ preventScroll: true });
 		return true;
 	}, [surfaceTarget, controller]);
@@ -1287,7 +1330,8 @@ export function Chat({
 		const destinationId = `side:${id}`;
 		const owns = recording.destinationId === destinationId;
 		return { phase: owns ? recording.phase : "idle" as const, active: owns && recording.active,
-			blocked: !owns && recording.active, error: owns ? recording.error : null, levelRef: recording.levelRef,
+			blocked: !owns && recording.active, error: owns ? recording.error : null,
+			setupRequest: owns ? recording.setupRequest : null, clearError: recording.clearError, levelRef: recording.levelRef,
 			toggle: () => recording.toggleFor({ id: destinationId, append: (text) => sideThread.saveDraft(id, joinDictation(sideThread.draftFor(id), text), true) }),
 			finish: () => recording.finishFor(destinationId), controlRef: owns ? recording.controlRef : undefined };
 	};
@@ -1324,28 +1368,29 @@ export function Chat({
 	const router = useRouter();
 	const transcriptElementRef = useRef<HTMLElement | null>(null);
 	transcriptElementRef.current = transcriptElement;
+	const navigateToCitation = useCallback((href: string) => router.push(href), [router]);
+	const openCitationSource = useCitationSourceReveal({
+		transcriptRef: transcriptElementRef,
+		scrollRef: scrollContextRef,
+		currentChatId: chatId,
+		navigate: navigateToCitation,
+		renderFrom: gap ? `${renderFrom}:${gap.start}:${gap.end}` : renderFrom,
+		onMissingTarget: revealSourceMessage,
+		onJumpScroll: ignoreScrollEventAt,
+	});
 	const citationActions = useMemo<CitationActions>(() => ({
 		editComment: (citation, source) => setCitationEdit({ citation, link: source.link, start: source.start, host: source.host, input: source.host.closest<HTMLElement>("[data-file-path-input]") ?? undefined }),
-		openSource: (citation) => {
-			const context = scrollContextRef.current;
-			revealCitationSource({
-				transcript: transcriptElementRef.current,
-				scroll: context ? { scrollRef: context.scrollRef, stopScroll: context.stopScroll } : null,
-				citation,
-				currentChatId: chatId,
-				navigate: (href) => router.push(href),
-			});
-		},
-	}), [chatId, router]);
+		openSource: openCitationSource,
+	}), [openCitationSource]);
 	useEffect(() => {
 		if (dictation.active) {
 			dictationWasActiveRef.current = true;
 		} else if (dictationWasActiveRef.current) {
 			dictationWasActiveRef.current = false;
-			// Do not steal focus from a helper or a newer interaction owner.
-			if (!document.activeElement?.closest('[data-testid="side-thread"]') && !rightPanelOrigin(document.activeElement) && isInteractionScopeEligible(composerInputRef.current, controller)) composerInputRef.current!.focus();
+			// Return after a normal stop, not an asynchronous failure or a move to a helper.
+			if (!dictation.error && !document.activeElement?.closest('[data-testid="side-thread"]') && !rightPanelOrigin(document.activeElement) && isInteractionScopeEligible(composerInputRef.current, controller)) composerInputRef.current!.focus();
 		}
-	}, [dictation.active, controller]);
+	}, [dictation.active, dictation.error, controller]);
 
 	// Jobs never gate the composer (contracts.ts "THE ASYNC PROTOCOL" §4): job
 	// tools resolve with an ack mid-turn, so the learner can interject while
@@ -1524,7 +1569,7 @@ export function Chat({
 	// Figure focus (2026-10-07): the figure card's fullscreen button — same
 	// overlay shell as mermaid, but carrying the raw svg + the card's invert
 	// state so the fullscreen view stays faithful to the toggled card.
-	const [figureFocus, setFigureFocus] = useState<{ svg: string; inverted: boolean } | { image: SessionImage } | null>(null);
+	const [figureFocus, setFigureFocus] = useState<{ svg: string; inverted: boolean } | { image: SessionImage } | { tikz: TikzFocus } | null>(null);
 
 	// Overlay mirrors for the layered-Esc gate (owner 2026-10-04): the
 	// lh:kbd-abort-turn handler reads these at EVENT time — declared here
@@ -1969,9 +2014,24 @@ export function Chat({
 		const context = scrollContextRef.current;
 		const transcript = context?.scrollRef.current;
 		if (!context || !transcript) return;
-		const target = resolveOverviewTarget(transcript, destination);
-		if (target) jumpToSessionTarget(target, transcript, context);
-	}, []);
+		let target = resolveOverviewTarget(transcript, destination);
+		if (!target && (renderFrom > 0 || gap)) {
+			// The outline covers the full session. Mount its exact occurrence
+			// before jumping, without expanding unrelated earlier rows.
+			let unit = -1;
+			for (const [index, row] of messages.entries()) {
+				const part = row.parts.findIndex(p => overviewId(p) === destination.id);
+				if (part < 0 && overviewId(row) !== destination.id) continue;
+				unit = unitForPart(layout, index, Math.max(0, part));
+				break;
+			}
+			if (unit < 0) return;
+			cancelPendingAnchor();
+			flushSync(() => revealMessage(unit));
+			target = resolveOverviewTarget(transcript, destination);
+		}
+		if (target) jumpToSessionTarget(target, transcript, context, ignoreScrollEventAt);
+	}, [messages, layout, overviewId, renderFrom, gap, cancelPendingAnchor, revealMessage, ignoreScrollEventAt]);
 	const transcriptPluginActions = useMemo((): TranscriptPluginActionScope | undefined => {
 		if (!pluginManager || !surfaceTarget) return;
 		const actions = pluginSnapshot.plugins.flatMap(plugin => plugin.phase === "active" && plugin.info.enabled
@@ -2086,12 +2146,12 @@ export function Chat({
 			run: () => { if (!textRef.current.trim()) sendNext(); } },
 	];
 
-	const renderAssistantEntries = (m: LhViewMessage, teach: number | null, liveTail: boolean, groupKey: string): TranscriptEntry[] => {
+	const renderAssistantEntries = (m: LhViewMessage, teach: number | null, liveTail: boolean, groupKey: string, start: number, end: number): TranscriptEntry[] => {
 		const side = sideEntries.get(m.id);
 		const entries: TranscriptEntry[] = [];
 		const teachingCut = (source: LhViewMessage | LhViewPart): TranscriptEntry => ({ key: "teach", kind: "cut", node: <PhaseDivider phase="teach" />,
 			rail: true, descriptor: describeEntry(source, "notice", "teaching") });
-		if (teach === -1) entries.push(teachingCut(m));
+		if (teach === -1 && start === 0) entries.push(teachingCut(m));
 		let thoughts: { key: TranscriptEntry["key"]; stepKey?: TranscriptEntry["key"]; text: string; streaming: boolean; part: LhViewPart }[] = [];
 		let anchors: TranscriptEntry[] = [];
 		let sourceId: string | undefined;
@@ -2110,7 +2170,7 @@ export function Chat({
 				key: `thought:${first.stepKey ?? first.key}`, kind: "work", provisional: !segments.length, rail: true,
 				descriptor: segments[0] && describeEntry(segments[0].part, "thinking", "reasoning", working, "tutor"),
 				node: <Reasoning isStreaming={working}>
-					<ReasoningTrigger />
+					<ReasoningTrigger onPinnedCollapse={returnToThinkingStart} />
 					<ReasoningContent>{segments}</ReasoningContent>
 				</Reasoning>,
 			});
@@ -2145,13 +2205,14 @@ export function Chat({
 			segmentStart = entries.length;
 		};
 
-		for (const [pi, part] of m.parts.entries()) {
+		for (let pi = start; pi < end; pi++) {
+			const part = m.parts[pi]!;
 			if (part.type === "step-start") {
 				sourceId = part.sourceMessageId;
 				sourceStepKey = transcriptIds.part(part) ?? pi;
 				// Structural anchors do not split a reasoning run. The side
 				// control and Teaching cut keep their native segment positions.
-				const segment = side?.get(pi);
+				const segment = pi === start && start > 0 ? undefined : side?.get(pi);
 				if (segment || teach === pi) flushThinking();
 				if (sourceId && !sourceTextParts.has(sourceId)) add({ key: `anchor:${sourceStepKey}`, kind: "anchor", node: <span id={messageAnchorId(sourceId)} data-transcript-anchor="" /> });
 				if (segment) attachSide(segment);
@@ -2170,24 +2231,27 @@ export function Chat({
 			for (const entry of renderAssistantPart(part, transcriptIds.part(part) ?? part.id ?? pi)) add(entry);
 		}
 		flushThinking(true);
-		const tailSegment = side?.get(m.parts.length);
+		const tailSegment = side?.get(end);
 		if (tailSegment) attachSide(tailSegment);
 		return entries;
 	};
 
-	const renderTranscriptMessage = (m: LhViewMessage, index?: number): TranscriptGroup => {
+	const renderTranscriptMessage = (m: LhViewMessage, index: number | undefined, unit?: number, teach: number | null = null): TranscriptGroup => {
 		const mi = index ?? -1;
-		const key = transcriptIds.group(m, mi);
+		const groupKey = transcriptIds.group(m, mi);
+		const bounds = unit === undefined ? undefined : layout.units[unit];
+		const start = bounds?.start ?? 0, end = bounds?.end ?? m.parts.length;
+		const key = start ? `step:${JSON.stringify([groupKey, transcriptIds.part(m.parts[start]!) ?? start])}` : groupKey;
 		const older = mi < newestTurnFrom ? "" : undefined;
 		if (m.role !== "user") {
 			// Teaching first begins at the node-tagged quiz's provider step,
 			// not above the earlier PlanBlock if both are in the same group.
-			const teach = transcriptTeachingCut(m, mi, phases);
 			return {
-				key, actionRail: m.role === "assistant", entries: renderAssistantEntries(m, teach, status === "streaming" && mi === messages.length - 1, key),
+				key, actionRail: m.role === "assistant", entries: renderAssistantEntries(m, teach, status === "streaming" && mi === messages.length - 1 && end === m.parts.length, groupKey, start, end),
 				wrap: (nodes, visible) => <Message from="assistant" className="lh-transcript-flow lh-transcript-assistant" data-transcript-row={visible ? "" : undefined}
 					data-older-transcript-row={visible ? older : undefined} data-transcript-anchor={visible ? undefined : ""}>
-					<MessageContent className={`lh-transcript-flow w-full${visible ? "" : " overflow-visible"}`} data-transcript-anchor={visible ? undefined : ""}>{nodes}</MessageContent>
+					{/* Clip, not hidden: a hidden row is a scroll container and would pin an open Thinking toggle in place. */}
+					<MessageContent className={`lh-transcript-flow w-full ${visible ? "overflow-clip" : "overflow-visible"}`} data-transcript-anchor={visible ? undefined : ""}>{nodes}</MessageContent>
 				</Message>,
 			};
 		}
@@ -2252,8 +2316,41 @@ export function Chat({
 		return learner;
 	};
 
+	const groups: TranscriptGroup[] = [];
+	let startMarker = false, gapMarker = false, gapButton = false;
+	for (const row of visibleRows) {
+		const { message, index } = row;
+		if (index === undefined) { groups.push(renderTranscriptMessage(message, index)); continue; }
+		const keep = retainDemoRow(row, restoredDemos);
+		const end = layout.offsets[index + 1]!;
+		const teach = transcriptTeachingCut(message, index, phases);
+		for (let unit = keep ? layout.offsets[index]! : Math.max(renderFrom, layout.offsets[index]!); unit < end; unit++) {
+			if (renderFrom > 0 && unit >= renderFrom && !startMarker) {
+				startMarker = true;
+				// An older live demo may appear before the contiguous window.
+				groups.push({ key: "history:window-start", entries: [{ key: "start", kind: "anchor", node:
+					<span ref={historyStart} aria-hidden="true" className="h-0" data-transcript-anchor="" /> }] });
+			}
+			if (gap && unit >= gap.start && !gapMarker) {
+				gapMarker = true;
+				// A running demo may sit between the insertion point and the button.
+				groups.push({ key: "history:gap-start", entries: [{ key: "start", kind: "anchor", node:
+					<span ref={historyGapStart} aria-hidden="true" className="h-0" data-transcript-anchor="" /> }] });
+			}
+			if (gap && unit >= gap.start && unit < gap.end && !keep) continue;
+			if (gap && unit >= gap.end && !gapButton) {
+				gapButton = true;
+				groups.push({ key: "history:following", entries: [{ key: "load", kind: "cut", node:
+					<button ref={loadFollowingButton} type="button" onClick={loadFollowingFromButton} onFocus={rememberLoadFocus} data-history-load="" data-session-find-exclude="" className="self-center rounded-sm px-2 py-1 font-ui text-xs text-muted-foreground hover:text-foreground focus-visible:outline-primary">
+						Load following messages
+					</button> }] });
+			}
+			groups.push({ ...renderTranscriptMessage(message, index, unit, teach), historyUnit: unit });
+		}
+	}
+
 	const transcriptTail: TranscriptEntry[] = [];
-	if (messages.length === 0 && !busy) transcriptTail.push({ key: "empty", kind: "block", node: <ConversationEmptyState
+	if (totalCount === 0 && !busy) transcriptTail.push({ key: "empty", kind: "block", node: <ConversationEmptyState
 		title="New session" description="The teacher will open by probing what you already know." /> });
 	// These cues use the spacing of reasoning but may disappear without
 	// leaving a row, so neither can commit a rule.
@@ -2281,6 +2378,7 @@ export function Chat({
 				openMermaid: setMermaidFocus,
 				openFigure: (svg, inverted) => setFigureFocus({ svg, inverted }),
 				openImage: image => setFigureFocus({ image }),
+				openTikz: tikz => setFigureFocus({ tikz }),
 			}}
 		>
 		<JobsContext.Provider value={jobs}>
@@ -2419,14 +2517,21 @@ export function Chat({
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
 
-				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
+				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} history={{ renderFrom, gapStart: gap?.start, loadMore: loadOlder, begin: beginFind, finish: closeFindHistory, loadButton: loadOlderButton, followingButton: loadFollowingButton, restoreLoadFocus }} />
 				<div ref={sessionFindScopeRef} data-page-main-body="" className="lh-chat-session-layout relative flex min-h-0 flex-1">
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
-					<SessionMessageNavigation />
+					<SessionMessageNavigation onMissingTarget={revealSourceMessage} onJumpScroll={ignoreScrollEventAt} />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
-					<ConversationContent scrollClassName="relative" className="min-h-full gap-0 p-0" style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
-						<div ref={transcriptColumnRef} data-session-find-root="" className={`${COLUMN} lh-transcript-flow flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col pt-4`}>
-							{renderTranscriptFlow([...transcriptRows.map(({ message, index }) => renderTranscriptMessage(message, index)), { key: "session-tail:", entries: transcriptTail }], transcriptPluginActions)}
+					{/* Keep the sticky Thinking heading above copy buttons but behind the dock. */}
+					<ConversationContent scrollClassName="relative isolate" className="min-h-full gap-0 p-0" style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
+						<div ref={transcriptColumnRef} data-session-find-root="" data-session-find-transcript="" className={`${COLUMN} lh-transcript-flow flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col pt-4`}>
+							{renderFrom > 0 && (
+								<button ref={loadOlderButton} type="button" onClick={loadOlderFromButton} onFocus={rememberLoadFocus} data-history-load="" data-session-find-exclude=""
+									className="self-center rounded-sm px-2 py-1 font-ui text-xs text-muted-foreground hover:text-foreground focus-visible:outline-primary">
+									Load earlier messages
+								</button>
+							)}
+							{renderTranscriptFlow([...groups, { key: "session-tail:", entries: transcriptTail }], transcriptPluginActions)}
 						</div>
 
 						{/* The dock's reserved tail (DockOverlay reports its height):
@@ -2503,6 +2608,7 @@ export function Chat({
 					pricing={pricing}
 					onReserve={reportDockReserve}
 					dictationSlot={<DictationBar dictation={dictation} disabled={pluginOwnsDock && (pluginDismissOnly || !pluginMicAvailable)} />}
+					dictationNotice={<DictationNotice {...dictation} />}
 					dictationCancel={dictation.cancel}
 					queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
 					setupCta={
@@ -2603,8 +2709,9 @@ export function Chat({
 				)}
 				{figureFocus !== null && (
 					<MermaidOverlay
+						key={"tikz" in figureFocus ? `tikz-${figureFocus.tikz.instance}` : undefined}
 						{...figureFocus}
-						onClose={() => setFigureFocus(null)}
+						onClose={() => setFigureFocus(current => current === figureFocus ? null : current)}
 					/>
 				)}
 				{planOpen && (surfaceTarget
@@ -2666,6 +2773,7 @@ export function Chat({
 		    closable by design — the gate is the server, not this modal). */}
 		<SetupDialog
 			open={setupOpen}
+			returnFocusFallback={composerInputRef.current ?? undefined}
 			onClose={() => setSetupOpen(false)}
 			onDone={() => {
 				setSetupOpen(false);
@@ -2837,6 +2945,7 @@ export function DockOverlay({
 	plan,
 	onOpenPlan,
 	dictationSlot,
+	dictationNotice,
 	dictationCancel,
 	setupCta,
 	queuedSteers,
@@ -2913,6 +3022,7 @@ export function DockOverlay({
 	/** The dictation strip (STT wave): rendered in the stats bar's middle
 	 *  slot — the mic button + live meter (components/dictation.tsx). */
 	dictationSlot?: React.ReactNode;
+	dictationNotice?: React.ReactNode;
 	/** Esc in a pending question's field stops dictation (the strip is the
 	 *  stats bar's; the stop belongs to the page-owned hook, threaded down). */
 	dictationCancel?: () => void;
@@ -2924,7 +3034,7 @@ export function DockOverlay({
 	setupCta?: React.ReactNode;
 }) {
 	const controller = useOptionalInteractionLayers();
-	const { isAtBottom, scrollToBottom, scrollRef } = useStickToBottomContext();
+	const { isAtBottom, scrollToBottom, scrollRef, state: stickyScroll } = useStickToBottomContext();
 	// Render-fresh bottom state (flicker round): the arrival block below reads
 	// it DURING RENDER — the same value the after-paint effect used to read a
 	// frame too late. Assigned per render like the other refs below.
@@ -3012,6 +3122,7 @@ export function DockOverlay({
 	const viewportRef = useRef<HTMLDivElement>(null);
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const shellRef = useRef<HTMLDivElement>(null);
+	const statusRef = useRef<HTMLDivElement>(null);
 	const contentRef = useRef<HTMLDivElement>(null);
 	const mode = pluginQuestion ? `plugin-question:${pendingId}` : unreadablePlugin ? "unreadable-plugin-question" : pending
 		? `question:${pending.key}`
@@ -3189,7 +3300,32 @@ export function DockOverlay({
 	const stateKey = dockStateKey(mode, ownsDock, expanded);
 	const heightMorphRef = useRef<ReturnType<typeof createDockMorph> | null>(null);
 	if (!heightMorphRef.current) heightMorphRef.current = createDockMorph();
-	const retargetOpening = useCallback(() => heightMorphRef.current?.retarget(stateKey), [stateKey]);
+	const transcriptLayout = useRef<{ element: HTMLElement; width: number; top: number; end: number; escaped: boolean } | null>(null);
+	const readTranscriptLayout = useCallback((measureWidth: boolean) => {
+		const element = scrollRef.current;
+		if (!element) { transcriptLayout.current = null; return; }
+		const width = element.clientWidth;
+		const before = transcriptLayout.current;
+		const widthChanged = before?.element === element && before.width !== width;
+		// Scroll and content resize may arrive first. Only the dock layout
+		// callback consumes width-change evidence; other callers refresh the
+		// snapshot at the same width (including content growth without scroll).
+		if (!measureWidth && widthChanged) return;
+		const end = transcriptScrollEnd(element);
+		const top = element.scrollTop;
+		if (before && widthChanged && Math.abs(before.end - before.top) <= TRANSCRIPT_TAIL_TOLERANCE
+			&& Math.abs(top - before.top) <= 0.5 && (!stickyScroll.escapedFromLock || before.escaped)
+			&& end - top > TRANSCRIPT_TAIL_TOLERANCE) {
+			// Rewrapping is not reply growth. Stay at the physical tail before
+			// paint without restarting or cancelling the library's stream spring.
+			stickyScroll.scrollTop = end;
+		}
+		transcriptLayout.current = { element, width, end, top: element.scrollTop, escaped: stickyScroll.escapedFromLock };
+	}, [scrollRef, stickyScroll]);
+	const onDockLayout = useCallback(() => {
+		readTranscriptLayout(true);
+		heightMorphRef.current?.retarget(stateKey);
+	}, [readTranscriptLayout, stateKey]);
 	useIsoLayoutEffect(() => () => heightMorphRef.current?.dispose(), []);
 	// Mid-width-morph block heights are not settled; the morph's finish
 	// offers the natural height instead (measureBlock below).
@@ -3197,11 +3333,11 @@ export function DockOverlay({
 		if (!widthMorphRef.current?.animating()) offer(blockH);
 	}, [offer]);
 	useDockHeight({
-		scrollRef, blockRef, viewportRef, bodyRef, shellRef, contentRef,
+		scrollRef, blockRef, viewportRef, bodyRef, shellRef, statusRef, contentRef,
 		// The two-column row replaces the question scroll area as the
 		// height-variable region: reconnect the observers when it swaps.
 		expanded, enabled: ownsDock, mode: `${mode}:${questionLayout?.kind ?? "default"}`, onScrollbarInset: reportScrollbarInset, onHeight: offerSettled,
-		onLayout: retargetOpening,
+		onLayout: onDockLayout,
 	});
 
 	// GROWTH MUTE (owner round, 2026-10-05 — the generation churn): during a
@@ -3219,13 +3355,14 @@ export function DockOverlay({
 		if (!el || !content) return;
 		let prevH = content.getBoundingClientRect().height;
 		const ro = new ResizeObserver(() => {
+			readTranscriptLayout(false);
 			const h = content.getBoundingClientRect().height;
 			if (h > prevH + 0.5) growthAtRef.current = Date.now();
 			prevH = Math.max(prevH, h);
 		});
 		ro.observe(content);
 		return () => ro.disconnect();
-	}, [scrollRef]);
+	}, [readTranscriptLayout, scrollRef]);
 
 	// Wheel over the dock must still scroll the transcript (owner, scroll
 	// round 2): the overlay is a SIBLING of the scroller, so the browser's
@@ -3288,6 +3425,7 @@ export function DockOverlay({
 		const el = scrollRef.current;
 		if (!el) return;
 		const onScroll = () => {
+			readTranscriptLayout(false);
 			if (!pendingRef.current) return;
 			// Resize mute (owner, resize round): a geometry change re-clamps
 			// scrollTop and the browser emits the clamp as a scroll event —
@@ -3314,7 +3452,7 @@ export function DockOverlay({
 		};
 		el.addEventListener("scroll", onScroll, { passive: true });
 		return () => el.removeEventListener("scroll", onScroll);
-	}, [scrollRef, scrollToBottom]);
+	}, [readTranscriptLayout, scrollRef, scrollToBottom]);
 
 	// The settled block height (gradient excluded), offered to the spacer.
 	// Only ever called with NATURAL heights — never the animated mid-morph
@@ -3366,9 +3504,10 @@ export function DockOverlay({
 		<div className="lh-chat-dock-overlay pointer-events-none absolute bottom-0" style={{ "--lh-dock-scrollbar-inset": `${sbInset}px` } as CSSProperties}>
 			<div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
 			<div ref={blockRef} className="relative bg-background pb-5">
-				<div ref={dockRef} data-dock-width={adaptedW ?? undefined} className={DOCK} style={adaptedW ? { maxWidth: adaptedW } : undefined}>
+				<div data-dictation-scope="" ref={dockRef} data-dock-width={adaptedW ?? undefined} className={DOCK} style={adaptedW ? { maxWidth: adaptedW } : undefined}>
 					<div ref={viewportRef} data-dock-viewport="" className="pointer-events-auto">
 					<div ref={bodyRef}>
+					{dictationNotice}
 					{setupCta}
 					{reconciliation === "failed" && <div role="alert" className="mb-2 rounded-2xl border bg-card px-4 py-3 text-sm">Could not sync the saved session. <Button type="button" variant="ghost" onClick={onRetrySync}>Retry syncing</Button></div>}
 					{/* The queued-steer indicator (owner spec 2026-10-03): quiet
@@ -3400,7 +3539,7 @@ export function DockOverlay({
 						/>
 					)}
 					<div ref={shellRef} data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
-						{preparationStatus}
+						{mode.startsWith("practice:") ? <div ref={statusRef} className="flow-root">{preparationStatus}</div> : preparationStatus}
 						{/* Include descendant margins (notably practice thinking's
 						    bottom margin) in the natural content measurement. */}
 						<div

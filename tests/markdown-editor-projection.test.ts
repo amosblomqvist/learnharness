@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { projectMarkdown, renderSpans } from "../src/markdown.ts";
+import { projectMarkdown, renderSpans } from "../components/markdown-editor/markdown.ts";
 
 test("maps parsed heading, inline code/math, display math, Mermaid and table to exact source offsets", () => {
   const lines = ["# Title ###  ", "Intro 🚀 with `a$b` and $a^2$.", "$$\na + b\n$$", "~~~mermaid\nflowchart LR\nA-->B\n~~~", "| A | B |\n|---|---|\n| 1 | 2 |"];
@@ -76,6 +76,18 @@ test("layout metadata tracks quotation, list depth, ordered markers and explicit
     [1, 1, "bullet", 1, 1, "> - "],
   ]);
   for (const { from, text: line } of lines) assert.equal(text.slice(from, from + line.length), line);
+});
+
+test("keeps block spans from swallowing a following line", () => {
+  for (const quote of ["> ```js\n> x\n", "> $$\n> x\n"]) {
+    const list = "- a";
+    const text = quote + list;
+    const { spans } = projectMarkdown(text);
+    assert.deepEqual(spans.map(({ kind, from, to, source }) => [kind, from, to, source]), [
+      ["blockquote", 0, quote.length, quote],
+      ["list", quote.length, text.length, list],
+    ]);
+  }
 });
 
 test("projects exact complete fence bodies and gives only code and revealed diagrams code layout", () => {

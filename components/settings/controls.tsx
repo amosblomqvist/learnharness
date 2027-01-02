@@ -127,7 +127,9 @@ export function SettingsSegmentedControl<T extends string>({ label, options, val
 	</div>;
 }
 
-/** The on/off switch — a plain button in the switch role. */
+/** The on/off switch — a plain button in the switch role. Disabled uses
+ *  aria-disabled, not native disabled: callers disable it while a click saves,
+ *  and browsers drop focus from a natively disabled button (issue #1272). */
 export function Toggle({
 	checked,
 	disabled,
@@ -155,9 +157,9 @@ export function Toggle({
 			aria-checked={checked}
 			aria-label={label}
 			{...(title ? { title } : {})}
-			disabled={disabled}
+			aria-disabled={disabled || undefined}
 			data-testid={`toggle-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
-			onClick={() => onChange(!checked)}
+			onClick={() => { if (!disabled) onChange(!checked); }}
 			className={cn(
 				"relative h-4.5 w-8 shrink-0 rounded-full border border-border transition-colors",
 				// Owner (2026-09-20): on is a gray track with a WHITE disc (a full-white

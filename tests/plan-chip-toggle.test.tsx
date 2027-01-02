@@ -3,6 +3,7 @@ import React, { act } from "react";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Chat } from "../components/chat.tsx";
+import { findCurrentSurfaceBoundary } from "../components/plugin-surface-targets.ts";
 import type { PlanTree } from "../src/core/contracts.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import { planBlocksFor } from "../src/core/plan-blocks.ts";
@@ -54,7 +55,7 @@ function createPlanMessages(): LhMessage[] {
 	return [...turn, ...planBlocksFor([], turn, TREE, turn)];
 }
 
-test("clicking the Plan chip toggles the plan popup and aria-expanded state", async () => {
+test("the Plan chip toggles the popup, updates aria-expanded, and reopens in the preferred place", async () => {
 	const messages = createPlanMessages();
 	const savedObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
 	Object.assign(globalThis, {
@@ -189,6 +190,27 @@ test("clicking the Plan chip toggles the plan popup and aria-expanded state", as
 		});
 		assert.equal(popup(), null, "Escape should close plan-popup");
 		assert.equal(chip()!.getAttribute("aria-expanded"), "false");
+
+		const panel = findCurrentSurfaceBoundary(doc)?.rightPanel;
+		assert.ok(panel);
+		const docked = () => popup()?.closest("[data-right-panel]") === panel.region;
+		await fixture.click(chip()!);
+		await fixture.click(popup()!.querySelector<HTMLButtonElement>("[data-page-widget-pin]")!);
+		assert.equal(docked(), true);
+		await fixture.click(chip()!);
+		assert.equal(popup(), null);
+		assert.deepEqual(panel.getLayout().entries, []);
+		await act(async () => panel.setNarrow(true));
+		await fixture.click(chip()!);
+		assert.ok(popup() && !docked(), "a narrow panel falls back to the cover");
+		await fixture.click(closeBtn()!);
+		await act(async () => panel.setNarrow(false));
+		await fixture.click(chip()!);
+		assert.equal(docked(), true, "the cover fallback did not forget the Pin choice");
+		await fixture.click(panel.region.querySelector<HTMLButtonElement>("[data-right-panel-unpin]")!);
+		await fixture.click(closeBtn()!);
+		await fixture.click(chip()!);
+		assert.ok(popup() && !docked(), "explicit Unpin changes the next opening");
 	} finally {
 		await fixture?.close();
 		if (savedObserver) Object.defineProperty(globalThis, "ResizeObserver", savedObserver);

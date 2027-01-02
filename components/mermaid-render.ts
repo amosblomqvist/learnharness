@@ -29,7 +29,7 @@
  * - Invalid or untrusted TeX falls back cleanly to literal `$$...$$` text.
  */
 
-import { render, type MathMarkup, type TextMeasurer } from "pele";
+import { PeleError, render, type MathMarkup, type TextMeasurer } from "pele";
 import temml from "temml";
 
 /** The chart's base font size (px) — pele sizes text relative to this, so
@@ -130,8 +130,51 @@ export function resolvedChartFont(el?: Element | null): string | undefined {
 	return family;
 }
 
-/** Synchronously render one Mermaid-syntax chart source to an SVG string. */
+/** Recover `A->>B: text; Name: more text` when Pele has taken Name for an
+ *  actor and points at its colon, expecting an arrow. Change only that one
+ *  delimiter, not other statements on the line or elsewhere in the chart. */
+function escapeSequenceMessageSemicolon(chart: string, error: unknown): string | null {
+	if (!(error instanceof PeleError) || error.code !== "syntax" || error.type !== "sequence") return null;
+	const diagnostic = error.message.slice(error.message.lastIndexOf("\n") + 1);
+	if (!diagnostic.startsWith("Expecting 'SOLID_OPEN_ARROW', ") || !diagnostic.endsWith(", got 'TXT'")) return null;
+
+	const lines = chart.split("\n");
+	const index = error.line - 1;
+	const line = lines[index];
+	const colon = error.column - 1;
+	// The continuation must be plain prose up to the next statement boundary.
+	// For example, `B: ->>A: text` could be an attempted arrow, not label text.
+	if (line === undefined || !/^:[ \t]+\p{L}[\p{L}\p{M}\p{N}\t ,.!?'"()]*(?:;|\r?$)/u.test(line.slice(colon))) return null;
+	const boundary = /;[ \t]+[A-Za-z]\w*$/.exec(line.slice(0, colon));
+	if (!boundary) return null;
+
+	// Require a simple message from the start of the line to the reported
+	// break. With an earlier raw separator we cannot assume that this is
+	// still the same message. Existing Mermaid entities are not separators.
+	const message = line.slice(0, boundary.index);
+	if (!/^[ \t]*\w+[ \t]*--?>>[ \t]*\w+[ \t]*:[ \t]*\S/.test(message) || message.replace(/#\w+;/g, "").includes(";")) return null;
+	lines[index] = message + "#59;" + line.slice(boundary.index + 1);
+	return lines.join("\n");
+}
+
+/** Render the authored source first; retry only the recognized sequence error. */
 export function renderMermaid(chart: string, fontFamily?: string, idPrefix?: string): DiagramRenderResult {
+	try {
+		return { svg: renderChart(chart, fontFamily, idPrefix), error: null };
+	} catch (error) {
+		const escaped = escapeSequenceMessageSemicolon(chart, error);
+		if (escaped !== null) {
+			try {
+				return { svg: renderChart(escaped, fontFamily, idPrefix), error: null };
+			} catch {
+				// Report the error against the authored source, not the retry.
+			}
+		}
+		return { svg: null, error: error instanceof Error ? error.message : String(error) };
+	}
+}
+
+function renderChart(chart: string, fontFamily?: string, idPrefix?: string): string {
 	let probe: HTMLDivElement | null = null;
 	try {
 		const canMeasure = Boolean(fontFamily) && typeof document !== "undefined" && Boolean(document.body);
@@ -161,10 +204,7 @@ export function renderMermaid(chart: string, fontFamily?: string, idPrefix?: str
 		const options = fontFamily
 			? { ...PELE_RENDER_OPTIONS, fontFamily, math, ...(safePrefix ? { idPrefix: safePrefix } : {}) }
 			: { ...PELE_RENDER_OPTIONS, measurer: SSR_MEASURER, math, ...(safePrefix ? { idPrefix: safePrefix } : {}) };
-		const { svg } = render(chart, options);
-		return { svg, error: null };
-	} catch (error) {
-		return { svg: null, error: error instanceof Error ? error.message : String(error) };
+		return render(chart, options).svg;
 	} finally {
 		(probe as HTMLDivElement | null)?.remove();
 	}

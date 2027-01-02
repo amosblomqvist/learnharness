@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { memo, useEffect, useRef, useState, type CSSProperties } from "react";
 import { ConfidenceReadout } from "@/components/confidence-rail";
 import { AnsweredOptionRow, ANSWERED_OPTION_LIST } from "@/components/question-option-presentation";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -33,9 +33,10 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 
 type AnsweredCardProps = { answer: QuestionAnswerData; input?: unknown; toolCallId?: string; toolName?: string };
 
-export function AnsweredCard(props: AnsweredCardProps) {
+/** Memoized: the chat renders on every stream update, and each card re-parses its question. */
+export const AnsweredCard = memo(function AnsweredCard(props: AnsweredCardProps) {
 	return props.answer.dismissed ? <DismissedNativeQuestionCard {...props} /> : <AnsweredQuestion {...props} />;
-}
+});
 
 /**
  * Static rendering of an answered question (tool part in `output-available`).
@@ -205,7 +206,7 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 							data-testid="answered-other"
 							className="flex items-center gap-2 rounded-lg border border-primary bg-accent px-3 py-1.5"
 						>
-							<span>“<PathText text={answer.other} />”</span>
+							<span className="whitespace-pre-wrap">“<PathText text={answer.other} />”</span>
 						</div>
 					)}
 				</div>
