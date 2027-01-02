@@ -246,6 +246,9 @@ class ClaudeTurn {
 					content: this.output.content.length, intents: this.intents.length,
 					stopReason: this.output.stopReason, rejectedSendToUser: this.rejectedSendToUser,
 				};
+				// A CLI retry can start another message in this Pi response. Keep
+				// the split across partial deltas, but never borrow it across messages.
+				delete this.output.usage.cacheWrite1h;
 				this.updateUsage(event.usage);
 				this.start();
 				return;
