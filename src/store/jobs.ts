@@ -111,7 +111,7 @@ function listJobs(chatId: string): JobRecord[] {
 	}
 }
 
-/** One scan for the activity feed, with the same ordering and read policy per chat. */
+/** One scan for several chats, with the same ordering and read policy as listJobs. */
 function listJobsByChat(chatIds: readonly string[]): Map<string, JobRecord[]> {
 	const grouped = new Map<string, JobRecord[]>();
 	if (!chatIds.length) return grouped;
