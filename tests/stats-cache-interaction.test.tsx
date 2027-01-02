@@ -50,9 +50,10 @@ test("cache hit rate appears only inside expanded session stats, follows the ses
 	const statsDetail = () => document.querySelector('[data-testid="stats-detail"]');
 	const cacheRow = () => statsDetail()?.querySelector('[data-testid="stats-cache-hit-rate"]') ?? null;
 	const summary = () => host.querySelector<HTMLButtonElement>('[data-testid="stats-summary"]')!;
+	const figures = () => summary().querySelector(".lh-composer-stats-full")?.textContent;
 	try {
 		await act(async () => render([turn(900)]));
-		const collapsedSummary = summary().textContent;
+		const collapsedSummary = figures();
 		assert.equal(collapsedSummary, "42k·—");
 		assert.equal(cacheRow(), null);
 		assert(!host.textContent?.includes("Cache hit rate"), "no new chip in the collapsed bar");
@@ -66,7 +67,7 @@ test("cache hit rate appears only inside expanded session stats, follows the ses
 		assert.equal(statsDetail(), detail, "pointerdown inside the portaled panel stays open");
 		const labels = [...detail.querySelectorAll(".flex.justify-between > span:first-child")].map((el) => el.textContent);
 		assert.deepEqual(labels.slice(0, 3), ["Context (last call)", "Total cost", "Cache hit rate"]);
-		assert.equal(summary().textContent, collapsedSummary);
+		assert.equal(figures(), collapsedSummary);
 
 		// A view may open asynchronously with no outside pointerdown. It must
 		// cover the stats portal as well as its originating native controls.
@@ -84,7 +85,7 @@ test("cache hit rate appears only inside expanded session stats, follows the ses
 
 		await act(async () => render([turn(900), { ...turn(0), id: "second", messageId: "second" }]));
 		assert.equal(cacheRow()?.textContent, "Cache hit rate81.8%", "session totals, not the last request or mean percentages");
-		assert.equal(summary().textContent, collapsedSummary);
+		assert.equal(figures(), collapsedSummary);
 
 		for (const turns of [[], [turn(undefined, undefined)], [turn(0)], [turn(0, 900)]]) {
 			await act(async () => render(turns));
@@ -95,7 +96,7 @@ test("cache hit rate appears only inside expanded session stats, follows the ses
 		await act(async () => summary().click());
 		assert.equal(statsDetail(), null);
 		assert.equal(cacheRow(), null);
-		assert.equal(summary().textContent, collapsedSummary);
+		assert.equal(figures(), collapsedSummary);
 
 		await act(async () => summary().click());
 		await act(async () => summary().dispatchEvent(new dom.window.Event("pointerdown", { bubbles: true })));

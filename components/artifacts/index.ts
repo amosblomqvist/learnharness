@@ -1,10 +1,10 @@
 import type { ComponentType } from "react";
-import type { ArtifactPartProps, LhViewPart } from "@/src/core";
+import type { ArtifactPartProps, PluginTranscriptEntry } from "@/src/core";
 import { showsToolDispatch } from "@/components/artifacts/dispatch-card";
 import { DemoCard } from "@/components/artifacts/demo-card";
 import { JobCard, PdfJobCard } from "@/components/artifacts/job-card";
 import { VisualCard } from "@/components/artifacts/visual-card";
-import { ImageCard, showsImageArtifact } from "@/components/artifacts/image-card";
+import { ImageCard } from "@/components/artifacts/image-card";
 import { ProbeDoneCard } from "@/components/artifacts/probe-done-card";
 import { ToolCallCard } from "@/components/artifacts/tool-call-card";
 import { ProblemCard, ConcludeCard } from "@/components/practice-cards";
@@ -56,8 +56,19 @@ export const artifactRenderers: Record<string, ComponentType<ArtifactPartProps>>
 	list_propositions: ToolCallCard,
 };
 
-export function artifactToolDisplay(Builtin: ComponentType<ArtifactPartProps>, part: LhViewPart): "plain-tool" | "visible" {
-	if (Builtin === ToolCallCard || (Builtin === ImageCard && !showsImageArtifact(part))) return "plain-tool";
-	if ((Builtin === JobCard || Builtin === PdfJobCard || Builtin === DemoCard || Builtin === VisualCard) && !showsToolDispatch(part)) return "plain-tool";
-	return "visible";
+function isDispatchArtifact(Builtin: ComponentType<ArtifactPartProps>) {
+	return Builtin === JobCard || Builtin === PdfJobCard || Builtin === DemoCard || Builtin === VisualCard;
+}
+
+export function showsSettledArtifact(Builtin: ComponentType<ArtifactPartProps>, part: { state?: string }) {
+	return !isDispatchArtifact(Builtin) || showsToolDispatch(part);
+}
+
+export function artifactTranscriptKind(Builtin: ComponentType<ArtifactPartProps>): "work" | "block" {
+	return Builtin === ToolCallCard || isDispatchArtifact(Builtin) ? "work" : "block";
+}
+
+export function artifactTranscriptEntryKind(Builtin: ComponentType<ArtifactPartProps>): PluginTranscriptEntry["kind"] {
+	if (Builtin === ProblemCard || Builtin === ConcludeCard) return "problem";
+	return Builtin === ToolCallCard ? "tool" : "artifact";
 }

@@ -25,11 +25,13 @@ import {
 	measuredContextTokens,
 	newAnswerResult,
 	newNextMessage,
-	newProblemDismissedMarker,
+	newProblemDismissedMarker, newSelectedPracticeDismissedMarker,
 	newThinkingMessage,
 	newUserMessage,
 	projectView,
+	continueTranscriptSource,
 	sendToUserText,
+	writeAheadDismissalConcludeIndex,
 	type ChatInput,
 	type LhMarkerMessage,
 	type LhMessage,
@@ -42,12 +44,18 @@ import {
 } from "../src/core";
 
 import { copyImmutableData, pendingPluginQuestionOf, pluginQuestionCallsOf } from "../src/core/index.ts";
-import { pluginQuestionOccurrenceKey, samePluginQuestionOccurrence, type PluginQuestionAnswerState, type PluginQuestionSnapshot, type PluginQuestionOccurrence } from "../src/core/index.ts";
+import { pluginQuestionOccurrenceKey, samePluginQuestionOccurrence, type PluginQuestionAnswerState, type PluginSavedQuestionSnapshot, type PluginQuestionOccurrence } from "../src/core/index.ts";
 
-import type { PluginProblemSnapshot, PluginProblemSubmissionState } from "../src/core/index.ts";
+import type { PluginSavedProblemSnapshot, PluginProblemSubmissionState } from "../src/core/index.ts";
 import { ClipboardImageDraft } from "./clipboard-images";
+import { bindStoredReadContents } from "./stored-read-images";
+import { sessionKindRefusal, type SessionKindAdmission } from "./session-kind-admission";
+import { hasUnchangedTranscriptPrefix, isPlayableDemoSteer, keepAssistantTranscriptMounts } from "./transcript-entry-identity";
 
 type NativeQuestionDraft = QuestionDraft & { clipboard?: ClipboardImageDraft };
+class SessionKindUnavailableError extends Error {
+	constructor(reason: string, readonly refused?: (reason: string) => void) { super(reason); }
+}
 
 export interface PluginProblemAvailability { problemId: string; status: "available" | "unavailable" }
 export interface PluginProblemDraft { submission: PluginProblemSubmissionState; thinking: string }
@@ -64,7 +72,8 @@ export interface SessionRecordSnapshot {
 export type SessionStatsSnapshot = Pick<SessionRecordSnapshot, "turns" | "pricing">;
 
 export interface SessionRecordReadOptions {
-	adoption?: "replace" | "append" | "none";
+	/** A pre-replay replacement keeps already-visible demo cards mounted. */
+	adoption?: "replace" | "append" | "replay" | "none";
 	signal?: AbortSignal;
 	/** Local React cancellation must be checked after the complete body read. */
 	isCurrent?: () => boolean;
@@ -245,6 +254,8 @@ function activeMarkdownPartId(message: LhMessage | undefined, view: readonly LhV
 export interface SessionState {
 	pluginProblemAvailability?: PluginProblemAvailability;
 	messages: LhViewMessage[];
+	/** Inline widget owners may bridge this connection's replay gap. Never transcript data. */
+	replayDemoIds: readonly string[];
 	/** Client-only presentation: the active Markdown part, distinct from turn/tool liveness. */
 	activeMarkdownPartId: string | undefined;
 	nativeMessages: LhMessage[];
@@ -287,6 +298,8 @@ export function visibleQueuedSteers(
 export interface SessionModelOptions extends SessionModelDeps {
 	chatId: string;
 	initialMessages: LhMessage[];
+	pluginRecordBoundPractice?: boolean;
+	kindAdmission?: SessionKindAdmission;
 	/** Retained, memory-only server failure when reopening a session. */
 	initialError?: string;
 	/** Fires on every state change (the hook re-renders). */
@@ -304,6 +317,8 @@ export class SessionModel {
 	private steerQueueValue: SteerQueueItem[] = [];
 	private readonly pollMs: number;
 	private readonly waitMaxMs: number;
+	private readonly pluginRecordBoundPractice: boolean;
+	private readonly kindAdmission?: SessionKindAdmission;
 	private onReattachSettled?: () => void;
 	/** The hook's re-render trigger (set by the adapter). */
 	onChange?: () => void;
@@ -363,9 +378,12 @@ export class SessionModel {
 	readyRef = true;
 
 	private history?: { base: LhMessage[]; tail: LhMessage[]; messages: LhMessage[] };
+	private replayDemos?: { owner: AbortController; ids: readonly string[] };
 
 	constructor(opts: SessionModelOptions) {
 		this.chatId = opts.chatId;
+		this.pluginRecordBoundPractice = opts.pluginRecordBoundPractice ?? false;
+		this.kindAdmission = opts.kindAdmission;
 		this.base = copyImmutableData(opts.initialMessages);
 		this.tail = copyImmutableData(this.tail);
 		if (pluginQuestionCallsOf(this.base).some(call => call.status === "answerable" || call.status === "unreadable")) { this.reconciliationValue = "syncing"; this.readyRef = false; }
@@ -411,11 +429,13 @@ export class SessionModel {
 			!this.incompleteUsageIds.has(latest.id) && (!live || latest.id === this.liveFailureId)
 				? { message: latest.errorMessage ?? "An error occurred." }
 				: null;
-		const view = projectView(messages, live);
+		const view = projectView(messages, live, this.pluginRecordBoundPractice);
+		bindStoredReadContents(view, this.base);
 		const activeMessage = live && this.streamingMessageId !== null
 			? this.tail.findLast(m => m.id === this.streamingMessageId) : undefined;
 		return {
 			messages: view,
+			replayDemoIds: this.replayDemos?.owner === this.consumeAbort ? this.replayDemos.ids : [],
 			activeMarkdownPartId: activeMarkdownPartId(activeMessage, view),
 			nativeMessages: messages,
 			canonicalMessages: this.base,
@@ -504,13 +524,13 @@ export class SessionModel {
 		// Returning undefined also prevents callers from certifying a deferred
 		// append/replace as applied canonical authority. No stale snapshot is queued.
 		if (mode !== "none" && this.imagePostOwner) return undefined;
-		if (mode === "replace" && !options.allowInFlight && (this.statusValue === "submitted" || this.statusValue === "streaming")) return undefined;
+		if ((mode === "replace" || mode === "replay") && !options.allowInFlight && (this.statusValue === "submitted" || this.statusValue === "streaming")) return undefined;
 		if (mode === "append") {
-			if (!this.appendMessages(record.messages, record.pluginQuestionAvailability, true, record.pluginProblemAvailability)) return undefined;
+			if (this.appendMessages(record.messages, record.pluginQuestionAvailability, true, record.pluginProblemAvailability) !== "full") return undefined;
 			this.canonicalAcknowledged = Math.max(this.canonicalAcknowledged, ticket);
-		} else if (mode === "replace") {
+		} else if (mode === "replace" || mode === "replay") {
 			this.canonicalAcknowledged = Math.max(this.canonicalAcknowledged, ticket);
-			this.replaceMessages(record.messages, record.turnError, record.pluginQuestionAvailability, record.pluginProblemAvailability);
+			this.replaceMessages(record.messages, record.turnError, record.pluginQuestionAvailability, record.pluginProblemAvailability, mode === "replay");
 		}
 		return record;
 	}
@@ -571,13 +591,13 @@ export class SessionModel {
 		return task;
 	}
 
-	pluginProblemDraft(snapshot: PluginProblemSnapshot): PluginProblemDraft {
+	pluginProblemDraft(snapshot: PluginSavedProblemSnapshot): PluginProblemDraft {
 		let draft = this.pluginProblemDrafts.get(snapshot.problemId);
 		if (!draft) { draft = { submission: { status: "empty" }, thinking: "" }; this.pluginProblemDrafts.set(snapshot.problemId, draft); }
 		return draft;
 	}
 
-	pluginQuestionDraft(snapshot: PluginQuestionSnapshot): PluginQuestionDraft {
+	pluginQuestionDraft(snapshot: PluginSavedQuestionSnapshot): PluginQuestionDraft {
 		const key = pluginQuestionOccurrenceKey(snapshot.occurrence);
 		let draft = this.pluginQuestionDrafts.get(key);
 		if (!draft) { draft = { answer: { status: "empty" }, thinking: "", readingThinking: "" }; this.pluginQuestionDrafts.set(key, draft); }
@@ -613,9 +633,21 @@ export class SessionModel {
 			signal,
 		};
 		const post = async () => {
+			const blocked = this.kindAdmission?.readOnlyReason();
+			if (blocked != null) throw new SessionKindUnavailableError(blocked);
 			onPostPending?.(true);
-			try { return await this.fetch("/api/chat", init); }
-			finally { onPostPending?.(false); }
+			try {
+				const refused = this.kindAdmission?.beginPost();
+				const response = await this.fetch("/api/chat", init);
+				if (refused && response.status === 409) {
+					const reason = await sessionKindRefusal(response);
+					if (reason !== null) {
+						await response.body?.cancel().catch(() => {});
+						throw new SessionKindUnavailableError(reason, refused);
+					}
+				}
+				return response;
+			} finally { onPostPending?.(false); }
 		};
 		let response = await post();
 		if (input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") return response;
@@ -678,8 +710,9 @@ export class SessionModel {
 					if (this.base.some((m) => m.id === mid)) return false;
 					this.mutate(() => {
 						const idx = this.tail.findIndex((m) => m.id === mid);
-						this.tail =
-							idx === -1 ? [...this.tail, message as LhMessage] : this.tail.with(idx, message as LhMessage);
+						const update = copyImmutableData(message);
+						if (idx !== -1 && agent.type === "message_end") continueTranscriptSource(this.tail[idx]!, update);
+						this.tail = idx === -1 ? [...this.tail, update] : this.tail.with(idx, update);
 					});
 					return true;
 				}
@@ -696,7 +729,7 @@ export class SessionModel {
 				// unambiguous. An explicit message.id (if one ever appears on
 				// the wire) still wins.
 				const id = message.id ?? this.streamingMessageId ?? localId();
-				const withId = { ...message, id } as LhMessage;
+				const withId = copyImmutableData({ ...message, id } as LhMessage);
 				if (agent.type === "message_end") {
 					this.incompleteUsageIds.delete(id);
 					if (message.role === "assistant" && message.stopReason === "error") {
@@ -718,6 +751,7 @@ export class SessionModel {
 				} else {
 					this.mutate(() => {
 						const idx = this.tail.findIndex((m) => m.id === id);
+						if (idx !== -1 && (message.id === undefined || this.tail.findLastIndex(m => m.id === id) === idx)) continueTranscriptSource(this.tail[idx]!, withId);
 						this.tail = idx === -1 ? [...this.tail, withId] : this.tail.with(idx, withId);
 					});
 				}
@@ -801,8 +835,13 @@ export class SessionModel {
 				if (sawDone) {
 					// Do not expose live annotations as canonical editor authority.
 					await this.reconcile();
-					if (this.consumeAbort === controller && this.statusValue !== "error") this.setStatus("ready");
-					if (this.consumeAbort === controller && this.reconciliationValue === "ready") this.onReattachSettled?.();
+					if (this.consumeAbort === controller) {
+						const retiredReplay = this.replayDemos !== undefined;
+						this.replayDemos = undefined;
+						if (this.statusValue !== "error") this.setStatus("ready");
+						else if (retiredReplay) this.onChange?.();
+						if (this.reconciliationValue === "ready") this.onReattachSettled?.();
+					}
 				}
 			}
 		}
@@ -822,6 +861,17 @@ export class SessionModel {
 			if (recoveringDrop && !signal?.aborted) throw new StreamReadError(err);
 			throw err;
 		}
+	}
+
+	private resetTailForReplay(): void {
+		const owner = this.consumeAbort;
+		const candidates = this.tail.filter(isPlayableDemoSteer);
+		const saved = candidates.length ? new Set(this.base.map(message => message.id)) : undefined;
+		const ids = candidates.filter(message => !saved?.has(message.id)).map(message => message.id);
+		this.replayDemos = owner && ids.length ? { owner, ids } : undefined;
+		this.incompleteUsageIds.clear();
+		this.tail = [];
+		this.streamingMessageId = null;
 	}
 
 	/**
@@ -846,6 +896,7 @@ export class SessionModel {
 		const controller = new AbortController();
 		this.consumeAbort = controller;
 		this.latestRequest = controller;
+		this.replayDemos = undefined;
 		// REPLAY ONTO A CLEAN SLATE (owner, optimistic round 3, 2026-10-02):
 		// the reattach stream replays the turn from its FIRST event — an
 		// aborted earlier attempt (React StrictMode's simulated remount)
@@ -862,27 +913,15 @@ export class SessionModel {
 		// The refetch block below swaps base+tail ATOMICALLY when the record
 		// arrives (and clears on failure — the clean-slate guard holds on
 		// every path that actually replays onto a stale tail).
-		if (!refetchRecordFirst) {
-			this.mutate(() => {
-				this.incompleteUsageIds.clear();
-				this.tail = [];
-				this.streamingMessageId = null;
-			});
-		}
+		if (!refetchRecordFirst) this.mutate(() => this.resetTailForReplay());
 		this.setStatus("submitted");
 		try {
 			if (refetchRecordFirst) {
-				const record = await this.readRecord({ signal: controller.signal, allowInFlight: true, recoveringDrop: !allowRecovery, tolerateHttpFailure: true, isCurrent: () => this.consumeAbort === controller });
+				const record = await this.readRecord({ adoption: "replay", signal: controller.signal, allowInFlight: true, recoveringDrop: !allowRecovery, tolerateHttpFailure: true, isCurrent: () => this.consumeAbort === controller });
 				if (this.consumeAbort !== controller) return;
-				if (!record) {
-					// The record did not land — restore the clean-slate guard
-					// before the replay (no atomic swap is coming).
-					this.mutate(() => {
-						this.incompleteUsageIds.clear();
-						this.tail = [];
-						this.streamingMessageId = null;
-					});
-				}
+				// The record did not land — restore the clean-slate guard before
+				// the replay (no atomic swap is coming).
+				if (!record) this.mutate(() => this.resetTailForReplay());
 			}
 			const res = await this.fetchView(`/api/chats/${encodeURIComponent(this.chatId)}/stream`, controller.signal, !allowRecovery);
 			if (this.consumeAbort !== controller) return;
@@ -894,6 +933,7 @@ export class SessionModel {
 			// A failed record read can leave the optimistic answer in the tail.
 			// Restore its Submit affordance; the next attempt reconciles first.
 			this.mutate(() => {
+				this.replayDemos = undefined;
 				this.tail = this.tail.filter(m => !this.unconfirmedAnswers.has(m.id));
 				this.unconfirmedAnswers.clear();
 			});
@@ -908,12 +948,12 @@ export class SessionModel {
 	 * POST + consume. Ready-gated: one turn per client at a time (the
 	 * server's 409 + identity retry covers the wake-race window).
 	 */
-	async send(input: ChatInput, onAccepted?: () => void, questionKey?: string, onDeliverySettled?: () => void): Promise<boolean> {
+	async send(input: ChatInput, onAccepted?: () => void, questionKey?: string, onDeliverySettled?: () => void, onPreview?: () => void): Promise<boolean> {
 		let deliverySettled = false;
 		const settleDelivery = () => { if (!deliverySettled) { deliverySettled = true; onDeliverySettled?.(); } };
 		const refused = () => { settleDelivery(); return false; };
 		const recovering = this.statusValue === "error";
-		if (this.reconciliationValue !== "ready" || (!this.readyRef && !recovering)) return refused();
+		if (this.kindAdmission?.readOnlyReason() != null || this.reconciliationValue !== "ready" || (!this.readyRef && !recovering)) return refused();
 		const pluginPending = pendingPluginQuestionOf(this.base);
 		if (!pluginPending && pluginQuestionCallsOf(this.base).some(call => call.status === "unreadable")) return refused();
 		if (pluginPending) {
@@ -998,6 +1038,9 @@ export class SessionModel {
 		if (imageBearing) this.imagePreview = { owner: controller, ids: new Set(optimistic.map(message => message.id)) };
 		let accepted = false;
 		try {
+			// The native draft and its optimistic row commit together. This is
+			// only a presentation event; acceptance still belongs to the POST.
+			if (optimistic.length > 0) onPreview?.();
 			// SUBMITS ARE NOT ABORTABLE BY VIEW TEARDOWN (owner, 2026-10-10 —
 			// the dead-session-start postmortem): the POST must NOT ride
 			// consumeAbort. Diet A's abort-on-unmount (session.ts's stop())
@@ -1061,6 +1104,20 @@ export class SessionModel {
 		} catch (err) {
 			settleDelivery();
 			if (imageBearing && !accepted) this.retireImagePreview(controller);
+			if (err instanceof SessionKindUnavailableError) {
+				// This input was not accepted. Remove only its own preview, even
+				// if the view detached, and leave the learner's draft intact.
+				const ids = new Set(optimistic.map(m => m.id));
+				this.mutate(() => {
+					this.tail = this.tail.filter(m => !ids.has(m.id));
+					for (const id of ids) this.unconfirmedAnswers.delete(id);
+				});
+				// Refusal is not a failed model turn. Release readiness before
+				// the page resolves it and rechecks any owed continuation.
+				if (this.consumeAbort === controller) this.setStatus("ready");
+				err.refused?.(err.message);
+				return false;
+			}
 			const failedOpening = input.type === "text" && onAccepted !== undefined && !accepted;
 			if (failedOpening) {
 				// The POST outlives stop(), including StrictMode's cleanup. Remove
@@ -1108,11 +1165,11 @@ export class SessionModel {
 	 *  settled mid-send (the race): fall back to the plain text send —
 	 *  the entry is dropped and send() pushes its own optimistic card.
 	 */
-	async steer(text: string, images?: import("../src/core/plugin-submissions.ts").PluginSubmissionContent["images"], onAccepted?: () => void, onDeliverySettled?: () => void): Promise<boolean> {
+	async steer(text: string, images?: import("../src/core/plugin-submissions.ts").PluginSubmissionContent["images"], onAccepted?: () => void, onDeliverySettled?: () => void, onPreview?: () => void): Promise<boolean> {
 		let deliverySettled = false;
 		const settleDelivery = () => { if (!deliverySettled) { deliverySettled = true; onDeliverySettled?.(); } };
 		const t = text.trim();
-		if (!t && !images?.length) { settleDelivery(); return false; }
+		if (this.kindAdmission?.readOnlyReason() != null || (!t && !images?.length)) { settleDelivery(); return false; }
 		this.invalidateCanonicalReads();
 		const id = `steer_${localId()}`;
 		this.steerQueueValue = [...this.steerQueueValue, { id, text: t }];
@@ -1130,7 +1187,7 @@ export class SessionModel {
 			if (res.ok) { this.invalidateCanonicalReads(); onAccepted?.(); settleDelivery(); await res.text().catch(() => {}); return true; } // parked or delivered — the stream lands the card
 			if (res.status === 409) {
 				dropSteer();
-				return await this.send({ type: "text", text: t, ...(images?.length ? { images: images.map(image => ({ ...image })) } : {}) }, onAccepted, undefined, settleDelivery); // reuse the prepared payload
+				return await this.send({ type: "text", text: t, ...(images?.length ? { images: images.map(image => ({ ...image })) } : {}) }, onAccepted, undefined, settleDelivery, onPreview); // reuse the prepared payload
 			}
 			dropSteer();
 			settleDelivery();
@@ -1181,21 +1238,24 @@ export class SessionModel {
 	 *  ask-style dismissal — the UI-only marker lands optimistically, then
 	 *  the SILENT route persists it (no turn, no wake). The composer
 	 *  returns; the conclude synthesis rides the user's next input. */
-	async dismissProblem(problemCallId: string): Promise<void> {
+	async dismissProblem(problemCallId: string, selected?: { problemId: string; occurrence: PluginQuestionOccurrence }): Promise<void> {
 		if (!this.readyRef) return;
 		this.invalidateCanonicalReads();
+		const marker = selected ? newSelectedPracticeDismissedMarker(selected.problemId, selected.occurrence) : newProblemDismissedMarker(problemCallId);
+		const optimisticId = localId();
 		this.mutate(() => {
-			this.tail = [...this.tail, { ...newProblemDismissedMarker(problemCallId), id: localId() }];
+			this.tail = [...this.tail, { ...marker, id: optimisticId }];
 		});
 		try {
 			const res = await this.fetch(`/api/chats/${this.chatId}/dismiss`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ input: { type: "dismiss-problem", problemCallId } }),
+				body: JSON.stringify({ input: { type: "dismiss-problem", problemCallId, ...(selected ? { selected } : {}) } }),
 			});
 			if (!res.ok) throw new Error(`The dismissal failed (${res.status}).`);
 			this.invalidateCanonicalReads();
 		} catch (err) {
+			if (selected) this.mutate(() => { this.tail = this.tail.filter(message => message.id !== optimisticId); });
 			this.setError((err as Error).message);
 		}
 	}
@@ -1209,6 +1269,7 @@ export class SessionModel {
 		this.invalidateCanonicalReads();
 		this.consumeAbort?.abort();
 		this.consumeAbort = null;
+		this.replayDemos = undefined;
 		this.streamingIds = new Set();
 		this.streamingMessageId = null;
 		this.executions = new Map();
@@ -1248,9 +1309,14 @@ export class SessionModel {
 		this.replaceMessages(record, turnError, availability, problemAvailability);
 	}
 
-	private replaceMessages(record: LhMessage[], turnError?: string, availability?: PluginQuestionAvailability, problemAvailability?: PluginProblemAvailability): void {
+	private replaceMessages(record: LhMessage[], turnError?: string, availability?: PluginQuestionAvailability, problemAvailability?: PluginProblemAvailability, preparingReplay = false): void {
 		if (this.imagePostOwner) return;
 		record = copyImmutableData(record);
+		const liveAssistants = preparingReplay ? [] : this.tail.filter(message => message.role === "assistant");
+		// Use the whole assistant suffix or none; an incomplete occurrence
+		// cannot be removed to make a remainder look like a verified match.
+		const complete = liveAssistants.every(message => !this.incompleteUsageIds.has(message.id));
+		keepAssistantTranscriptMounts(this.base, record, complete ? liveAssistants : []);
 		this.mutate(() => {
 			this.base = record;
 			this.pluginQuestionAvailability = availability;
@@ -1264,10 +1330,14 @@ export class SessionModel {
 			this.forgetResolvedDrafts(record);
 			const pluginKeys = new Set(pluginQuestionCallsOf(record).map(call => pluginQuestionOccurrenceKey(call.occurrence)));
 			for (const key of this.pluginQuestionDrafts.keys()) if (!pluginKeys.has(key)) this.pluginQuestionDrafts.delete(key);
-			this.incompleteUsageIds.clear();
-			this.tail = [];
+			if (preparingReplay) this.resetTailForReplay();
+			else {
+				this.replayDemos = undefined;
+				this.incompleteUsageIds.clear();
+				this.tail = [];
+				this.streamingMessageId = null; // the tail (and its slot) is gone
+			}
 			this.imagePreview = null;
-			this.streamingMessageId = null; // the tail (and its slot) is gone
 		});
 	}
 
@@ -1283,12 +1353,25 @@ export class SessionModel {
 		this.appendMessages(record);
 	}
 
-	private appendMessages(record: LhMessage[], availability?: PluginQuestionAvailability, updateAvailability = false, problemAvailability?: PluginProblemAvailability): boolean {
-		if (this.imagePostOwner) return false;
+	private appendMessages(record: LhMessage[], availability?: PluginQuestionAvailability, updateAvailability = false, problemAvailability?: PluginProblemAvailability): "full" | "prefix" | undefined {
+		if (this.imagePostOwner) return;
+		const unsettled = this.statusValue === "submitted" || this.statusValue === "streaming" || this.tail.some(m => m.role === "assistant");
+		if (unsettled) {
+			if (!hasUnchangedTranscriptPrefix(this.base, record)) return;
+			// Adopt write-ahead input (including a host dismissal conclude + ack)
+			// and leading steers now. Defer the first generated step and the rest
+			// of its turn to full reconcile, which owns the live mount handoff.
+			const writeAheadConclude = writeAheadDismissalConcludeIndex(record, this.base.length);
+			const firstSavedStep = record.findIndex((message, index) => index >= this.base.length && index !== writeAheadConclude && message.role === "assistant");
+			if (firstSavedStep >= 0) {
+				record = record.slice(0, firstSavedStep);
+				updateAvailability = false; // the metadata describes the full record, not this prefix
+			}
+		}
 		record = copyImmutableData(record);
-		const recordIds = new Set(record.map((m) => (m as { id?: string }).id));
-		const baseAbsorbed = this.base.some((m) => !recordIds.has((m as { id?: string }).id));
-		if (baseAbsorbed) return false; // not a pure append — the idle full sync is the net
+		const recordIds = new Set(record.map(m => m.id));
+		if (this.base.some(m => !recordIds.has(m.id))) return; // the idle full sync handles rewrites
+		keepAssistantTranscriptMounts(this.base, record);
 		this.mutate(() => {
 			this.base = record;
 			if (updateAvailability) { this.pluginQuestionAvailability = availability; this.pluginProblemAvailability = problemAvailability; }
@@ -1296,7 +1379,9 @@ export class SessionModel {
 			// Append-only refreshes can precede a live question's durable pose.
 			this.forgetResolvedDrafts(record, pendingQuestionOf(this.nativeHistory())?.key);
 		});
-		return true;
+		// Even an unclipped mid-turn GET can carry a pre-settle snapshot. It
+		// must not acknowledge or supersede an in-flight terminal full read.
+		return unsettled ? "prefix" : "full";
 	}
 
 	/** Automatic mount/sync continuation is never permission to retry a

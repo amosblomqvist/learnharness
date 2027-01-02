@@ -14,6 +14,10 @@ import fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { after, before, describe, it } from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { parseHTML } from "linkedom";
+import { Streamdown } from "streamdown";
 
 // ── the seam, BEFORE any config-loading import ──────────────────────────────
 const TMP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-md-export-"));
@@ -74,6 +78,32 @@ describe("GET /api/chats/:id/markdown", () => {
 		assert.match(body, /I pictured matching rows\./);
 		assert.match(body, /The key connects them\./);
 	});
+
+	for (const [kind, label, expected] of [
+		["pipe delimiter", "\n| --- |\nData", "| --- |\nData"],
+		["colon delimiter with CRLF", "\r\n:---:\r\nData", ":---:\nData"],
+		["Setext underline", "\n===\nData", "===\nData"],
+		["Setext underline after spaces and a tab", " \t\n===\nData", "===\nData"],
+	] as const) {
+		it(`preserves saved prose with a blank first line and ${kind}`, async () => {
+			const chat = createChat("Saved quiz");
+			saveMessages(chat.id, [{
+				id: "m1", role: "toolResult", toolName: "quiz", toolCallId: "q1", isError: false, timestamp: 1796716800000,
+				details: {
+					questionText: "Which?", options: [{ index: 1, label }, { index: 2, label: "Next option" }],
+					optionOrder: { A: 1, B: 2 }, answers: [{ index: 1, label }], correct: true, correctIndices: [1],
+				},
+			}]);
+			const res = await GET(new Request("http://x/api"), { params: Promise.resolve({ id: chat.id }) });
+			assert.equal(res.status, 200);
+			const children = await res.text();
+			const html = renderToStaticMarkup(createElement(Streamdown, { mode: "static", children }));
+			const option = parseHTML(html).document.querySelector("ul > li");
+			assert.ok(option);
+			assert.deepEqual([...option.querySelectorAll("p")].map(p => p.textContent), ["A. (chosen) (correct)", expected]);
+			assert.ok(!option.querySelector("table"));
+		});
+	}
 
 	it("a title without ASCII letters gets the session fallback but keeps its UTF-8 name", async () => {
 		const chat = createChat("日本語"); // no ascii alphanumerics survive the slug

@@ -4,6 +4,7 @@ import { useEffect, useRef, type RefObject } from "react";
 import type { PluginComposerProps, PluginDictationProps, PluginStandardComposerProps } from "@/src/core";
 import { Composer } from "@/components/composer";
 import type { Dictation } from "@/components/dictation";
+import { DictationNotice } from "@/components/dictation-notice";
 import { claimPluginInputFocus, PluginDictationControl, usePluginDictation } from "@/components/plugin-dictation";
 import { PluginModelPicker, PluginThinkingPicker, type PickerCommand } from "@/components/plugin-model-picker";
 
@@ -49,9 +50,9 @@ function run(callback: () => void | Promise<void>, report: (error: unknown) => v
 
 /** The exact core composer, with its learning/file defaults explicitly disabled. */
 export function PluginComposer({ value, onChange, onSend, busy = false, onStop, canSend, placeholder = "Message…", autoFocus, onError = reportDefault }: PluginComposerProps & Extra) {
-	return <Composer value={value} onChange={(next) => run(() => onChange(next), onError)} onSend={() => run(onSend, onError)}
+	return <Composer mainAction={false} value={value} onChange={(next) => run(() => onChange(next), onError)} onSend={() => run(onSend, onError)}
 		onStop={() => run(() => onStop?.(), onError)} busy={busy} canSend={canSend ?? value.trim().length > 0}
-		placeholder={placeholder} autoFocus={autoFocus} defaultDropTarget={false} fileInsertion={false} />;
+		placeholder={placeholder} autoFocus={autoFocus} defaultDropTarget={false} fileInsertion={false} clipboard={false} />;
 }
 
 export function PluginDictation({ onTranscript, disabled, onError = reportDefault, actionRef, signal }: PluginDictationProps & Extra & { actionRef?: RefObject<Dictation | null> }) {
@@ -66,7 +67,10 @@ export function PluginDictation({ onTranscript, disabled, onError = reportDefaul
 		const off = root.current ? claimPluginInputFocus(root.current, { toggleDictation: dictation.toggle }) : undefined;
 		return () => { off?.(); if (actionRef) actionRef.current = null; };
 	});
-	return <div ref={root} tabIndex={-1}><PluginDictationControl dictation={dictation} disabled={disabled} /></div>;
+	return <div ref={root} tabIndex={-1} data-dictation-scope="">
+		<DictationNotice {...dictation} />
+		<PluginDictationControl dictation={dictation} disabled={disabled} />
+	</div>;
 }
 
 export function PluginStandardComposer({ composer, model, thinking, dictation: dictationProps, onError = reportDefault, signal }: PluginStandardComposerProps & Extra) {
@@ -89,7 +93,8 @@ export function PluginStandardComposer({ composer, model, thinking, dictation: d
 			cycleThinking: () => thinkingCommand.current?.invoke(),
 		});
 	});
-	return <div ref={root} data-plugin-standard-composer="">
+	return <div ref={root} data-plugin-standard-composer="" data-dictation-scope="">
+		<DictationNotice {...dictation} />
 		<div className="overflow-hidden rounded-2xl border bg-card shadow-lg">
 			<PluginComposer {...composer} canSend={composer.canSend ?? (composer.value.trim().length > 0 || dictation.active)}
 				onSend={async () => {

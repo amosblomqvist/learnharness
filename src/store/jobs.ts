@@ -89,19 +89,52 @@ function updateJob(id: string, patch: JobPatch): JobRecord | null {
 	return next;
 }
 
+function readJobFiles(): JobRecord[] {
+	fs.mkdirSync(JOBS_DIR, { recursive: true });
+	return fs
+		.readdirSync(/* turbopackIgnore: true */ JOBS_DIR)
+		.filter((f) => f.endsWith(".json"))
+		.map((f) => getJob(f.slice(0, -5)))
+		.filter((job): job is JobRecord => job !== null);
+}
+
+function newestFirst(a: JobRecord, b: JobRecord): number {
+	return b.updatedAt.localeCompare(a.updatedAt);
+}
+
 /** All jobs for a chat, newest activity first. */
 function listJobs(chatId: string): JobRecord[] {
 	try {
-		fs.mkdirSync(JOBS_DIR, { recursive: true });
-		return fs
-			.readdirSync(/* turbopackIgnore: true */ JOBS_DIR)
-			.filter((f) => f.endsWith(".json"))
-			.map((f) => getJob(f.slice(0, -5)))
-			.filter((j): j is JobRecord => j !== null && j.chatId === chatId)
-			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+		return readJobFiles().filter((job) => job.chatId === chatId).sort(newestFirst);
 	} catch {
 		return [];
 	}
+}
+
+/** One scan for the activity feed, with the same ordering and read policy per chat. */
+function listJobsByChat(chatIds: readonly string[]): Map<string, JobRecord[]> {
+	const grouped = new Map<string, JobRecord[]>();
+	if (!chatIds.length) return grouped;
+	const included = new Set(chatIds);
+	try {
+		for (const job of readJobFiles()) {
+			if (!included.has(job.chatId)) continue;
+			const jobs = grouped.get(job.chatId);
+			if (jobs) jobs.push(job);
+			else grouped.set(job.chatId, [job]);
+		}
+	} catch {
+		return new Map();
+	}
+	for (const [chatId, jobs] of grouped) {
+		try {
+			jobs.sort(newestFirst);
+		} catch {
+			// Like listJobs, an unsortable list is empty for this chat only.
+			grouped.delete(chatId);
+		}
+	}
+	return grouped;
 }
 
 /** The job fulfilling a given tool part, if any (spawn-hook dedup). */
@@ -130,11 +163,12 @@ function deleteJobsForChat(chatId: string): number {
 	return removed;
 }
 
-export const jobStore: JobStore = {
+export const jobStore: JobStore & { listJobsByChat: typeof listJobsByChat } = {
 	createJob,
 	getJob,
 	updateJob,
 	listJobs,
+	listJobsByChat,
 	findJobByToolCallId,
 	deleteJobsForChat,
 };

@@ -14,6 +14,7 @@ import { invalidInputResult, toToolResult } from "../tool-execute.ts";
 import type { ModelRole } from "../../../config.ts";
 import type { PiEngine } from "../models.ts";
 import { runSubagent } from "./pi-run.ts";
+import { ANTIGRAVITY_PROVIDER } from "../antigravity/constants.ts";
 import { healToolRecord } from "../tools/heal.ts";
 import { healEncodedArguments } from "../../core/argument-heal.ts";
 
@@ -43,6 +44,19 @@ export function healStringifiedArrays(raw: unknown): unknown {
 		}
 	}
 	return out;
+}
+
+/** A stage ended without an accepted submit. The model comes from the
+ *  resolved stage engine, not from provider error text or model output. */
+export class SubmitMissingError extends Error {
+	constructor(
+		message: string,
+		public readonly role: ModelRole,
+		public readonly model: string | undefined,
+	) {
+		super(message);
+		this.name = "SubmitMissingError";
+	}
 }
 
 export async function runSubmitAgent<T>(opts: {
@@ -77,7 +91,10 @@ export async function runSubmitAgent<T>(opts: {
 	validate?: (value: T) => string | null;
 }): Promise<T> {
 	let submitted: T | undefined;
-	const result = await runSubagent(
+	let nativeStep = 0;
+	const model = opts.engine?.model;
+	const native = model?.provider === ANTIGRAVITY_PROVIDER;
+	await runSubagent(
 		[
 			// healToolRecord (owner, 2026-10-09): the standard argument heal
 		// over the extra tools (the auditor's graph set) — same as every
@@ -113,7 +130,10 @@ export async function runSubmitAgent<T>(opts: {
 			maxTurns: opts.maxTurns,
 			abortSignal: opts.signal,
 			chatId: opts.chatId,
-			onAssistantMessage: (message, step) =>
+			// AGY reports usage at the prompt boundary, not on tool snapshots.
+			// Keep the admitted accounting even if its output is discarded.
+			onUsage: native ? usage => opts.onStep(usage, `${model.provider}:${model.id}`, ++nativeStep, "native prompt", "(not reported)") : undefined,
+			onAssistantMessage: native ? undefined : (message, step) =>
 				opts.onStep(
 					message.usage,
 					// Provider-qualified stamp (model slots wave, 2026-09-20):
@@ -127,7 +147,6 @@ export async function runSubmitAgent<T>(opts: {
 			shouldStop: (_message, toolResults) => toolResults.some((r) => r.toolName === opts.toolName && !r.isError),
 		},
 	);
-	void result;
-	if (!submitted) throw new Error(opts.neverSubmitted);
+	if (!submitted) throw new SubmitMissingError(opts.neverSubmitted, opts.role, model ? `${model.provider}:${model.id}` : undefined);
 	return submitted;
 }

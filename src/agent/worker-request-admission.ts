@@ -1,6 +1,7 @@
 import type { AssistantMessage, AssistantMessageEvent, StreamFunction } from "@earendil-works/pi-ai";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { markUnadmittedUsage } from "./subscription-request-cycle.ts";
+import { savedWorkAvailable } from "./saved-work-consumption.ts";
 
 const POOL_KEY = Symbol.for("lh.worker-request-admission.pool.v1");
 const WRAPPED_KEY = Symbol.for("lh.worker-request-admission.wrapped.v1");
@@ -97,9 +98,17 @@ const continuations = continuationGlobal[CONTINUATIONS_KEY] ??= new WeakMap();
 /** The native Claude adapter offers a real, parked tool continuation. Key it
  * by the internal request signal so it survives Pi's lazy stream forwarding;
  * no provider ID, stop reason alone, or transcript field grants a handoff. */
-export function offerWorkerContinuation(signal: AbortSignal | undefined, offer: Continuation): void {
+export function offerWorkerContinuation(signal: AbortSignal | undefined, offer: Continuation): boolean {
 	const request = signal && continuations.get(signal);
-	if (request) request.offer = offer;
+	if (!request) return false;
+	request.offer = offer;
+	return true;
+}
+
+/** Let a wrapper that passes its own signal to the provider keep the handoff. */
+export function relayWorkerContinuation(from: AbortSignal | undefined, to: AbortSignal): void {
+	const request = from && continuations.get(from);
+	if (request) continuations.set(to, request);
 }
 
 /** One pull-through consumer, no copied event queue. Native producers retain
@@ -124,7 +133,7 @@ class WorkerRequestStream extends AssistantMessageEventStream {
 	private readonly signal?: AbortSignal;
 	private readonly onAbort = () => this.cancel();
 
-	constructor(private readonly streamFn: StreamFunction, private readonly args: StreamArgs, private readonly owner?: AbortSignal) {
+	constructor(private readonly streamFn: StreamFunction, private readonly args: StreamArgs, private readonly owner?: AbortSignal, private readonly assertDispatch?: () => void) {
 		super();
 		this.ready = new Promise((resolve) => { this.resolveReady = resolve; });
 		this.signal = args[2]?.signal;
@@ -158,7 +167,9 @@ class WorkerRequestStream extends AssistantMessageEventStream {
 		const signal = this.controller.signal;
 		const offer = continuations.get(signal)?.offer;
 		if (message.stopReason === "toolUse" && offer?.message === message && this.owner && !this.owner.aborted && !signal.aborted && !this.signal?.aborted) {
-			this.retireContinuation = offer.handoff(this.owner);
+			// The SDK can resolve result before the guarded consumer sees an event.
+			// Do not transfer a late Claude tool wait into a continuation owner.
+			if (savedWorkAvailable(this.assertDispatch)) this.retireContinuation = offer.handoff(this.owner);
 		}
 		continuations.delete(signal);
 		this.signal?.removeEventListener("abort", this.onAbort);
@@ -197,6 +208,9 @@ class WorkerRequestStream extends AssistantMessageEventStream {
 	private async start(): Promise<void> {
 		try {
 			if (this.final) return;
+			// A queued request may have lost its saved-session authority while waiting.
+			// Check before invoking the provider or counting this as admitted usage.
+			this.assertDispatch?.();
 			this.invoked = true;
 			const [model, context, options] = this.args;
 			if (this.owner) continuations.set(this.controller.signal, {});
@@ -221,7 +235,7 @@ class WorkerRequestStream extends AssistantMessageEventStream {
 			).catch(() => {});
 			if (this.controller.signal.aborted) this.cancel();
 		} catch (error) {
-			this.finish(this.failure(this.controller.signal.aborted, error), true);
+			this.finish(this.failure(this.controller.signal.aborted || (!this.invoked && error instanceof Error && error.name === "AbortError"), error), true);
 			this.stopSource();
 		} finally { this.resolveReady(); }
 	}
@@ -315,17 +329,20 @@ class WorkerRequestStream extends AssistantMessageEventStream {
 }
 
 /** Idempotent across duplicated Next modules, with explicit shared metadata. */
-export function workerRequestStream(streamFn: StreamFunction, owner?: AbortSignal): StreamFunction {
-	if ((streamFn as StreamFunction & { [WRAPPED_KEY]?: boolean })[WRAPPED_KEY]) return streamFn;
-	const wrapped: StreamFunction = (...args) => new WorkerRequestStream(streamFn, args, owner);
+export function workerRequestStream(streamFn: StreamFunction, owner?: AbortSignal, assertDispatch?: () => void): StreamFunction {
+	if ((streamFn as StreamFunction & { [WRAPPED_KEY]?: boolean })[WRAPPED_KEY]) {
+		if (assertDispatch) throw new Error("A guarded worker needs an unwrapped engine stream");
+		return streamFn;
+	}
+	const wrapped: StreamFunction = (...args) => new WorkerRequestStream(streamFn, args, owner, assertDispatch);
 	Object.defineProperty(wrapped, WRAPPED_KEY, { value: true });
 	return wrapped;
 }
 
 /** One owner per background run, not per admitted model request. Closing the
  * scope also retires a parked child when the job exits on a tool turn. */
-export function createWorkerRequestScope(streamFn: StreamFunction, signal?: AbortSignal) {
+export function createWorkerRequestScope(streamFn: StreamFunction, signal?: AbortSignal, assertDispatch?: () => void) {
 	const scope = new AbortController();
 	const owner = signal ? AbortSignal.any([signal, scope.signal]) : scope.signal;
-	return { streamFn: workerRequestStream(streamFn, owner), close: () => scope.abort() };
+	return { streamFn: workerRequestStream(streamFn, owner, assertDispatch), close: () => scope.abort() };
 }
