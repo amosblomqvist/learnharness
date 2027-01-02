@@ -20,26 +20,29 @@
  */
 import type { Position } from "../core/contracts.ts";
 import { deriveView, getGraph } from "../core/graph.ts";
-import { settleGraphLayout } from "../core/layout-settle.ts";
+import { settleGraphLayout, settleGraphLayoutAsync } from "../core/layout-settle.ts";
+import { graphStore as defaultGraphStore } from "../store/graph.ts";
+import { getCachedDerivedGraphParts } from "./graph.ts";
 import { stores } from "./stores.ts";
 
 /** Max |x| or |y| accepted — NaN/Infinity clamp here, absurd too. */
 const MAX_COORD = 1e6;
 
-/**
- * Accepts the raw PUT body (a Record of id → {x, y}) and returns the
- * sanitized positions actually persisted (empty object = nothing written,
- * e.g. a body with no known ids — the caller reports but never fails).
- */
-export function commitPositions(input: unknown): Record<string, Position> {
-	if (typeof input !== "object" || input === null) return {};
+function prepareCommit(input: unknown) {
+	if (typeof input !== "object" || input === null) return null;
 	const raw = input as Record<string, unknown>;
 
 	// Only ids the canvas's world actually has: stored propositions plus
 	// the DERIVED arg_ implication nodes (deriveView of the current graph
 	// — the same derivation the snapshot serves, so ids agree by
 	// construction).
-	const known = new Set(deriveView(getGraph(stores.graphStore)).nodes.map((n) => n.id));
+	const { graph, view } = stores.graphStore === defaultGraphStore
+		? getCachedDerivedGraphParts()
+		: (() => {
+			const g = getGraph(stores.graphStore);
+			return { graph: g, view: deriveView(g) };
+		})();
+	const known = new Set(view.nodes.map((n) => n.id));
 
 	const positions: Record<string, Position> = {};
 	for (const [id, value] of Object.entries(raw)) {
@@ -53,20 +56,53 @@ export function commitPositions(input: unknown): Record<string, Position> {
 			y: Math.min(Math.max(y, -MAX_COORD), MAX_COORD),
 		};
 	}
-	if (Object.keys(positions).length === 0) return {};
-
-	stores.graphStore.writePositions(positions);
+	if (Object.keys(positions).length === 0) return null;
 
 	// The graph grew past what the client knew (a merge landed mid-drag):
-	// absorb the new nodes with the client's rest state as anchors. The
-	// honest test: some node of the CURRENT view is absent from the
-	// client's payload — proposition or arg_ alike (the old count
-	// comparison broke once args counted as persistable).
+	// absorb the new nodes with the client's rest state as anchors.
+	let needsSettle = false;
 	for (const id of known) {
 		if (!(id in positions)) {
-			settleGraphLayout(stores.graphStore);
+			needsSettle = true;
 			break;
 		}
 	}
-	return positions;
+	return { graph, view, positions, needsSettle };
+}
+
+/**
+ * Accepts the raw PUT body (a Record of id → {x, y}) and returns the
+ * sanitized positions actually persisted (empty object = nothing written,
+ * e.g. a body with no known ids — the caller reports but never fails).
+ */
+export function commitPositions(input: unknown): Record<string, Position> {
+	const prepared = prepareCommit(input);
+	if (!prepared) return {};
+	if (prepared.needsSettle) {
+		settleGraphLayout(stores.graphStore, {
+			graph: prepared.graph,
+			view: prepared.view,
+			previous: prepared.positions,
+		});
+	} else {
+		stores.graphStore.writePositions(prepared.positions);
+	}
+	return prepared.positions;
+}
+
+/** Non-blocking variant for PUT /api/graph/positions: yields to the event loop
+ *  while settling missing nodes and persists the complete ledger before resolving. */
+export async function commitPositionsAsync(input: unknown): Promise<Record<string, Position>> {
+	const prepared = prepareCommit(input);
+	if (!prepared) return {};
+	if (prepared.needsSettle) {
+		await settleGraphLayoutAsync(stores.graphStore, {
+			graph: prepared.graph,
+			view: prepared.view,
+			previous: prepared.positions,
+		});
+	} else {
+		stores.graphStore.writePositions(prepared.positions);
+	}
+	return prepared.positions;
 }
