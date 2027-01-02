@@ -1,11 +1,13 @@
 import * as fs from "node:fs/promises";
-import path from "node:path";
-import { Worker } from "node:worker_threads";
 import { createHash } from "node:crypto";
 import { resolveSourcePath } from "./fs-shared.ts";
 import { detectSupportedImageMimeType, detectSupportedImageMimeTypeFromFile, type ResizedImage } from "../image-processing/index.ts";
+import { resizeImageInWorkerStrict } from "../image-processing/resize.ts";
 import { checkImageDimensions, MAX_LEARNER_IMAGE_BYTES } from "./learner-image-dimensions.ts";
 import type { ImageSnapshot } from "../../core/contracts.ts";
+
+const READ_CHUNK_BYTES = 1024 * 1024;
+const LEARNER_NORMALIZE_OPTIONS = { maxWidth: 1600, maxHeight: 1600, maxBytes: 1024 * 1024, forceReencode: true } as const;
 
 /** One bounded, upright, metadata-free snapshot; path is provenance, not identity. */
 export interface LearnerImage extends ImageSnapshot {
@@ -36,7 +38,7 @@ async function readBounded(absolute: string, signal?: AbortSignal): Promise<Uint
 		let length = 0;
 		while (true) {
 			signal?.throwIfAborted();
-			const chunk = Buffer.alloc(Math.min(64 * 1024, MAX_LEARNER_IMAGE_BYTES + 1 - length));
+			const chunk = Buffer.allocUnsafe(Math.min(READ_CHUNK_BYTES, MAX_LEARNER_IMAGE_BYTES + 1 - length));
 			const { bytesRead } = await handle.read(chunk);
 			if (!bytesRead) break;
 			length += bytesRead;
@@ -49,23 +51,9 @@ async function readBounded(absolute: string, signal?: AbortSignal): Promise<Uint
 
 async function normalize(bytes: Uint8Array, signal?: AbortSignal): Promise<ResizedImage> {
 	signal?.throwIfAborted();
-	const worker = new Worker(path.join(process.cwd(), "src/agent/image-processing/learner-image-worker.mjs"));
-	try {
-		return await new Promise((resolve, reject) => {
-			const abort = () => reject(signal?.reason ?? new Error("Operation aborted"));
-			const cleanup = () => signal?.removeEventListener("abort", abort);
-			worker.once("message", (message: { result?: ResizedImage; error?: string }) => {
-				cleanup();
-				if (message.result) resolve(message.result);
-				else reject(new Error(message.error ?? "Image normalization failed"));
-			});
-			worker.once("error", (error) => { cleanup(); reject(error); });
-			worker.once("exit", (code) => { cleanup(); reject(new Error(`Image normalization worker exited (${code})`)); });
-			signal?.addEventListener("abort", abort, { once: true });
-			if (signal?.aborted) abort();
-			else worker.postMessage({ bytes });
-		});
-	} finally { await worker.terminate(); }
+	const result = await resizeImageInWorkerStrict(bytes, "image/png", LEARNER_NORMALIZE_OPTIONS, signal);
+	if (!result) throw new Error("Could not shrink image to an embeddable size");
+	return result;
 }
 
 export async function loadLearnerImage(rawPath: string, signal?: AbortSignal): Promise<LearnerImage> {
