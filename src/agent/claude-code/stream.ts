@@ -78,6 +78,10 @@ const STOP_REASONS: Record<string, StopReason> = {
 };
 
 const REFUSAL_MESSAGE = "The model refused to complete the request";
+// Anthropic recommends another model when one of these safeguards declines a benign request.
+// https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/reference/categories
+const MODEL_SPECIFIC_REFUSALS: ReadonlySet<string> = new Set(["bio", "cyber", "cryptanalysis", "frontier_llm"]);
+const SWITCH_MODEL_HINT = "Switching to another model may help.";
 const ABORT_MESSAGE = "Request was aborted";
 const START_FAILED_MESSAGE = "claude CLI failed to start";
 const NO_STOP_REASON_MESSAGE = "claude CLI ended the message without a stop reason";
@@ -160,7 +164,9 @@ function formatRefusalMessage(details?: CliStopDetails): string {
 	const category = details?.category?.trim();
 	const explanation = details?.explanation?.trim();
 	const label = category ? `${REFUSAL_MESSAGE} (${category})` : REFUSAL_MESSAGE;
-	return explanation ? `${label}: ${explanation}` : label;
+	const message = explanation ? `${label}: ${explanation}` : label;
+	if (!category || !MODEL_SPECIFIC_REFUSALS.has(category)) return message;
+	return `${message}${/[.!?]$/.test(message) ? "" : "."} ${SWITCH_MODEL_HINT}`;
 }
 
 /** A finished input must parse without repair; absent input deltas represent empty arguments. */

@@ -60,7 +60,7 @@ Dollar costs remain **unpriced** and menus say **CLI billing**. LearnHarness doe
 | Model absent/unavailable | Enable opt-in; check executable discovery under the server's OS user/environment. |
 | Not found, unchecked, or update required | Repair/update the external executable, then **Check again**. Each version probe times out after five seconds; checking several candidates can take longer. |
 | Meets minimum but requests fail | Check native authentication, routing, model access, and quota externally. |
-| Model refused to complete the request | The provider declined the request. LearnHarness displays any refusal category and explanation supplied in the terminal stream; missing details leave the generic refusal message. |
+| Model refused to complete the request | The provider declined the request. LearnHarness displays any refusal category and explanation supplied in the terminal stream; missing details leave the generic refusal message. For `bio`, `cyber`, `cryptanalysis` and `frontier_llm` it also suggests switching models, because these safeguards differ between models and the same model usually declines again. |
 | MCP identity/admission error | Investigate installed-CLI compatibility; do not bypass the bridge's admission checks. |
 | Answer starts a new process | Expected after idle expiry, restart, or failed reuse validation. |
 | No context maximum/dollar estimate | Missing budget metadata or CLI-controlled billing—not zero usage. |
