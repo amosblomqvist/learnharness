@@ -355,12 +355,16 @@ export function boxBlurRound(
 		return;
 	}
 	const div = radius * 2 + 1;
+	const stride = w * 4;
+	const lastX = w - 1;
+	const lastY = h - 1;
 	// Horizontal: src → tmp (clamped window, running sum).
 	for (let y = 0; y < h; y++) {
-		const row = y * w * 4;
+		const row = y * stride;
 		let sum0 = 0, sum1 = 0, sum2 = 0, sum3 = 0;
-		for (let x = -radius; x <= radius; x++) {
-			const i = row + Math.min(Math.max(x, 0), w - 1) * 4;
+		for (let k = -radius; k <= radius; k++) {
+			const xi = k < 0 ? 0 : k > lastX ? lastX : k;
+			const i = row + xi * 4;
 			sum0 += src[i]!;
 			sum1 += src[i + 1]!;
 			sum2 += src[i + 2]!;
@@ -372,33 +376,40 @@ export function boxBlurRound(
 			tmp[o + 1] = sum1 / div;
 			tmp[o + 2] = sum2 / div;
 			tmp[o + 3] = sum3 / div;
-			const addI = row + Math.min(x + radius + 1, w - 1) * 4;
-			const subI = row + Math.max(x - radius, 0) * 4;
+			const addX = x + radius + 1;
+			const addI = row + (addX > lastX ? lastX : addX) * 4;
+			const subX = x - radius;
+			const subI = row + (subX < 0 ? 0 : subX) * 4;
 			sum0 += src[addI]! - src[subI]!;
 			sum1 += src[addI + 1]! - src[subI + 1]!;
 			sum2 += src[addI + 2]! - src[subI + 2]!;
 			sum3 += src[addI + 3]! - src[subI + 3]!;
 		}
 	}
-	// Vertical: tmp → dst.
+	// Vertical: tmp → dst (clamped window, running sum). Double accumulators
+	// keep the blur bit-exact with the reference definition; clamping uses
+	// branch-light ternaries and an incremental sum.
 	for (let x = 0; x < w; x++) {
 		const col = x * 4;
 		let sum0 = 0, sum1 = 0, sum2 = 0, sum3 = 0;
 		for (let y = -radius; y <= radius; y++) {
-			const i = col + Math.min(Math.max(y, 0), h - 1) * w * 4;
+			const yi = y < 0 ? 0 : y > lastY ? lastY : y;
+			const i = col + yi * stride;
 			sum0 += tmp[i]!;
 			sum1 += tmp[i + 1]!;
 			sum2 += tmp[i + 2]!;
 			sum3 += tmp[i + 3]!;
 		}
 		for (let y = 0; y < h; y++) {
-			const o = col + y * w * 4;
+			const o = col + y * stride;
 			dst[o] = sum0 / div;
 			dst[o + 1] = sum1 / div;
 			dst[o + 2] = sum2 / div;
 			dst[o + 3] = sum3 / div;
-			const addI = col + Math.min(y + radius + 1, h - 1) * w * 4;
-			const subI = col + Math.max(y - radius, 0) * w * 4;
+			const addY = y + radius + 1;
+			const addI = col + (addY > lastY ? lastY : addY) * stride;
+			const subY = y - radius;
+			const subI = col + (subY < 0 ? 0 : subY) * stride;
 			sum0 += tmp[addI]! - tmp[subI]!;
 			sum1 += tmp[addI + 1]! - tmp[subI + 1]!;
 			sum2 += tmp[addI + 2]! - tmp[subI + 2]!;
@@ -654,21 +665,30 @@ export class GraphCanvasRenderer {
 
 	private resizeObserver: ResizeObserver;
 	private downPos: Pt | null = null;
+	/** Cached canvas client rect (invalidated on resize/scroll/pointer entry/buttons). */
+	private cachedRect: { left: number; top: number } | null = null;
 
 	// ── Cached world geometry ─────────────────────────────────────────────
 	// Everything above is drawn per frame; everything below is derived from
 	// data+visibility+settings+kFit and rebuilt ONLY when one of those
-	// changes (geoVersion). Camera moves just re-rasterize the same paths.
-	private geoVersion = 0; // bump = geometry inputs changed
-	private builtVersion = -1; // version the cache was built at
+	// changes. Camera moves just re-rasterize the same paths.
+	private geoVersion = 0; // bump = Path2D node/edge geometry inputs changed
+	private builtVersion = -1; // version the path cache was built at
+	private nodeLabelVersion = 0; // bump = node label wrap inputs changed
+	private nodeLabelBuiltVersion = -1;
+	private clusterLabelVersion = 0; // bump = cluster label wrap inputs changed
+	private clusterLabelBuiltVersion = -1;
+	private regionVersion = 0; // bump = region centroids/bitmap inputs changed
 	private nodesPath: Path2D | null = null;
 	private shaftsPath: Path2D = new Path2D();
 	private headsPath: Path2D = new Path2D();
 	private regionCanvas: HTMLCanvasElement | null = null;
 	/** World rect the bitmap covers (drawImage target coords). */
 	private regionRect: { minX: number; minY: number; w: number; h: number } | null = null;
+	/** Alpha applied at the region blit (edgeAlpha on the zero-blur path, 1 when baked). */
+	private regionBlitAlpha = 1;
 	/** Region labels: cluster centroid + hue, computed at splat build. */
-	private regionMeta: { id: string; label: string | null; lines: string[] | null; cx: number; cy: number; hue: number }[] = [];
+	private regionMeta: { id: string; label: string | null; lines: string[] | null; width: number; cx: number; cy: number; hue: number }[] = [];
 	private regionTuning: RegionTuning = DEFAULT_REGION_TUNING;
 	private physicsTuning: PhysicsTuning = DEFAULT_PHYSICS_TUNING;
 	private physicsTuningNeedsBuild = false;
@@ -677,8 +697,16 @@ export class GraphCanvasRenderer {
 	private regionBuiltVersion = -1;
 	private frameCount = 0; // draw counter for the live-sim splat throttle
 	private labelLines = new Map<string, string[]>();
+	/** Widest wrapped line per node (world units) — label frustum culling. */
+	private labelWidths = new Map<string, number>();
 	private worldLabelFont = "";
 	private world: WorldSizes = { nodeR: 0, glowOuter: 0, labelSize: 0, labelGap: 0 };
+	/** Intra-cluster edges, pre-bucketed once per setData. */
+	private edgesByCluster: CanvasEdge[][] = [];
+	/** Reused premultiplied blur buffers (grown only when the bitmap grows). */
+	private blurA = new Float32Array(0);
+	private blurB = new Float32Array(0);
+	private blurTmp = new Float32Array(0);
 
 	constructor(
 		canvas: HTMLCanvasElement,
@@ -715,6 +743,7 @@ export class GraphCanvasRenderer {
 
 		canvas.addEventListener("wheel", this.onWheel, { passive: false });
 		canvas.addEventListener("pointermove", this.onPointerMove);
+		canvas.addEventListener("pointerenter", this.invalidateClientRect);
 		canvas.addEventListener("pointerdown", this.onPointerDown);
 		canvas.addEventListener("pointerup", this.onPointerUp);
 		canvas.addEventListener("pointerleave", this.onPointerLeave);
@@ -722,6 +751,10 @@ export class GraphCanvasRenderer {
 		// preventDefault: the native menu on a full-bleed custom canvas is
 		// never useful; the caller decides what (if anything) opens.
 		canvas.addEventListener("contextmenu", this.onContextMenu);
+		if (typeof window !== "undefined") {
+			window.addEventListener("scroll", this.invalidateClientRect, true);
+			window.addEventListener("resize", this.invalidateClientRect);
+		}
 
 		// The persisted camera: replace the default with wherever the user
 		// left the graph. Applied through the zoom behavior so d3's internal
@@ -741,6 +774,7 @@ export class GraphCanvasRenderer {
 		}
 
 		this.resizeObserver = new ResizeObserver(() => {
+			this.cachedRect = null;
 			// The world point under the pre-resize viewport center — the
 			// visual anchor the new transform must preserve. Capture it
 			// BEFORE syncSize (which updates viewW/H to the new size).
@@ -778,6 +812,19 @@ export class GraphCanvasRenderer {
 	setData(data: CanvasData): void {
 		this.data = data;
 		this.nodeById = new Map(data.nodes.map((n) => [n.id, n]));
+		// Pre-bucket cluster membership + intra-cluster edges once, O(|C|+|E|):
+		// buildRegions then walks only each cluster's own edges.
+		const clusterOf = new Map<string, number>();
+		data.clusters.forEach((cluster, i) => {
+			for (const id of cluster.members) clusterOf.set(id, i);
+		});
+		const edgesByCluster: CanvasEdge[][] = data.clusters.map(() => []);
+		for (const e of data.edges) {
+			const ci = clusterOf.get(e.from);
+			if (ci === undefined || clusterOf.get(e.to) !== ci) continue;
+			edgesByCluster[ci]!.push(e);
+		}
+		this.edgesByCluster = edgesByCluster;
 		let minX = Infinity;
 		let minY = Infinity;
 		let maxX = -Infinity;
@@ -806,12 +853,32 @@ export class GraphCanvasRenderer {
 		this.simCenter = { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
 		this.buildSim();
 		this.geoVersion++; // new data → rebuild world geometry
+		this.nodeLabelVersion++; // new labels → re-wrap
+		this.clusterLabelVersion++; // new cluster labels → re-wrap
+		this.regionVersion++; // new clusters/edges → rebuild regions
 		this.markDirty();
 	}
 
 	setSettings(settings: GraphRenderSettings): void {
+		const prev = this.settings;
 		this.settings = settings;
-		this.geoVersion++; // sizes/wrap width changed → rebuild geometry
+		if (!prev) {
+			this.geoVersion++;
+			this.nodeLabelVersion++;
+			this.clusterLabelVersion++;
+		} else {
+			// Only bump the versions whose inputs actually moved — an
+			// unrelated slider never re-wraps labels or rebuilds regions.
+			if (
+				settings.nodeSize !== prev.nodeSize ||
+				settings.arrowLength !== prev.arrowLength ||
+				settings.labelSize !== prev.labelSize
+			) {
+				this.geoVersion++;
+			}
+			if (settings.labelSize !== prev.labelSize) this.nodeLabelVersion++;
+			if (settings.clusterLabelSize !== prev.clusterLabelSize) this.clusterLabelVersion++;
+		}
 		this.markDirty();
 	}
 
@@ -820,7 +887,7 @@ export class GraphCanvasRenderer {
 	 *  emptied while typing. Forces a region bitmap rebuild. */
 	setRegionTuning(input: Partial<RegionTuning>): void {
 		this.regionTuning = sanitizeRegionTuning(input);
-		this.regionBuiltVersion = -2; // never equals geoVersion → rebuild
+		this.regionBuiltVersion = -2; // never equals regionVersion → rebuild
 		// Off switch turning off: drop the bitmap immediately so the
 		// blit stops on the next frame — the rebuild itself skips all
 		// compute (buildRegions).
@@ -884,13 +951,32 @@ export class GraphCanvasRenderer {
 			REGION_LABEL_MAX_LINES,
 			(s) => ctx.measureText(s).width,
 		);
+		if (changed) {
+			for (const rm of this.regionMeta) {
+				if (!labels.has(rm.id)) continue;
+				if (!rm.lines) {
+					rm.width = 0;
+					continue;
+				}
+				let maxW = 0;
+				for (const line of rm.lines) {
+					const w = ctx.measureText(line).width;
+					if (w > maxW) maxW = w;
+				}
+				rm.width = maxW;
+			}
+		}
 		ctx.font = prevFont;
 		if (changed) this.markDirty();
 	}
 
 	setVisible(visible: ReadonlySet<string> | null): void {
+		if (visible === null && this.visible === null) return;
 		this.visible = visible;
 		this.geoVersion++; // member visibility changes hulls + paths
+		this.nodeLabelVersion++; // visible node label set changes → re-wrap
+		this.clusterLabelVersion++; // visible cluster membership changes → re-wrap
+		this.regionVersion++; // visible members feed the region bitmap
 		this.markDirty();
 	}
 
@@ -931,10 +1017,16 @@ export class GraphCanvasRenderer {
 		select(this.canvas).on(".zoom", null);
 		this.canvas.removeEventListener("wheel", this.onWheel);
 		this.canvas.removeEventListener("pointermove", this.onPointerMove);
+		this.canvas.removeEventListener("pointerenter", this.invalidateClientRect);
 		this.canvas.removeEventListener("pointerdown", this.onPointerDown);
 		this.canvas.removeEventListener("pointerup", this.onPointerUp);
 		this.canvas.removeEventListener("pointerleave", this.onPointerLeave);
 		this.canvas.removeEventListener("contextmenu", this.onContextMenu);
+		if (typeof window !== "undefined") {
+			window.removeEventListener("scroll", this.invalidateClientRect, true);
+			window.removeEventListener("resize", this.invalidateClientRect);
+		}
+		this.cachedRect = null;
 		this.canvas.style.cursor = "";
 	}
 
@@ -989,6 +1081,7 @@ export class GraphCanvasRenderer {
 	};
 
 	private onPointerDown = (e: PointerEvent) => {
+		this.cachedRect = null;
 		// Primary button only (owner, polish round): a right-press must not
 		// pin the node — right-click belongs to the context menu alone, and
 		// the right-pointerup must never read as a click (the detail card
@@ -1066,6 +1159,7 @@ export class GraphCanvasRenderer {
 	/** Right-click: pick the node under the pointer, hand the position to
 	 *  the caller (empty stage = null — the caller closes any open menu). */
 	private onContextMenu = (e: MouseEvent) => {
+		this.cachedRect = null;
 		e.preventDefault();
 		const pos = this.eventPos(e);
 		const node = this.pickAt(pos.x, pos.y);
@@ -1080,14 +1174,19 @@ export class GraphCanvasRenderer {
 
 	// ── Internals ──
 
+	private invalidateClientRect = () => {
+		this.cachedRect = null;
+	};
+
 	private eventPos(e: { clientX: number; clientY: number }): Pt {
-		const rect = this.canvas.getBoundingClientRect();
+		const rect = this.cachedRect ?? (this.cachedRect = this.canvas.getBoundingClientRect());
 		return { x: e.clientX - rect.left, y: e.clientY - rect.top };
 	}
 
 	private pickAt(px: number, py: number): CanvasNode | null {
 		if (!this.data || !this.settings) return null;
-		// Screen positions, filtered to visible nodes.
+		// Invert the pointer into world space once, then scan data.nodes
+		// directly in world coordinates — zero heap allocation per pick.
 		const { x: tx, y: ty, k } = this.transform;
 		// Discs scale with the camera now: their screen radius is
 		// nodeSize × k/kFit; the halo pad stays a constant screen pad.
@@ -1095,15 +1194,26 @@ export class GraphCanvasRenderer {
 		// is the disc's world radius × the camera zoom, plus the constant
 		// screen pad — the whole halo stays hit-testable.
 		const maxDist = this.settings.nodeSize * k + PICKING_PAD;
-		const projected: { id: string; x: number; y: number }[] = [];
-		for (const n of this.data.nodes) {
-			if (this.visible && !this.visible.has(n.id)) continue;
+		const wx = (px - tx) / k;
+		const wy = (py - ty) / k;
+		const limit = maxDist / k;
+		let bestD = limit * limit;
+		let best: CanvasNode | null = null;
+		const visible = this.visible;
+		const nodes = this.data.nodes;
+		for (let i = 0; i < nodes.length; i++) {
+			const n = nodes[i]!;
+			if (visible && !visible.has(n.id)) continue;
 			if (isImpNodeId(n.id)) continue; // pure geometry — never picked
-			projected.push({ id: n.id, x: n.x * k + tx, y: n.y * k + ty });
+			const dx = n.x - wx;
+			const dy = n.y - wy;
+			const d = dx * dx + dy * dy;
+			if (d < bestD) {
+				bestD = d;
+				best = n;
+			}
 		}
-		const hit = pickNearest(projected, px, py, maxDist);
-		if (!hit) return null;
-		return this.nodeById.get(hit.id) ?? null;
+		return best;
 	}
 
 	private setHover(nodeId: string | null): void {
@@ -1171,6 +1281,7 @@ export class GraphCanvasRenderer {
 			}
 		}
 		this.geoVersion++; // positions changed → geometry rebuild in draw()
+		this.regionVersion++; // centroids/bitmap follow positions (throttled in draw)
 		// Settled (drag released long ago, alpha annealed away)?
 		if (!this.dragId && this.sim.alpha() < SIM_SETTLE_ALPHA) {
 			this.simActive = false;
@@ -1259,7 +1370,6 @@ export class GraphCanvasRenderer {
 		if (!data || !settings) return;
 
 		const nodeR = settings.nodeSize;
-		this.worldLabelFont = `${LABEL_WEIGHT} ${settings.labelSize}px ${data.fontFamily}`;
 		this.world = {
 			nodeR,
 			glowOuter: nodeR * GLOW_SCALE,
@@ -1318,17 +1428,66 @@ export class GraphCanvasRenderer {
 		// Cluster regions are NOT built here: they rasterize into their own
 		// low-res bitmap (see buildRegions), on their own rebuild schedule
 		// (live-sim frames skip 2 of 3 rebuilds and blit the last bitmap).
+	}
 
-		// Label wrapping: measureText once per node per geometry build,
-		// never per frame. Wrap width keeps the bigger-label/bigger-wrap
-		// behavior from the sigma era.
-		this.labelLines = new Map();
+	/** Wrap node labels (measureText once per label-version change, never on
+	 *  position-only live-sim ticks). Also caches each label's widest line
+	 *  for frustum culling. */
+	private buildNodeLabels(): void {
+		this.nodeLabelBuiltVersion = this.nodeLabelVersion;
+		const data = this.data;
+		const settings = this.settings;
+		if (!data || !settings) {
+			this.labelLines = new Map();
+			this.labelWidths = new Map();
+			return;
+		}
 		const ctx = this.ctx;
 		const prevFont = ctx.font;
+		this.worldLabelFont = `${LABEL_WEIGHT} ${settings.labelSize}px ${data.fontFamily}`;
 		ctx.font = this.worldLabelFont;
 		const maxW = LABEL_MAX_WIDTH * (settings.labelSize / LABEL_SIZE);
+		const labelLines = new Map<string, string[]>();
+		const labelWidths = new Map<string, number>();
+		const visible = this.visible;
 		for (const n of data.nodes) {
-			if (isVisible(n.id) && !isImpNodeId(n.id)) this.labelLines.set(n.id, wrapLabel(ctx, n.label, maxW));
+			if ((visible && !visible.has(n.id)) || isImpNodeId(n.id)) continue;
+			const lines = wrapLabel(ctx, n.label, maxW);
+			labelLines.set(n.id, lines);
+			let width = 0;
+			for (const line of lines) {
+				const w = ctx.measureText(line).width;
+				if (w > width) width = w;
+			}
+			labelWidths.set(n.id, width);
+		}
+		ctx.font = prevFont;
+		this.labelLines = labelLines;
+		this.labelWidths = labelWidths;
+	}
+
+	/** (Re)wrap every region-meta label at the screen-fixed cluster label
+	 *  font; stores the widest wrapped line (screen px) for frustum culling. */
+	private wrapRegionMetaLabels(): void {
+		const data = this.data;
+		const settings = this.settings;
+		if (!data || !settings) return;
+		const ctx = this.ctx;
+		const prevFont = ctx.font;
+		ctx.font = `${LABEL_WEIGHT} ${settings.clusterLabelSize}px ${data.fontFamily}`;
+		for (const rm of this.regionMeta) {
+			if (!rm.label) {
+				rm.lines = null;
+				rm.width = 0;
+				continue;
+			}
+			rm.lines = wrapRegionLabel(rm.label, REGION_LABEL_MAX_WIDTH, REGION_LABEL_MAX_LINES, (s) => ctx.measureText(s).width);
+			let maxW = 0;
+			for (const line of rm.lines) {
+				const w = ctx.measureText(line).width;
+				if (w > maxW) maxW = w;
+			}
+			rm.width = maxW;
 		}
 		ctx.font = prevFont;
 	}
@@ -1376,6 +1535,14 @@ export class GraphCanvasRenderer {
 		this.sim.alpha(SIM_SETTLE_ALPHA);
 	}
 
+	private ensureBlurBuffers(n: number): void {
+		if (this.blurA.length < n) {
+			this.blurA = new Float32Array(n);
+			this.blurB = new Float32Array(n);
+			this.blurTmp = new Float32Array(n);
+		}
+	}
+
 	/** Rasterize cluster regions into the low-res world-space bitmap.
 	 *  Runs on data/visibility/settings changes at rest, and every
 	 *  REGION_EVERY-th frame while the live sim moves nodes (the in-between
@@ -1387,6 +1554,7 @@ export class GraphCanvasRenderer {
 			this.regionCanvas = null;
 			this.regionRect = null;
 			this.regionMeta = [];
+			this.clusterLabelBuiltVersion = this.clusterLabelVersion;
 			return;
 		}
 		const visible = this.visible;
@@ -1414,19 +1582,21 @@ export class GraphCanvasRenderer {
 			this.regionCanvas = null;
 			this.regionRect = null;
 			this.regionMeta = [];
+			this.clusterLabelBuiltVersion = this.clusterLabelVersion;
 			return;
 		}
 
-		// Which cluster is a node in (for intra-cluster edges)?
-		const clusterOf = new Map<string, number>();
-		data.clusters.forEach((c, i) => {
-			for (const id of c.members) clusterOf.set(id, i);
-		});
-
 		// Label anchors ALWAYS compute (cheap — a centroid pass, no canvas):
 		// cluster labels follow their own `clusterLabels` setting and must
-		// survive the region paint being turned off.
-		this.regionMeta = [];
+		// survive the region paint being turned off. Position-only rebuilds
+		// reuse the previous wrapped lines when the label text is unchanged.
+		const rewrap = this.clusterLabelBuiltVersion !== this.clusterLabelVersion;
+		let needsWrap = rewrap;
+		const prevMeta = new Map<string, { label: string | null; lines: string[] | null; width: number }>();
+		if (!rewrap) {
+			for (const rm of this.regionMeta) prevMeta.set(rm.id, rm);
+		}
+		const nextMeta: typeof this.regionMeta = [];
 		data.clusters.forEach((cluster) => {
 			let members = 0;
 			let sumX = 0;
@@ -1440,33 +1610,30 @@ export class GraphCanvasRenderer {
 				sumY += n.y;
 			}
 			if (members > 0) {
-				this.regionMeta.push({
+				const label = cluster.label || null;
+				const prev = rewrap ? undefined : prevMeta.get(cluster.id);
+				const keep = prev !== undefined && prev.label === label;
+				if (!keep && label !== null) needsWrap = true;
+				nextMeta.push({
 					id: cluster.id,
-					label: cluster.label || null,
+					label,
 					cx: sumX / members,
 					cy: sumY / members,
 					hue: clusterHue(cluster.id),
-					lines: null,
+					lines: keep ? prev.lines : null,
+					width: keep ? prev.width : 0,
 				});
 			}
 		});
+		this.regionMeta = nextMeta;
 
-		// Wrap the region labels ONCE per geometry build, at their
-		// SCREEN-fixed size (viewer-relative labels — this px size is what
-		// lands on screen at any zoom, so the wrap never goes stale mid-
-		// camera-move). Session names are short; file paths are not (wave
-		// 7) — the cap + ellipsis keeps the footprint bounded.
-		const settings = this.settings;
-		if (settings) {
-			const ctx = this.ctx;
-			const prevFont = ctx.font;
-			ctx.font = `${LABEL_WEIGHT} ${settings.clusterLabelSize}px ${data.fontFamily}`;
-			for (const rm of this.regionMeta) {
-				rm.lines = rm.label
-					? wrapRegionLabel(rm.label, REGION_LABEL_MAX_WIDTH, REGION_LABEL_MAX_LINES, (s) => ctx.measureText(s).width)
-					: null;
-			}
-			ctx.font = prevFont;
+		// Wrap the region labels ONLY when a label input moved (new data,
+		// visibility, cluster label size, or explicit setClusterLabels) or a
+		// newly revealed cluster lacks wrapped lines — never on position-only
+		// live-sim ticks.
+		if (needsWrap && this.settings) {
+			this.wrapRegionMetaLabels();
+			this.clusterLabelBuiltVersion = this.clusterLabelVersion;
 		}
 
 		// THE off switch (user 2026-09-15): compute is skipped, not just
@@ -1541,9 +1708,7 @@ export class GraphCanvasRenderer {
 			rctx.beginPath();
 			// Endpoints actually covered by a stroke's round caps.
 			const touched = new Set<string>();
-			for (const e of data.edges) {
-				if (clusterOf.get(e.from) !== ci) continue;
-				if (clusterOf.get(e.to) !== ci) continue;
+			for (const e of this.edgesByCluster[ci] ?? []) {
 				// Search filter: stroke only fully-visible edges. Invisible-node
 				// segments still stroked into the (visible-only) bitmap cut
 				// diagonal hue streaks across other clusters' regions (user-
@@ -1586,48 +1751,65 @@ export class GraphCanvasRenderer {
 		// radius is the world reach ÷ cell, rounded to an integer
 		// (boxBlurRound indexes with the loop counter) with a 1px floor —
 		// a graph whose cell exceeds the blur reach still gets one pixel
-		// of softening rather than aliasing to zero. Radius 0 (blur off)
-		// still runs this path — boxBlurRound
-		// copies — so the end-alpha applies uniformly with or without
-		// blur.
+		// of softening rather than aliasing to zero. When blurPx is 0, the
+		// full-alpha splat skips readback and applies edgeAlpha at the blit.
+		this.regionRect = { minX, minY, w: spanX, h: spanY };
 		{
 			const blurPx = tuning.blur > 0 ? Math.max(1, Math.round(blurW / cell)) : 0;
+			// Zero-blur fast path: the splat canvas already holds full-alpha
+			// coverage pixels, so skip the readback/writeback entirely and
+			// apply edgeAlpha once via globalAlpha at the blit.
+			if (blurPx === 0) {
+				this.regionBlitAlpha = tuning.edgeAlpha;
+				return;
+			}
 			const img = rctx.getImageData(0, 0, bw, bh);
 			const n = bw * bh * 4;
-			const a = new Float32Array(n);
+			this.ensureBlurBuffers(n);
+			const a = this.blurA.length === n ? this.blurA : this.blurA.subarray(0, n);
+			const b = this.blurB.length === n ? this.blurB : this.blurB.subarray(0, n);
+			const tmp = this.blurTmp.length === n ? this.blurTmp : this.blurTmp.subarray(0, n);
+			const px = img.data;
 			for (let i = 0; i < n; i += 4) {
-				const alpha = img.data[i + 3]! / 255;
-				a[i] = img.data[i]! * alpha;
-				a[i + 1] = img.data[i + 1]! * alpha;
-				a[i + 2] = img.data[i + 2]! * alpha;
-				a[i + 3] = img.data[i + 3]!;
+				const alpha8 = px[i + 3]!;
+				if (alpha8 === 0) {
+					a[i] = 0;
+					a[i + 1] = 0;
+					a[i + 2] = 0;
+					a[i + 3] = 0;
+					continue;
+				}
+				const alpha = alpha8 / 255;
+				a[i] = px[i]! * alpha;
+				a[i + 1] = px[i + 1]! * alpha;
+				a[i + 2] = px[i + 2]! * alpha;
+				a[i + 3] = alpha8;
 			}
-			const b = new Float32Array(n);
-			const tmp = new Float32Array(n); // scratch inside each round only
 			boxBlurRound(a, tmp, b, bw, bh, blurPx); // a → b
 			boxBlurRound(b, tmp, a, bw, bh, blurPx); // b → a
 			boxBlurRound(a, tmp, b, bw, bh, blurPx); // a → b (result)
 			// Unpremultiply back into pixels; scale the alpha by edgeAlpha
 			// HERE — the one, final application. Result: constant interior
 			// alpha everywhere covered, tapering only across the blur edges.
+			const edgeAlpha = tuning.edgeAlpha;
 			for (let i = 0; i < n; i += 4) {
 				const alpha = b[i + 3]!;
 				if (alpha <= 0) {
-					img.data[i] = 0;
-					img.data[i + 1] = 0;
-					img.data[i + 2] = 0;
-					img.data[i + 3] = 0;
+					px[i] = 0;
+					px[i + 1] = 0;
+					px[i + 2] = 0;
+					px[i + 3] = 0;
 				} else {
 					// Un-premultiply: pm = c * a/255, so c = pm / a * 255.
-					img.data[i] = Math.round((b[i]! / alpha) * 255);
-					img.data[i + 1] = Math.round((b[i + 1]! / alpha) * 255);
-					img.data[i + 2] = Math.round((b[i + 2]! / alpha) * 255);
-					img.data[i + 3] = Math.round(alpha * tuning.edgeAlpha);
+					px[i] = Math.round((b[i]! / alpha) * 255);
+					px[i + 1] = Math.round((b[i + 1]! / alpha) * 255);
+					px[i + 2] = Math.round((b[i + 2]! / alpha) * 255);
+					px[i + 3] = Math.round(alpha * edgeAlpha);
 				}
 			}
 			rctx.putImageData(img, 0, 0);
+			this.regionBlitAlpha = 1;
 		}
-		this.regionRect = { minX, minY, w: spanX, h: spanY };
 	}
 
 	/** THE draw function: every layer, one frame, one camera. All drawing
@@ -1647,19 +1829,37 @@ export class GraphCanvasRenderer {
 		ctx.clearRect(0, 0, w, h);
 
 		this.frameCount++;
-		// Regions: rebuild on stale geometry at rest; during the live sim,
-		// every REGION_EVERY-th frame (others blit the last bitmap).
+		// Regions: rebuild on stale region inputs at rest; during the live
+		// sim, every REGION_EVERY-th frame (others blit the last bitmap).
 		if (
-			this.regionBuiltVersion !== this.geoVersion &&
+			this.regionBuiltVersion !== this.regionVersion &&
 			(!this.simActive || this.frameCount % REGION_EVERY === 0)
 		) {
 			this.buildRegions();
-			this.regionBuiltVersion = this.geoVersion;
+			this.regionBuiltVersion = this.regionVersion;
+		}
+		// Cluster label wrap follows its own version (label text/size/font),
+		// gated on fresh regionMeta so throttled sim frames never advance
+		// clusterLabelBuiltVersion ahead of newly revealed clusters.
+		if (
+			this.regionBuiltVersion === this.regionVersion &&
+			this.clusterLabelBuiltVersion !== this.clusterLabelVersion
+		) {
+			if (this.settings) {
+				this.wrapRegionMetaLabels();
+				this.clusterLabelBuiltVersion = this.clusterLabelVersion;
+			}
 		}
 		if (this.builtVersion !== this.geoVersion) this.buildGeometry();
+		if (this.nodeLabelBuiltVersion !== this.nodeLabelVersion) this.buildNodeLabels();
 		if (!this.nodesPath) return;
 
 		const { x: tx, y: ty, k } = this.transform;
+		// World viewport rect for frustum culling ([(-tx)/k, (w-tx)/k] etc).
+		const viewMinX = -tx / k;
+		const viewMaxX = (w - tx) / k;
+		const viewMinY = -ty / k;
+		const viewMaxY = (h - ty) / k;
 		// THE camera: one transform, then everything is world coordinates.
 		ctx.setTransform(dpr * k, 0, 0, dpr * k, dpr * tx, dpr * ty);
 
@@ -1673,9 +1873,12 @@ export class GraphCanvasRenderer {
 		//    source-over where they overlap (decided: multiply is invisible
 		//    on the dark background).
 		if (this.regionCanvas && this.regionRect) {
-			const { minX, minY, w, h } = this.regionRect;
+			const { minX, minY, w: rw, h: rh } = this.regionRect;
 			ctx.imageSmoothingEnabled = true;
-			ctx.drawImage(this.regionCanvas, minX, minY, w, h);
+			ctx.save();
+			ctx.globalAlpha = this.regionBlitAlpha;
+			ctx.drawImage(this.regionCanvas, minX, minY, rw, rh);
+			ctx.restore();
 		}
 
 		// 3. Edges: shafts + arrowheads from cached paths; width constant on
@@ -1703,9 +1906,17 @@ export class GraphCanvasRenderer {
 			ctx.save();
 			ctx.globalAlpha = nodeAlpha;
 			ctx.font = this.worldLabelFont;
+			const pad = this.world.labelSize;
+			const lineH = this.world.labelSize * LABEL_LINE_HEIGHT;
 			for (const [id, lines] of this.labelLines) {
 				const n = this.nodeById.get(id);
 				if (!n) continue;
+				// Frustum cull against the world viewport with a generous
+				// padding covering the whole wrapped label block.
+				const halfW = (this.labelWidths.get(id) ?? 0) / 2 + pad;
+				const top = n.y - nodeR - pad;
+				const bottom = n.y + nodeR + this.world.labelGap + lines.length * lineH + pad;
+				if (n.x + halfW < viewMinX || n.x - halfW > viewMaxX || bottom < viewMinY || top > viewMaxY) continue;
 				drawNameLines(ctx, n.x, n.y, lines, this.world, data.colors.label);
 			}
 			ctx.restore();
@@ -1755,8 +1966,21 @@ export class GraphCanvasRenderer {
 			// Screen px ÷ k = world units — the lines stay evenly spaced
 			// at a constant on-screen pitch at any zoom.
 			const lineH = (settings.clusterLabelSize * REGION_LABEL_LINE_HEIGHT) / k;
+			const glyphH = settings.clusterLabelSize / k;
 			for (const rm of this.regionMeta) {
 				if (!rm.lines) continue;
+				// Screen-fixed label bbox in world units (measured width ÷ k)
+				// plus glyph-height padding — cull fully off-screen labels.
+				const halfW = rm.width / 2 / k + glyphH;
+				const halfH = (rm.lines.length * lineH) / 2 + glyphH;
+				if (
+					rm.cx + halfW < viewMinX ||
+					rm.cx - halfW > viewMaxX ||
+					rm.cy + halfH < viewMinY ||
+					rm.cy - halfH > viewMaxY
+				) {
+					continue;
+				}
 				ctx.fillStyle = `hsla(${rm.hue}, 55%, ${data.colors.clusterLightness.label}%, 0.85)`;
 				const firstOffset = (-(rm.lines.length - 1) / 2) * lineH;
 				for (let i = 0; i < rm.lines.length; i++) {

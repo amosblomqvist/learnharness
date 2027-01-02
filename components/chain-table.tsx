@@ -80,6 +80,9 @@ import { LatexGlyph } from "@/components/latex-glyph";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { TreeCell, TreeCheckbox, TreeDisclosure, TreeGuide, TreeHeader, TreeSelectionSpacer, TreeSeparator, treeBranchLayout, treeColumnLayout, treeRowLayout } from "./tree-presentation";
 
+/** Shared name collator (immutable — never rebuilt per render/sort). */
+const SORT_COLLATOR = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+
 /** The sortable columns (owner ruling: all three — consistency). */
 export type ChainSortCol = "name" | "props" | "created";
 export interface ChainSort {
@@ -125,8 +128,8 @@ export function ChainTableBody({
 	onSelect,
 	directory: fullDirectory,
 	onOrganizationChange,
-	selectedFolders = new Set<string>(),
-	selectedSources = new Set<string>(),
+	selectedFolders: selectedFoldersProp,
+	selectedSources: selectedSourcesProp,
 	onToggleSource = () => {},
 	onToggleFolder = () => {},
 	keyboardActive = true,
@@ -186,7 +189,15 @@ export function ChainTableBody({
 			return { query, ids };
 		});
 	};
+	const selectedFolders = useMemo(() => selectedFoldersProp ?? new Set<string>(), [selectedFoldersProp]);
+	const selectedSources = useMemo(() => selectedSourcesProp ?? new Set<string>(), [selectedSourcesProp]);
 	const byId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
+	// The name-only record formatChainLine consumes — built ONCE per node
+	// list, never per rendered chain row (was O(R × N)).
+	const chainLineNodes = useMemo(
+		() => Object.fromEntries(nodes.map((n) => [n.id, { name: n.name }])),
+		[nodes],
+	);
 	const directory = useMemo(() => fullDirectory && chainSourceDirectory(fullDirectory), [fullDirectory]);
 	const sourceRecords = useMemo(() => new Map(directory?.sources.map((s) => [s.id, s])), [directory]);
 	// Known hidden sources must not reappear through the provenance fallback.
@@ -242,10 +253,12 @@ export function ChainTableBody({
 		// Session kinds must arrive before provenance-only source rows can render.
 		if (sourceInventoryPending) return [];
 		const map = new Map<string, ClusterGroup>();
+		const memberSets = new Map<string, Set<string>>();
 		for (const source of directory?.sources ?? []) {
 			if (searching && !matchesSource(source.id)) continue;
 			map.set(source.id, { key: source.id, birth: source.id, label: source.label,
 				kind: source.kind === "missing" ? null : source.kind, chains: [], nodeIds: [], newestCreatedAt: "" });
+			memberSets.set(source.id, new Set());
 		}
 		for (const chain of visibleChains) {
 			const conclusion = byId.get(chain.conclusion);
@@ -258,15 +271,20 @@ export function ChainTableBody({
 					birth === null ? null : sessions[birth] !== undefined ? "chat" : fileSources[birth] !== undefined ? "notes" : null;
 				group = { key, birth, label, kind, chains: [], nodeIds: [], newestCreatedAt: "" };
 				map.set(key, group);
+				memberSets.set(key, new Set());
 			}
 			group.chains.push(chain);
+			const members = memberSets.get(key)!;
 			for (const id of [...chain.premises, chain.conclusion]) {
-				if (!group.nodeIds.includes(id)) group.nodeIds.push(id);
+				if (!members.has(id)) {
+					members.add(id);
+					group.nodeIds.push(id);
+				}
 				const createdAt = byId.get(id)?.createdAt ?? "";
 				if (createdAt > group.newestCreatedAt) group.newestCreatedAt = createdAt;
 			}
 		}
-		const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+		const collator = SORT_COLLATOR;
 		const list = [...map.values()];
 		// Existing graph groups retain their newest-member date. Inventory-only
 		// rows fall back to record dates; a re-import must not redraft old dates.
@@ -306,7 +324,12 @@ export function ChainTableBody({
 		return chainsForSelection(selectedNodes, storedChains);
 	}, [selection, byId, storedChains]);
 
-	const fullySelectedFolders = directory ? new Set([...selectedFolders].filter((id) => folderEntryCheck(directory, id, { sources: selectedSources, folders: selectedFolders }).checked)) : selectedFolders;
+	const fullySelectedFolders = useMemo(
+		() => directory
+			? new Set([...selectedFolders].filter((id) => folderEntryCheck(directory, id, { sources: selectedSources, folders: selectedFolders }).checked))
+			: selectedFolders,
+		[directory, selectedFolders, selectedSources],
+	);
 	const nameOf = (id: string) => byId.get(id)?.name ?? id;
 	const dateOf = (id: string) => byId.get(id)?.createdAt.slice(0, 10) ?? "";
 	const dirIcon = (col: ChainSortCol) =>
@@ -433,7 +456,7 @@ export function ChainTableBody({
 							{/* The cluster row: birth-session group header. */}
 							<SourceDragRow {...chainRow(["source", group.key], depth, open)} kind="source" id={group.key} name={group.label ?? "unlabeled"} enabled={Boolean(onOrganizationChange && group.birth)} {...treeRowLayout()}>
 								<RowCheckbox
-									disabled={selectMode ? group.nodeIds.length === 0 : !directory?.sources.some((s) => s.id === group.birth)}
+									disabled={selectMode ? group.nodeIds.length === 0 : group.birth === null || !sourceRecords.has(group.birth)}
 									checked={selectMode ? selectedCount === group.nodeIds.length && group.nodeIds.length > 0 : group.birth !== null && selectedSources.has(group.birth)}
 									indeterminate={selectMode ? selectedCount > 0 && selectedCount < group.nodeIds.length : false}
 									onToggle={(next) => { if (selectMode) onToggleNodes(group.nodeIds, next); else if (group.birth) onToggleSource(group.birth, next); }}
@@ -478,7 +501,7 @@ export function ChainTableBody({
 											<div
 												{...chainRow(["chain", group.key, chain.id], depth + 1, chainOpen)}
 												data-testid={`chain-row-${chain.id}`}
-												aria-label={formatChainLine(chain, Object.fromEntries([...byId.entries()].map(([id, n]) => [id, { name: n.name }])))}
+												aria-label={formatChainLine(chain, chainLineNodes)}
 												{...treeRowLayout({ depth: 1, variant: "compact" })}
 											>
 												{selectMode ? <RowCheckbox
@@ -717,14 +740,26 @@ export function ChainTableOverlay({
 	const visibleDirectory = useMemo(() => directory && chainSourceDirectory(directory), [directory]);
 	const [directoryFailure, setDirectoryFailure] = useState("");
 	const [entrySelection, setEntrySelection] = useState<SourceEntrySelection>(() => ({ sources: new Set(), folders: new Set() }));
+	const visibleSourceIds = useMemo(
+		() => new Set((visibleDirectory?.sources ?? []).map((s) => s.id)),
+		[visibleDirectory],
+	);
+	const visibleFolderIds = useMemo(
+		() => new Set((visibleDirectory?.organization.folders ?? []).map((f) => f.id)),
+		[visibleDirectory],
+	);
+	const rawFolderIds = useMemo(
+		() => new Set((directory?.organization.folders ?? []).map((f) => f.id)),
+		[directory],
+	);
 	useEffect(() => {
 		if (!visibleDirectory) return;
 		setEntrySelection((previous) => {
-			const sources = new Set([...previous.sources].filter((id) => visibleDirectory.sources.some((s) => s.id === id)));
-			const folders = new Set([...previous.folders].filter((id) => visibleDirectory.organization.folders.some((f) => f.id === id)));
+			const sources = new Set([...previous.sources].filter((id) => visibleSourceIds.has(id)));
+			const folders = new Set([...previous.folders].filter((id) => visibleFolderIds.has(id)));
 			return sources.size === previous.sources.size && folders.size === previous.folders.size ? previous : { sources, folders };
 		});
-	}, [visibleDirectory]);
+	}, [visibleDirectory, visibleSourceIds, visibleFolderIds]);
 	const requestVersion = useRef(0);
 	const directoryOpening = useRef(0);
 	const directoryRequest = useRef<AbortController | null>(null);
@@ -777,9 +812,18 @@ export function ChainTableOverlay({
 		mutationTail.current = operation;
 		return operation;
 	};
-	const selectedSources = new Set([...entrySelection.sources].filter((id) => visibleDirectory?.sources.some((s) => s.id === id)));
-	const selectedFolders = new Set([...entrySelection.folders].filter((id) => directory?.organization.folders.some((f) => f.id === id)));
-	const fullySelectedFolders = new Set([...selectedFolders].filter((id) => visibleDirectory && folderEntryCheck(visibleDirectory, id, { sources: selectedSources, folders: selectedFolders }).checked));
+	const selectedSources = useMemo(
+		() => new Set([...entrySelection.sources].filter((id) => visibleSourceIds.has(id))),
+		[entrySelection.sources, visibleSourceIds],
+	);
+	const selectedFolders = useMemo(
+		() => new Set([...entrySelection.folders].filter((id) => rawFolderIds.has(id))),
+		[entrySelection.folders, rawFolderIds],
+	);
+	const fullySelectedFolders = useMemo(
+		() => new Set([...selectedFolders].filter((id) => visibleDirectory && folderEntryCheck(visibleDirectory, id, { sources: selectedSources, folders: selectedFolders }).checked)),
+		[selectedFolders, selectedSources, visibleDirectory],
+	);
 	const toggleEntries = (kind: "source" | "folder", id: string, checked: boolean) => {
 		if (visibleDirectory) setEntrySelection((previous) => toggleSourceEntries(visibleDirectory, previous, kind, id, checked));
 	};

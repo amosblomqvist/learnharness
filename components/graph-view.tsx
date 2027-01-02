@@ -1009,14 +1009,19 @@ export function GraphView({
 	// (user-facing since 2026-09-13; the dev-session era is over). Loaded
 	// once after mount; every user change saves back, debounced. Defaults
 	// render until the load resolves — a fraction of a second at worst.
-	const [{ settings, physicsMode }, setRenderSettings] = useState<{
+	const [renderSettings, setRenderSettings] = useState<{
 		settings: RenderSettings;
 		physicsMode: PhysicsTuningMode;
 	}>({ settings: DEFAULT_RENDER_SETTINGS, physicsMode: "at-rest" });
-	// The two nested sections, unpacked for the renderer feed effects
-	// below (same names the old session state had).
-	const regionTuning = settings.regions;
-	const physicsTuning = settings.physics;
+	const { settings } = renderSettings;
+	// Atomic deferred pair for the renderer feeds: settings + physicsMode
+	// always reach the canvas together (a reset mid-drag cannot split them),
+	// while slider inputs, readouts, and debounced saves stay urgent.
+	const deferredRenderSettings = useDeferredValue(renderSettings);
+	const deferredSettings = deferredRenderSettings.settings;
+	const deferredRegionTuning = deferredSettings.regions;
+	const deferredPhysicsTuning = deferredSettings.physics;
+	const deferredPhysicsMode = deferredRenderSettings.physicsMode;
 	const settingsRef = useRef(settings);
 	settingsRef.current = settings;
 	// True once the user has moved a control this mount: the server copy
@@ -1491,7 +1496,6 @@ export function GraphView({
 
 	// Feed #2 — settings: just marks the frame dirty. No rebuild, no
 	// re-layout, no camera touch (the whole point of the new renderer).
-	const deferredSettings = useDeferredValue(settings);
 	useEffect(() => {
 		rendererRef.current?.setSettings(deferredSettings);
 	}, [deferredSettings, isEmpty]);
@@ -1509,8 +1513,8 @@ export function GraphView({
 	// so the load-time run hits a null renderer and would never re-fire —
 	// the renderer would silently keep the default tuning forever.
 	useEffect(() => {
-		rendererRef.current?.setRegionTuning(regionTuning);
-	}, [regionTuning, isEmpty]);
+		rendererRef.current?.setRegionTuning(deferredRegionTuning);
+	}, [deferredRegionTuning, isEmpty]);
 
 	// Feed #5 — only manual physics edits on a live canvas re-anneal it.
 	// Loading a new canvas applies tuning at rest. Restore defaults leaves
@@ -1518,10 +1522,10 @@ export function GraphView({
 	useEffect(() => {
 		const renderer = rendererRef.current;
 		if (!renderer) return;
-		const mode = physicsMode === "reheat" && physicsRendererRef.current !== renderer ? "at-rest" : physicsMode;
-		renderer.setPhysicsTuning(physicsTuning, mode);
+		const mode = deferredPhysicsMode === "reheat" && physicsRendererRef.current !== renderer ? "at-rest" : deferredPhysicsMode;
+		renderer.setPhysicsTuning(deferredPhysicsTuning, mode);
 		physicsRendererRef.current = renderer;
-	}, [physicsTuning, physicsMode, isEmpty]);
+	}, [deferredPhysicsTuning, deferredPhysicsMode, isEmpty]);
 
 	// Position the detail card: below the clicked node, flipped above near
 	// the bottom edge, clamped horizontally. Measure before paint, then keep
