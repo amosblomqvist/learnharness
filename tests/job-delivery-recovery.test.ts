@@ -347,7 +347,7 @@ test("a saved computing job without updatedAt still appears in the feed and bloc
 	fs.writeFileSync(path.join(directory, "data", "jobs", `${job.id}.json`), JSON.stringify(job));
 	assert.ok(activityFeed().jobs.some((item) => item.id === job.id));
 
-	const outcome = await deleteChatSession(owner.id, "preserve-graph");
+	const outcome = await deleteChatSession(owner.id, "preserve");
 	assert(!outcome.ok && outcome.code === "jobs_running");
 	assert.equal(stores.jobStore.getJob(job.id)?.status, "running");
 	assert.ok(stores.chatStore.getChat(owner.id));
