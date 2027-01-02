@@ -134,7 +134,7 @@ function codeRows(text: string, node: MarkdownNode, from: number, to: number): C
   });
 }
 
-/** Parse the whole note for context. Decorate only spans that can be sent to a
+/** Parse the whole document for context. Decorate only spans that can be sent to a
  * standalone host Markdown mount without changing their meaning. The parser
  * chooses the offsets; only matched fence nodes need a completeness check. */
 export function projectMarkdown(text: string) {

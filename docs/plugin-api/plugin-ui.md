@@ -29,6 +29,8 @@
 - [PluginHighlightCodeResult](#pluginhighlightcoderesult)
 - [PluginInputProps](#plugininputprops)
 - [PluginKnowledgePickerProps](#pluginknowledgepickerprops)
+- [PluginMarkdownEditorHandle](#pluginmarkdowneditorhandle)
+- [PluginMarkdownEditorProps](#pluginmarkdowneditorprops)
 - [PluginMarkdownProps](#pluginmarkdownprops)
 - [PluginMenuItem](#pluginmenuitem)
 - [PluginMenuProps](#pluginmenuprops)
@@ -1153,6 +1155,60 @@ onChange: PluginUiCallback<readonly string[]>;
 
 ```ts
 disabled?: boolean;
+```
+
+## PluginMarkdownEditorHandle
+
+Public SDK type, exported as `PluginMarkdownEditorHandle`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginMarkdownEditorHandle extends PluginFocusableWidgetHandle<PluginMarkdownEditorProps> {
+    scrollToEnd(): void;
+}
+```
+
+**Related types:** [PluginFocusableWidgetHandle](plugin-ui.md#pluginfocusablewidgethandle), [PluginMarkdownEditorProps](plugin-ui.md#pluginmarkdowneditorprops).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [scrollToEnd](#pluginmarkdowneditorhandle-scrolltoend)
+
+### PluginMarkdownEditorHandle scrollToEnd
+
+Scroll an editor with its own scrollbar to the end, without moving the
+caret or focus. Does nothing while hidden. Clicking, typing or scrolling in
+the editor first cancels it. Later text does not scroll.
+
+```ts
+scrollToEnd(): void;
+```
+
+**Returns:** `void`.
+
+## PluginMarkdownEditorProps
+
+Public SDK type, exported as `PluginMarkdownEditorProps`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginMarkdownEditorProps extends PluginTextFieldProps {
+    find?: string;
+}
+```
+
+**Related types:** [PluginTextFieldProps](plugin-ui.md#plugintextfieldprops).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [find](#pluginmarkdowneditorprops-find)
+
+### PluginMarkdownEditorProps find
+
+Turn on Find in this editor, with its button at the top right and
+Mod+F while the editor has focus. The text names it, for example
+"Find in notes". Off when omitted, and while `disabled`.
+
+```ts
+find?: string;
 ```
 
 ## PluginMarkdownProps
@@ -2431,6 +2487,7 @@ export interface PluginUi {
     mountCheckbox(container: HTMLElement, props: PluginCheckboxProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginCheckboxProps>;
     mountInput(container: HTMLElement, props: PluginInputProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginInputProps>;
     mountTextarea(container: HTMLElement, props: PluginTextareaProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginTextareaProps>;
+    mountMarkdownEditor(container: HTMLElement, props: PluginMarkdownEditorProps, options: PluginWidgetOptions): PluginMarkdownEditorHandle;
     mountDisclosure(container: HTMLElement, props: PluginDisclosureProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginDisclosureProps>;
     mountOptionList(container: HTMLElement, props: PluginOptionListProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginOptionListProps>;
     mountAnsweredOptions(container: HTMLElement, props: PluginAnsweredOptionsProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginAnsweredOptionsProps>;
@@ -2454,7 +2511,7 @@ export interface PluginUi {
 }
 ```
 
-**Related types:** [PluginAnsweredOptionsProps](plugin-ui.md#pluginansweredoptionsprops), [PluginBadgeProps](plugin-ui.md#pluginbadgeprops), [PluginButtonProps](plugin-ui.md#pluginbuttonprops), [PluginCheckboxProps](plugin-ui.md#plugincheckboxprops), [PluginComposerProps](plugin-ui.md#plugincomposerprops), [PluginConfidencePickerProps](plugin-ui.md#pluginconfidencepickerprops), [PluginConfidenceReadoutProps](plugin-ui.md#pluginconfidencereadoutprops), [PluginDialogProps](plugin-ui.md#plugindialogprops), [PluginDictationHandle](plugin-ui.md#plugindictationhandle), [PluginDictationProps](plugin-ui.md#plugindictationprops), [PluginDisclosureProps](plugin-ui.md#plugindisclosureprops), [PluginDockableWidgetOptions](plugin-ui.md#plugindockablewidgetoptions), [PluginFloatingWindowProps](plugin-ui.md#pluginfloatingwindowprops), [PluginFocusableWidgetHandle](plugin-ui.md#pluginfocusablewidgethandle), [PluginHighlightCodeProps](plugin-ui.md#pluginhighlightcodeprops), [PluginHighlightCodeResult](plugin-ui.md#pluginhighlightcoderesult), [PluginInputProps](plugin-ui.md#plugininputprops), [PluginKnowledgePickerProps](plugin-ui.md#pluginknowledgepickerprops), [PluginMarkdownProps](plugin-ui.md#pluginmarkdownprops), [PluginMenuProps](plugin-ui.md#pluginmenuprops), [PluginModelPickerProps](plugin-ui.md#pluginmodelpickerprops), [PluginOptionListProps](plugin-ui.md#pluginoptionlistprops), [PluginPopoverProps](plugin-ui.md#pluginpopoverprops), [PluginSelectProps](plugin-ui.md#pluginselectprops), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidePanelProps](plugin-ui.md#pluginsidepanelprops), [PluginSideQuestionProps](plugin-ui.md#pluginsidequestionprops), [PluginSliderProps](plugin-ui.md#pluginsliderprops), [PluginStandardComposerProps](plugin-ui.md#pluginstandardcomposerprops), [PluginSurfaceProps](plugin-ui.md#pluginsurfaceprops), [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget), [PluginTextareaProps](plugin-ui.md#plugintextareaprops), [PluginThinkingPickerProps](plugin-ui.md#pluginthinkingpickerprops), [PluginToggleProps](plugin-ui.md#plugintoggleprops), [PluginTreeProps](plugin-tree.md#plugintreeprops), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [PluginWidgetOptions](plugin-ui.md#pluginwidgetoptions), [PluginWorkerResultProps](plugin-ui.md#pluginworkerresultprops).
+**Related types:** [PluginAnsweredOptionsProps](plugin-ui.md#pluginansweredoptionsprops), [PluginBadgeProps](plugin-ui.md#pluginbadgeprops), [PluginButtonProps](plugin-ui.md#pluginbuttonprops), [PluginCheckboxProps](plugin-ui.md#plugincheckboxprops), [PluginComposerProps](plugin-ui.md#plugincomposerprops), [PluginConfidencePickerProps](plugin-ui.md#pluginconfidencepickerprops), [PluginConfidenceReadoutProps](plugin-ui.md#pluginconfidencereadoutprops), [PluginDialogProps](plugin-ui.md#plugindialogprops), [PluginDictationHandle](plugin-ui.md#plugindictationhandle), [PluginDictationProps](plugin-ui.md#plugindictationprops), [PluginDisclosureProps](plugin-ui.md#plugindisclosureprops), [PluginDockableWidgetOptions](plugin-ui.md#plugindockablewidgetoptions), [PluginFloatingWindowProps](plugin-ui.md#pluginfloatingwindowprops), [PluginFocusableWidgetHandle](plugin-ui.md#pluginfocusablewidgethandle), [PluginHighlightCodeProps](plugin-ui.md#pluginhighlightcodeprops), [PluginHighlightCodeResult](plugin-ui.md#pluginhighlightcoderesult), [PluginInputProps](plugin-ui.md#plugininputprops), [PluginKnowledgePickerProps](plugin-ui.md#pluginknowledgepickerprops), [PluginMarkdownEditorHandle](plugin-ui.md#pluginmarkdowneditorhandle), [PluginMarkdownEditorProps](plugin-ui.md#pluginmarkdowneditorprops), [PluginMarkdownProps](plugin-ui.md#pluginmarkdownprops), [PluginMenuProps](plugin-ui.md#pluginmenuprops), [PluginModelPickerProps](plugin-ui.md#pluginmodelpickerprops), [PluginOptionListProps](plugin-ui.md#pluginoptionlistprops), [PluginPopoverProps](plugin-ui.md#pluginpopoverprops), [PluginSelectProps](plugin-ui.md#pluginselectprops), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidePanelProps](plugin-ui.md#pluginsidepanelprops), [PluginSideQuestionProps](plugin-ui.md#pluginsidequestionprops), [PluginSliderProps](plugin-ui.md#pluginsliderprops), [PluginStandardComposerProps](plugin-ui.md#pluginstandardcomposerprops), [PluginSurfaceProps](plugin-ui.md#pluginsurfaceprops), [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget), [PluginTextareaProps](plugin-ui.md#plugintextareaprops), [PluginThinkingPickerProps](plugin-ui.md#pluginthinkingpickerprops), [PluginToggleProps](plugin-ui.md#plugintoggleprops), [PluginTreeProps](plugin-tree.md#plugintreeprops), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [PluginWidgetOptions](plugin-ui.md#pluginwidgetoptions), [PluginWorkerResultProps](plugin-ui.md#pluginworkerresultprops).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -2475,6 +2532,7 @@ export interface PluginUi {
 - [mountCheckbox](#pluginui-mountcheckbox)
 - [mountInput](#pluginui-mountinput)
 - [mountTextarea](#pluginui-mounttextarea)
+- [mountMarkdownEditor](#pluginui-mountmarkdowneditor)
 - [mountDisclosure](#pluginui-mountdisclosure)
 - [mountOptionList](#pluginui-mountoptionlist)
 - [mountAnsweredOptions](#pluginui-mountansweredoptions)
@@ -2775,6 +2833,31 @@ mountTextarea(container: HTMLElement, props: PluginTextareaProps, options: Plugi
 | `options` | `PluginWidgetOptions` |
 
 **Returns:** `PluginFocusableWidgetHandle<PluginTextareaProps>`.
+
+### PluginUi mountMarkdownEditor
+
+Mount the live Markdown editor: formatted while the learner types, with the
+Markdown itself shown at the caret. onChange runs only when the learner
+edits. The text stays as typed until an update passes `value`; that
+replaces it, without calling onChange. Line endings become LF in
+onChange's text. Tab and Shift+Tab indent. Escape closes Find if it is
+open, and otherwise leaves the editor; the next Escape closes the tab,
+dialog or window around it. The editor has no border and .75rem of
+padding, fills a container with a set height and otherwise grows with its
+text. It loads on first use; updates, focus() and scrollToEnd() made before
+then still apply.
+
+```ts
+mountMarkdownEditor(container: HTMLElement, props: PluginMarkdownEditorProps, options: PluginWidgetOptions): PluginMarkdownEditorHandle;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `props` | `PluginMarkdownEditorProps` |
+| `options` | `PluginWidgetOptions` |
+
+**Returns:** `PluginMarkdownEditorHandle`.
 
 ### PluginUi mountDisclosure
 

@@ -1,6 +1,6 @@
-/** Exercise the real Notes panel and CodeMirror with local storage fixtures. */
+/** Exercise the real Notes panel and the app's Markdown editor with local storage fixtures. */
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { build } from "esbuild";
 import puppeteer from "puppeteer-core";
@@ -8,9 +8,16 @@ import puppeteer from "puppeteer-core";
 const chrome = process.env.CHROME_PATH;
 assert.ok(chrome && existsSync(chrome), "Set CHROME_PATH to Chrome for Testing or Chromium");
 const plugin = path.resolve(import.meta.dirname, "..");
-const { outputFiles } = await build({ bundle: true, write: false, format: "iife", stdin: {
+const app = path.resolve(plugin, "../..");
+// Only the editor's own rules: the whole stylesheet needs the app's CSS build.
+const globals = readFileSync(path.join(app, "app/globals.css"), "utf8");
+const editorStyles = globals.slice(globals.indexOf("/* The live Markdown editor (ctx.ui.mountMarkdownEditor)"));
+assert.ok(editorStyles.startsWith("/* The live Markdown editor"));
+const { outputFiles } = await build({ bundle: true, write: false, format: "iife", jsx: "automatic",
+  define: { "process.env.NODE_ENV": '"production"' }, stdin: {
   resolveDir: plugin,
   contents: `import { activate } from './src/main.ts';
+    import { createMarkdownEditor } from '../../components/plugin-markdown-editor.tsx';
     const host = document.querySelector('#notes');
     const signal = new AbortController().signal;
     const context = { surface: 'session', sessionId: 'fixture', signal, surfaceTarget: {} };
@@ -24,7 +31,19 @@ const { outputFiles } = await build({ bundle: true, write: false, format: "iife"
         writes.push(data.text);
         return { status: 'saved', revision: 'updated' };
       },
-      ui: { mountMarkdown(slot, { text }) { slot.textContent = text; return { dispose() {} }; } },
+      ui: { mountMarkdownEditor(container, props, { signal }) {
+        const lifetime = new AbortController();
+        const widget = document.createElement('div'), root = document.createElement('div');
+        widget.className = 'lh-md-editor-widget'; root.className = 'lh-md-editor';
+        widget.append(root); container.append(widget);
+        const editor = createMarkdownEditor({ signal: AbortSignal.any([signal, lifetime.signal]), eligible: () => true,
+          onChange: props.onChange, registerTab() {}, report(error) { throw error; },
+          ui: { mountMarkdown(slot, { text }) { slot.textContent = text; return { dispose() {} }; },
+            highlightCode: async () => ({ status: 'plain', reason: 'unavailable' }) } }, props);
+        const detach = editor.attach(root, () => {});
+        return { update: editor.update, focus: () => editor.focus(document), scrollToEnd: editor.scrollToEnd,
+          dispose() { lifetime.abort(); detach(); widget.remove(); } };
+      } },
       registerSidePanel(value) { panel = value; return { open() { host.hidden = false; } }; },
       registerAction(value) { openNotes = value; }, placeAction() {},
       registerSelectionAction(value) { addToNotes = value; },
@@ -58,6 +77,7 @@ async function check({ wrapped, hidden }) {
     </style><button id="outside">Outside Notes</button>
       <div id="outer"><div style="height:80px"></div><div id="notes"></div><div style="height:300px"></div></div>`);
     await page.addStyleTag({ path: path.join(plugin, "src/styles.css") });
+    await page.addStyleTag({ content: editorStyles });
     await page.addScriptTag({ content: outputFiles[0].text });
     const text = [...Array.from({ length: 199 }, (_, i) => `Entry ${i + 1} with notes` +
       (wrapped && i % 4 === 0 ? " and enough text to wrap across several lines at either panel width".repeat(3) : "")), tail].join("\n");

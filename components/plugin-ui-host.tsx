@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import type { PluginButtonProps, PluginDialogProps, PluginDockableWidgetOptions, PluginFloatingWindowProps, PluginMenuProps, PluginPopoverProps, PluginSidePanelProps, PluginSideQuestionProps, PluginSurfaceProps, PluginSurfaceTarget, PluginUi, PluginFocusableWidgetHandle, PluginWidgetHandle, PluginWidgetOptions } from "@/src/core";
 import { PluginToggle, PluginSelect, PluginSlider, PluginSegmentedControl, PluginCheckbox, PluginInput, PluginTextarea, PluginDisclosure,
 	PluginOptionList, PluginAnsweredOptions, PluginConfidencePicker, PluginConfidenceReadout, PluginWidgetFocus,
-	validateToggle, validateSelect, validateSlider, validateCheckbox, validateInput, validateTextarea, validateDisclosure,
+	validateToggle, validateSelect, validateSlider, validateCheckbox, validateInput, validateTextarea, validateMarkdownEditor, validateDisclosure,
 	validateOptionList, validateAnsweredOptions, validateConfidencePicker, validateConfidenceReadout } from "./plugin-ui-controls";
 import type { Dictation } from "@/components/dictation";
 import { PluginComposer, PluginDictation, PluginStandardComposer } from "@/components/plugin-composer";
@@ -19,9 +19,10 @@ import { PluginWorkerResultSurface } from "@/components/plugin-worker-result";
 import { HostMarkdown } from "@/components/host-markdown";
 import { highlightPluginCode } from "@/components/code-highlighting";
 import { PluginTree, validatePluginTree } from "@/components/plugin-tree";
+import { PluginMarkdownEditor, createMarkdownEditor } from "./plugin-markdown-editor";
 import { MenuShell } from "@/components/menu-shell";
 import { AnchoredPopover } from "./anchored-popover";
-import { anchorContentScope, bindPluginContentScope, topBarItemScope } from "./plugin-content-scope";
+import { anchorContentScope, bindPluginContentScope, pluginMountScope, topBarItemScope } from "./plugin-content-scope";
 import { registerEditorTabHandler } from "./plugin-editor-tab";
 import { closestThroughShadow, containsThroughShadow } from "./focus-origin";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
@@ -387,6 +388,8 @@ export function createPluginUiStore() {
 				}, (props, value) => !props.disabled && (!admitValue || admitValue(props, value)));
 				return { ...handle, focus() { focus.current?.(); } };
 			}
+			const mountMarkdown: PluginUi["mountMarkdown"] = (target, props, options) => mount(target, props, options, props => <HostMarkdown text={props.text} />);
+			const highlightCode: PluginUi["highlightCode"] = (props, options) => highlightPluginCode(props, options, lifetime);
 			return {
 				[openRegisteredWidget]: (source, presentation) => openPageWidget(source.presentation === "surface" ? "cover" : "floating", {
 					title: source.title, background: source.background, onClose: presentation.close,
@@ -434,8 +437,28 @@ export function createPluginUiStore() {
 				mountConfidencePicker: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginConfidencePicker {...props} report={runtime.report} />, validateConfidencePicker, 'input[type="range"]', RANGE_KEYS),
 				mountConfidenceReadout: (target, props, options) => mount(target, props, options, props => <PluginConfidenceReadout {...props} />, undefined, false, validateConfidenceReadout),
 				mountSettingsRows: (target, props, options) => mount(target, props, options, (schema, runtime) => <PluginSettingsRows schema={schema} onError={runtime.report} />),
-				mountMarkdown: (target, props, options) => mount(target, props, options, props => <HostMarkdown text={props.text} />),
-				highlightCode: (props, options) => highlightPluginCode(props, options, lifetime),
+				mountMarkdown,
+				mountMarkdownEditor: (target, props, options) => {
+					let editor: ReturnType<typeof createMarkdownEditor> | undefined;
+					const handle = mount(target, props, options, () => editor && <PluginMarkdownEditor editor={editor} />, undefined, false, validateMarkdownEditor, [], (runtime, current) => {
+						runtime.target.className = "lh-md-editor-widget";
+						const eligible = (element: HTMLElement) => isInteractionScopeEligible(element, interactions);
+						editor = createMarkdownEditor({
+							ui: { mountMarkdown, highlightCode }, signal: runtime.signal, report: runtime.report, eligible,
+							onChange(text) { if (!runtime.signal.aborted && !current().disabled) invoke(() => current().onChange(text), runtime.report); },
+							// Outside this plugin's own mounts, Tab stays with the host.
+							registerTab: (element, handle) => pluginMountScope(element)?.activation === lifetime
+								? registerEditorTabHandler(element, handle, { signal: runtime.signal, activation: lifetime, report: runtime.report, eligible: () => !!interactions && eligible(element) }) : undefined,
+						}, props);
+					});
+					return { ...handle,
+						// Rejects invalid props before the editor sees them.
+						update(next) { handle.update(next); editor?.update(next); },
+						focus() { editor?.focus(target.ownerDocument); },
+						scrollToEnd() { editor?.scrollToEnd(); },
+					};
+				},
+				highlightCode,
 				mountTree: (target, tree, options) => mount(target, tree, options, (tree, runtime) => <PluginTree {...tree} signal={runtime.signal} onError={runtime.report}
 					renderContent={content => <PluginContent content={content} runtime={runtime} />} />, undefined, false, validatePluginTree, ["cells"]),
 				mountWorkerResult: (target, props, options) => mount(target, props, options, (props, runtime) => <PluginWorkerResultSurface label={props.label} status={props.status} text={props.text} presentation={props.presentation}>
