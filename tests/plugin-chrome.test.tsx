@@ -19,9 +19,10 @@ import { waitForPluginIcon } from "./helpers/plugin-icon.ts";
 const sidebar = { placement: "sidebar", surface: "sidebar" } as const;
 // Chrome forwards the opaque target; this fixture never mounts a surface.
 const surfaceTarget = Object.freeze({}) as PluginSurfaceTarget;
-const session = createPluginSessionActionContext({ placement: "top-bar", surface: "session", sessionId: "session-1", kind: "teaching", sessionKindId: "teach", surfaceTarget }, () => ({
+const readView: Parameters<typeof createPluginSessionActionContext>[1] = () => ({
 	sessionId: "session-1", kind: "teaching", sessionKindId: "teach", title: "Session", messages: [], transcript: [], status: "ready", reconciliation: "ready", busy: false, compacting: false, phase: "probe", contextTokens: null, queuedSteers: [], composer: { text: "" }, input: { type: "text", sessionId: "session-1", sessionKind: "teaching", sessionKindId: "teach", surfaceTarget, channels: ["content"] },
-}));
+});
+const session = createPluginSessionActionContext({ placement: "top-bar", surface: "session", sessionId: "session-1", kind: "teaching", sessionKindId: "teach", surfaceTarget }, readView);
 function plugin(id = "fixture"): FrontendPlugin {
 	return { info: pluginInfo(id), phase: "active", views: [{ id: "overview", name: "Overview", mount() {} }],
 		actions: [{ id: "run", name: "Run", run() {} }], placements: [], actionBusy: [], selectionActions: [], busy: false };
@@ -198,7 +199,7 @@ describe("explicit plugin chrome", () => {
 		function Page() {
 			const body = useRef<HTMLDivElement>(null);
 			const target = usePageSurfaceBoundary({ bodyRef: body, active: true, viewKey: "fixture" });
-			const read = () => createPluginSessionActionContext({ ...session, surfaceTarget: target! }, () => session.view);
+			const read = () => createPluginSessionActionContext({ ...session, surfaceTarget: target! }, readView);
 			return <><div ref={body}><TopBar><h1 data-plugin-chrome-title>Fixture</h1><div className="min-w-4 flex-1" />
 				{target && <PluginTopBarActions context={read()} captureContext={read} />}</TopBar><SurfaceRegion target={target}>{null}</SurfaceRegion></div><PluginWidgets /></>;
 		}
