@@ -14,7 +14,14 @@ import React from "react";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { SessionRow, SidebarLogo, timeAgo } from "../components/sidebar.tsx";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
+import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
+import { AppShell, SessionRow, SidebarLogo, SidebarProvider, timeAgo } from "../components/sidebar.tsx";
+import { ActivityProvider } from "../components/activity-dock.tsx";
+import { PluginsProvider } from "../components/plugins.tsx";
+import { ServerEventsProvider } from "../components/server-events.tsx";
+import { AppearanceProvider } from "../components/settings/appearance.tsx";
+import { DEFAULT_THEME } from "../src/core/themes.ts";
 import type { ChatListItem } from "../src/core/index.ts";
 import type { CatalogSessionKind } from "../components/session-kind-catalog.ts";
 
@@ -211,5 +218,33 @@ describe("SidebarLogo (#1076)", () => {
 		const html = renderToStaticMarkup(<SidebarLogo graphRendering catalog={catalog} />);
 		assert.match(html, /aria-label="Home"/);
 		assert.doesNotMatch(html, /Knowledge graph/);
+	});
+});
+
+describe("the closed sidebar", () => {
+	it("is inert as well as aria-hidden, so its search can't keep focus", () => {
+		// The provider starts closed (the stored preference applies after mount).
+		const router = { bfcacheId: "fixture", back() {}, forward() {}, refresh() {}, hmrRefresh() {}, push() {}, replace() {}, async prefetch() {} };
+		const html = renderToStaticMarkup(
+			<AppRouterContext.Provider value={router}>
+			<PathnameContext.Provider value="/">
+			<ServerEventsProvider>
+				<PluginsProvider>
+					<AppearanceProvider initialAppearance={undefined} initialTheme={DEFAULT_THEME}>
+						<SidebarProvider>
+							<ActivityProvider>
+								<AppShell>{null}</AppShell>
+							</ActivityProvider>
+						</SidebarProvider>
+					</AppearanceProvider>
+				</PluginsProvider>
+			</ServerEventsProvider>
+			</PathnameContext.Provider>
+			</AppRouterContext.Provider>,
+		);
+		const aside = html.match(/<aside[^>]*>/)?.[0];
+		assert.ok(aside, "the sidebar renders");
+		assert.match(aside, /aria-hidden="true"/);
+		assert.match(aside, /\binert=""/);
 	});
 });
