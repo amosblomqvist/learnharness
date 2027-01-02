@@ -2999,6 +2999,7 @@ export function DockOverlay({
 	const viewportRef = useRef<HTMLDivElement>(null);
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const shellRef = useRef<HTMLDivElement>(null);
+	const statusRef = useRef<HTMLDivElement>(null);
 	const contentRef = useRef<HTMLDivElement>(null);
 	const mode = pluginQuestion ? `plugin-question:${pendingId}` : unreadablePlugin ? "unreadable-plugin-question" : pending
 		? `question:${pending.key}`
@@ -3184,7 +3185,7 @@ export function DockOverlay({
 		if (!widthMorphRef.current?.animating()) offer(blockH);
 	}, [offer]);
 	useDockHeight({
-		scrollRef, blockRef, viewportRef, bodyRef, shellRef, contentRef,
+		scrollRef, blockRef, viewportRef, bodyRef, shellRef, statusRef, contentRef,
 		// The two-column row replaces the question scroll area as the
 		// height-variable region: reconnect the observers when it swaps.
 		expanded, enabled: ownsDock, mode: `${mode}:${questionLayout?.kind ?? "default"}`, onScrollbarInset: reportScrollbarInset, onHeight: offerSettled,
@@ -3388,7 +3389,7 @@ export function DockOverlay({
 						/>
 					)}
 					<div ref={shellRef} data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
-						{preparationStatus}
+						{mode.startsWith("practice:") ? <div ref={statusRef} className="flow-root">{preparationStatus}</div> : preparationStatus}
 						{/* Include descendant margins (notably practice thinking's
 						    bottom margin) in the natural content measurement. */}
 						<div
