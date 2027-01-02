@@ -129,6 +129,50 @@ test("missing or blank research question records an honest failure without invok
 	}
 });
 
+test("a sweep with no recoverable work scans the job store once across lessons", (t) => {
+	const owners = [chat(), chat(), chat()];
+	for (const owner of owners) {
+		const job = stores.jobStore.createJob({ kind: "research", chatId: owner.id, toolCallId: "completed-call" });
+		stores.jobStore.updateJob(job.id, { status: "done", result, delivery: { kind: "result", status: "delivered" } });
+	}
+	const grouped = t.mock.method(stores.jobStore, "listJobsByChat");
+	const scoped = t.mock.method(stores.jobStore, "listJobs");
+	sweep();
+	assert.equal(grouped.mock.callCount(), 1);
+	assert.deepEqual(new Set(grouped.mock.calls[0]!.arguments[0]), new Set(owners.map((owner) => owner.id)));
+	assert.equal(scoped.mock.callCount(), 0);
+});
+
+test("recovery delivers a result saved after candidate collection and skips a deleted job", async (t) => {
+	const owner = chat();
+	const finished = stores.jobStore.createJob({ kind: "research", chatId: owner.id, toolCallId: "finished-after-scan" });
+	const deleted = stores.jobStore.createJob({ kind: "research", chatId: owner.id, toolCallId: "deleted-after-scan" });
+	const listJobsByChat = stores.jobStore.listJobsByChat;
+	t.mock.method(stores.jobStore, "listJobsByChat", (ids: readonly string[]) => {
+		const snapshot = listJobsByChat(ids);
+		stores.jobStore.updateJob(finished.id, { status: "done", result, delivery: { kind: "result", status: "pending" } });
+		fs.unlinkSync(path.join(directory, "data", "jobs", `${deleted.id}.json`));
+		return snapshot;
+	});
+	const respawned: string[] = [];
+	setJobRespawn((id) => { respawned.push(id); });
+	const handed: string[] = [];
+	setTurnRunner(async (id, input) => {
+		if (id !== owner.id || input.type !== "steers") return 500;
+		handed.push(...input.steers.map((steer) => steer.id));
+		persist(id, input.steers);
+		return 200;
+	});
+	try { sweep(); }
+	finally { setJobRespawn(() => {}); }
+	assert.deepEqual(respawned, [], "neither out-of-date running record can authorize a respawn");
+	await until(() => stores.jobStore.getJob(finished.id)?.delivery?.status === "delivered");
+	const marker = `steer_${finished.id}`;
+	assert.deepEqual(handed, [marker]);
+	assert.equal(stores.chatStore.getChat(owner.id)!.messages.filter((message) => message.id === marker).length, 1);
+	assert.equal(stores.jobStore.getJob(deleted.id), null);
+});
+
 test("repeated recovery behind a question yields one handed and one durable marker", async () => {
 	const owner = chat(true); const { job, steer } = pending(owner.id);
 	let wakes = 0; setTurnRunner(async () => { wakes++; return 500; });
@@ -286,9 +330,14 @@ function registerAfterRestart(chatId: string): string[] {
 		noteSteersDurable(record.id, handed); unregisterLiveAgent(record.id); endTurn(record.id);
 		console.log(JSON.stringify(handed.map(marker => marker.id)));
 	`;
+	const tmp = path.join(directory, "restart-tmp");
+	fs.mkdirSync(tmp, { recursive: true });
 	const child = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], {
 		cwd: process.cwd(), encoding: "utf8", timeout: 15000,
-		env: { PATH: process.env.PATH, HOME: path.join(directory, "home"), NODE_ENV: "test", LH_DATA_DIR: process.env.LH_DATA_DIR, LH_AUTH_FILE: process.env.LH_AUTH_FILE },
+		env: {
+			PATH: process.env.PATH, HOME: path.join(directory, "home"), TMPDIR: tmp, TMP: tmp, TEMP: tmp,
+			NODE_ENV: "test", LH_DATA_DIR: process.env.LH_DATA_DIR, LH_AUTH_FILE: process.env.LH_AUTH_FILE,
+		},
 	});
 	assert.equal(child.status, 0, child.stderr);
 	return JSON.parse(child.stdout.trim()) as string[];
@@ -341,7 +390,7 @@ test("deleting legacy completed work needs no preceding recovery poll", async ()
 	assert.equal(stores.chatStore.getChat(owner.id), null);
 });
 
-test("a saved computing job without updatedAt still appears in the feed and blocks chat deletion", async () => {
+test("a saved computing job without updatedAt appears in the feed, blocks deletion, and is recovered", async () => {
 	const owner = chat();
 	const { updatedAt: _updatedAt, ...job } = stores.jobStore.createJob({ kind: "research", chatId: owner.id, toolCallId: "no-timestamp" });
 	fs.writeFileSync(path.join(directory, "data", "jobs", `${job.id}.json`), JSON.stringify(job));
@@ -351,6 +400,12 @@ test("a saved computing job without updatedAt still appears in the feed and bloc
 	assert(!outcome.ok && outcome.code === "jobs_running");
 	assert.equal(stores.jobStore.getJob(job.id)?.status, "running");
 	assert.ok(stores.chatStore.getChat(owner.id));
+
+	const respawned: string[] = [];
+	setJobRespawn((id) => { respawned.push(id); });
+	try { sweep(); }
+	finally { setJobRespawn(() => {}); }
+	assert.deepEqual(respawned, [job.id]);
 });
 
 test("deletion still refuses a computing worker or a live turn", async () => {
