@@ -39,7 +39,6 @@ const { openWebSubscriptionBrowser } = require("./web-subscription-browser.cjs")
 const { randomBytes } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const http = require("node:http");
 const net = require("node:net");
 const path = require("node:path");
 
@@ -284,17 +283,24 @@ function startServer(port) {
 	});
 }
 
-/** No "ready" event exists — poll until the server answers (docs-confirmed). */
-function waitUntilUp(url, tries = 150) {
+/**
+ * No "ready" event exists — poll until the server accepts a connection. The
+ * standalone server listens only once it is ready, so a TCP connect is enough;
+ * requesting a page here would make Next render it before the window loads it
+ * again, which used to cost 1–3 s at every launch.
+ */
+function waitUntilUp(url, tries = 400) {
+	const { hostname, port } = new URL(url);
 	return new Promise((resolve, reject) => {
 		const attempt = (n) => {
-			const req = http.get(url, (res) => {
-				res.resume();
-				resolve(res.statusCode !== undefined);
+			const socket = net.connect({ host: hostname, port: Number(port) }, () => {
+				socket.destroy();
+				resolve(true);
 			});
-			req.on("error", () => {
+			socket.on("error", () => {
+				socket.destroy();
 				if (n <= 0) reject(new Error(`server never answered on ${url}`));
-				else setTimeout(() => attempt(n - 1), 200);
+				else setTimeout(() => attempt(n - 1), 50);
 			});
 		};
 		attempt(tries);
