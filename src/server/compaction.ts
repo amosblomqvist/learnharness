@@ -101,13 +101,15 @@ async function subagentSummarizer(prompt: string, engine: PiEngine): Promise<{ s
 export interface CompactionDeps {
 	/** Eligibility only for NEW runs; structural waits still apply. */
 	canStart?: () => boolean;
+	/** Saved plugin session authority, distinct from turn/background readiness. */
+	canUseRecord?: (record: ChatRecord) => boolean;
 	chatStore: ChatStore;
 	/** The chat's conversation engine — also the summarizer's. */
 	engine: PiEngine;
 	/** provider:id of the engine (usage + marker provenance). */
 	modelId: string;
 	/** The session kind (summarizer wording: tutor vs practice). */
-	kind: "teach" | "practice" | "probe";
+	kind: import("../core/session-kinds.ts").ConversationPhase;
 	/** The effective trigger threshold, RESOLVED by the caller:
 	 *  min(settings threshold, contextWindow − reserve) — the owner's
 	 *  effective-trigger ruling. The catalog window lookup is the
@@ -249,7 +251,15 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 	emit("compaction-changed", { chatId, running: true });
 	try {
 		const summarize = deps.summarize ?? subagentSummarizer;
-		const { summary, usage } = await summarize(prompt, deps.engine);
+		const canUseRecord = deps.canUseRecord;
+		if (canUseRecord?.(record) === false) return;
+		const engine = canUseRecord ? { ...deps.engine, assertDispatch() {
+			const current = deps.chatStore.getChat(chatId);
+			if (!current || !canUseRecord(current)) throw new DOMException("The saved session binding is no longer available.", "AbortError");
+			deps.engine.assertDispatch?.();
+		} } : deps.engine;
+		const { summary, usage } = await summarize(prompt, engine);
+		if (canUseRecord) engine.assertDispatch?.();
 		const trimmed = summary.trim();
 		if (!trimmed) return; // an empty summary is a refusal artifact — leave the record honest
 
@@ -266,6 +276,7 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 		// matches compacting first and acting after (#518).
 		const current = deps.chatStore.getChat(chatId);
 		if (!current) throw new Error(`Chat not found: ${chatId}`);
+		if (deps.canUseRecord?.(current) === false) return;
 		const end = messages.length;
 		deps.chatStore.saveMessages(chatId, [...current.messages.slice(0, end), marker, ...current.messages.slice(end)]);
 		// The money channel: the summary is a real model call on the
@@ -293,7 +304,11 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 	} catch (err) {
 		// A failed compaction leaves the record untouched — the next
 		// turn-start gate retries (the same self-healing law as the
-		// extraction trigger).
+		// extraction trigger). Never log a late provider error from revoked work.
+		if (deps.canUseRecord) {
+			const current = deps.chatStore.getChat(chatId);
+			if (!current || !deps.canUseRecord(current)) return;
+		}
 		console.error(`[chat ${chatId}] compaction failed:`, err);
 	} finally {
 		emit("compaction-changed", { chatId, running: false });
@@ -324,7 +339,7 @@ export async function ensureCompacted(deps: CompactionDeps, chatId: string): Pro
 	// wait above, but never generate a host summary or cut for this route.
 	if (deps.engine.model.provider === ANTIGRAVITY_PROVIDER || deps.canStart?.() === false) return;
 	const record = deps.chatStore.getChat(chatId);
-	if (!record) return;
+	if (!record || deps.canUseRecord?.(record) === false) return;
 	const model = deps.includeReasoning ? deps.engine.model : undefined;
 	if (projectedContextTokens(deps.projectMessages?.(record) ?? record.messages, deps.systemPromptTokens, model) <= deps.thresholdTokens) return;
 	const admitted = state().inFlight.get(chatId);
@@ -354,7 +369,7 @@ export function kickCompaction(buildDeps: () => CompactionDeps | null, chatId: s
 	const deps = buildDeps();
 	if (!deps || deps.engine.model.provider === ANTIGRAVITY_PROVIDER || deps.canStart?.() === false) return;
 	const record = deps.chatStore.getChat(chatId);
-	if (!record) return;
+	if (!record || deps.canUseRecord?.(record) === false) return;
 	if (projectedContextTokens(record.messages, deps.systemPromptTokens, deps.includeReasoning ? deps.engine.model : undefined) <= deps.thresholdTokens) return;
 	const run = compact(deps, chatId);
 	state().inFlight.set(chatId, run);

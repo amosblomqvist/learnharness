@@ -1,5 +1,6 @@
 "use client";
 
+import { mouseFocusedControl } from "./enter-submits";
 import { Children, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { EllipsisIcon } from "lucide-react";
 import { PluginIcon } from "@/components/plugin-icon";
@@ -30,7 +31,8 @@ export function placedPluginActions(plugins: readonly FrontendPlugin[], context:
 			if (placement.location !== context.placement) return [];
 			if (placement.location === "top-bar") {
 				if (context.placement !== "top-bar") return [];
-				if (context.surface === "session" && !placement.sessions?.includes(context.kind)) return [];
+				// A session matches its SHAPE target or its exact kind (stage B, q55).
+				if (context.surface === "session" && !placement.sessions?.includes(context.kind) && !placement.sessionKindIds?.includes(context.sessionKindId)) return [];
 				if (context.surface === "plugin-view" && (context.pluginId !== plugin.info.id || !placement.views?.includes(context.viewId))) return [];
 			}
 			const action = plugin.actions.find(item => item.id === placement.actionId);
@@ -161,6 +163,8 @@ function TopBarMount({ item, page, readContext }: { item: RegisteredTopBarItem; 
 		// browser defaults without sending the key on to a native question.
 		const local = (event: KeyboardEvent) => {
 			if (event.altKey || event.ctrlKey || event.metaKey) return;
+			// Enter on a mouse-focused control belongs to the page, not the control.
+			if (event.key === "Enter" && mouseFocusedControl(event)) return;
 			if (event.key === "Enter" || LOCAL_CONTROL_KEYS.test(event.key)) event.stopPropagation();
 		};
 		root.addEventListener("keydown", local);
@@ -287,15 +291,17 @@ export function PluginTopBarActions({ context, captureContext, surfaceTarget }: 
 			onClose={() => { setMenuOpen(false); return "closed"; }} returnFocus
 			initialFocusSelector="[data-plugin-overflow-actions] button[data-plugin-action]"
 			className="w-64 rounded-xl border border-border bg-popover p-1 shadow-lg">
-			{excess.length > 0 && <div data-plugin-overflow-actions="" onKeyDown={event => {
-				if (interactions.isElementEligible(event.currentTarget)) walkOverflowActions(event);
-			}}>
-				{excess.map(item => <ActionButton key={item.key} item={item} context={context} captureContext={captureContext}
-					onRun={() => setMenuOpen(false)} className={OVERFLOW_ACTION} />)}
-			</div>}
-			{extraItems.map(item => <div key={item.key} className="flex flex-wrap items-center justify-between gap-x-2 px-2 py-1 text-xs text-muted-foreground">
-				<span>{item.label}</span><TopBarMount item={item} page={page} readContext={readContext} />
-			</div>)}
+			<div data-plugin-top-bar-more="">
+				{excess.length > 0 && <div data-plugin-overflow-actions="" onKeyDown={event => {
+					if (interactions.isElementEligible(event.currentTarget)) walkOverflowActions(event);
+				}}>
+					{excess.map(item => <ActionButton key={item.key} item={item} context={context} captureContext={captureContext}
+						onRun={() => setMenuOpen(false)} className={OVERFLOW_ACTION} />)}
+				</div>}
+				{extraItems.map(item => <div key={item.key} className="flex flex-wrap items-center justify-between gap-x-2 px-2 py-1 text-xs text-muted-foreground">
+					<span>{item.label}</span><TopBarMount item={item} page={page} readContext={readContext} />
+				</div>)}
+			</div>
 		</AnchoredPopover>}
 		{menuOpen && !mixed && excess.length > 0 && <MenuShell anchorRef={trigger} testid="plugin-top-bar-menu" onClose={(reason) => { setMenuOpen(false); if (reason === "escape") trigger.current?.focus(); return "closed"; }} preferredSide="down" align="right"
 			menuClass="lh-no-drag w-64 rounded-xl border border-border bg-popover p-1 shadow-lg">

@@ -112,7 +112,10 @@ function fixture(document) {
       if (operation === 'next-review') return { ticket: { id: 't1', propositionId: 'p1', cueId: 'c1', question: 'Question **one**?', propositionName: 'Fact one' }, remaining: 1 };
       if (operation === 'reveal-review') return { answer: 'SECRET ANSWER', intervals: { 1: 60000, 2: 300000, 3: 600000, 4: 86400000 } };
       if (operation === 'rate-review') return { ok: true };
-      if (operation === 'save-settings') { state.settings = { ...state.settings, ...input }; if (state.settings.thinkingOverride === null) delete state.settings.thinkingOverride; }
+      if (operation === 'save-settings') {
+        state.settings = { ...state.settings, ...input };
+        for (const key of ['thinkingOverride', 'sideModelOverride', 'sideThinkingOverride']) if (state.settings[key] === null) delete state.settings[key];
+      }
       if (operation === 'save-deck') Object.assign(state.decks.find(d => d.id === input.id), input);
       if (operation === 'save-cue' || operation === 'edit-review') { Object.assign(state.propositions[0].cues[0], { question: input.question, answer: input.answer }); state.propositions[0].version++; }
       if (operation === 'delete-content') {
@@ -166,6 +169,11 @@ function fixture(document) {
           else { button.removeAttribute('aria-label'); button.append(document.createTextNode(p.label)); }
         }); return mount;
       },
+      mountMarkdownEditor(container, props, { signal }) {
+        const input = document.createElement('textarea'); input.value = props.value; input.setAttribute('aria-label', props.label);
+        input.addEventListener('input', () => { if (!signal.aborted) props.onChange(input.value); }); container.append(input);
+        return { focus() { input.dataset.focused = 'true'; }, update(next) { input.value = next.value; }, dispose() { input.dataset.disposed = String(Number(input.dataset.disposed || 0) + 1); } };
+      },
       mountMarkdown(container, props, { signal }) { markdowns.push({ text: props.text, signal }); return handle('markdown', container, props, signal, p => { container.textContent = p.text; }); },
       mountKnowledgePicker(container, props, { signal }) {
         const button = document.createElement('button'); button.textContent = 'Pick nodes'; container.append(button);
@@ -212,6 +220,7 @@ function fixture(document) {
         }
         return handle('tree', container, props, signal, render, () => { for (const entry of entries.values()) drop(entry); entries.clear(); });
       },
+      openSideQuestion(anchor, props, { signal }) { return handle('side-question', document.createElement('section'), props, signal); },
       openDialog(props, options) { return overlay('dialog', props, options); },
       openSurface(props, options) {
         if (arguments.length !== 2 || typeof props?.content !== 'function') throw new Error('Expected targetless openSurface(props, options)');

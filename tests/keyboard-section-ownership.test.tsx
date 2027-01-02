@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { HostDialog } from "../components/host-dialog.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
+import { keepShortcutsAcrossLaunches } from "../components/saved-shortcuts.ts";
 import { KeyboardSection } from "../components/settings/keyboard-section.tsx";
 import { loadOverrides } from "../src/core/keyboard.ts";
 import { installModalDom } from "./modal-dom.ts";
@@ -15,7 +16,7 @@ function fixture() {
 	const storage = new Map<string, string>();
 	const globals = {
 		React, window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
-		Element: dom.window.Element, IS_REACT_ACT_ENVIRONMENT: true,
+		Element: dom.window.Element, IS_REACT_ACT_ENVIRONMENT: true, lh: undefined,
 	};
 	const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 	Object.assign(globalThis, globals);
@@ -122,4 +123,48 @@ it("an active Settings recorder consumes Escape without dismissing Settings and 
 	assert.equal(tab.defaultPrevented, true); assert.deepEqual(loadOverrides(), {});
 	assert.match(document.querySelector("[role='alert']")!.textContent!, /reserved/);
 	assert.equal(isArmed(), true); assert.equal(closes, 0);
+});
+
+/** The desktop bridge, as preload exposes it, and the sentences under the list. */
+async function desktopSettings(uiPreferences: { read(): string | null; write(): Promise<void> }) {
+	const f = fixture();
+	Object.assign(window, { lh: { uiPreferences } });
+	keepShortcutsAcrossLaunches(window);
+	await f.render(<KeyboardSection />);
+	return f;
+}
+const notice = () => document.querySelector("[data-testid='kbd-unsaved']")?.textContent;
+const saysSaved = () => document.body.textContent!.includes("Saved on this device.");
+const click = (id: string) => act(async () => byTest(id).click());
+const warning = "Your shortcuts can't be saved right now. Changes will be lost when you restart the app.";
+
+it("says shortcuts aren't saved when the desktop file couldn't be read", async () => {
+	let writes = 0;
+	const f = await desktopSettings({
+		read: () => { throw new Error("UI preference profile unavailable."); },
+		write: async () => { writes++; },
+	});
+	assert.equal(notice(), warning);
+	assert.equal(saysSaved(), false);
+	await arm(); await f.key("k");
+	assert.deepEqual(loadOverrides(), { find: "k" }, "the change still applies");
+	assert.equal(notice(), warning);
+	assert.equal(writes, 0);
+});
+
+it("says shortcuts aren't saved after a failed write, until a later one succeeds", async () => {
+	let fail = true;
+	const f = await desktopSettings({
+		read: () => null,
+		write: async () => { if (fail) throw new Error("disk full"); },
+	});
+	assert.equal(notice(), undefined);
+	assert.equal(saysSaved(), true);
+	await arm(); await f.key("k");
+	assert.equal(notice(), warning);
+	assert.equal(saysSaved(), false);
+	fail = false;
+	await click("kbd-reset-find");
+	assert.equal(notice(), undefined);
+	assert.equal(saysSaved(), true);
 });

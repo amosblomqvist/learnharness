@@ -1,5 +1,6 @@
 // Page-bound review, using only the public plugin UI and RPC contracts.
 import { uuid } from './uuid.js';
+import { createSideQuestions } from './side-question.js';
 const ratings = ["Again", "Hard", "Good", "Easy"];
 const ratingOptions = label => {
   const color = `var(--fc-rating-${label.toLowerCase()})`;
@@ -50,6 +51,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated,
     active?.close();
     if (owner.signal.aborted) return;
     const session = lifetime(owner.signal);
+    const sideQuestions = createSideQuestions({ ctx, signal: session.signal, button });
     // Progress belongs to the logical session, not a replayable presentation.
     let practiceIndex = 0;
     let handle, closed = false;
@@ -133,10 +135,11 @@ export function createReviewController({ ctx, signal, button, markdown, onRated,
             focusOwned(); practiceIndex++; nextPractice();
           };
           control(actions, "Next", () => advanceAction?.(), cs, "Space", { variant: "outline" });
+          sideQuestions.mountAction(card, cue, cs);
         };
         revealButton = control(actions, "Reveal answer", () => revealAction?.(), cs, "Space", { variant: "outline" });
       }
-      const retry = (parent, cs) => button(parent, "Retry next card", nextReview, cs);
+      const retry = (parent, cs, action = nextReview) => button(parent, "Retry next card", action, cs);
       async function nextReview() {
         if (content.signal.aborted) return;
         const pending = reset();
@@ -164,7 +167,10 @@ export function createReviewController({ ctx, signal, button, markdown, onRated,
           const failed = cause => {
             if (cs.aborted) return;
             error.textContent = message(cause);
-            if (!retryButton) retryButton = retry(footer, cs);
+            if (!retryButton) retryButton = retry(footer, cs, () => {
+              if (ratingBusy || cs.aborted) return;
+              return nextReview();
+            });
           };
           revealAction = async () => {
             if (revealBusy || revealed || cs.aborted) return;
@@ -180,6 +186,13 @@ export function createReviewController({ ctx, signal, button, markdown, onRated,
               revealButton.dispose(); actions.replaceChildren();
               const ratingButtons = [];
               let cue = { question: ticket.question, answer: result.answer };
+              // An edit changes which card snapshot a new side question refers to.
+              const sideSlot = el("div"); card.append(sideSlot);
+              let sideScope;
+              const bindSide = () => {
+                sideScope?.abort(); sideSlot.replaceChildren(); sideScope = lifetime(cs);
+                sideQuestions.mountAction(sideSlot, { ...ticket, ...cue }, sideScope.signal);
+              };
               const editSlot = el("div", "fc-review-edit"); bottom.prepend(editSlot);
               const editButton = button(editSlot, "Edit", () => {
                 if (ratingBusy || cs.aborted) return;
@@ -187,7 +200,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated,
                 focusOwned();
                 onEdit(ticket.id, cue, cs, saved => {
                   if (cs.aborted) return;
-                  cue = saved; prompt.update({ text: saved.question }); solution.update({ text: saved.answer });
+                  cue = saved; prompt.update({ text: saved.question }); solution.update({ text: saved.answer }); bindSide();
                 });
               }, cs, { variant: "ghost" });
               rateAction = async rating => {
@@ -195,6 +208,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated,
                 focusOwned();
                 ratingBusy = true;
                 [...ratingButtons, editButton].forEach(handle => handle.update({ disabled: true }));
+                retryButton?.update({ disabled: true });
                 if (!requests.has(rating)) requests.set(rating, uuid());
                 let accepted = false;
                 try {
@@ -207,13 +221,17 @@ export function createReviewController({ ctx, signal, button, markdown, onRated,
                   return;
                 } finally {
                   ratingBusy = false;
-                  if (!cs.aborted && !accepted) [...ratingButtons, editButton].forEach(handle => handle.update({ disabled: false }));
+                  if (!cs.aborted && !accepted) {
+                    [...ratingButtons, editButton].forEach(handle => handle.update({ disabled: false }));
+                    retryButton?.update({ disabled: false });
+                  }
                 }
                 // Refresh is independent of whether this surface still exists.
                 try { void Promise.resolve(onRated?.()).catch(() => {}); } catch { /* A refresh cannot undo an accepted grade. */ }
                 if (!cs.aborted) await nextReview();
               };
               ratings.forEach((label, index) => ratingButtons.push(control(actions, `${label} · ${interval(result.intervals[index + 1])}`, () => rateAction?.(index + 1), cs, String(index + 1), ratingOptions(label))));
+              bindSide();
             } catch (cause) { failed(cause); }
             finally {
               revealBusy = false;
@@ -234,13 +252,15 @@ export function createReviewController({ ctx, signal, button, markdown, onRated,
         const target = event.target;
         if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || target?.closest?.("input,textarea,select,a,[contenteditable]:not([contenteditable=false])")) return;
         const space = event.code === "Space" || event.key === " ";
+        // The side-question icon is an ordinary button, also in a scheduled review.
+        if (space && target?.closest?.(".fc-side-action")) return;
         // No Space chord may activate our scheduled rating controls, including
         // modified or repeated events. Editors and IME retain their own keys.
         if (!practice && revealed && space && target?.closest?.(".fc-rating")) { event.preventDefault(); return; }
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         // Unmodified scheduled Space reveals only, never rates.
         if (!practice && revealed && space) { event.preventDefault(); return; }
-        if (event.repeat || target?.closest?.("button")) return;
+        if (event.repeat || (target?.closest?.("button") && !target.closest(".fc-side-action"))) return;
         if (space) {
           event.preventDefault();
           if (!revealed) void revealAction?.();

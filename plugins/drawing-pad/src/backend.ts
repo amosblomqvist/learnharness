@@ -26,7 +26,7 @@ export function activate(ctx: PluginBackendContext): () => void {
       !("sessionId" in input) || typeof input.sessionId !== "string" || !/^[A-Za-z0-9_-]+$/.test(input.sessionId))
       throw new Error("Expected a valid sessionId.");
     const record = ctx.learning.getSession(input.sessionId);
-    return { sessionId: input.sessionId, poses: record?.kind === "practice" ? acceptedPoseKeys(record.messages) : [] };
+    return { sessionId: input.sessionId, poses: record ? acceptedPoseKeys(record.messages) : [] };
   });
   const persist = (change: Partial<Omit<Settings, "revision">>) => {
     assertActive();

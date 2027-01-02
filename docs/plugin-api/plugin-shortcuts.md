@@ -15,6 +15,7 @@ Public SDK type, exported as `PluginActionShortcut`. Import with `import type`; 
 export interface PluginActionShortcut {
     readonly scope: "app" | PluginShortcutViewScope;
     readonly defaultBinding?: string;
+    readonly repeat?: boolean;
 }
 ```
 
@@ -24,6 +25,7 @@ export interface PluginActionShortcut {
 
 - [scope](#pluginactionshortcut-scope)
 - [defaultBinding](#pluginactionshortcut-defaultbinding)
+- [repeat](#pluginactionshortcut-repeat)
 
 ### PluginActionShortcut scope
 
@@ -40,18 +42,29 @@ Escape, Tab and Enter are reserved. Omit for initially unbound.
 readonly defaultBinding?: string;
 ```
 
+### PluginActionShortcut repeat
+
+Also run the action while the key is held, at the keyboard's repeat
+rate. A repeat is skipped while run is still going, and repeats stop for
+that press once focus, the foreground, the page or the plugin changes.
+Default false. Older apps ignore this and run once per press.
+
+```ts
+readonly repeat?: boolean;
+```
+
 ## PluginShortcutViewScope
 
 Public SDK type, exported as `PluginShortcutViewScope`. Import with `import type`; the SDK has no runtime exports.
 
-Declarative action shortcuts and deterministic, browser-safe resolution.
-
 ```ts
 export interface PluginShortcutViewScope {
-    readonly sessions?: readonly ("teaching" | "practice")[];
+    readonly sessions?: readonly PluginSessionShape[];
     readonly views?: readonly string[];
 }
 ```
+
+**Related types:** [PluginSessionShape](plugins.md#pluginsessionshape).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -61,7 +74,7 @@ export interface PluginShortcutViewScope {
 ### PluginShortcutViewScope sessions
 
 ```ts
-readonly sessions?: readonly ("teaching" | "practice")[];
+readonly sessions?: readonly PluginSessionShape[];
 ```
 
 ### PluginShortcutViewScope views

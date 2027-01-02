@@ -72,6 +72,18 @@ test("Mermaid copies its whole fence, including info-string meta", async () => {
 	});
 });
 
+test("Mermaid recovery keeps the authored fence for Copy and selection", async () => {
+	await withCopy(async ({ host, render, copy }) => {
+		const markdown = "```mermaid\nsequenceDiagram\n  K->>K: containerd: pull the image; CNI: assign an IP\n```";
+		await render(<MessageResponse>{markdown}</MessageResponse>);
+		const chart = host.querySelector('[data-testid="md-mermaid"]');
+		assert.ok(chart);
+		assert.ok(chart.querySelector("svg.pele-sequence"));
+		assert.equal(chart.getAttribute("data-selection-markdown"), markdown);
+		assert.equal(await copy("Copy diagram source"), markdown);
+	});
+});
+
 test("table copy writes GFM, while ordinary code copy still writes just the code", async () => {
 	await withCopy(async ({ render, copy }) => {
 		const table = "| A | B |\n| :--- | ---: |\n| `f()` | **bold** and $x^2$ |";

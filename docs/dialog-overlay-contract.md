@@ -54,6 +54,37 @@ traversal. Accepted actions dismiss only that selection, never a selection made 
 while a plugin operation settles. Plugin result surfaces and panel entries use the
 existing opaque page target and page/registration signal, not a toolbar DOM anchor.
 
+### Provider and model setup
+
+Provider setup uses the first three groups from Settings → Providers. A
+connection update does not close setup or replace the provider screen. Once
+the catalog contains models from a connected provider, **Next** opens the
+model pickers (or **Done** closes setup if all slots are already saved). Both
+setup dialogs use an explicit Tab/Shift+Tab cycle for their eligible controls;
+an open menu keeps its own key handling. Changing setup screens focuses the
+new title. Closing restores the eligible invoker, or the composer when
+provider setup replaced its own invoking button.
+
+### Dictation setup and runtime errors
+
+A failed Dictate command with missing setup opens **Set up dictation** only
+while the originating input is eligible and focus hasn't moved to a newer
+owner. It uses the model setup frame and the Dictation controls from Settings.
+The recorder releases capture before setup opens. Closing returns focus to the
+originating input (or its mic) if still eligible; it never restarts capture.
+Other errors stay in the originating layout, including in a docked or floating
+Side Question, without acquiring a new layer or changing the Tab cycle.
+
+### Recording sign over a dialog
+
+While the mic is on and the recording's own Stop button is out of sight, an open
+dialog holds a Stop button at the top centre, in the dialog's popup host, so it is
+within the modal's focus and accessibility boundary. A view the dialog holds with
+its own top bar, such as the chain picker, takes the button in that bar instead. Clicking it neither closes
+the dialog nor moves focus. Escape still only closes the dialog, and recording
+goes on. Tab cannot reach the button: the **Toggle dictation** shortcut is its
+keyboard route, and only stops while the button shows.
+
 ### Passive tooltips
 
 Tooltips do not own interaction layers or intercept Escape. They remain associated with
@@ -79,7 +110,9 @@ arrows navigate the menu and Escape, Tab or Shift+Tab dismiss it and return focu
 its trigger without closing Browse, as with other shared settings dropdowns.
 
 Tab and Shift+Tab do not traverse controls in the right panel or reach the main page's
-field cycle. A focused host input can still claim its own Shift+Tab thinking shortcut.
+field cycle. The exception is a plugin's side question: plain Tab cycles its input and
+buttons, pinned or floating, and its dictation shortcut records into that question.
+A focused host input can still claim its own Shift+Tab thinking shortcut.
 Nested browsing contexts (such as iframes) have their own document key events.
 Ctrl+Tab/Ctrl+Shift+Tab cycle the panel entries only while focus is in that panel and the
 chords reach the renderer. Browser chrome may reserve them for browser-tab navigation;
@@ -172,7 +205,7 @@ does not destroy Settings.
 | Anchored menus/popups | Model/thinking/provider/font/language menus, context menus, plugin menus, graph/statistics panels | Owner-scoped interaction with each popup's geometry, search/arrows, outside-pointer, scroll-close and focus-return rules. |
 | Anchored content | Plugin `openPopover`, mixed top-bar More, extraction coverage, citation comment | Shared anchored geometry and scoped dismissal without menu styling or a new Tab exception. Native clients retain their private focus and commit rules. |
 | Content-area views | Chains browser, expanded diagrams/figures, expanded full plan | Main-content bounds with sidebar interaction, not viewport-modal isolation. |
-| Nonmodal right panel | Docked Side Questions, plugin companion tabs | Full-height sibling split of main column and chrome; main-body views cover only main, not companion; global modal/picker precedence unchanged. Inactive tabs or hidden panel stay mounted but hidden/inert; focused panel commands do not fall through to main submit/field cycling. |
+| Nonmodal right panel | Docked Side Questions, plugin companion tabs | Full-height sibling split of main column and chrome; main-body views cover only main, not companion; global modal/picker precedence unchanged. It can be split into panels side by side, each showing one tab. Inactive tabs or hidden panel stay mounted but hidden/inert; focused panel commands do not fall through to main submit/field cycling. |
 | Inline/noninteractive UI | Activity disclosures, notifications/update banners, drag previews | No modal interaction layer. |
 
 ### Plugin menu repeated-anchor toggle

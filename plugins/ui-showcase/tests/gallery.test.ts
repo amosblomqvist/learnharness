@@ -7,20 +7,20 @@ import { Scope } from "../src/dom.ts";
 import { createFixture } from "./fixture.ts";
 
 const families = ["pickers", "composer", "dictation", "standard-composer", "buttons", "settings", "controls", "choices", "markdown", "tree", "worker-results", "menus", "dialogs", "surfaces"];
-function mounted() {
-  const f = createFixture();
+function mounted(...missing: Parameters<typeof createFixture>) {
+  const f = createFixture(...missing);
   const dispose = mountGallery(f.root, f.context, f.controller.signal, f.panels);
   return { ...f, dispose };
 }
 
-test("single gallery, fourteen families cover all twenty-eight public UI methods without backend/app/storage calls", () => {
+test("single gallery, fourteen families cover all twenty-nine public UI methods without backend/app/storage calls", () => {
   const f = mounted();
   try {
     assert.deepEqual([...FAMILY_IDS], families);
     assert.equal(f.root.querySelectorAll('[data-showcase="gallery"]').length, 1);
     assert.deepEqual([...f.root.querySelectorAll("[data-family]")].map(node => (node as HTMLElement).dataset.family), families);
     for (const family of families) { f.find(`reset-${family}`, "mountButton"); assert.ok(f.root.querySelector(`[data-state="${family}"]`)); }
-    for (const method of ["mountModelPicker", "mountThinkingPicker", "mountKnowledgePicker", "mountComposer", "mountDictation", "mountStandardComposer", "mountButton", "mountBadge", "mountSettingsRows", "mountToggle", "mountSelect", "mountSlider", "mountSegmentedControl", "mountCheckbox", "mountInput", "mountTextarea", "mountDisclosure", "mountOptionList", "mountAnsweredOptions", "mountConfidencePicker", "mountConfidenceReadout", "mountMarkdown", "mountTree", "mountWorkerResult"]) assert.ok(f.records.some(entry => entry.method === method), method);
+    for (const method of ["mountModelPicker", "mountThinkingPicker", "mountKnowledgePicker", "mountComposer", "mountDictation", "mountStandardComposer", "mountButton", "mountBadge", "mountSettingsRows", "mountToggle", "mountSelect", "mountSlider", "mountSegmentedControl", "mountCheckbox", "mountInput", "mountTextarea", "mountMarkdownEditor", "mountDisclosure", "mountOptionList", "mountAnsweredOptions", "mountConfidencePicker", "mountConfidenceReadout", "mountMarkdown", "mountTree", "mountWorkerResult"]) assert.ok(f.records.some(entry => entry.method === method), method);
     assert.deepEqual(f.calls, []);
     assert.equal(f.records.filter(entry => entry.method === "openSurface").length, 0, "Gallery surfaces open only after an explicit click");
     assert.equal(f.find("open-surface").props.label, "Open surface");
@@ -39,7 +39,7 @@ test("single gallery, fourteen families cover all twenty-eight public UI methods
     f.find("open-surface").props.onClick();
     f.find("dialog-ordinary").props.onClick();
     f.find("menu-down").props.onClick();
-    assert.deepEqual(new Set(f.records.map(entry => entry.method)), new Set(REQUIRED_UI_METHODS.filter(method => method !== "openPopover")));
+    assert.deepEqual(new Set(f.records.map(entry => entry.method)), new Set([...REQUIRED_UI_METHODS.filter(method => method !== "openPopover"), "mountMarkdownEditor"]));
     assert.deepEqual(f.calls, []);
     f.dispose(); f.dispose();
     assert.deepEqual(f.panelOpens.map(open => open.closes), [0, 0], "Gallery teardown does not forget registered openings");
@@ -188,10 +188,10 @@ test("standalone controls and native choice presentation use explicit local ackn
     await rejected.props.onChange(true); assert.equal(rejected.props.checked, false); assert.equal(f.state("controls").rejectedRequests, 1);
     await f.find("select").props.onChange("b"); await f.find("segmented").props.onChange("a"); await f.find("slider").props.onChange(75);
     await f.find("checkbox").props.onChange(true); await f.find("text-input").props.onChange(" exact "); await f.find("number-input").props.onChange("");
-    await f.find("textarea").props.onChange("line\nline"); await f.find("disclosure").props.onChange(true);
+    await f.find("textarea").props.onChange("line\nline"); await f.find("markdown-editor").props.onChange("**edited**"); await f.find("disclosure").props.onChange(true);
     await f.find("focus-text-input").props.onClick(); assert.equal(f.find("text-input").focuses, 1);
-    assert.deepEqual(f.state("controls"), { enabled: true, rejectedRequests: 1, select: "b", segment: "a", slider: 75, checked: true, mixed: false, text: " exact ", number: "", multiline: "line\nline", expanded: true });
-    await toggle.props.onChange(false); assert.ok(f.find("disclosure").props.disabled); assert.ok(f.find("textarea").props.disabled);
+    assert.deepEqual(f.state("controls"), { enabled: true, rejectedRequests: 1, select: "b", segment: "a", slider: 75, checked: true, mixed: false, text: " exact ", number: "", multiline: "line\nline", markdown: "**edited**", expanded: true });
+    await toggle.props.onChange(false); assert.ok(f.find("disclosure").props.disabled); assert.ok(f.find("textarea").props.disabled); assert.ok(f.find("markdown-editor").props.disabled);
     const stateBeforeChoices = f.state("controls");
     await f.find("single-options").props.onChange(["b"]); await f.find("multi-options").props.onChange(["a", "c"]); await f.find("confidence-picker").props.onChange(90);
     assert.deepEqual(f.state("choices"), { single: ["b"], multiple: ["a", "c"], confidence: 90 });
@@ -199,6 +199,14 @@ test("standalone controls and native choice presentation use explicit local ackn
     assert.deepEqual(f.find("answered-options").props.options.map((row: { selected: boolean; correct?: boolean }) => [row.selected, row.correct]), [[true, true], [true, false], [false, true], [false, false], [true, undefined], [false, undefined]]);
     await f.find("reset-choices").props.onClick(); assert.deepEqual(f.state("choices"), { single: ["a"], multiple: [], confidence: 50 });
     assert.deepEqual(f.state("controls"), stateBeforeChoices);
+  } finally { f.restore(); }
+});
+
+test("controls leave out the Markdown editor in an app without it, and still update", async () => {
+  const f = mounted(["mountMarkdownEditor"]);
+  try {
+    assert.equal(f.root.querySelector('[data-example="markdown-editor"]'), null);
+    await f.find("textarea").props.onChange("edited"); assert.equal(f.find("textarea").props.value, "edited");
   } finally { f.restore(); }
 });
 

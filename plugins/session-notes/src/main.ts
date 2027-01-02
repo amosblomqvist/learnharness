@@ -1,6 +1,5 @@
-import type { PluginFrontendContext, PluginSurfaceTarget, PluginUi, PluginWidgetHandle, PluginButtonProps } from "learnharness-plugin-api";
+import type { PluginFrontendContext, PluginMarkdownEditorHandle, PluginSurfaceTarget, PluginUi, PluginWidgetHandle, PluginButtonProps } from "learnharness-plugin-api";
 import { createDocuments, type DocumentState, type NoteDocument } from "./documents.ts";
-import { mountEditor } from "./editor.ts";
 import type { NoteSnapshot, SaveResult } from "./storage.ts";
 
 const sessions = ["teaching", "practice"] as const;
@@ -44,7 +43,29 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
   status.append(feedback, controls);
   root.append(status, surface);
   container.append(root);
-  let editor: ReturnType<typeof mountEditor> | undefined;
+  let editor: PluginMarkdownEditorHandle | undefined;
+  // The host retains both inactive tabs and the collapsed right panel. A
+  // reveal does not remount the editor, and the collapsed panel keeps its
+  // inner width during its transition. Observe visibility, not layout size.
+  const isVisible = () => surface.isConnected && !surface.closest("[hidden]");
+  let wasVisible = false;
+  let pendingEnd = false;
+  // Before the note loads there is no editor to scroll yet.
+  const requestEnd = () => {
+    if (editor) editor.scrollToEnd();
+    else pendingEnd = true;
+  };
+  const syncVisibility = () => {
+    const visible = isVisible();
+    if (visible && !wasVisible) requestEnd();
+    if (!visible) pendingEnd = false;
+    wasVisible = visible;
+  };
+  const visibility = new MutationObserver(syncVisibility);
+  for (let ancestor: HTMLElement | null = container; ancestor; ancestor = ancestor.parentElement) {
+    visibility.observe(ancestor, { attributes: true, attributeFilter: ["hidden"] });
+  }
+  syncVisibility();
   const win = doc.defaultView;
   let focusRequest: { lifetime: AbortController; frame?: number } | undefined;
   const cancelFocus = () => {
@@ -53,6 +74,18 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
     focusRequest.lifetime.abort();
     focusRequest = undefined;
   };
+  const editEvents = ["beforeinput", "input", "compositionstart"];
+  const openingInput = new AbortController();
+  const userTookOver = () => {
+    // Input can arrive before the visibility observer or deferred focus.
+    // Remember that reveal now so neither can arm another scroll.
+    wasVisible = isVisible();
+    pendingEnd = false;
+    cancelFocus();
+  };
+  for (const type of ["pointerdown", "wheel", "keydown", "click", ...editEvents]) {
+    root.addEventListener(type, userTookOver, { capture: true, passive: true, signal: openingInput.signal });
+  }
   const focusWhenReady = () => {
     const request = focusRequest;
     if (!request || !editor || request.frame !== undefined || !win) return;
@@ -78,8 +111,12 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
     current = state;
     if (reset !== state.reset) { editor?.dispose(); editor = undefined; reset = state.reset; }
     if (state.text !== null) {
-      if (editor) editor.update(state.text);
-      else editor = mountEditor(surface, ui, state.text, signal, text => note.edit(text));
+      if (editor) editor.update({ value: state.text });
+      else {
+        editor = ui.mountMarkdownEditor(surface, { label: "Session notes", value: state.text, find: "Find in notes", onChange: text => note.edit(text) }, { signal });
+        if (pendingEnd) editor.scrollToEnd();
+        pendingEnd = false;
+      }
       focusWhenReady();
     }
     const error = state.error;
@@ -109,6 +146,8 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
   const dispose = () => {
     if (disposed) return;
     disposed = true;
+    visibility.disconnect();
+    openingInput.abort();
     cancelFocus();
     signal.removeEventListener("abort", dispose);
     editor?.dispose();
@@ -119,15 +158,20 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
   signal.addEventListener("abort", dispose, { once: true });
   return {
     dispose,
+    requestVisibleEnd() {
+      syncVisibility();
+      if (wasVisible) requestEnd();
+    },
     requestFocus() {
       cancelFocus();
       if (disposed || signal.aborted || current.error?.kind === "read" || !win) return;
       const lifetime = new AbortController();
       focusRequest = { lifetime };
       const options = { capture: true, signal: lifetime.signal };
-      // New learner input supersedes this request; a programmatic focus
-      // change (such as the host returning focus after Settings) does not.
-      for (const event of ["pointerdown", "keydown"]) doc.addEventListener(event, cancelFocus, options);
+      // New learner input supersedes focus, even if typing or composing in
+      // another field produces no keydown. That does not cancel Notes' own
+      // opening scroll, and a programmatic focus return does neither.
+      for (const event of ["pointerdown", "keydown", ...editEvents]) doc.addEventListener(event, cancelFocus, options);
       win.addEventListener("blur", cancelFocus, { signal: lifetime.signal });
       focusWhenReady();
     },
@@ -173,13 +217,19 @@ export function activate(ctx: PluginFrontendContext): void {
       if (context.surface !== "session") return;
       const target = context.surfaceTarget;
       panel.open(target);
-      // The registered mount is deferred by the host. A restored/already
-      // mounted panel is looked up by the same exact page target.
-      queueMicrotask(() => mounts.get(target)?.requestFocus());
+      const mount = mounts.get(target);
+      if (mount) {
+        // Arm immediately; the later focus frame must not renew this intent.
+        mount.requestVisibleEnd();
+        mount.requestFocus();
+      } else {
+        // For a new host mount, visibility already requests the scroll.
+        queueMicrotask(() => mounts.get(target)?.requestFocus());
+      }
     },
   });
   ctx.placeAction({ id: "open-notes", actionId: "open-notes", location: "top-bar", sessions: [...sessions], iconOnly: true });
-  ctx.registerSelectionAction({ id: "add-to-notes", name: "Add to Notes", icon,
+  ctx.registerSelectionAction({ id: "add-to-notes", name: "Add to Notes", icon, otherPluginSessions: true,
     run: selection => notes(selection.sessionId).append(selection.markdown ?? selection.text),
   });
 }

@@ -17,7 +17,7 @@ const result = (...rows) => ({ propositions: rows });
 // persistent tasks, explicit accepted-result validation, and no model execution.
 function workerService() {
   const tasks = new Map(), subscriptions = new Map(), waiters = new Map();
-  const definitions = new Map(); let starts = 0;
+  const definitions = new Map(), started = []; let starts = 0;
   const terminal = task => ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(task.status);
   const emit = task => {
     for (const listener of subscriptions.get(task.id) ?? []) listener(structuredClone(task));
@@ -28,12 +28,19 @@ function workerService() {
     start(workerId, options) {
       assert.ok(definitions.has(workerId));
       assert.equal(options.purpose, 'user');
-      assert.deepEqual(options.options, { timeoutMs: 120000, maxRetries: 0 }, 'use native output handling without a plugin maxTokens override');
+      if (options.model?.provider === 'antigravity') {
+        assert.equal(options.timeoutMs, 120000, 'keep the worker deadline at the top level for Antigravity');
+        assert.equal(Object.hasOwn(options, 'options'), false, 'Antigravity rejects raw inference options');
+      } else {
+        assert.deepEqual(options.options, { timeoutMs: 120000, maxRetries: 0 }, 'use native output handling without a plugin maxTokens override');
+        assert.equal(Object.hasOwn(options, 'timeoutMs'), false, 'keep the deadline transport-level for other providers');
+      }
       assert.equal(Object.hasOwn(options, 'maxTurns'), false, 'official workers omit the optional turn cap');
       assert.ok(options.requestId);
       const prior = [...tasks.values()].find(task => task.requestId === options.requestId);
       if (prior) return structuredClone(prior);
       starts++;
+      started.push(structuredClone(options));
       const task = { id: randomUUID(), workerId, requestId: options.requestId, input: structuredClone(options.input), status: 'running', turns: 0, activity: 'waiting' };
       tasks.set(task.id, task);
       return structuredClone(task);
@@ -59,7 +66,7 @@ function workerService() {
     cancel(id) { tasks.get(id).cancelRequested = true; },
   };
   return {
-    service, tasks, get starts() { return starts; },
+    service, tasks, started, get starts() { return starts; },
     stage(id, value) {
       const task = tasks.get(id);
       definitions.get(task.workerId).validateResult(value, { input: task.input });
@@ -88,7 +95,7 @@ function harness(t, initialGraph = graph('p1')) {
   h.activate = () => {
     h.dispose(); handlers = new Map(); controller = new AbortController();
     activate({ dataDirectory: directory, signal: controller.signal,
-      workers: workers.service, learning: { graph: () => structuredClone(h.graph) },
+      agents: { register: () => () => {} }, workers: workers.service, learning: { graph: () => structuredClone(h.graph) },
       inference: { catalog: async () => { h.catalogReads++; return h.resolveCatalog ? h.resolveCatalog() : structuredClone(h.catalog); } },
       events: { emit() {} }, handle: (name, handler) => handlers.set(name, handler),
       cleanup: fn => { assert.equal(typeof fn, 'function'); cleanups.push(fn); },
@@ -395,8 +402,11 @@ test('file preflight is temporary and validates inputs before catalog access; co
   assert.equal(batch.kind, 'file'); assert.equal(batch.name, input.name); assert.equal(batch.deckId, source.deckId);
   assert.equal(h.state().decks.length, 1); assert.equal(h.state().decks[0].name, input.name);
   const filename = path.join(h.directory, 'sources', `${source.id}.md`);
-  assert.equal(fs.readFileSync(filename, 'utf8'), input.markdown); assert.equal(fs.statSync(filename).mode & 0o777, 0o600);
-  assert.equal(fs.statSync(path.dirname(filename)).mode & 0o777, 0o700);
+  assert.equal(fs.readFileSync(filename, 'utf8'), input.markdown);
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(filename).mode & 0o777, 0o600);
+    assert.equal(fs.statSync(path.dirname(filename)).mode & 0o777, 0o700);
+  }
   const ledger = fs.readFileSync(path.join(h.directory, 'flashcards.json'), 'utf8');
   assert.equal(ledger.includes('UNIQUE SOURCE MARKDOWN'), false); assert.equal(ledger.includes('markdown'), false);
   const task = h.workers.service.list()[0];
@@ -1178,6 +1188,30 @@ test('cancellation fences late successful worker results', async t => {
   assert.deepEqual(h.state().decks, []);
 });
 
+test('late cancel preserves completed generation', async t => {
+  const h = harness(t);
+  const [task] = await h.start(['p1']);
+  const running = h.state().batch;
+  assert.equal(running.status, 'running');
+  // Hold delivery of the request built from the visible Cancel button's batch.
+  const request = { batchId: running.id };
+  await h.complete(task, result(cards('p1', 'Saved cue')));
+  const before = h.disk();
+  const completed = before.batches.at(-1);
+  assert.equal(completed.id, request.batchId);
+  assert.equal(completed.status, 'completed');
+  assert.equal(completed.cancelRequested, false);
+  assert.equal(completed.chunks[0].status, 'applied');
+  assert.equal(before.propositions.p1.cues[0].question, 'Saved cue');
+  const returned = await h.call('cancel-generation', request);
+  const after = h.disk(), saved = after.batches.at(-1);
+  const fresh = await h.call('get-state');
+  t.diagnostic(`before=${completed.status}@${before.revision} returned=${returned.batch.status}@${returned.revision} disk=${saved.status}@${after.revision} fresh=${fresh.batch.status} cancelRequested=${saved.cancelRequested} chunk=${saved.chunks[0].status} cues=${after.propositions.p1.cues.length}`);
+  assert.equal(returned.batch.status, 'completed');
+  assert.equal(fresh.batch.status, 'completed');
+  assert.deepEqual(after, before);
+});
+
 test('accepted results survive a save failure and reconcile without another worker run', async t => {
   const h = harness(t);
   const [task] = await h.start(['p1']);
@@ -1241,4 +1275,32 @@ test('settings validate atomically and model resolution fails explicitly without
   await assert.rejects(h.call('preflight', { propositionIds: ['p1'] }), /Configure the cheap model slot/);
   assert.equal(h.workers.starts, 0);
   assert.deepEqual(h.state().propositions, []);
+});
+
+test('Antigravity graph and file workers use top-level timeoutMs and omit raw inference options', async t => {
+  const h = harness(t);
+  h.catalog = {
+    slots: { cheap: { model: { provider: 'antigravity', id: 'gemini-helium' }, thinkingLevel: 'high' } },
+    models: [{ provider: 'antigravity', id: 'gemini-helium', name: 'Gemini Helium', supportedLevels: ['low', 'medium', 'high'], contextWindow: 100000, maxTokens: 8192 }],
+  };
+  const [task] = await h.start(['p1']);
+  const [startOptions] = h.workers.started;
+  assert.equal(startOptions.timeoutMs, 120000);
+  assert.equal(Object.hasOwn(startOptions, 'options'), false);
+  await h.complete(task, result(cards('p1', 'Antigravity cue')));
+  assert.equal(h.state().batch.status, 'completed');
+  assert.equal(h.state().propositions[0].cues.length, 1);
+
+  const { batch, tasks: [fileTask] } = await h.startFile(fileInput());
+  assert.equal(fileTask.workerId, 'generate-file-facts-v1');
+  const [, fileOptions] = h.workers.started;
+  assert.equal(fileOptions.timeoutMs, 120000);
+  assert.equal(Object.hasOwn(fileOptions, 'options'), false);
+  await h.complete(fileTask, fileResult(fileFact('File fact', 'A fact from the file', 'Antigravity file cue')));
+  const state = h.state();
+  assert.equal(state.batch.status, 'completed');
+  const fileDeck = state.decks.find(d => d.id === batch.deckId);
+  const fileProposition = state.propositions.find(p => p.sourceId === batch.sourceId);
+  assert.deepEqual(fileDeck.propositionIds, [fileProposition.id]);
+  assert.deepEqual(fileProposition.cues.map(c => c.question), ['Antigravity file cue']);
 });

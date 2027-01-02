@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import type { PluginHighlightCodeResult, PluginUi } from "learnharness-plugin-api";
-import { codeHighlighting, type CodeSource } from "../src/highlighting.ts";
+import type { PluginHighlightCodeResult, PluginUi } from "../src/core/plugin-ui.ts";
+import { codeHighlighting, type CodeSource } from "../components/markdown-editor/highlighting.ts";
 
 function deferredHost() {
   const calls: { source: CodeSource; signal: AbortSignal; finish: (result: PluginHighlightCodeResult) => void }[] = [];
