@@ -60,6 +60,11 @@ function validateSql(sql) {
 
 function prepareReadOnly(db, sql, readableTables) {
 	validateSql(sql);
+	// Clear any prior authorizer only to introspect main.sqlite_schema, then
+	// immediately re-enable PRAGMA query_only and the strict allowlist before
+	// preparing untrusted SQL.
+	db.setAuthorizer(null);
+	db.exec("PRAGMA query_only = ON");
 	const storedRelations = new Set(db.prepare("SELECT lower(name) AS name FROM main.sqlite_schema WHERE type IN ('table','view')").all().map(row => row.name));
 	db.exec("PRAGMA query_only = ON");
 	db.setAuthorizer((action, first, second, database) => {
