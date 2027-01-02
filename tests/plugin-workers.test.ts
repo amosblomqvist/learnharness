@@ -156,6 +156,19 @@ test("natural completion, correction exhaustion and provider errors have explici
 	}
 });
 
+test("a worker cut off by its output limit says so instead of only reporting no result (#733)", async t => {
+	const f = fixture(t, () => message([{ type: "thinking", thinking: "still thinking" }], "length")); f.register();
+	const cutOff = await f.service.wait(f.service.start("worker", options()).id);
+	assert.equal(cutOff.status, "failed");
+	assert.deepEqual(cutOff.error, { code: "no_result", message: "Worker reached its output token limit before submitting a result" });
+	assert.equal(f.calls.length, 1);
+
+	const g = fixture(t, () => message([{ type: "text", text: "not a submission" }])); g.register();
+	const stopped = await g.service.wait(g.service.start("worker", options()).id);
+	assert.equal(stopped.status, "failed");
+	assert.deepEqual(stopped.error, { code: "no_result", message: "Worker finished without submitting a result" });
+});
+
 test("omitted maxTurns permits corrections beyond the old budget and stops at the accepted submission", async t => {
 	const f = fixture(t, (_context, index) => message([submit(index < 20 ? "bad" : "accepted", `submit_${index}`)]));
 	f.register({ validateResult(result) { if (result !== "accepted") throw new Error("Please correct"); } });

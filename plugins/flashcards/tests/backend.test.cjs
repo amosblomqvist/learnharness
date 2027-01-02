@@ -72,12 +72,12 @@ function workerService() {
       definitions.get(task.workerId).validateResult(value, { input: task.input });
       task.result = structuredClone(value); emit(task);
     },
-    complete(id, value, status = 'succeeded') {
+    complete(id, value, status = 'succeeded', error = { message: 'Synthetic worker failure' }) {
       const task = tasks.get(id);
       if (status === 'succeeded') definitions.get(task.workerId).validateResult(value, { input: task.input });
       task.status = status;
       if (status === 'succeeded') task.result = structuredClone(value);
-      else task.error = { message: 'Synthetic worker failure' };
+      else task.error = error;
       emit(task);
     },
   };
@@ -116,7 +116,7 @@ function harness(t, initialGraph = graph('p1')) {
     await h.call('start-generation', { preflightId: plan.id, requestId }); await flush();
     return { plan, batch: h.state().batch, tasks: h.state().batch.chunks.map(c => workers.service.list().find(t => t.requestId === c.requestId)) };
   };
-  h.complete = async (task, value, status) => { workers.complete(task.id, value, status); await flush(); };
+  h.complete = async (task, value, status, error) => { workers.complete(task.id, value, status, error); await flush(); };
   h.generate = async (...rows) => {
     const tasks = await h.start(rows.map(row => row.propositionId));
     for (const task of tasks) await h.complete(task, result(...rows.filter(row => task.input.targets.includes(row.propositionId))));
@@ -505,6 +505,17 @@ test('identical files reopen renamed decks without catalog access; deleting the 
   assert.equal(h.state().decks.length, 0); assert.equal(h.state().propositions.length, 0);
   assert.deepEqual(h.disk().reviews, reviews); assert.equal(h.workers.starts, 1);
   assert.deepEqual(fs.readdirSync(path.join(h.directory, 'sources')), []);
+});
+
+test('a failed chunk says when the model reached its output limit', async t => {
+  const h = harness(t, graph()); await h.call('save-settings', { chunkBudget: 300 });
+  const { tasks } = await h.startFile(chunkedFile()); assert.equal(tasks.length, 2);
+  await h.complete(tasks[0], null, 'failed', { code: 'no_result', message: 'Worker reached its output token limit before submitting a result' });
+  await h.complete(tasks[1], null, 'failed', { code: 'timeout', message: 'Worker task timed out' });
+  assert.deepEqual(h.state().batch.chunks.map(chunk => chunk.error), [
+    'Worker reached its output token limit before submitting a result. Check Background agents for details.',
+    'Worker did not return a result (timeout). Check Background agents for details.',
+  ]);
 });
 
 test('same-source exact statements and questions collapse across chunks; deletion waits for completion and changed content is a new source', async t => {
