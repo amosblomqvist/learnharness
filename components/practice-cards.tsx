@@ -20,7 +20,7 @@ import type { ArtifactPartProps } from "@/src/core";
  *   language in a faint user-side shell, never collapsible.
  */
 
-import { memo, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { ThinkingBlock } from "@/components/thinking-block";
@@ -58,7 +58,7 @@ export interface PracticeThinkingData {
 	images?: readonly Readonly<import("@earendil-works/pi-ai").ImageContent>[];
 }
 
-export const ProblemCard = memo(function ProblemCard({ part }: ArtifactPartProps) {
+export function ProblemCard({ part }: ArtifactPartProps) {
 	// Always open, no chevron (owner round, 2026-10-05): the record IS the
 	// statement — same container + eyebrow discipline as the answered card
 	// and the dock (which mirrors this in Slice D). The commitment never
@@ -73,7 +73,7 @@ export const ProblemCard = memo(function ProblemCard({ part }: ArtifactPartProps
 			</div>
 		</div>
 	);
-});
+}
 
 const OUTCOME_LABEL: Record<string, string> = {
 	solved: "Solved",
@@ -94,7 +94,7 @@ const OUTCOME_COLOR: Record<string, string | undefined> = {
 	surrendered: "var(--lh-error)",
 };
 
-export const ConcludeCard = memo(function ConcludeCard({ part }: ArtifactPartProps) {
+export function ConcludeCard({ part }: ArtifactPartProps) {
 	// The conclusion redesigned (owner round, 2026-10-05): the SOLUTION is
 	// the hero — the modelSolution committed at pose time (part.reveal, the
 	// view-seam join), shown verbatim, never re-authored. The verdict sits
@@ -155,7 +155,7 @@ export const ConcludeCard = memo(function ConcludeCard({ part }: ArtifactPartPro
 			/>
 		</div>
 	);
-});
+}
 
 /* THE METADATA POPOVER (owner round 17 refinement, 2026-10-06 — full
  * transparency): a quiet METADATA trigger at the very bottom of the
@@ -297,10 +297,10 @@ function MetadataPopover({
 	);
 }
 
-export const ThinkingCard = memo(function ThinkingCard({ data }: { data: PracticeThinkingData }) {
+export function ThinkingCard({ data }: { data: PracticeThinkingData }) {
 	// The unified row (owner rounds, 2026-10-05): one style, one label —
 	// 50%-italic quote block on expand. Legacy records' commit flag is
 	// deliberately unread (one lane now). A TRANSCRIPT row (owner round,
 	// 2026-10-07): full-width band + rail.
 	return <ThinkingBlock testId="thinking-card" label="YOUR THINKING" text={data.text} images={data.images} />;
-});
+}

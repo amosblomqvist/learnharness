@@ -169,6 +169,7 @@ const MemoPlanBlock = memo(PlanBlock);
 const MemoCompactionMoment = memo(CompactionMomentDivider);
 const MemoCompactionCut = memo(CompactionCutDivider);
 const MemoGraphContext = memo(GraphContextCard);
+const MemoThinkingCard = memo(ThinkingCard);
 const MemoToolPart = memo(ToolPartRenderer);
 const MemoPhaseDivider = memo(PhaseDivider);
 const MemoSessionFind = memo(SessionFind);
@@ -2468,7 +2469,7 @@ export function Chat({
 						node = <PluginProblemSubmitted data={part.data} snapshot={submitted ? pluginProblemById(nativeMessages, submitted.problemId) : null} chatId={chatId} />;
 						actionKind = "problem"; author = "learner"; break;
 					}
-					case "data-practice-thinking": node = <ThinkingCard data={part.data as PracticeThinkingData} />; actionKind = "thinking"; author = "learner"; break;
+					case "data-practice-thinking": node = <MemoThinkingCard data={part.data as PracticeThinkingData} />; actionKind = "thinking"; author = "learner"; break;
 					case "data-practice-next": node = <MemoPracticeNextLine />; actionKind = "notice"; break;
 					default: return [];
 				}
