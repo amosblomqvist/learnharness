@@ -259,9 +259,30 @@ function toMarkdown(blocks: readonly Block[]): string {
 		.replace(/\n\n\n/g, "\n");
 }
 
-/** Convert the given pages (default: all). Formatting is page-local so search and selected reads agree.
- * Cancellation is checked around asynchronous page work, not during synchronous pdfjs/formatting work. */
-export async function documentToMarkdown(doc: PDFDocumentProxy, pageNumbers?: readonly number[], signal?: AbortSignal): Promise<PdfPage[]> {
+/** Convert the given pages (default: all), including image-only page classification for import. */
+export function documentToMarkdown(doc: PDFDocumentProxy, pageNumbers?: readonly number[], signal?: AbortSignal): Promise<PdfPage[]> {
+	return markdownPages<PdfPage>(doc, pageNumbers, signal, {
+		text: page => ({ kind: "text", ...page }),
+		noText: async page => ({ kind: (await drawsImage(page, signal)) ? "image-only" : "empty", number: page.pageNumber }),
+	});
+}
+
+interface MarkdownPage { number: number; markdown: string }
+
+/** Text tools keep every requested page number. No text is not an image/blank classification. */
+export function documentTextToMarkdown(doc: PDFDocumentProxy, pageNumbers?: readonly number[], signal?: AbortSignal): Promise<MarkdownPage[]> {
+	return markdownPages<MarkdownPage>(doc, pageNumbers, signal, {
+		text: page => page,
+		noText: page => ({ number: page.pageNumber, markdown: "" }),
+	});
+}
+
+/** Formatting is page-local so search and selected reads agree. Cancellation is checked around
+ * asynchronous page work, not during synchronous pdfjs/formatting work. */
+async function markdownPages<T>(
+	doc: PDFDocumentProxy, pageNumbers: readonly number[] | undefined, signal: AbortSignal | undefined,
+	project: { text(page: MarkdownPage): T; noText(page: PDFPageProxy): T | Promise<T> },
+): Promise<T[]> {
 	signal?.throwIfAborted();
 	const numbers = pageNumbers ?? Array.from({ length: doc.numPages }, (_, i) => i + 1);
 	const pages: PageScan[] = [];
@@ -271,12 +292,12 @@ export async function documentToMarkdown(doc: PDFDocumentProxy, pageNumbers?: re
 		signal?.throwIfAborted();
 		pages.push(await scanPage(page, signal));
 	}
-	const out: PdfPage[] = [];
+	const out: T[] = [];
 	for (const p of pages) {
 		signal?.throwIfAborted();
 		const number = p.page.pageNumber;
 		if (!p.lines.length) {
-			out.push({ kind: (await drawsImage(p.page, signal)) ? "image-only" : "empty", number });
+			out.push(await project.noText(p.page));
 			continue;
 		}
 		// Judge the body below the page's largest size (often its title), falling
@@ -284,7 +305,7 @@ export async function documentToMarkdown(doc: PDFDocumentProxy, pageNumbers?: re
 		// other pages were requested: that would change title order and search lines.
 		const top = Math.max(...p.lines.map(roundSize));
 		const body = bodySize(p.lines.filter((l) => roundSize(l) < top)) || bodySize(p.lines);
-		out.push({ kind: "text", number, markdown: toMarkdown(toBlocks(titleFirst(p.lines, body), body)) });
+		out.push(project.text({ number, markdown: toMarkdown(toBlocks(titleFirst(p.lines, body), body)) }));
 	}
 	signal?.throwIfAborted();
 	return out;
