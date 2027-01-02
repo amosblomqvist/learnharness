@@ -106,7 +106,7 @@ describe("sanitizeUserSettings — customProvider", () => {
 			{ id: "off", reasoning: true, thinkingLevels: ["OFF"], canTurnOff: true },
 			{ id: "mixed", reasoning: true, thinkingLevels: ["auto", "high"] },
 		] } });
-		assert.deepEqual(out?.customProvider?.models, [
+		assert.deepEqual(out?.customProviders?.[0]?.models, [
 			{ id: "unknown", reasoning: true },
 			{ id: "empty", reasoning: true, thinkingLevels: [], canTurnOff: true },
 			{ id: "off", reasoning: true, thinkingLevels: [], canTurnOff: true },
@@ -617,7 +617,7 @@ describe("discoverModels", () => {
 		stubFetch(() => ({ status: 200, body: { data: cases.map(([id, row]) => ({ id, ...row })) } }));
 		const r = await discoverModels("http://h/v1");
 		assert.ok(r.ok);
-		const { models } = sanitizeUserSettings({ customProvider: { models: r.models } })!.customProvider!;
+		const { models } = sanitizeUserSettings({ customProvider: { models: r.models } })!.customProviders![0]!;
 		const built = new Map(buildOpenAiCompatibleProvider({ baseUrl: "http://h/v1", models: models! }).getModels().map((m) => [m.id, m]));
 		for (const [id, , levels] of cases) assert.deepEqual(getSupportedThinkingLevels(built.get(id)!), levels, id);
 		assert.deepEqual(models?.find(model => model.id === "unknown-only"), { id: "unknown-only" });

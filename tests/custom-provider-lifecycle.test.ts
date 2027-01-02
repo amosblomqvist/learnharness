@@ -78,10 +78,10 @@ test("an existing Off pin follows refreshed capabilities in the display seed and
 	const session = { model: { provider: "custom", id: "m" }, thinkingLevel: "off" } as const;
 	const engine = piEngineForSpec({ ...session.model, thinkingLevel: session.thinkingLevel });
 	const record = readSettings()!;
-	const customProvider = record.customProvider!;
-	writeSettings({ ...record, customProvider: { ...customProvider, models: [
+	const customProvider = record.customProviders![0]!;
+	writeSettings({ ...record, customProviders: [{ ...customProvider, models: [
 		{ ...customProvider.models![0]!, reasoning: true, thinkingLevels: ["low", "high"], canTurnOff: false },
-	] } });
+	] }] });
 	assert.equal(firstComposerModel(undefined, session).thinkingLevel, "low");
 	assert.equal((await run(engine)).stopReason, "stop");
 	assert.equal(requests[0]!.body.reasoning_effort, "low");
@@ -93,11 +93,11 @@ test("an existing Off pin follows refreshed capabilities in the display seed and
 test("whole-section tier saves preserve unchanged Custom effort while clamping new picks", async () => {
 	const strong = { model: { provider: "custom", id: "m" }, thinkingLevel: "off" } as const;
 	const record = readSettings()!;
-	const customProvider = record.customProvider!;
+	const customProvider = record.customProviders![0]!;
 	const primary: CustomModel = { ...customProvider.models![0]!, reasoning: true, thinkingLevels: ["low", "high"] };
 	const other: CustomModel = { ...primary, id: "other", thinkingLevels: ["high"], canTurnOff: false };
 	const updateCatalog = (canTurnOff: boolean) => {
-		writeSettings({ ...readSettings()!, customProvider: { ...customProvider, models: [{ ...primary, canTurnOff }, other] } });
+		writeSettings({ ...readSettings()!, customProviders: [{ ...customProvider, models: [{ ...primary, canTurnOff }, other] }] });
 	};
 	const put = (body: unknown) => saveModels(new Request("http://localhost/api/settings/models", {
 		method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body),

@@ -217,12 +217,12 @@ test("effort pins round-trip offline and removing a level pin keeps the other se
 	const overrides = { ...otherPins, m: { ...otherPins.m, thinkingLevels: ["max", "off", "max"] } };
 	const saved = await mutate({ overrides }, "PATCH");
 	assert.equal(saved.status, 200);
-	assert.deepEqual(current().customProvider.overrides, { ...otherPins, m: { ...otherPins.m, thinkingLevels: ["off", "max"] } });
-	assert.deepEqual((await get().json()).overrides, current().customProvider.overrides);
+	assert.deepEqual(current().customProviders[0].overrides, { ...otherPins, m: { ...otherPins.m, thinkingLevels: ["off", "max"] } });
+	assert.deepEqual((await get().json()).endpoints[0].overrides, current().customProviders[0].overrides);
 	assert.equal((await mutate({ overrides: { m: { thinkingLevels: [] } } }, "PATCH")).status, 400);
 	assert.equal((await mutate({ overrides: otherPins }, "PATCH")).status, 200);
-	assert.deepEqual((await get().json()).overrides, otherPins);
-	assert.deepEqual(current().customProvider.models, models);
+	assert.deepEqual((await get().json()).endpoints[0].overrides, otherPins);
+	assert.deepEqual(current().customProviders[0].models, models);
 	assert.equal(current().version, 1);
 	assert.equal(fs.readFileSync(path.join(scratch, "auth.json"), "utf8"), authBefore);
 	assert.deepEqual(requests, []);
