@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
-import { buildCorePlugins, validateCorePackages } from "../scripts/build-core-plugins.mjs";
+import { buildCorePlugins, readCoreCatalog, validateCorePackages } from "../scripts/build-core-plugins.mjs";
 
 function fixture(run: (root: string, calls: string[]) => void) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-core-build-"));
@@ -64,10 +64,30 @@ test("payload validation requires the exact catalog and compatible manifests", (
 	fs.rmSync(path.join(out, "one", "manifest.json")); assert.throws(() => validateCorePackages(root, out), /manifest/);
 }));
 
+test("Core Session Notes is staged at 0.9.0, not before the app version bump", () => fixture(root => {
+	const id = "session-notes";
+	assert.ok(readCoreCatalog(path.resolve(import.meta.dirname, "..")).includes(id));
+	const manifest = fs.readFileSync(new URL("../plugins/session-notes/manifest.json", import.meta.url), "utf8");
+	const { main, backend, styles } = JSON.parse(manifest);
+	const code = path.join(root, "plugins", id, "dist");
+	fs.mkdirSync(code, { recursive: true });
+	fs.writeFileSync(path.join(code, "manifest.json"), manifest);
+	for (const entry of [main, backend, styles]) fs.writeFileSync(path.join(code, entry), "fixture asset");
+	fs.writeFileSync(path.join(root, "core-plugins.json"), JSON.stringify([id]));
+	fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ version: "0.8.0" }));
+	assert.throws(() => buildCorePlugins(root, { run() {} }), /Requires LearnHarness 0\.9\.0/);
+	assert.equal(fs.existsSync(path.join(root, "core-plugins")), false);
+	fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ version: "0.9.0" }));
+	buildCorePlugins(root, { run() {} });
+	assert.equal(fs.readFileSync(path.join(root, "core-plugins", id, "manifest.json"), "utf8"), manifest);
+}));
+
 test("all supported development/build entry points stage core packages", () => {
 	const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 	assert.equal(pkg.scripts["plugins:build-core"], "node scripts/build-core-plugins.mjs");
 	assert.equal(pkg.scripts["plugins:build-authoring"], "node scripts/build-plugin-authoring.mjs");
-	for (const command of ["dev", "build"]) assert.match(pkg.scripts[command], /npm run plugins:build-core && npm run plugins:build-authoring && next /);
+	assert.match(pkg.scripts.dev, /npm run plugins:build-core && npm run plugins:build-authoring && next dev/);
+	assert.match(pkg.scripts.build, /npm run plugins:build-core && npm run plugins:build-authoring && node scripts\/build-next\.mjs$/);
+	assert.match(pkg.scripts.typecheck, /^node --max-old-space-size=4096 node_modules\/typescript\/bin\/tsc --noEmit$/);
 	assert.match(pkg.scripts["desktop:dev"], /npm run dev/); assert.match(pkg.scripts["desktop:dist"], /npm run build/);
 });

@@ -31,20 +31,26 @@ function render(md: string): string {
 describe("md-blocks — code", () => {
 	it("inline code passes through with the house inline styling", () => {
 		const html = render("a `term` b");
-		assert.ok(html.includes('data-streamdown="inline-code"'), "inline code keeps the inline-code path");
-		assert.match(html, /a <code class="rounded px-1\.5 py-0\.5 font-mono text-sm text-\(--lh-ink-code\)"[^>]*>term<\/code> b/, "inline semantics, spacing and typography stay intact, in the theme's code ink");
+		assert.match(html, /a <code\b[^>]*\bdata-streamdown="inline-code"[^>]*>term<\/code> b/, "inline code keeps its semantic element and inline-code path");
 		assert.ok(!html.includes("bg-muted"), "inline code no longer uses the question-card surface");
+		const css = readFileSync("app/globals.css", "utf8");
+		assert.match(css, /@layer components\s*\{\s*code\[data-streamdown="inline-code"\]\s*\{\s*@apply rounded px-1\.5 py-0\.5 font-mono text-sm;\s*color:\s*var\(--lh-ink-code\);\s*\}/,
+			"rounded geometry, spacing, mono typography and theme ink are overridable defaults");
+		const { document } = parseHTML(renderToStaticMarkup(<MarkdownCode className="rounded-none px-0 py-0 text-base">term</MarkdownCode>));
+		assert.equal(document.querySelector('code[data-streamdown="inline-code"]')?.getAttribute("class"), "rounded-none px-0 py-0 text-base", "caller utilities reach the inline code element");
 	});
 
 	it("inline and fenced code share only the existing block background and border", () => {
 		const css = readFileSync("app/globals.css", "utf8");
-		const surface = css.match(/\[data-streamdown="inline-code"\],\s*\[data-streamdown="code-block"\]\s*\{([^}]+)\}/)?.[1];
-		assert.ok(surface, "both code paths share one surface rule");
+		const surface = css.match(/(?:^|\n)\[data-streamdown="inline-code"\],\s*\[data-streamdown="code-block"\],\s*\[data-lh-md-code\],\s*\.lh-tool-payload\s*\{([^}]+)\}/)?.[1];
+		assert.ok(surface, "native inline and fenced code, editable code and tool payloads share one surface rule");
 		assert.deepEqual(surface.trim().split(/;\s*/).filter(Boolean), [
+			"--lh-md-code-radius: 0.75rem",
 			"border: 1px solid var(--border)",
-			"background: color-mix(in oklab, var(--background) 86%, black)",
-		], "share the existing block surface, not block layout, padding or radius");
-		assert.match(css, /\[data-streamdown="code-block"\]\s*\{\s*border-radius: 0\.75rem;\s*padding: 0\.375rem;\s*\}/, "block geometry stays block-only and unchanged");
+			"background: var(--lh-code-well)",
+		], "share the border and background and define the radius token without applying block geometry");
+		assert.match(css, /(?:^|\n)\[data-streamdown="code-block"\],\s*\.lh-tool-payload\s*\{\s*border-radius: var\(--lh-md-code-radius\);\s*\}/, "block surfaces keep the shared radius");
+		assert.match(css, /(?:^|\n)\[data-streamdown="code-block"\]\s*\{\s*padding: 0\.375rem;\s*\}/, "fenced code keeps its existing padding");
 	});
 
 	it("code fences delegate to streamdown's CodeBlock with a hover copy corner", () => {
@@ -65,15 +71,18 @@ describe("md-blocks — code", () => {
 });
 
 describe("md-blocks — mermaid", () => {
-	it("renders synchronously as an app-owned SVG block, never a code block, source never leaks", () => {
-		const html = render("```mermaid\ngraph TD\nA --> B\n```");
+	it("renders synchronously as an app-owned SVG block, never a code block or visible chart source", () => {
+		const markdown = "```mermaid\ngraph TD\nA --> B\n```";
+		const html = render(markdown);
 		assert.ok(html.includes('data-testid="md-mermaid"'), "the app-owned mermaid block mounts");
 		assert.ok(html.includes("pele-flowchart"), "renders SVG synchronously via Pele");
 		assert.ok(
 			!html.includes('data-streamdown="code-block"'),
 			"mermaid fences must not render as code blocks",
 		);
-		assert.ok(!html.includes("graph TD"), "chart source is not leaked as text");
+		const { document } = parseHTML(`<html><body>${html}</body></html>`);
+		assert.doesNotMatch(document.body.textContent ?? "", /graph TD/, "chart source is not rendered as text");
+		assert.equal(document.querySelector('[data-testid="md-mermaid"]')?.getAttribute("data-selection-markdown"), markdown);
 		// No chat page mounted → no overlay context → no expand button.
 		assert.ok(!html.includes('data-testid="md-mermaid-expand"'), "expand hidden without a session context");
 	});
@@ -476,7 +485,8 @@ describe("session-scoped overlays (chrome-melt wave, 2026-09-19)", () => {
 		assert.ok(html.includes("backdrop-blur"), "blur surface");
 		assert.ok(!html.includes("fixed inset-0"), "never fixed — the drag bar stays uncovered");
 		assert.ok(html.includes('data-testid="mermaid-overlay-close"'), "the close X is present");
-		assert.match(html, /role="region"/, "nonmodal content-area semantics");
+		assert.match(html, /role="region" aria-label="Diagram focus"/, "named, nonmodal content-area semantics");
+		assert.doesNotMatch(html, />from this lesson</, "the cover no longer renders a title row");
 		assert.ok(!html.includes("aria-modal"), "does not claim viewport-modal isolation");
 	});
 
@@ -498,6 +508,20 @@ describe("session-scoped overlays (chrome-melt wave, 2026-09-19)", () => {
 		assert.ok(html.includes('data-testid="mermaid-overlay-close"'), "overlay shell renders");
 		assert.ok(html.includes("pele-flowchart"), "overlay renders Pele SVG synchronously");
 		assert.ok(html.includes("opacity:0"), "diagram wrapper stays hidden until fit applies");
+	});
+
+	it("keeps the expanded diagram error and pending states usable without media controls", () => {
+		const invalid = renderToStaticMarkup(<MermaidOverlay chart="not a Mermaid diagram" onClose={() => {}} />);
+		assert.match(invalid, /Diagram failed to render/);
+		assert.match(invalid, />Retry</);
+		assert.match(invalid, /Show diagram source/);
+		const pending = renderToStaticMarkup(<MermaidOverlay onClose={() => {}} />);
+		assert.match(pending, /Rendering diagram…/);
+		for (const state of [invalid, pending]) {
+			assert.match(state, /aria-label="Diagram focus"/);
+			assert.match(state, /data-testid="mermaid-overlay-close"/);
+			assert.doesNotMatch(state, /aria-label="Zoom in"/);
+		}
 	});
 
 	it("chartSize reads the viewBox from a rendered svg (fallback for degenerate ones)", () => {
@@ -590,13 +614,15 @@ describe("parseAlertMarker (pure)", () => {
 });
 
 describe("md-blocks — the restored plain blockquote (owner round, 2026-10-07)", () => {
-	it("a plain quote carries Streamdown's own styling (the override displaced it)", () => {
-		const html = renderToStaticMarkup(
-			<MessageResponse mode="static">{"Before.\n\n> An ordinary quote.\n\nAfter."}</MessageResponse>,
-		);
-		assert.ok(html.includes("border-l-4"), "the left border is back");
-		assert.ok(html.includes("text-muted-foreground italic"), "muted italic — the quote register");
+	it("a plain quote keeps its left border, muted italic and inset through the shared CSS", () => {
+		const html = render("Before.\n\n> An ordinary quote.\n\nAfter.");
+		const { document } = parseHTML(html);
+		assert.equal(document.querySelector('blockquote[data-streamdown="blockquote"]')?.textContent?.trim(), "An ordinary quote.");
 		assert.ok(!html.includes("md-callout"), "a plain quote is not a callout box");
+		const css = readFileSync("app/globals.css", "utf8");
+		assert.match(css, /(?:^|\n)blockquote\[data-streamdown="blockquote"\],\s*\.lh-prose\.cm-content \[data-lh-md-quote\]\s*\{\s*@apply border-l-4 text-muted-foreground italic;\s*border-left-color:\s*var\(--border\);\s*--lh-md-quote-inset:\s*calc\(var\(--spacing\) \* 4\);\s*\}/,
+			"native and editable quotes share their 4px border, muted italic and inset token");
+		assert.match(css, /(?:^|\n)blockquote\[data-streamdown="blockquote"\]\s*\{\s*padding-left:\s*var\(--lh-md-quote-inset\);\s*\}/, "the plain quote applies the inset");
 	});
 });
 

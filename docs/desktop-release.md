@@ -9,6 +9,7 @@ This is a maintainer reference. For installation and normal use, start with [Get
 | macOS, Apple Silicon | `macos-26` arm64 | Signed/notarized DMG + ZIP | ZIP through Squirrel.Mac |
 | Windows, x64 | `windows-2025` | Unsigned per-user NSIS installer | NSIS |
 | Linux, x64 | `ubuntu-24.04` | AppImage + `.deb` | AppImage replacement; `.deb` through dpkg/apt, with elevation if needed |
+| Linux, arm64 | `ubuntu-24.04-arm` | AppImage + `.deb` | Same as Linux x64 |
 
 Windows may show SmartScreen/unknown-publisher warnings. AppImage is the primary Linux download; `.deb` updates may require an administrator password. Both use the same download/restart banner. Targets/signing are defined in [`electron-builder.yml`](../electron-builder.yml); CI/release uses **Node 26**.
 
@@ -18,7 +19,7 @@ The custom app bar remains on all platforms. macOS has left traffic lights/syste
 
 ## Build pipeline
 
-Build **on each target OS**. Next traces native binaries for its build machine; a macOS standalone tree is not a Windows/Linux payload.
+Build **on the target OS and architecture**. Next traces native binaries for its build machine, so a Linux x64 standalone build cannot be packaged for Linux arm64.
 
 1. `npm ci`
 2. Run native renderer/browser-service tests in Electron's Node:
@@ -28,8 +29,8 @@ Build **on each target OS**. Next traces native binaries for its build machine; 
    This environment-prefix syntax is for a POSIX shell; CI uses Bash on every OS.
 3. `npm run build`
 4. `node scripts/smoke-provider-runtime.mjs` — check the **fresh trace before curation**, including native provider initialization and fixture payloads, not real sign-in/generation.
-5. `node scripts/build-server.mjs` — copy static assets, validate prompt assets and PDF.js WASM image resources, refuse known data/credential leaks and external-module links that do not resolve to top-level packages in the standalone payload, and remove only standalone-root old installers/development Electron.
-6. `node scripts/smoke-server.mjs --electron` — check renderer/demo dependencies, providers, gzip backpressure, and isolated standalone HTTP boot under Electron's Node.
+5. `node scripts/build-server.mjs` — copy and curate static/plugin assets, refuse known data/credential leaks and whole-repository traces, verify runtime assets (all prompt fragments, PDF.js resources, native renderers and dictation, image workers, and dynamic provider files), and reject external-module links that do not resolve to top-level packages in the standalone payload. Remove only the designated standalone-root build-only files.
+6. `node scripts/smoke-server.mjs --electron` — check renderer/demo dependencies, render the synthetic scanned PDF using the curated payload's PDF.js legacy worker and native canvas without checkout dependency fallback, check providers and gzip backpressure, and boot the standalone HTTP server under Electron's Node.
 7. Package with Electron Builder using the appropriate local/release policy below.
 
 The shell/updater ships in `app.asar`; the server/native renderers ship unpacked as `extraResources`. Pi/PDF/canvas/resvg/Photon dynamic assets are explicitly traced in [`next.config.ts`](../next.config.ts). Keep trace exclusions narrow: broad `dist/**` or `data/**` patterns can remove dependency assets. Curation guards are not a substitute for inspecting a changed payload.
@@ -42,36 +43,39 @@ The release workflow also checks providers from the **packaged** payload under h
 
 `npm run desktop:dist` is the local **signed macOS** path using the `LH_NOTARY` keychain profile and Xcode `DEVELOPER_DIR`. It clears `dist` and `.next/standalone`, builds, checks the fresh provider trace, curates, runs the server smoke under **host Node**, and packages. It does not itself run the Electron-Node/post-package gates or the tag-upload workflow.
 
-For Windows/Linux, perform steps 1–6 on that OS, then:
+For Windows/Linux, perform steps 1–6 on the target OS and architecture, then:
 
 ```sh
-npx electron-builder --win --x64 --publish never    # Windows
-npx electron-builder --linux --x64 --publish never # Linux
+npx electron-builder --win --x64 --publish never     # Windows
+npx electron-builder --linux --x64 --publish never   # Linux x64
+npx electron-builder --linux --arm64 --publish never # Linux arm64
 ```
 
 ## CI and release modes
 
-[CI](../.github/workflows/ci.yml) runs typecheck/tests/lint on Ubuntu, plus standalone/native checks on macOS, Windows, and Linux. Its `macos-15` job does not compile the release icon.
+[CI](../.github/workflows/ci.yml) runs typecheck/tests/lint on Ubuntu, plus standalone/native checks on macOS, Windows, Linux x64, and Linux arm64. The Ubuntu ARM runner does not include Google Chrome, so only that job skips the plan-map label smoke; its native and standalone boot checks still run. The `macos-15` job does not compile the release icon.
 
 [Desktop release](../.github/workflows/release.yml) has two modes:
 
 - **Manual dispatch:** unsigned rehearsal installers retained as workflow artifacts for seven days. No signing secrets, release creation, or publication. macOS notarization is skipped; these are not production installers.
-- **Matching `v<package.json version>` tag:** gates, one shared draft-preparation job, three OS packaging/upload jobs, then read-only draft verification. Published/ambiguous existing releases fail preparation; same-ref runs serialize rather than cancelling uploads. macOS must sign/notarize. **The workflow never publishes the draft.**
+- **Matching `v<package.json version>` tag:** gates, one shared draft-preparation job, four packaging/upload jobs (macOS, Windows, Linux x64, Linux arm64), then read-only draft verification. Published/ambiguous existing releases fail preparation; same-ref runs serialize rather than cancelling uploads. macOS must sign/notarize. **The workflow never publishes the draft.**
 
 ### Draft verification
 
 [`scripts/verify-release.ts`](../scripts/verify-release.ts) runs after all packaging jobs. It requires one draft matched by `v<version>` or bare `<version>`, refusing zero/two matches or a published match. Bare-version matches warn because later runs could split assets across tags.
 
-The draft must contain **exactly 11 uploaded, nonempty assets**:
+The draft must contain **exactly 14 uploaded, nonempty assets**:
 
 | Assets | Purpose |
 | --- | --- |
 | `LearnHarness-<v>-arm64.dmg` + `.blockmap` | macOS installer |
 | `LearnHarness-<v>-arm64-mac.zip` + `.blockmap` | macOS updater |
 | `LearnHarness-<v>-x64-setup.exe` + `.blockmap` | Windows installer/updater |
-| `LearnHarness-<v>-x86_64.AppImage` | Linux AppImage |
-| `LearnHarness-<v>-amd64.deb` | Debian package |
-| `latest-mac.yml`, `latest.yml`, `latest-linux.yml` | Updater feeds |
+| `LearnHarness-<v>-x86_64.AppImage` | Linux x64 AppImage |
+| `LearnHarness-<v>-amd64.deb` | Debian x64 package |
+| `LearnHarness-<v>-arm64.AppImage` | Linux arm64 AppImage |
+| `LearnHarness-<v>-arm64.deb` | Debian arm64 package |
+| `latest-mac.yml`, `latest.yml`, `latest-linux.yml`, `latest-linux-arm64.yml` | Updater feeds |
 
 Feed versions, exact referenced asset sets, bare filenames, sizes, and legacy path/hash fields must agree; macOS's ZIP must be first. Missing/stale extra assets, path traversal/URLs, or builder naming drift fail validation. The validator does not download/hash every installer; it checks draft metadata and downloaded feeds.
 
@@ -95,7 +99,7 @@ The workflow maps the certificate to `CSC_LINK`/`CSC_KEY_PASSWORD`; signing cred
 
 1. Agree scope/version and complete relevant gates and human functional acceptance. Use manual dispatch if rehearsal installers are useful; unsigned rehearsal does not prove macOS signing.
 2. Update package/lockfile versions, check the intended source on main, and push the authorized matching tag. Verify signing secrets before production macOS packaging.
-3. Wait for **all OS jobs and Verify draft release**. Inspect the single draft's tag, notes, 11 assets, and feeds. Diagnose failures before retrying. Re-upload replaces same-named assets; stale extras still fail. Deleting assets/releases is a mutation, not verification.
+3. Wait for **all OS jobs and Verify draft release**. Inspect the single draft's tag, notes, 14 assets, and feeds. Diagnose failures before retrying. Re-upload replaces same-named assets; stale extras still fail. Deleting assets/releases is a mutation, not verification.
 4. If editing draft metadata, include canonical **`tag_name: "v<version>"` in every metadata PATCH**, even for title/body changes; omission has reset tags before. Re-read tag, draft status, and assets afterward. A tag correction does not authorize deleting/recreating a release.
 5. The owner checks the packaged build as needed and explicitly publishes the complete draft. Confirm public installers/feeds and website links; use a prior installed version for real update-path checks.
 
@@ -110,5 +114,7 @@ On Linux AppImage installs, the updater can replace a versioned filename with th
 Sources: [`electron/main.cjs`](../electron/main.cjs), [`desktop-entry.cjs`](../electron/desktop-entry.cjs), [`preload.cjs`](../electron/preload.cjs), [`update-settings.tsx`](../components/settings/update-settings.tsx).
 
 After stable publication, [`notify-website.yml`](../.github/workflows/notify-website.yml) dispatches the tag to the website using `WEBSITE_DISPATCH_TOKEN`. Drafts/prereleases do not trigger it. HTTP 204 means the website update was queued, not deployed or publicly verified.
+
+The website uses the release tag as the minimum installed version for its startup announcement. The desktop skips announcements requiring a newer version, then considers only the newest eligible announcement. Skipping doesn't dismiss it: the notes can appear on the next launch after installing the update. Announcements without a minimum version remain eligible as before.
 
 The separately configured [Discord public progress feed](discord-progress.md) listens for public merged-main PRs and published releases (including labeled prereleases). It does not publish releases or change this pipeline; see its owner-only setup, human-publication trigger caveat, and rerun/duplicate limitations before rollout.

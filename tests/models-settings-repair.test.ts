@@ -23,6 +23,7 @@ Object.defineProperty(process, "connected", { configurable: true, value: true })
 const { piModels, piEngineForSpec } = await import("../src/agent/models.ts");
 const { refreshSubscriptionModels } = await import("../src/agent/subscription-bridge.ts");
 const { modelCatalog, validateModelsSettings } = await import("../src/server/model-catalog.ts");
+const { resolveRoleSpec } = await import("../src/core/settings-resolution.ts");
 const { readSettings: readSettingsRecord, writeSettings: writeSettingsRecord } = await import("../src/store/settings.ts");
 const { PUT } = await import("../app/api/settings/[section]/route.ts");
 const { clampThinkingLevel, normalizeContext } = await import("@earendil-works/pi-ai");
@@ -108,6 +109,28 @@ test("introduced or replaced unknown models still reject, without writing any se
 	writeSettingsRecord({ version: 1, models: { strong: initial.strong } });
 	assert.equal((await put({ strong: initial.strong, cheap: initial.strong })).status, 400, "a pin saved in one slot cannot authorize another slot");
 	assert.equal((await put(initial)).status, 400, "missing slots cannot introduce disconnected models");
+});
+
+test("a role's retired slot pin is refused until the slot is explicitly repicked", async () => {
+	const retired = { provider: "openrouter", id: "recursive/flint-v1.0:free" };
+	const saved = { strong: { model: replacement }, cheap: { model: retired } };
+	writeSettingsRecord({ version: 1, models: saved });
+
+	const researcher = () => {
+		const spec = resolveRoleSpec("researcher", readSettingsRecord());
+		assert.ok(spec);
+		return spec;
+	};
+	assert.equal(researcher().id, retired.id);
+	assert.throws(() => piEngineForSpec(researcher(), true), /catalog has no model/);
+	assert.deepEqual(readSettingsRecord()?.models, saved);
+
+	const repicked = { provider: "openrouter", id: "recursive/flint-v1.1:free" };
+	const response = await put({ ...saved, cheap: { model: repicked } });
+	assert.equal(response.status, 200);
+	assert.deepEqual(readSettingsRecord()?.models, { ...saved, cheap: { model: repicked } });
+	const { model } = piEngineForSpec(researcher(), true);
+	assert.deepEqual({ provider: model.provider, id: model.id }, repicked);
 });
 
 test("a first models write cannot introduce disconnected selections", async () => {

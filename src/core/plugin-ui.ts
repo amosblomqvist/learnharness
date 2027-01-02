@@ -8,6 +8,11 @@ export type PluginUiCallback<T = void> = (value: T) => void | Promise<void>;
 /** Required caller lifetime, combined with plugin activation and any owning host
  * surface lifetime. Pass a per-mount signal for UI inside a view. */
 export interface PluginWidgetOptions { signal: AbortSignal }
+/** Opening-time options for a covering surface or floating window only. */
+export interface PluginDockableWidgetOptions extends PluginWidgetOptions {
+	/** Opt in to the host's Pin control when the owning page can show its right panel. Defaults to false. */
+	dockable?: boolean;
+}
 /** Control one registration/mount; handles do not persist plugin values. */
 export interface PluginWidgetHandle<Props> {
 	/** Shallow-merge props and callbacks; replace whole nested objects/arrays.
@@ -218,6 +223,19 @@ export interface PluginBadgeProps {
 export type PluginUiContent = HTMLElement | ((container: HTMLElement, signal: AbortSignal) => void | (() => void) | Promise<void | (() => void)>);
 /** Built-in host Markdown rendering without auxiliary controls or plugin code-block widgets. */
 export interface PluginMarkdownProps { text: string }
+/** One exact source snapshot and its code-fence language or alias. */
+export interface PluginHighlightCodeProps { text: string; language: string }
+/** A half-open UTF-16 range into the original source. Null inherits the editor's ink. */
+export interface PluginCodeHighlightRange {
+	readonly from: number;
+	readonly to: number;
+	readonly light: string | null;
+	readonly dark: string | null;
+}
+/** Highlighted ranges are sorted and nonoverlapping. Gaps are unstyled. */
+export type PluginHighlightCodeResult =
+	| { readonly status: "highlighted"; readonly ranges: readonly PluginCodeHighlightRange[] }
+	| { readonly status: "plain"; readonly reason: "unsupported-language" | "too-large" | "unavailable" };
 export interface PluginWorkerResultProps {
 	label: string;
 	status: "succeeded" | "failed" | "cancelled" | "interrupted";
@@ -237,6 +255,23 @@ export interface PluginSurfaceProps {
 	/** Defaults to the translucent, blurred Chains-like background. */
 	background?: "dimmed" | "opaque";
 	content: PluginUiContent;
+	onClose?: () => void | Promise<void>;
+}
+/** A page-owned nonmodal window with host drag, resize and close controls. */
+export interface PluginFloatingWindowProps {
+	/** Accessible name and visible window caption. Also labels the tab when pinned. */
+	title: string;
+	content: PluginUiContent;
+	/** User close only, not an asynchronous veto. */
+	onClose?: () => void | Promise<void>;
+}
+/** Nonmodal right-panel content. The host owns the shared split, active tab,
+ * width and close affordance. No native/session state or sizing authority. */
+export interface PluginSidePanelProps {
+	/** Accessible name and tab label. */
+	title: string;
+	content: PluginUiContent;
+	/** User close only, not an asynchronous veto. */
 	onClose?: () => void | Promise<void>;
 }
 /** Modal content with host close/focus handling and no visible host title row.
@@ -259,6 +294,18 @@ export interface PluginMenuProps {
 	preferredSide?: "up" | "down";
 	onClose?: () => void | Promise<void>;
 }
+/** An anchored, nonmodal card with arbitrary interactive content. */
+export interface PluginPopoverProps {
+	/** Accessible name only; no visible heading or close button is inserted. */
+	title: string;
+	content: PluginUiContent;
+	/** Preferred side when the content fits; defaults to down. */
+	preferredSide?: "up" | "down";
+	/** Preferred horizontal alignment; defaults to right. */
+	align?: "left" | "right";
+	/** User dismissal only; not a veto. Disposal and expiry only clean up. */
+	onClose?: () => void | Promise<void>;
+}
 interface PluginSettingsRowBase<T> {
 	key: string;
 	label: string;
@@ -275,10 +322,16 @@ export type PluginSettingsRow =
 	| (PluginSettingsRowBase<number> & { type: "number" | "slider"; min?: number; max?: number; step?: number });
 export interface PluginSettingsSchema { rows: PluginSettingsRow[] }
 /** Controlled host presentation: plugins own values, persistence and accepted-value
- * updates. Every method returns a shallow-update/idempotent-dispose handle and is
- * scoped to options.signal plus activation; aborted scopes produce inert handles.
- * Async interaction failures are reported by the host, not silently saved. */
+ * updates. Mounts and overlays have shallow-update/idempotent-dispose handles; all
+ * methods are scoped to options.signal plus activation. Aborted scopes produce inert
+ * handles. Async interaction failures are reported by the host, not silently saved. */
 export interface PluginUi {
+	/** Offer plain Tab and Shift+Tab to the exact focused editable node in this
+	 * plugin's mount, before any host Tab action. Return true to claim the key;
+	 * preventDefault alone does not claim it. Native traversal remains disabled.
+	 * One live handler per node; expires with the caller signal, mount, activation,
+	 * detachment, or disposal. Feature-detect on older hosts. */
+	registerEditorTabHandler(editor: HTMLElement, handle: (event: KeyboardEvent) => boolean, options: PluginWidgetOptions): { dispose(): void };
 	/** Mount host-catalog model selection; returns a controlled picker handle.
 	 * Does not change core defaults, silently refresh accounts or choose a fallback. */
 	mountModelPicker(container: HTMLElement, props: PluginModelPickerProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginModelPickerProps>;
@@ -341,6 +394,8 @@ export interface PluginUi {
 	 * without auxiliary controls or registered plugin fence renderers. Returns a
 	 * text-update/dispose handle; no model, storage or worker work is started. */
 	mountMarkdown(container: HTMLElement, props: PluginMarkdownProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginMarkdownProps>;
+	/** Host light/dark syntax colors, not DOM or HTML. Rejects on caller or activation abort. */
+	highlightCode(props: PluginHighlightCodeProps, options: PluginWidgetOptions): Promise<PluginHighlightCodeResult>;
 	/** Mount a controlled accessible hierarchy, not a file/deck controller. Returns
 	 * a handle; invalid trees throw on mount/update. Collapse/removal/replacement
 	 * cleans affected content mounts, so retain drafts in plugin state. */
@@ -354,6 +409,10 @@ export interface PluginUi {
 	 * an inert handle. Other owners/anchors are independent. Abort/dispose does not
 	 * call onClose; detached anchors/expired scopes return inert handles. */
 	openMenu(anchor: HTMLElement, props: PluginMenuProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginMenuProps>;
+	/** Open a viewport-bounded content popover owned by this live anchor.
+	 * Same UI owner + exact anchor toggles this popover (independent of menus).
+	 * The host owns focus, Escape and outside dismissal, not content key behavior. */
+	openPopover(anchor: HTMLElement, props: PluginPopoverProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginPopoverProps>;
 	/** Open a modal with accessible title and plugin-owned content; returns its
 	 * handle. Content gets a mount signal and sync/async cleanup. Host owns close,
 	 * Escape and focus; title does not create a visible heading. */
@@ -361,10 +420,21 @@ export interface PluginUi {
 	/** Capture the active host page once, for this surface's whole lifetime; return
 	 * an overlay handle. Page leave/hide expires it, not a later page after awaits.
 	 * A missing live boundary throws; already-aborted signals return inert handles first. */
-	openSurface(props: PluginSurfaceProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
+	openSurface(props: PluginSurfaceProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
 	/** Bind explicitly to an existing page instance, including native submission
 	 * targets; returns an overlay handle. Targets are opaque, nonpersistent and do
 	 * not revive on re-entry. Missing/expired targets throw unless already aborted;
 	 * covered bodies stay mounted, with host-owned stacking/interaction/focus. */
-	openSurface(target: PluginSurfaceTarget, props: PluginSurfaceProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
+	openSurface(target: PluginSurfaceTarget, props: PluginSurfaceProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
+
+	/** Open a resizable floating window owned by the active page. */
+	openFloatingWindow(props: PluginFloatingWindowProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginFloatingWindowProps>;
+	/** Open a floating window on the exact live page identified by target. */
+	openFloatingWindow(target: PluginSurfaceTarget, props: PluginFloatingWindowProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginFloatingWindowProps>;
+	/** Open a nonmodal entry in the current page's shared right panel. Its body
+	 * reflows beside the page; inactive tabs retain mounted content. Page departure,
+	 * abort and disposal remove this entry without a user-close callback. */
+	openSidePanel(props: PluginSidePanelProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSidePanelProps>;
+	/** Bind to an exact live page target; stale targets never retarget on return. */
+	openSidePanel(target: PluginSurfaceTarget, props: PluginSidePanelProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSidePanelProps>;
 }

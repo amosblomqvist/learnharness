@@ -40,9 +40,9 @@
  *     region label at the centroid fades in over the exact zoom span
  *     node labels fade out (THE single zoom control) — and is
  *     toggleable in the settings panel (hulls always draw).
- *   - The persisted labelZoom setting keeps sigma's camera-ratio
- *     convention (1 = fit zoom, SMALLER = zoomed in): labels until
- *     zoom 0.5x means labels appear once zoomed in past 2x fit.
+ *   - The persisted labelZoom setting uses camera ratio (1 = fit zoom,
+ *     smaller = zoomed in). The default ratio of 0.25 displays as 0.5×;
+ *     node labels are fully visible at four times fit zoom or closer.
  *   - Click a node -> the detail card anchored just below it (flipping
  *     above near the bottom edge); any camera move dismisses it.
  *     Clicking the empty stage closes it. Search filtering hides nodes
@@ -54,11 +54,9 @@
  * zoom threshold), and the cluster-labels checkbox. (The supports-edge
  * draw toggle + thickness slider died with supports edges themselves —
  * chains-primary, 2026-09-30.) SERVER-persisted
- * (data/render-settings.json via /api/graph/render-settings): loaded
- * once after mount, saved debounced on every user change — one source
- * of truth shared by every browser. The label-zoom slider is log-scaled
- * (its useful band 0.25–0.5 sits mid-slider, not crammed at the left)
- * and displays normalized units where the default 0.5 reads as "1×".
+ * (graph/render-settings.json under the data root, via /api/graph/render-settings):
+ * loaded once after mount, saved debounced on every user change — one source
+ * of truth shared by every browser.
  * Settings apply by just redrawing — no rebuild, no re-layout, and the
  * camera never moves.
  */
@@ -67,14 +65,14 @@ import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, use
 import { createPortal } from "react-dom";
 import { GraphFolderFilterControl, useGraphFolderSelection } from "@/components/graph-folder-filter";
 import { useSourceDirectory } from "@/components/source-directory";
-import { NotesImportControl, NotesImportErrors, NotesImportNotices, useNotesImport } from "@/components/notes-import.tsx";
+import { NotesImportControl, NotesImportErrors, NotesImportFiles, NotesImportNotices, useNotesImport } from "@/components/notes-import.tsx";
 import { PluginGraphActions } from "@/components/plugin-chrome";
-import { SettingsSlider as SettingSlider } from "@/components/settings/controls";
+import { SettingsSlider as SettingSlider, ThinSelect } from "@/components/settings/controls";
 import Link from "next/link";
-import { FileTextIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
+import { FileTextIcon, ListTreeIcon, Loader2Icon, RotateCcwIcon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
 import { graphFolderIds, graphFolderVisibleIds, incrementalLayout, propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphSnapshot } from "@/src/core";
 import { planCostLabel } from "@/components/usage-format";
-import { CLUSTER_LIGHTNESS, GraphCanvasRenderer, type GraphRenderSettings } from "./graph-canvas.ts";
+import { CLUSTER_LIGHTNESS, GraphCanvasRenderer, type GraphRenderSettings, type PhysicsTuningMode } from "./graph-canvas.ts";
 import { useAppearance } from "@/components/settings/appearance";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
@@ -96,6 +94,7 @@ import {
 	DEPTH_SPACING_RANGE,
 	DEPTH_STRENGTH_RANGE,
 	DEFAULT_RENDER_SETTINGS,
+	defaultRenderSettings,
 	EDGE_WIDTH_LADDER,
 	GRAVITY_RANGE,
 	LABEL_SIZE_LADDER,
@@ -133,6 +132,10 @@ const CAMERA_STORAGE_KEY = "lh.graph.camera.v1";
 // src/core/render-settings.ts (shared with the server store + tests).
 
 type RenderSettings = GraphRenderSettings;
+type ChangeRenderSettings = (
+	update: (current: RenderSettings) => RenderSettings,
+	physicsMode?: "reheat" | "next-drag",
+) => void;
 
 /**
  * Pure filter predicate for the search panel: a node is visible when the
@@ -436,7 +439,7 @@ function GraphSettingsControl({
 	changeSettings,
 }: {
 	settings: GraphRenderSettings;
-	changeSettings: (update: (cur: RenderSettings) => RenderSettings) => void;
+	changeSettings: ChangeRenderSettings;
 }) {
 	const [open, setOpen] = useState(false);
 	// Click anywhere outside (or Escape) closes the panel (2026-09-17) —
@@ -478,10 +481,10 @@ function GraphSettingsControl({
 				// distance from the panel's right border.
 				<div ref={panelRef} style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }} className="absolute right-0 top-full mt-2 flex max-h-[60vh] w-72 flex-col rounded-xl border bg-card/85 p-2.5 shadow-lg backdrop-blur">
 					<div className="flex flex-col gap-2 overflow-y-auto pr-2.5">
-							{/* Size/zoom/region sliders: LADDER-mapped 0-100, step 10 (11
-							    stops, every DEFAULT dead-center at 50, every value a nice
-							    number — src/core/render-settings.ts). Physics keeps the
-							    fine-grained log sliders (step 5). */}
+							{/* Ladder sliders have 11 stops with the default at position 50.
+							    Saved edge width, label size, and label zoom can sit off the
+							    ladder: the thumb uses the nearest stop, the readout uses
+							    the saved value. Physics keeps the fine-grained log sliders. */}
 							<SettingSlider
 								label="Node size"
 								min={0}
@@ -498,7 +501,7 @@ function GraphSettingsControl({
 								max={100}
 								step={10}
 								value={toLadderPosition(settings.edgeWidth, EDGE_WIDTH_LADDER)}
-								display={sizeDisplay(settings.edgeWidth)}
+								display={String(settings.edgeWidth)}
 								onChange={(p) =>
 									changeSettings((cur) => ({ ...cur, edgeWidth: fromLadderPosition(p, EDGE_WIDTH_LADDER) }))}
 							/>
@@ -518,11 +521,10 @@ function GraphSettingsControl({
 								max={100}
 								step={10}
 								value={toLadderPosition(settings.labelSize, LABEL_SIZE_LADDER)}
-								display={sizeDisplay(settings.labelSize)}
+								display={String(settings.labelSize)}
 								onChange={(p) =>
 									changeSettings((cur) => ({ ...cur, labelSize: fromLadderPosition(p, LABEL_SIZE_LADDER) }))}
 							/>
-							{/* Display is absolute (ratio / 0.5): "1×" is the default, dead-center (owner, 2026-10-07). */}
 							<SettingSlider
 								label="Labels until zoom"
 								min={0}
@@ -600,28 +602,12 @@ function GraphSettingsControl({
 										regions: { ...cur.regions, edgeAlpha: fromLadderPosition(p, REGION_EDGE_ALPHA_LADDER) },
 									}))}
 							/>
-							<label
-								className={`flex items-center justify-between gap-2 text-[11px] text-muted-foreground${!regionTuning.enabled ? " opacity-40" : ""}`}
-							>
+							<div className={`flex items-center justify-between gap-2 text-[11px] text-muted-foreground${!regionTuning.enabled ? " opacity-40" : ""}`}>
 								<span>Bitmap resolution</span>
-								<select
-									disabled={!regionTuning.enabled}
-									className="rounded-md border bg-background px-1.5 py-0.5 text-xs tabular-nums text-foreground"
-									value={regionTuning.bitmap}
-									onChange={(e) =>
-										changeSettings((cur) => ({
-											...cur,
-											regions: { ...cur.regions, bitmap: Number(e.target.value) },
-										}))
-									}
-								>
-									{REGION_BITMAP_OPTIONS.map((o) => (
-										<option key={o} value={o}>
-											{o}
-										</option>
-									))}
-								</select>
-							</label>
+								<ThinSelect ariaLabel="Bitmap resolution" disabled={!regionTuning.enabled} value={String(regionTuning.bitmap)}
+									options={REGION_BITMAP_OPTIONS.map(o => ({ value: String(o), label: String(o) }))}
+									onChange={value => changeSettings(cur => ({ ...cur, regions: { ...cur.regions, bitmap: Number(value) } }))} />
+							</div>
 							{/* Cluster labels moved here 2026-09-16 (user: cluster
 							    stuff lives in the regions section). Decoupled from
 							    the Background colors switch above — labels follow
@@ -747,23 +733,12 @@ function GraphSettingsControl({
 							    forces first, then the mode + its conditional
 							    controls at the very bottom — the grayed group reads
 							    as a self-contained sub-section. */}
-							<label className="flex items-center justify-between gap-2 text-xs">
+							<div className="flex items-center justify-between gap-2 text-xs">
 								Depth anchor
-								<select
-									className="rounded border bg-background px-1 py-0.5 text-xs"
-									value={physicsTuning.depthMode}
-									onChange={(e) =>
-										changeSettings((cur) => ({
-											...cur,
-											physics: { ...cur.physics, depthMode: e.target.value as GraphRenderSettings["physics"]["depthMode"] },
-										}))
-									}
-								>
-									<option value="off">Off</option>
-									<option value="vertical">Vertical (up)</option>
-									<option value="radial">Radial (outward)</option>
-								</select>
-							</label>
+								<ThinSelect ariaLabel="Depth anchor" value={physicsTuning.depthMode}
+									options={[{ value: "off", label: "Off" }, { value: "vertical", label: "Vertical (up)" }, { value: "radial", label: "Radial (outward)" }]}
+									onChange={depthMode => changeSettings(cur => ({ ...cur, physics: { ...cur.physics, depthMode } }))} />
+							</div>
 							<SettingSlider
 								label="Depth strength"
 								disabled={physicsTuning.depthMode === "off"}
@@ -807,6 +782,16 @@ function GraphSettingsControl({
 									}))}
 							/>
 						</div>
+						<div className="mt-1.5 border-t pt-1.5">
+							<button
+								type="button"
+								onClick={() => changeSettings(defaultRenderSettings, "next-drag")}
+								className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-border/70 bg-background/60 px-2.5 py-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+							>
+								<RotateCcwIcon aria-hidden="true" className="size-3.5" />
+								Restore defaults
+							</button>
+						</div>
 					</div>
 				</div>
 			)}
@@ -830,6 +815,7 @@ export function GraphChromeRow({
 	importing,
 	searchInputRef,
 	onImportFiles,
+	importTriggerRef,
 	settings,
 	changeSettings,
 	onOpenChains,
@@ -843,8 +829,9 @@ export function GraphChromeRow({
 	importing: boolean;
 	searchInputRef: React.RefObject<HTMLInputElement | null>;
 	onImportFiles: (files: FileList | null) => void;
+	importTriggerRef?: React.RefObject<HTMLButtonElement | null>;
 	settings: GraphRenderSettings;
-	changeSettings: (update: (cur: RenderSettings) => RenderSettings) => void;
+	changeSettings: ChangeRenderSettings;
 	/** Opens the chain table overlay (the chains-overlay plan,
 	 *  2026-09-29). */
 	onOpenChains: () => void;
@@ -894,7 +881,7 @@ export function GraphChromeRow({
 				</div>
 			{/* Import notes — its own container (36px, header band); ALWAYS
 			    rendered (the empty-graph ruling above — the entry point). */}
-			<NotesImportControl importing={importing} onImportFiles={onImportFiles} />
+			<NotesImportControl importing={importing} onImportFiles={onImportFiles} triggerRef={importTriggerRef} />
 			{!isEmpty && (
 				// Rendering settings — own component; the gear toggles it. The
 				// gear sits at the far right (owner, round 3) so its panel drops
@@ -1017,12 +1004,15 @@ export function GraphView({
 	const [query, setQuery] = useState("");
 	// Surface-scoped Find: the chains overlay owns it while open.
 	const searchInputRef = useRef<HTMLInputElement>(null);
-	// Render settings: SERVER-persisted (data/render-settings.json via
+	// Render settings: SERVER-persisted (graph/render-settings.json via
 	// /api/graph/render-settings) — sizes AND the region/physics sections
 	// (user-facing since 2026-09-13; the dev-session era is over). Loaded
 	// once after mount; every user change saves back, debounced. Defaults
 	// render until the load resolves — a fraction of a second at worst.
-	const [settings, setSettings] = useState<GraphRenderSettings>(DEFAULT_RENDER_SETTINGS);
+	const [{ settings, physicsMode }, setRenderSettings] = useState<{
+		settings: RenderSettings;
+		physicsMode: PhysicsTuningMode;
+	}>({ settings: DEFAULT_RENDER_SETTINGS, physicsMode: "at-rest" });
 	// The two nested sections, unpacked for the renderer feed effects
 	// below (same names the old session state had).
 	const regionTuning = settings.regions;
@@ -1036,9 +1026,14 @@ export function GraphView({
 	// so merely mounting never PUTs defaults over the server copy.
 	const serverLoaded = useRef(false);
 	const savePending = useRef(false);
-	const changeSettings = (update: (cur: RenderSettings) => RenderSettings) => {
+	const changeSettings: ChangeRenderSettings = (update, mode = "reheat") => {
 		userTouched.current = true;
-		setSettings(update);
+		setRenderSettings((current) => {
+			const next = update(current.settings);
+			// Keep the physics intent with the values. A batched display-only
+			// edit must not turn a reset into a manual physics edit.
+			return { settings: next, physicsMode: next.physics === current.settings.physics ? current.physicsMode : mode };
+		});
 	};
 	const saveToServer = (s: RenderSettings) => {
 		fetch("/api/graph/render-settings", {
@@ -1053,7 +1048,9 @@ export function GraphView({
 			.then((raw) => {
 				// Apply only if the user hasn't already moved a slider —
 				// if they outran the network, their change wins.
-				if (raw !== null && !userTouched.current) setSettings(sanitizeRenderSettings(raw));
+				if (raw !== null && !userTouched.current) {
+					setRenderSettings({ settings: sanitizeRenderSettings(raw), physicsMode: "at-rest" });
+				}
 			})
 			.catch(() => {
 				// server unreachable → in-memory defaults keep working
@@ -1515,19 +1512,16 @@ export function GraphView({
 		rendererRef.current?.setRegionTuning(regionTuning);
 	}, [regionTuning, isEmpty]);
 
-	// Feed #5 — physics tuning: rebuilds the live sim in place (drag pins
-	// survive; a mid-settle change re-anneals, the honest response). Same
-	// isEmpty dep as Feed #4 — see there. The initial feed to each renderer
-	// applies tuning without moving the layout, even if controls were touched
-	// before an empty/non-empty transition recreated the canvas. Subsequent
-	// user changes re-anneal; saved tuning arriving on load does not.
+	// Feed #5 — only manual physics edits on a live canvas re-anneal it.
+	// Loading a new canvas applies tuning at rest. Restore defaults leaves
+	// the simulation alone, even if a drag or settle is already underway.
 	useEffect(() => {
 		const renderer = rendererRef.current;
 		if (!renderer) return;
-		const reheat = physicsRendererRef.current === renderer && userTouched.current;
-		renderer.setPhysicsTuning(physicsTuning, reheat);
+		const mode = physicsMode === "reheat" && physicsRendererRef.current !== renderer ? "at-rest" : physicsMode;
+		renderer.setPhysicsTuning(physicsTuning, mode);
 		physicsRendererRef.current = renderer;
-	}, [physicsTuning, isEmpty]);
+	}, [physicsTuning, physicsMode, isEmpty]);
 
 	// Position the detail card: below the clicked node, flipped above near
 	// the bottom edge, clamped horizontally. Measure before paint, then keep
@@ -1646,7 +1640,7 @@ export function GraphView({
 			    against the full-bleed parent) — the row NEVER wraps (owner
 			    rejected the two-row fold); in narrow windows the search is
 			    the flexible element and shrinks instead. */}
-			<div className="lh-no-drag lh-wco-floating absolute right-2 top-2 z-10 flex max-w-[calc(100%-5.5rem)] flex-col items-end gap-2">
+			<div data-graph-right-chrome="" className="lh-no-drag lh-wco-floating absolute top-2 z-10 flex flex-col items-end gap-2">
 			{/* z-20 (2026-09-20): the row paints above the cost number below
 			    it — without this, the later-in-DOM cost control layered over
 			    the settings/coverage dropdowns (owner report), still hoverable
@@ -1665,12 +1659,14 @@ export function GraphView({
 					importing={importing}
 					searchInputRef={searchInputRef}
 					onImportFiles={onImportFiles}
+					importTriggerRef={notesImport.triggerRef}
 					settings={settings}
 					changeSettings={changeSettings}
 					onOpenChains={() => setChainsOpen(true)}
 				/>
 			</div>
 
+			<NotesImportFiles files={notesImport.files} importing={importing} onCancel={notesImport.onCancelFile} onDismiss={notesImport.onDismissFiles} triggerRef={notesImport.triggerRef} />
 			<NotesImportErrors errors={notesImport.errors} />
 			<NotesImportNotices notices={notesImport.notices} />
 			{/* Top-right tail (owner, 2026-09-20): the pipeline cost number —

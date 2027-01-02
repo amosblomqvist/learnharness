@@ -3,6 +3,7 @@ import { afterEach, test } from "node:test";
 import React, { act } from "react";
 import type { Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
+import { chooseDropdown } from "./helpers/dropdown.ts";
 
 const originalFetch = globalThis.fetch;
 
@@ -16,7 +17,7 @@ Object.assign(globalThis, {
 	Element: window.Element,
 	HTMLElement: window.HTMLElement,
 	HTMLInputElement: window.HTMLInputElement,
-	HTMLSelectElement: window.HTMLSelectElement,
+	HTMLTextAreaElement: window.HTMLTextAreaElement,
 	HTMLButtonElement: window.HTMLButtonElement,
 	Node: window.Node,
 	Event: window.Event,
@@ -92,12 +93,8 @@ function typeField(element: HTMLInputElement, next: string) {
 	element.dispatchEvent(new window.Event("input", { bubbles: true }));
 }
 
-function selectField(element: HTMLSelectElement, next: string) {
-	for (const option of Array.from(element.querySelectorAll("option"))) {
-		option.selected = option.value === next;
-	}
-	element.dispatchEvent(new window.Event("change", { bubbles: true }));
-}
+const selectMode = (value: string) => chooseDropdown(byTestid("custom-auth-mode"), value);
+const modeLabel = () => byTestid("custom-auth-mode").firstElementChild?.textContent;
 
 async function waitFor(condition: () => boolean, description: string) {
 	for (let i = 0; i < 100; i++) {
@@ -154,8 +151,8 @@ test("clearing or typing whitespace in custom API key input keeps API key mode s
 	// A fresh API-key endpoint requires a nonblank draft.
 	await act(async () => {
 		typeField(byTestid<HTMLInputElement>("custom-baseurl-input"), mockBaseUrl);
-		selectField(byTestid<HTMLSelectElement>("custom-auth-mode"), "apiKey");
 	});
+	await selectMode("apiKey");
 	await act(async () => {
 		typeField(byTestid<HTMLInputElement>("custom-key-input"), "fixture-draft");
 	});
@@ -164,7 +161,7 @@ test("clearing or typing whitespace in custom API key input keeps API key mode s
 		await act(async () => {
 			typeField(byTestid<HTMLInputElement>("custom-key-input"), blank);
 		});
-		assert.equal(byTestid<HTMLSelectElement>("custom-auth-mode").value, "apiKey", "blank draft must stay in API key mode");
+		assert.equal(modeLabel(), "API key", "blank draft must stay in API key mode");
 		assert.ok(host!.querySelector('[data-testid="custom-key-input"]'), "API key input must stay mounted");
 		assert.equal(byTestid<HTMLButtonElement>("custom-save").disabled, true, "Connect stays disabled without an entered or stored key");
 	}
@@ -185,7 +182,7 @@ test("clearing or typing whitespace in custom API key input keeps API key mode s
 		byTestid<HTMLButtonElement>("custom-endpoint-row-btn").click();
 	});
 	await waitFor(() => !byTestid<HTMLButtonElement>("custom-save").disabled, "effective key loaded");
-	assert.equal(byTestid<HTMLSelectElement>("custom-auth-mode").value, "apiKey");
+	assert.equal(modeLabel(), "API key");
 	for (const blank of ["   ", ""]) {
 		await act(async () => {
 			typeField(byTestid<HTMLInputElement>("custom-key-input"), "fixture-replacement");
@@ -193,7 +190,7 @@ test("clearing or typing whitespace in custom API key input keeps API key mode s
 		await act(async () => {
 			typeField(byTestid<HTMLInputElement>("custom-key-input"), blank);
 		});
-		assert.equal(byTestid<HTMLSelectElement>("custom-auth-mode").value, "apiKey", "clearing replacement draft must stay in API key mode");
+		assert.equal(modeLabel(), "API key", "clearing replacement draft must stay in API key mode");
 		assert.ok(host!.querySelector('[data-testid="custom-key-input"]'), "key input must stay mounted when cleared back to placeholder");
 		assert.equal(byTestid<HTMLButtonElement>("custom-save").disabled, false, "Connect stays enabled to keep effective key");
 	}
@@ -208,9 +205,7 @@ test("clearing or typing whitespace in custom API key input keeps API key mode s
 	await act(async () => {
 		byTestid<HTMLButtonElement>("custom-endpoint-row-btn").click();
 	});
-	await act(async () => {
-		selectField(byTestid<HTMLSelectElement>("custom-auth-mode"), "keyless");
-	});
+	await selectMode("keyless");
 	assert.equal(host!.querySelector('[data-testid="custom-key-input"]'), null, "explicitly switching to Keyless hides the key input");
 	assert.equal(connectRequests.length, 2, "selecting a mode does not itself save");
 });

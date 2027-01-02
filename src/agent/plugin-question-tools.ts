@@ -1,20 +1,15 @@
 import type { Agent, AgentEvent, AgentMessage, AgentTool, BeforeToolCallContext } from "@earendil-works/pi-agent-core";
+import type { AssistantMessage, ToolCall } from "@earendil-works/pi-ai";
 import {
-	createPluginQuestionParameters, validatePluginQuestionInput, freezePluginQuestionValue,
-	type PluginQuestionTypeDefinition, type PluginQuestionVariant, type PluginQuestionAttempt,
-	type PluginQuestionSnapshot, type PluginQuestionInput, type PluginQuestionValidationContext, type PluginQuestionAnswerValidationContext,
-	type PluginQuestionGradingContext, type JsonValue,
+	createPluginQuestionParameters, preparePluginQuestionType, validatePluginQuestionInput, freezePluginQuestionValue,
+	type PluginQuestionVariant, type PluginSavedQuestionAttempt,
+	type PluginQuestionInput, type PluginSavedQuestionSnapshot, type PluginQuestionOccurrence, type PluginSelectedQuestionInput,
 } from "../core/plugin-questions.ts";
 import { newMessageId } from "../core/native-messages.ts";
 import { invalidInputResult, questionResult } from "./tool-execute.ts";
 
-/** Heterogeneous host registry: schemas are validated dynamically before these callbacks run.
- * TypeBox's Static<any> is unknown, so erase the callback payload explicitly, not the public SDK generic. */
-export type NativePluginQuestionDefinition = Omit<PluginQuestionTypeDefinition, "validateQuestion" | "validateAnswer" | "gradeAnswer"> & {
-	validateQuestion?: (context: PluginQuestionValidationContext<any>) => undefined | string[];
-	validateAnswer?: (context: PluginQuestionAnswerValidationContext<any, any>) => undefined | string[];
-	gradeAnswer?: (context: PluginQuestionGradingContext<any, any>) => JsonValue | Promise<JsonValue>;
-};
+/** Prepared host registration after the SDK's typed admission boundary. */
+export type NativePluginQuestionDefinition = Parameters<typeof preparePluginQuestionType>[0];
 
 /** The accepted, single-invocation contribution snapshot; never reconstruct it. */
 export interface NativePluginQuestionContribution {
@@ -26,10 +21,33 @@ export interface NativePluginQuestionContribution {
 }
 interface Pose {
 	questionId: string;
-	input: PluginQuestionInput;
+	input: PluginSavedQuestionSnapshot["input"];
 	contribution: NativePluginQuestionContribution;
 }
 interface Epoch { poses: Map<number, Pose>; message?: AgentMessage }
+interface ValidatedCall { epoch: Epoch; index: number; toolCallId: string; toolName: string }
+/** Host-only proof, minted from a real ledger ACK before its object identity is lost.
+ * The canonical message ID is assigned later by the host's message uniquifier. */
+export interface NativeAnnotatedQuestionAck {
+	occurrence: Omit<PluginQuestionOccurrence, "messageId">;
+	snapshot: ReturnType<typeof snapshotFor>;
+}
+function attemptFor(contribution: NativePluginQuestionContribution): PluginSavedQuestionAttempt {
+	const { definition, pluginId, variant } = contribution;
+	return { protocolVersion: definition.availability === "selected" ? 3 : definition.gradeAnswer ? 2 : 1,
+		...(definition.gradeAnswer ? { requiresGrading: true as const } : {}), pluginId, typeId: definition.id, label: definition.label, variant };
+}
+function snapshotFor(pose: Pose) {
+	const { definition, variant } = pose.contribution;
+	const base = { ...attemptFor(pose.contribution), questionId: pose.questionId,
+		contractVersion: definition.contractVersion, input: pose.input,
+		questionSchema: definition.questionSchema, answerSchema: definition.answerSchema,
+		showThinking: definition.showThinking, requiresAnswerRefinement: !!definition.validateAnswer };
+	// The input was admitted against this exact registration and variant.
+	return definition.availability === "selected"
+		? { ...base, protocolVersion: 3 as const, input: pose.input as PluginSelectedQuestionInput, ...(variant === "teach" ? { teachPresentation: definition.teachPresentation ?? "open" } : {}) }
+		: { ...base, protocolVersion: definition.gradeAnswer ? 2 as const : 1 as const, input: pose.input as PluginQuestionInput };
+}
 const ledgers = new WeakMap<Agent, PluginQuestionLedger>();
 export function pluginQuestionLedgerFor(agent: Agent): PluginQuestionLedger | undefined { return ledgers.get(agent); }
 
@@ -37,8 +55,8 @@ export function pluginQuestionLedgerFor(agent: Agent): PluginQuestionLedger | un
 export class PluginQuestionLedger {
 	private readonly definitions = new Map<string, NativePluginQuestionContribution>();
 	private readonly epochs = new WeakMap<object, Epoch>();
-	private readonly acknowledgments = new WeakSet<object>();
-	private readonly validatedCalls = new WeakMap<object, { epoch: Epoch; index: number; toolCallId: string; toolName: string }>();
+	private readonly acknowledgments = new WeakMap<object, ValidatedCall>();
+	private readonly validatedCalls = new WeakMap<object, ValidatedCall>();
 	private current?: Epoch;
 	readonly tools: AgentTool<any>[];
 
@@ -64,7 +82,7 @@ export class PluginQuestionLedger {
 					contribution.requireActive();
 					call.epoch.poses.set(call.index, { questionId: crypto.randomUUID(), input: accepted.value, contribution });
 					const ack = { ...questionResult(), details: {} };
-					this.acknowledgments.add(ack.details);
+					this.acknowledgments.set(ack.details, call);
 					return ack;
 				},
 			};
@@ -99,9 +117,23 @@ export class PluginQuestionLedger {
 		return !result.isError && !!result.details && typeof result.details === "object" && this.acknowledgments.has(result.details);
 	}
 
+	/** ACP may omit exactly the ACK executed for this assistant occurrence. A
+	 * lookalike result or even another real ACK is not evidence of this pose. */
+	attestNativeAck(assistant: AssistantMessage, toolCall: ToolCall, value: unknown): NativeAnnotatedQuestionAck | undefined {
+		if (!this.isAcknowledgment(value)) return;
+		const result = value as { details: object; terminate?: boolean };
+		const call = this.acknowledgments.get(result.details);
+		if (result.terminate !== true || !call || this.epochs.get(assistant) !== call.epoch || assistant.content[call.index] !== toolCall || call.toolCallId !== toolCall.id || call.toolName !== toolCall.name) return;
+		const pose = call.epoch.poses.get(call.index);
+		if (!pose) return;
+		pose.contribution.requireActive();
+		if (pose.contribution.signal.aborted) return;
+		return freezePluginQuestionValue({ occurrence: { contentIndex: call.index, toolCallId: call.toolCallId, toolName: call.toolName }, snapshot: snapshotFor(pose) });
+	}
+
 	private decorate(source: AgentMessage, mapped: AgentMessage, canonical: boolean): AgentMessage {
 		if (mapped.role !== "assistant") return mapped;
-		const annotations: Record<string, PluginQuestionAttempt | PluginQuestionSnapshot> = {};
+		const annotations: Record<string, PluginSavedQuestionAttempt | PluginSavedQuestionSnapshot> = {};
 		const epoch = this.epochs.get(source);
 		if (!epoch) return mapped; // historical records are never reclassified by current tool names
 		const id = canonical ? (mapped as AgentMessage & { id?: string }).id ?? newMessageId() : undefined;
@@ -109,16 +141,10 @@ export class PluginQuestionLedger {
 			if (call.type !== "toolCall") return;
 			const contribution = this.definitions.get(call.name);
 			if (!contribution) return;
-			const { definition, pluginId, variant } = contribution;
-			const attempt: PluginQuestionAttempt = { ...(definition.gradeAnswer ? { protocolVersion: 2 as const, requiresGrading: true as const } : { protocolVersion: 1 as const }), pluginId, typeId: definition.id, label: definition.label, variant };
 			const pose = canonical ? epoch?.poses.get(index) : undefined;
-			annotations[String(index)] = freezePluginQuestionValue(pose ? {
-				...attempt, questionId: pose.questionId,
-				occurrence: { messageId: id!, contentIndex: index, toolCallId: call.id, toolName: call.name },
-				contractVersion: definition.contractVersion, input: pose.input,
-				questionSchema: definition.questionSchema, answerSchema: definition.answerSchema,
-				showThinking: definition.showThinking, requiresAnswerRefinement: !!definition.validateAnswer,
-			} : attempt);
+			annotations[String(index)] = freezePluginQuestionValue(pose
+				? { ...snapshotFor(pose), occurrence: { messageId: id!, contentIndex: index, toolCallId: call.id, toolName: call.name } }
+				: attemptFor(contribution));
 		});
 		if (!Object.keys(annotations).length) return mapped;
 		return { ...mapped, ...(id ? { id } : {}), lhQuestions: Object.freeze(annotations) } as AgentMessage;

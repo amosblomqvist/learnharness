@@ -64,7 +64,7 @@ export function row(parent: HTMLElement): HTMLElement {
 }
 
 export function family(ui: PluginUi, parent: HTMLElement, scope: Scope, id: string, title: string,
-  mount: (body: HTMLElement, lifetime: Scope) => void): void {
+  mount: (body: HTMLElement, lifetime: Scope) => void, onReset?: () => void): void {
   const section = element("section", undefined, "ui-showcase-family");
   section.dataset.family = id;
   const header = element("div", undefined, "ui-showcase-family-header");
@@ -81,7 +81,10 @@ export function family(ui: PluginUi, parent: HTMLElement, scope: Scope, id: stri
     current = new Scope(scope.signal);
     mount(body, current);
   };
-  button(ui, header, scope, `reset-${id}`, { label: "Reset", title: `Reset ${title.toLowerCase()} examples`, variant: "ghost", size: "xs", onClick: reset });
+  button(ui, header, scope, `reset-${id}`, { label: "Reset", title: `Reset ${title.toLowerCase()} examples`, variant: "ghost", size: "xs", onClick() {
+    if (scope.signal.aborted) return;
+    onReset?.(); reset();
+  } });
   scope.own(() => current?.dispose());
   reset();
 }

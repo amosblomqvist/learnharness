@@ -32,9 +32,9 @@ async function exercise(toolName: "quiz" | "ask_user_question", multiSelect: boo
 }
 const row = (host: HTMLElement, index: number) => host.querySelector<HTMLElement>(`[data-kbdrow="${index}"]`)!;
 
-test("number keys select the displayed radio row, highlight it and leave submission for Enter", async () => {
+test("number keys select quiz rows without visible hints and leave submission for Enter", async () => {
 	await exercise("quiz", false, async (host, key, submissions) => {
-		assert.equal(row(host, 0).querySelector("kbd")?.textContent, "1");
+		assert.equal(host.querySelectorAll("[data-kbdrow] kbd").length, 0, "no hints on options or I don't know");
 		await key("2"); assert.equal(row(host, 1).getAttribute("aria-checked"), "true"); assert.equal(submissions.length, 0);
 		await key("ArrowUp"); await key(" "); assert.equal(row(host, 0).getAttribute("aria-checked"), "true");
 		await key("3"); assert.equal(row(host, 2).getAttribute("aria-pressed"), "true"); assert.equal(submissions.length, 0);
@@ -49,12 +49,27 @@ test("number keys select the displayed radio row, highlight it and leave submiss
 	});
 });
 
-test("number keys toggle multi-select rows and Other", async () => {
+test("number keys toggle multi-select rows and Other without visible hints", async () => {
 	await exercise("ask_user_question", true, async (host, key) => {
+		assert.equal(host.querySelectorAll("[data-kbdrow] kbd").length, 0, "no hints on options or Other");
 		await key("1"); await key("2"); assert.equal(row(host, 0).getAttribute("aria-checked"), "true"); assert.equal(row(host, 1).getAttribute("aria-checked"), "true");
 		await key("1"); assert.equal(row(host, 0).getAttribute("aria-checked"), "false");
 		await key("3"); assert.equal(row(host, 2).getAttribute("aria-checked"), "true");
 		await key("ArrowUp"); await key(" "); assert.equal(row(host, 1).getAttribute("aria-checked"), "false");
+	});
+});
+
+test("Other keeps line breaks: Shift+Enter is left to the editor, Enter submits", async () => {
+	await exercise("ask_user_question", false, async (host, key, submissions) => {
+		const editor = host.querySelector<HTMLElement>('[data-testid="other-option"] [role="textbox"]')!;
+		Object.defineProperty(editor, "isContentEditable", { value: true });
+		await act(async () => { editor.textContent = "First line\nSecond line"; editor.dispatchEvent(new dom.window.Event("input", { bubbles: true })); });
+		assert.equal((await key("Enter", editor, { shiftKey: true })).defaultPrevented, false);
+		assert.equal(submissions.length, 0);
+		await key("Enter", editor);
+		assert.deepEqual(submissions.map(answer => answer.other), ["First line\nSecond line"]);
+		await key("Enter", editor, { shiftKey: true, metaKey: true });
+		assert.equal(submissions.length, 2, "Mod+Enter submits too");
 	});
 });
 
@@ -75,7 +90,7 @@ test("typing, modifiers, composition, out-of-range keys and foreground dialogs l
 		const input = document.createElement("input");
 		const range = document.createElement("input"); range.type = "range";
 		const select = document.createElement("select");
-		for (const control of [input, range, select]) {
+		for (const control of [input, select]) {
 			host.append(control); control.focus();
 			assert.equal((await key("1", control)).defaultPrevented, false, control.tagName);
 			assert.equal(row(host, 0).getAttribute("aria-checked"), "false");
@@ -89,11 +104,17 @@ test("typing, modifiers, composition, out-of-range keys and foreground dialogs l
 		const dialog = document.createElement("div"); dialog.setAttribute("role", "dialog"); document.body.append(dialog);
 		try { await key("1", dialog); assert.equal(row(host, 0).getAttribute("aria-checked"), "false", "dialog"); } finally { dialog.remove(); }
 		assert.equal(row(host, 0).getAttribute("aria-checked"), "false"); assert.equal(row(host, 1).getAttribute("aria-checked"), "false"); assert.equal(row(host, 2).getAttribute("aria-pressed"), "false");
+		// A slider is not a text field: it keeps its arrows, not digits.
+		host.append(range); range.focus();
+		assert.equal((await key("1", range)).defaultPrevented, true);
+		assert.equal(row(host, 0).getAttribute("aria-checked"), "true");
+		range.remove();
 	});
 });
 
-test("a digit that selects Other focuses its input, so Space in the field types instead of deselecting", async () => {
+test("a digit still selects the unnumbered Other row and focuses its input", async () => {
 	await exercise("ask_user_question", false, async (host, key) => {
+		assert.equal(host.querySelectorAll("[data-kbdrow] kbd").length, 0, "no hints on single-select ask rows");
 		await key("3");
 		const input = row(host, 2).querySelector<HTMLElement>("[data-file-path-input]")!;
 		Object.defineProperty(input, "isContentEditable", { value: true });
@@ -158,22 +179,14 @@ test("a digit moves DOM focus to the row it walks to, and deselecting Other leav
 	});
 });
 
-test("the layout probe stand-in carries the same number hints as the live card", async () => {
-	const hints = (rows: Iterable<Element>) => [...rows].map(item => {
-		const kbd = item.querySelector("kbd");
-		return kbd ? { text: kbd.textContent, classes: kbd.className.split(/\s+/).sort() } : null;
-	});
-	const html = (markup: string) => { const el = document.createElement("div"); el.innerHTML = markup; return el; };
-	const cases = [["quiz", "quiz"], ["ask_user_question", "ask"]] as const;
-	for (const [toolName, kind] of cases) {
-		let live: unknown = null;
-		await exercise(toolName, false, async host => { live = hints(host.querySelectorAll("[data-kbdrow]")); });
+for (const [kind, multiSelect] of [["quiz", false], ["ask", false], ["ask", true]] as const) {
+	test(`the ${multiSelect ? "multi-select " : ""}${kind} layout probe measures rows without number hints`, () => {
+		const html = (markup: string) => { const el = document.createElement("div"); el.innerHTML = markup; return el; };
 		const stand = questionCardStandIn(document as unknown as Document, {
-			label: "Check", kind, multiSelect: false, question: html("<p>Q</p>"), context: null,
+			label: "Check", kind, multiSelect, question: html("<p>Q</p>"), context: null,
 			options: [html("<p>A</p>"), html("<p>B</p>")],
 		});
-		const standRows = stand.options.firstElementChild!.children;
-		assert.deepEqual(hints(standRows), live, `${kind} hints match the live rows`);
-		assert.equal((live as Array<{ text: string | null }>).map(hint => hint?.text).join(","), "1,2,3");
-	}
-});
+		assert.equal(stand.options.firstElementChild!.children.length, 3, "still measures both options and the trailing row");
+		assert.equal(stand.options.querySelectorAll("kbd").length, 0, "matches the unnumbered live rows");
+	});
+}

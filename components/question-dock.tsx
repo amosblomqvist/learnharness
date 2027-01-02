@@ -7,8 +7,14 @@ import { Button } from "@/components/ui/button";
 import { finishDictation, isDictationActive, joinDictation, useDictationTarget } from "@/components/dictation";
 import { useEnterSubmits } from "@/components/enter-submits";
 import { useOptionalInteractionLayers } from "./interaction-layers";
-import { isInteractionScopeEligible, isPluginWidgetLocalKey } from "./plugin-input-focus";
+import { isInteractionScopeEligible, isShownOnPage, isPluginWidgetLocalKey } from "./plugin-input-focus";
+import { flashFocus } from "./arrival-flash";
+import { isFocusedThinSelectKey } from "./thin-select-keys";
 import { composingQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
+import { rightPanelOrigin } from "./right-panel-state";
+import { claimHeldKey } from "./held-keys";
+import { usePlugins } from "./plugins";
+import { dispatchPluginActionShortcut } from "./plugin-shortcuts";
 import { PathInput, pathInputClassName } from "@/components/path-input";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { ToolContentResponse } from "@/components/ai-elements/message";
@@ -41,10 +47,14 @@ import {
 	type QuizToolInput,
 	type SelectMode,
 	type Phase3,
+	isTypingSurface,
+	keyOrigin,
 } from "@/src/core";
 import type { PrepareBuiltinSubmission } from "./plugin-submission-adapters";
+import { LearnerImageStrip, useLearnerImageClipboard } from "./learner-image-clipboard";
+import type { ClipboardImageDraft } from "./clipboard-images";
 import { ConfidenceControl, QC_CONFIDENCE_ROW, QC_CONFIDENCE_LABEL, QC_CONFIDENCE_TRACK, QC_CONFIDENCE_VALUE } from "@/components/confidence-rail";
-import { QuestionOptionRow, QuestionOptionMark, QC_OPTION_LIST, QC_OPTION_ROW, QC_OPTION_MARK, QC_OPTION_LETTER, QC_NUMBER_HINT } from "@/components/question-option-presentation";
+import { QuestionOptionRow, QuestionOptionMark, QC_OPTION_LIST, QC_OPTION_ROW, QC_OPTION_MARK, QC_OPTION_LABEL, QC_OPTION_LETTER } from "@/components/question-option-presentation";
 import {
 	ANSWER_COLUMN_FRAME,
 	ANSWER_OPTIONS_PAD,
@@ -67,7 +77,10 @@ const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayout
 const QC_LABEL = "mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground";
 const QC_QUESTION = "mb-3 font-medium";
 const QC_CONTEXT = "mb-3 text-sm text-muted-foreground";
-const QC_OTHER_INPUT = "lh-input w-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground";
+// The scroll frame is shared with the empty layout stand-in. An emptied
+// probe clone never scrolls, even if it copied the live frame's overflow flag.
+const QC_OTHER_FRAME = "max-h-48 min-w-0 flex-1 data-[overflowing]:has-[>[data-empty=false]]:overflow-x-hidden data-[overflowing]:has-[>[data-empty=false]]:overflow-y-auto";
+const QC_OTHER_INPUT = "lh-input overflow-visible bg-transparent";
 const OTHER_PLACEHOLDER = "Type your own answer…";
 
 /** The question card's label: the tool's own name for probe-phase calls. */
@@ -114,25 +127,18 @@ export function questionCardStandIn(doc: Document, c: QuestionCardContent): { qu
 	if (c.context) question.append(el("div", QC_CONTEXT, ...contents(c.context)));
 	const mark = (round: boolean) => el("span", cn(QC_OPTION_MARK, round ? "rounded-full" : "rounded-sm", "border-muted-foreground/40"));
 	const list = el("div", QC_OPTION_LIST);
-	// Number hints mirror the live rows exactly: the same classes, one per
-	// option up to 9, and the trailing rows only while options are under 9.
-	const hint = (n: number, last: boolean) => el("kbd", cn(last && "order-last", QC_NUMBER_HINT), String(n));
-	const trailingHint = c.options.length < 9;
 	for (const [i, option] of c.options.entries()) {
 		const icon = mark(!c.multiSelect);
 		const letter = c.optionLetters?.[i];
 		if (letter) icon.append(el("span", QC_OPTION_LETTER, letter));
-		const numbered = i < 9 ? [hint(i + 1, true)] : [];
-		list.append(el("button", QC_OPTION_ROW, icon, ...numbered, el("span", "", ...contents(option))));
+		list.append(el("button", QC_OPTION_ROW, icon, el("span", QC_OPTION_LABEL, ...contents(option))));
 	}
-	if (c.kind === "quiz") list.append(el("button", cn(QC_OPTION_ROW, "border-dashed"), mark(true), el("span", "", "I don't know"),
-		...(trailingHint ? [hint(c.options.length + 1, false)] : [])));
+	if (c.kind === "quiz") list.append(el("button", cn(QC_OPTION_ROW, "border-dashed"), mark(true), el("span", "", "I don't know")));
 	if (c.kind === "ask") {
-		const input = el("div", cn(pathInputClassName(true), QC_OTHER_INPUT));
+		const input = el("div", cn(pathInputClassName(false), QC_OTHER_INPUT));
 		input.dataset.empty = "true";
 		input.dataset.placeholder = OTHER_PLACEHOLDER;
-		list.append(el("div", cn(QC_OPTION_ROW, "border-dashed"), mark(!c.multiSelect),
-			...(trailingHint ? [hint(c.options.length + 1, true)] : []), input));
+		list.append(el("div", cn(QC_OPTION_ROW, "border-dashed"), mark(!c.multiSelect), el("div", QC_OTHER_FRAME, input)));
 	}
 	const options = el("div", "", list);
 	const confidence = c.kind === "quiz"
@@ -183,6 +189,7 @@ export interface QuestionDockProps {
 	onExpand: () => void;
 	onSubmit: (output: QuestionAnswerData) => void;
 	onPrepareSubmission?: PrepareBuiltinSubmission;
+	imageDraft?: ClipboardImageDraft;
 	hasPendingInput?: (question: QuestionData) => boolean;
 	preparing?: boolean;
 	/** Restore only this call's unconfirmed submission after recovery. */
@@ -226,6 +233,7 @@ export function QuestionDock({
 	onExpand,
 	onSubmit,
 	onPrepareSubmission,
+	imageDraft,
 	hasPendingInput,
 	preparing,
 	initialDraft,
@@ -289,6 +297,7 @@ export function QuestionDock({
 					active={expanded}
 					onSubmit={onSubmit}
 					onPrepareSubmission={onPrepareSubmission}
+					imageDraft={imageDraft}
 					hasPendingInput={hasPendingInput}
 					preparing={preparing}
 					initialDraft={initialDraft}
@@ -384,6 +393,7 @@ function QuestionDockForm({
 	active,
 	onSubmit,
 	onPrepareSubmission,
+	imageDraft,
 	hasPendingInput,
 	preparing,
 	initialDraft,
@@ -397,6 +407,8 @@ function QuestionDockForm({
 }: Omit<QuestionDockProps, "expanded" | "onExpand" | "reveal">) {
 	const kind = toolQuestionKind(toolName);
 	const controller = useOptionalInteractionLayers();
+	const { manager } = usePlugins();
+	const clipboard = useLearnerImageClipboard(Boolean(active && onPrepareSubmission), imageDraft);
 	const rootRef = useRef<HTMLDivElement>(null);
 	const questionPartRef = useRef<HTMLDivElement>(null);
 	const optionsRef = useRef<HTMLDivElement>(null);
@@ -510,7 +522,7 @@ function QuestionDockForm({
 
 	const nativeCanSubmit =
 		qd.mode === "text"
-			? text.trim().length > 0
+			? text.trim().length > 0 || clipboard.images.length > 0
 			: sel.dontKnow || (sel.otherSelected && other.trim().length > 0) || sel.selected.size > 0;
 
 	const canSubmit = nativeCanSubmit || hasPendingInput?.(qd) === true;
@@ -535,7 +547,7 @@ function QuestionDockForm({
 	const submit = () => {
 		if (!canSubmit || compactionRunning || preparing) return;
 		if (onPrepareSubmission) {
-			onPrepareSubmission({ question: qd, isCurrent: () => mounted.current && currentQuestion.current === qd && isInteractionScopeEligible(rootRef.current, controller), capture: captureRequest });
+			onPrepareSubmission({ question: qd, isCurrent: () => mounted.current && currentQuestion.current === qd && isShownOnPage(rootRef.current, controller), capture: captureRequest, captureImages: clipboard.capture });
 			return;
 		}
 		/* FINISH DICTATION FIRST (owner, 2026-10-01): Enter may arrive while
@@ -605,6 +617,36 @@ function QuestionDockForm({
 	   expanded — collapsed, the bar's native Enter expands it. */
 	const [kbdIdx, setKbdIdx] = useState<number | null>(null);
 	const otherInputRef = useRef<HTMLDivElement>(null);
+	const otherFrameRef = useRef<HTMLDivElement>(null);
+	const syncOtherOverflow = useCallback(() => {
+		const frame = otherFrameRef.current;
+		const editor = otherInputRef.current;
+		if (!frame || !editor) return;
+		// Measure layout height, not scrollHeight: ink can extend past a line
+		// box even when every line fits. Measure at the scrollbar-free width,
+		// or the classic gutter can cause wrapping that keeps itself active.
+		const hasGutter = frame.offsetWidth > frame.clientWidth;
+		const scrollTop = hasGutter ? frame.scrollTop : 0;
+		if (hasGutter) frame.style.setProperty("scrollbar-width", "none");
+		const overflows = editor.getBoundingClientRect().height > frame.getBoundingClientRect().height;
+		if (hasGutter) frame.style.removeProperty("scrollbar-width");
+		frame.toggleAttribute("data-overflowing", overflows);
+		// The temporary wider layout can clamp the scroll position. Restore
+		// it if we're still over the cap after putting the scrollbar back.
+		if (hasGutter && overflows && frame.scrollTop !== scrollTop) frame.scrollTop = scrollTop;
+	}, []);
+	// Edits can change wrapping at full width without resizing the narrower
+	// editor, so a resize observer alone isn't enough once the gutter is on.
+	useIsoLayoutEffect(syncOtherOverflow, [kind, qd.mode, other, syncOtherOverflow]);
+	useIsoLayoutEffect(() => {
+		const frame = otherFrameRef.current;
+		const editor = otherInputRef.current;
+		if (!frame || !editor || typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(syncOtherOverflow);
+		observer.observe(frame);
+		observer.observe(editor);
+		return () => observer.disconnect();
+	}, [kind, qd.mode, syncOtherOverflow]);
 	// Selecting Other moves focus into its input during keydown. Remember only
 	// that physical shortcut's repeats, not fresh typing in the newly focused field.
 	const otherFocusKey = useRef<string | null>(null);
@@ -660,17 +702,25 @@ function QuestionDockForm({
 			if (!e.repeat && otherFocusKey.current === key) otherFocusKey.current = null;
 			// Tab is already default-prevented by provider capture; do not
 			// treat that as a claim. Eligibility, not focus alone, owns rows.
-			if (!isInteractionScopeEligible(rootRef.current, controller)) return;
 			const t = e.target as HTMLElement | null;
+			// A side question keeps all its keys.
+			if (t?.closest?.('[data-testid="side-thread"]')) return;
+			// Digits reach a visible question from the side panel and floating
+			// plugin windows too; the other row keys stay where focus is.
+			const digit = /^[1-9]$/.test(e.key) && !(e.altKey || e.metaKey || e.ctrlKey);
+			if (digit ? !isShownOnPage(rootRef.current, controller)
+				: rightPanelOrigin(e.target) || !isInteractionScopeEligible(rootRef.current, controller)) return;
 			// A TYPING field is where keys mean text (owner round 4): the
 			// thinking/answer fields, search boxes, renames — never a range
 			// input, whose focus after a click or drag must not kill the
 			// arrow cycling. Everywhere else the arrows act.
+			// The real origin, so a field in a plugin's open shadow root counts.
+			const origin = keyOrigin(e);
 			const typing =
-				!!t &&
-				((t.tagName === "INPUT" && (t as HTMLInputElement).type !== "range") ||
-					t.tagName === "TEXTAREA" ||
-					t.isContentEditable);
+				!!origin &&
+				((origin.tagName === "INPUT" && (origin as HTMLInputElement).type !== "range") ||
+					origin.tagName === "TEXTAREA" ||
+					origin.isContentEditable);
 			// Alt/Cmd/Ctrl combos are never ours (Alt+arrows cycle sessions
 			// globally — they must not ALSO walk the question rows).
 			const modded = e.altKey || e.metaKey || e.ctrlKey;
@@ -689,25 +739,29 @@ function QuestionDockForm({
 			if (e.key === "Tab" && !e.shiftKey && !modded) {
 				e.preventDefault();
 				e.stopPropagation();
-				if (t?.closest?.("[data-kbdrow]")) thinkingRef.current?.focus();
-				else {
+				if (t?.closest?.("[data-kbdrow]")) {
+					thinkingRef.current?.focus();
+					if (thinkingRef.current) flashFocus(thinkingRef.current, controller);
+				} else {
 					const idx = kbdIdx ?? 0;
 					setKbdIdx(idx);
 					focusRow(idx);
+					if (optionsRef.current) flashFocus(optionsRef.current, controller);
 				}
 				return;
 			}
 			// Keys from a typing surface keep their meaning (arrows move
-			// the caret, space types).
-			if (typing || modded || e.isComposing || isPluginWidgetLocalKey(e)) return;
+			// the caret, space types). A digit is kept only where it types
+			// or picks an option: checkboxes, radios and sliders ignore it.
+			if ((digit ? isTypingSurface(e) : typing) || modded || e.isComposing || isFocusedThinSelectKey(e, controller) || isPluginWidgetLocalKey(e)) return;
 			if (/^[1-9]$/.test(e.key)) {
 				// Number keys pick the row at that on-screen position; Enter still submits.
 				// Respect leaf claims and the shared IME fallback, just like global shortcuts.
 				if (e.defaultPrevented || pluginQuestionKeySuppressed(e) || composingQuestionKey(e)) return;
-				// Range inputs and selects are controls too: digits belong to them.
-				if (t?.closest?.("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return;
 				const idx = Number(e.key) - 1;
 				if (idx >= rowCount) return;
+				// A focused plugin view's own action goes before the question.
+				if (dispatchPluginActionShortcut(e, manager, controller, { viewOnly: true })) return;
 				e.preventDefault();
 				// A held digit auto-repeats keydowns; each one would toggle the row again.
 				if (e.repeat) return;
@@ -752,8 +806,11 @@ function QuestionDockForm({
 				if (e.repeat) return;
 				kbdAct(kbdIdx, e);
 			} else if (e.key === "Enter") {
-				if (kbdIdx === null || !canSubmit) return;
+				// A walked answer row submits rather than toggling. Anywhere
+				// else the page's Enter listener decides (enter-submits.ts).
+				if (kbdIdx === null || !canSubmit || e.repeat || e.defaultPrevented || !t?.closest?.("[data-kbdrow]")) return;
 				e.preventDefault();
+				claimHeldKey(e);
 				submit();
 			}
 		};
@@ -797,7 +854,14 @@ function QuestionDockForm({
 			const root = rootRef.current;
 			const question = questionPartRef.current;
 			if (!root || !question) return null;
-			return { root, question, options: optionsRef.current, observe: [question, optionsRef.current] };
+			const options = optionsRef.current;
+			const editor = otherInputRef.current;
+			// Other grows with its draft. Watch the other rows individually so
+			// their late content still counts without counting the draft's height.
+			const observedOptions = options && editor
+				? [...options.querySelectorAll<HTMLElement>("[data-kbdrow]")].filter(row => !row.contains(editor))
+				: [options];
+			return { root, question, options, observe: [question, ...observedOptions] };
 		},
 		parts: (live) => ({ root: live.root, question: live.question, options: live.options, confidence: confidenceRef.current }),
 		onLayout,
@@ -876,14 +940,14 @@ function QuestionDockForm({
 		</div>
 	);
 	const optionList = qd.mode === "text" ? null : (
-		<div ref={optionsRef} data-question-options="">
+		<div ref={optionsRef} data-question-options="" data-lh-flash-box="" className="rounded-lg">
 			<div className={QC_OPTION_LIST} role={qd.mode === "multi-select" ? "group" : "radiogroup"}>
 				{qd.options.map((opt, i) => {
 					const isSel = sel.selected.has(i);
 					const letter = displayedOptionLetter(qd.optionOrder, i + 1);
 					return (
 						<QuestionOptionRow key={opt.value} multiple={qd.mode === "multi-select"} selected={isSel}
-							highlighted={i === kbdIdx} letter={letter} numberHint={i < 9 ? i + 1 : undefined} data-kbdrow={i} onClick={() => toggle(i)}>
+							highlighted={i === kbdIdx} letter={letter} data-kbdrow={i} onClick={() => toggle(i)}>
 								<ToolContentResponse>{opt.label}</ToolContentResponse>
 								{kind !== "quiz" && opt.description && (
 									// Option subtext renders in Source Sans 3 (owner's mockup);
@@ -919,7 +983,6 @@ function QuestionDockForm({
 					>
 						<QuestionOptionMark multiple={false} selected={sel.dontKnow} />
 						<span>I don't know</span>
-						{optionCount < 9 && <kbd aria-hidden="true" className={QC_NUMBER_HINT}>{optionCount + 1}</kbd>}
 					</button>
 				)}
 
@@ -937,48 +1000,43 @@ function QuestionDockForm({
 						)}
 					>
 						<QuestionOptionMark multiple={qd.mode === "multi-select"} selected={sel.otherSelected} />
-						{optionCount < 9 && <kbd aria-hidden="true" className={cn("order-last", QC_NUMBER_HINT)}>{optionCount + 1}</kbd>}
-						<PathInput
-							ref={otherInputRef}
-							singleLine
-							value={other}
-							onValueChange={(value) => {
-								setOther(value);
-								// Typing selects the row — displacing in
-								// single-select, alongside the siblings in multi.
-								setSel((prev) => (prev.otherSelected ? prev : toggleOther(selectMode, prev)));
-							}}
-							onKeyDown={(e) => {
-								if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
-								// Esc escapes the typing (owner refinement round,
-								// 2026-09-24): focus leaves the input, the row STAYS
-								// selected — deselection is the next Space's job, acting
-								// on the row — and the arrow walk resumes from this
-								// row (kbdIdx pins it). stopPropagation keeps the
-								// window chain from reading this Esc as abort-turn.
-								if (e.key === "Escape") {
-									controller?.claimEscape(e);
-									e.preventDefault();
-									e.stopPropagation();
-									e.currentTarget.blur();
-									setKbdIdx(optionCount);
-								}
-									// Enter submits directly (owner, keyboard round 2026-10-06):
-									// the custom answer is a single-line input — no newline
-									// to protect, and typing has already selected the row, so
-									// the payload is ready. Every Enter (shift or not — nothing
-									// else could ever happen in a one-line field) rides the
-									// same submit seam as the button, dictation finish-first
-									// included.
-									if (e.key === "Enter") {
+						<div ref={otherFrameRef} data-testid="other-answer-scroll" className={QC_OTHER_FRAME}>
+							<PathInput
+								ref={otherInputRef}
+								value={other}
+								onValueChange={(value) => {
+									setOther(value);
+									// Typing selects the row — displacing in
+									// single-select, alongside the siblings in multi.
+									setSel((prev) => (prev.otherSelected ? prev : toggleOther(selectMode, prev)));
+								}}
+								onKeyDown={(e) => {
+									if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
+									// Esc escapes the typing (owner refinement round,
+									// 2026-09-24): focus leaves the input, the row STAYS
+									// selected — deselection is the next Space's job, acting
+									// on the row — and the arrow walk resumes from this
+									// row (kbdIdx pins it). stopPropagation keeps the
+									// window chain from reading this Esc as abort-turn.
+									if (e.key === "Escape") {
+										controller?.claimEscape(e);
+										e.preventDefault();
+										e.stopPropagation();
+										e.currentTarget.blur();
+										setKbdIdx(optionCount);
+									}
+									// Like Your thinking: Shift+Enter edits; Enter or Mod+Enter
+									// submits through the same step as the button.
+									if (e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
 										e.preventDefault();
 										submit();
 									}
-							}}
-							placeholder={OTHER_PLACEHOLDER}
-							className={QC_OTHER_INPUT}
-							onClick={(e) => e.stopPropagation()}
-						/>
+								}}
+								placeholder={OTHER_PLACEHOLDER}
+								className={QC_OTHER_INPUT}
+								onClick={(e) => e.stopPropagation()}
+							/>
+						</div>
 					</div>
 				)}
 			</div>
@@ -1039,13 +1097,16 @@ function QuestionDockForm({
 			>
 				<div
 					data-testid={qd.mode === "text" ? "answer-field" : "thinking-field"}
+					data-lh-flash-box=""
 					className="rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
 				>
 					<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 						{qd.mode === "text" ? "Your answer" : "YOUR THINKING"}
 					</div>
+					<LearnerImageStrip clipboard={clipboard} />
 					{qd.mode === "text" ? (
 						<PathInput
+							onPasteImages={clipboard.onPasteImages}
 							value={text}
 							onValueChange={(value) => {
 								answerTextRef.current = value;
@@ -1075,6 +1136,7 @@ function QuestionDockForm({
 						/>
 					) : (
 						<PathInput
+							onPasteImages={clipboard.onPasteImages}
 							ref={thinkingRef}
 							value={thinking}
 							onValueChange={(value) => {

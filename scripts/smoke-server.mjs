@@ -93,9 +93,9 @@ async function main() {
 	}
 	const standalone = isolatedRoot ? path.join(isolatedRoot, "standalone") : SOURCE_STANDALONE;
 	const server = path.join(standalone, "server.js");
-	// HTTP boot alone never imports the dynamically loaded demo engine.
-	// Fail before packaging if its standalone dependency graph is incomplete.
-	verifyDemoRuntime(standalone, RUNTIME);
+	// HTTP boot alone never imports the dynamically loaded demo/PDF engines.
+	// Fail before packaging if their standalone dependency graphs are incomplete.
+	verifyDemoRuntime(standalone, RUNTIME, false, { pdf: true });
 	// /api/models only reads catalogs; initialize the real lazy SDK offline too.
 	verifyProviderRuntime(standalone, RUNTIME);
 	// A plain GET without Accept-Encoding never exercises gzip backpressure.

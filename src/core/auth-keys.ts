@@ -66,6 +66,12 @@ export const AUTH_KEYS: readonly AuthKeyInfo[] = [
 		description: "Hosted web search at ollama.com — requires an Ollama API key. Setting it activates search, not local models.",
 		docsUrl: "https://ollama.com/settings/keys",
 	},
+	{
+		id: "DEEPSEEK_SEARCH_API_KEY",
+		label: "DeepSeek Search",
+		description: "Search queries are sent to DeepSeek and billed to your DeepSeek account.",
+		docsUrl: "https://platform.deepseek.com/api_keys",
+	},
 ] as const;
 
 const AUTH_KEY_IDS: ReadonlySet<string> = new Set(AUTH_KEYS.map((k) => k.id));
@@ -177,7 +183,7 @@ export type KeyShapeResult = { ok: true } | { ok: false; error: string };
  * TRIMMED first (paste hygiene); empty-after-trim always fails.
  *
  * CURATED keys carry family rules (Tavily's tvly-… and Firecrawl's fc-…
- * prefixes; Brave, Exa, Ollama and Deepgram use length floors + paste hygiene only).
+ * prefixes; Brave, Exa, Ollama, DeepSeek Search and Deepgram use length floors + paste hygiene only).
  * MODEL-PROVIDER keys use genericProviderKeyGuard below instead (families
  * vary by provider — only paste hygiene applies; owner spec: min length
  * ~12, no whitespace). OPENROUTER_API_KEY moved to the generic guard with
@@ -199,6 +205,7 @@ export function validateKeyShape(id: string, rawValue: string): KeyShapeResult {
 			return nonEmpty(20);
 		case "EXA_API_KEY":
 		case "OLLAMA_API_KEY":
+		case "DEEPSEEK_SEARCH_API_KEY":
 			// No documented key prefix: use the provider-key paste guard.
 			return nonEmpty(12);
 		case "FIRECRAWL_API_KEY":
@@ -221,13 +228,11 @@ export function genericProviderKeyGuard(id: string, rawValue: string): KeyShapeR
 	return { ok: false, error: `${id} must be at least 12 characters with no whitespace` };
 }
 
-/** A masked key never leaves the server as plaintext (owner decision:
- *  last 4 chars + length — enough to identify which key is stored after
- *  rotating between several, and to spot a mis-pasted family). */
+/** A fixed mask and, where safe, the last four characters. Never send
+ * the whole value, even for short values placed directly in the environment. */
 export function maskKey(value: string): string {
 	const v = value.trim();
-	if (v.length <= 4) return `…${v}`; // degenerate paste — still never the whole value
-	return `…${v.slice(-4)}`;
+	return `••••••••${v.length > 4 ? v.slice(-4) : ""}`;
 }
 
 /** One key's status row for the GET view (never carries plaintext). */
@@ -238,7 +243,7 @@ export interface AuthKeyStatus {
 	info: AuthKeyInfo | null;
 	/** A key is present when EITHER the environment or the file has it. */
 	present: boolean;
-	/** Ordinary masked tail + count, e.g. "…ab12 (64 chars)"; custom keys
+	/** Fixed mask and optional tail, e.g. "••••••••ab12"; custom keys
 	 * use full redaction, with no credential characters at any length. */
 	masked: string | null;
 	/** Where the live value comes from, given env-wins precedence. */

@@ -70,7 +70,11 @@ function displayRuns(root: Element): DisplayRun[] {
 		const style = styleOf(element);
 		if (hidden(element, style)) return;
 		if (element.tagName === "BR") { flush(); return; }
-		const block = !!style && BLOCK_DISPLAYS.has(style.display);
+		// Safari's transcript fallback blockifies the contents of a scrolling
+		// inline math box for layout. They are still part of the prose run.
+		const block = !!style && BLOCK_DISPLAYS.has(style.display) && !element.matches(
+			".lh-transcript-column :not(.katex-display) > .katex > .katex-html, .lh-transcript-column .lh-nobreak > .lh-nobreak-flow",
+		);
 		// Without a CSS OM (test DOMs), the HTML defaults stand: only pre-family
 		// tags keep literal whitespace.
 		const whiteSpace = style?.whiteSpace ?? (element.matches("pre, listing, plaintext") ? "pre" : "normal");

@@ -19,13 +19,23 @@ export function isInteractionScopeEligible(scope: HTMLElement | null, controller
 	if (!isInteractionElementVisible(scope)) return false;
 	if (!controller) return !hasLegacyInteractionForeground(scope.ownerDocument, scope);
 	if (!controller.isElementEligible(scope)) return false;
-	const foreground = controller.getTopLayer();
+	const foreground = controller.getTopLayerFor(scope);
 	// Content views retain sidebar pointer access, but own content-area keys.
 	if (foreground?.kind === "view") {
 		const owner = controller.ownerOf(scope);
 		if (!owner || !controller.belongsTo(owner.id, foreground.id)) return false;
 	}
 	return true;
+}
+
+/** Shown on the current page and not behind a full-page view, dialog or menu.
+ * Unlike command scope, focus in a floating window or the right panel does not
+ * hide the page, and neither does being scrolled away or partly behind a
+ * floating window. */
+export function isShownOnPage(scope: HTMLElement | null, controller?: InteractionLayersController | null): boolean {
+	if (!isInteractionElementVisible(scope)) return false;
+	if (!controller) return !hasLegacyInteractionForeground(scope.ownerDocument, scope);
+	return controller.isElementEligible(scope) && !controller.coverOf(scope);
 }
 
 // A native question owns its global row/rail shortcuts except when the
@@ -43,12 +53,7 @@ export function isPluginWidgetLocalKey(event: KeyboardEvent): boolean {
 	if (!(target instanceof HTMLElement) || target.ownerDocument.activeElement !== target || event.altKey || event.ctrlKey || event.metaKey) return false;
 	for (let node = target.parentElement; node; node = node.parentElement) {
 		const claim = widgetKeys.get(node);
-		if (claim && target.matches(claim.selector)) {
-			// The dock's number keys are host-only. A focused standalone widget
-			// neither receives a numeric selection shortcut nor changes the
-			// unrelated dock's draft when the user presses a digit on it.
-			return claim.keys.includes(event.key) || /^[1-9]$/.test(event.key);
-		}
+		if (claim && target.matches(claim.selector)) return claim.keys.includes(event.key);
 	}
 	return false;
 }

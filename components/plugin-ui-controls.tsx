@@ -130,9 +130,7 @@ export function PluginToggle(props: PluginToggleProps & { report: Report }) {
 	return <Toggle {...props} onChange={value => request(props.onChange, value, props.report)} />;
 }
 export function PluginSelect({ label, value, options, disabled, onChange, report }: PluginSelectProps & { report: Report }) {
-	return <ThinSelect ariaLabel={label} value={value} disabled={disabled} onChange={next => request(onChange, next, report)}>
-		{options.map(option => <option key={option.value} value={option.value} disabled={option.disabled}>{option.label}</option>)}
-	</ThinSelect>;
+	return <ThinSelect ariaLabel={label} value={value} options={options} disabled={disabled} onChange={next => request(onChange, next, report)} />;
 }
 export function PluginSlider(props: PluginSliderProps & { report: Report }) {
 	return <SettingsSlider {...props} onChange={value => request(props.onChange, value, props.report)} />;

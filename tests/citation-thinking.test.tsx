@@ -45,9 +45,9 @@ describe("Cite in learner thinking fields", () => {
 			detail.onInserted?.({ start: 0, end: detail.link.length, spaceBefore: false, spaceAfter: false });
 		});
 		const action = createCiteAction({ chatId: "chat", composer: () => input, openEditor: (value) => { target = value; } });
-		const capture = { messageId: "lesson", selector, range: document.createRange() };
-		assert.equal(action.visible(capture), true);
-		assert.equal(action.onSelect(capture), true);
+		const capture = { viewport: document.body, messageId: "lesson", selector, range: document.createRange() };
+		assert.deepEqual(action.availability(capture), { disabledLabel: null, busy: false });
+		assert.equal(action.invoke(capture), true);
 		assert.equal(target?.input, input);
 		assert.match(target!.link, /lh-citation:/);
 	});
