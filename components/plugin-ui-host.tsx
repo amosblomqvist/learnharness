@@ -60,7 +60,7 @@ interface Runtime {
 	report(error: unknown): void;
 	dispose(): void;
 	closePanel?(): void;
-	beforeDispose?: { current?: () => void };
+	beforeDispose?: { current?: () => void; byLearner?: boolean };
 	dock?: DockablePageWidget;
 	anchor?: HTMLElement;
 	closePageWidget?(): CloseOutcome;
@@ -282,7 +282,7 @@ export function createPluginUiStore() {
 				const original = kind === "cover" || anchor ? boundary.stack!.querySelector<HTMLElement>("[data-session-surface-mounts]")! : boundary.body;
 				const focused = original.ownerDocument.activeElement;
 				const opener = anchor && !anchor.contains(focused) ? (anchor.matches(FOCUSABLE) ? anchor : anchor.querySelector<HTMLElement>(FOCUSABLE) ?? anchor) : !registered?.passive && focused instanceof HTMLElement ? focused : null;
-				const beforeDispose = {};
+				const beforeDispose: NonNullable<Runtime["beforeDispose"]> = {};
 				const finishSideRecording: { current?: () => Promise<void> } = {};
 				const anchorScope = anchor && anchorContentScope(anchor);
 				let frame = registered?.frame;
@@ -326,6 +326,7 @@ export function createPluginUiStore() {
 					let closing = false;
 					const dismiss = () => {
 						if (runtime.signal.aborted) return;
+						beforeDispose.byLearner = true;
 						invoke(current().onClose, runtime.report);
 						runtime.dispose();
 					};

@@ -6,7 +6,7 @@ import { PageWidgetPin, useWidgetDocked, type DockablePageWidget } from "./docka
 import { FloatingWindow, FloatingWindowHeader } from "./floating-window";
 import { fitFloatingFrame, type FloatingFrame, type FloatingViewport } from "./floating-window-geometry";
 import { closestThroughShadow, containsThroughShadow } from "./focus-origin";
-import { InteractionLayerOwner, isInteractionElementVisible, useInteractionLayer, type CloseOutcome } from "./interaction-layers";
+import { InteractionLayerOwner, isInteractionElementVisible, useInteractionLayer, type CloseOutcome, type InteractionLayer } from "./interaction-layers";
 import type { SurfaceBoundary } from "./plugin-surface-targets";
 import { enterRegion } from "./plugin-surface-shell";
 import { pageSurfaceRank } from "./page-surface-frame";
@@ -31,7 +31,7 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 	opener: HTMLElement | null;
 	signal: AbortSignal;
 	requestClose(): CloseOutcome;
-	beforeDispose: { current?: () => void };
+	beforeDispose: { current?: () => void; byLearner?: boolean };
 	dock?: DockablePageWidget;
 	passive?: boolean;
 	/** Side question only: the control that opens it, whose surface it stays in front of. */
@@ -91,36 +91,50 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 	const owner = anchor && controller.ownerOf(anchor);
 	const covered = !!owner && owner.kind === "view" && layer.order > 0 && owner.order > layer.order;
 	useLayoutEffect(() => { setBehind(covered); }, [covered]);
-	// Other floating windows share one rank, where a later one would paint over this.
-	const raised = !!anchor && !docked && controller.getSnapshot().some(below => below.order < layer.order &&
-		(below === owner ? below.kind === "view" : below.coversPage && !!boundary.stack?.contains(below.rootRef.current)));
-	// What holds the control, kept for when the control itself is removed.
-	const source = useRef<Element | null>(null);
-	useLayoutEffect(() => { source.current = closestThroughShadow(anchor, SOURCES) ?? source.current; });
+	// Floating windows normally share one rank and paint in page order. A side question ranks
+	// above the windows and surfaces before it, and so does a window opened after it.
+	const views = controller.getSnapshot().filter(view => view.kind === "view");
+	const inStack = (view: InteractionLayer) => !!boundary.stack?.contains(view.rootRef.current);
+	const isFloating = (view: InteractionLayer) => !!view.rootRef.current?.hasAttribute(FLOATING);
+	const below = views.filter(view => view.order < layer.order);
+	const raised = !docked && (anchor ? below.some(view => isFloating(view) || inStack(view))
+		: below.some(inStack) && !views.some(view => inStack(view) && !isFloating(view)));
+	// What holds the control, kept for when the control is removed or leaves the page.
+	const source = useRef<HTMLElement | null>(null);
+	const trackSource = useCallback(() => {
+		if (anchor && containsThroughShadow(boundary.frame, anchor)) source.current = closestThroughShadow(anchor, SOURCES) as HTMLElement | null;
+		return source.current;
+	}, [anchor, boundary]);
+	useLayoutEffect(() => { trackSource(); });
 	useLayoutEffect(() => {
 		beforeDispose.current = () => {
 			if (docked || boundary.signal.aborted || controller.getActiveModal() || !isInteractionElementVisible(root.current)) return;
-			// Over a surface it owns the keys while nothing has focus, so it returns them too.
-			if (!root.current.contains(root.current.ownerDocument.activeElement) && controller.getTopLayer()?.id !== id) return;
-			const from = (closestThroughShadow(anchor, SOURCES) ?? source.current) as HTMLElement | null;
+			const { activeElement, body } = root.current.ownerDocument;
+			// With nothing focused, a side question still returns focus if it owns the keys or the learner
+			// closes it: Safari drops focus when a button is clicked.
+			const unfocused = !!anchor && (!activeElement?.isConnected || activeElement === body);
+			if (!root.current.contains(activeElement) && !(unfocused && (beforeDispose.byLearner || controller.getTopLayer()?.id === id))) return;
+			const from = trackSource();
 			const revision = controller.getFocusRevision();
 			const layers = controller.getSnapshot();
 			queueMicrotask(() => {
 				if (boundary.signal.aborted || controller.getFocusRevision() !== revision || controller.getSnapshot().some(layer => !layers.includes(layer))) return;
 				// A floating window owns keys only while it has focus, so its control isn't eligible yet.
 				const floating = from?.hasAttribute(FLOATING) ? controller.getSnapshot().find(layer => layer.rootRef.current === from) : undefined;
-				if (controller.isElementEligible(opener) || (floating && !controller.getActiveModal() && from!.contains(opener) && isInteractionElementVisible(opener))) {
+				const onPage = !anchor || (!!opener && containsThroughShadow(boundary.frame, opener));
+				if (onPage && (controller.isElementEligible(opener) || (floating && !controller.getActiveModal() && from!.contains(opener) && isInteractionElementVisible(opener)))) {
 					opener!.focus({ preventScroll: true });
 					const active = opener!.ownerDocument.activeElement;
 					if (!anchor || (active && active !== active.ownerDocument.body && containsThroughShadow(active, opener!))) return;
 				}
-				// The control is gone or can't hold focus: keep the keys with what held it.
-				if (floating) floating.focusInitial?.();
-				else enterRegion(boundary, controller.isElementEligible(from) ? from! : boundary.body, true);
+				// The control is gone or can't hold focus: keep the keys with what held it, or what covers that.
+				if (floating && !controller.getActiveModal() && isInteractionElementVisible(from)) { floating.focusInitial?.(); return; }
+				const cover = controller.getSnapshot().findLast(view => view.kind === "view" && !!boundary.stack?.contains(view.rootRef.current) && !view.rootRef.current!.hasAttribute(FLOATING))?.rootRef.current ?? null;
+				enterRegion(boundary, controller.isElementEligible(from) ? from! : controller.isElementEligible(cover) ? cover! : boundary.body, true);
 			});
 		};
 		return () => { beforeDispose.current = undefined; };
-	}, [anchor, beforeDispose, boundary, controller, docked, id, opener]);
+	}, [anchor, beforeDispose, boundary, controller, docked, id, opener, trackSource]);
 	const enterWhenPlaced = () => {
 		if (passive || docked || entered.current || controller.getActiveModal() || !isInteractionElementVisible(box.current)) return;
 		const foreground = controller.getTopLayerFor(box.current);

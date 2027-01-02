@@ -472,6 +472,16 @@ test("a side question goes out once while the plugin decides, and a refusal keep
 	assert.deepEqual(f.asked, ["Why?", "Why?"]); assert.deepEqual(f.changes, [""]);
 });
 
+test("accepting a question never clears a newer draft with the same text", async () => {
+	const f = await sideWindow(), accepted = deferred<boolean>();
+	f.model.draft = "Why?"; f.model.reply = accepted.promise; await f.render();
+	await act(async () => f.send().click());
+	f.model.draft = ""; await f.render();
+	f.model.draft = "Why?"; await f.render();
+	await act(async () => accepted.resolve(true));
+	assert.equal(f.field().value, "Why?"); assert.deepEqual(f.changes, []);
+});
+
 test("closing while dictating can wait for the last words to reach the draft", async () => {
 	const f = await sideWindow();
 	assert.equal(f.finishBeforeClose.current, undefined, "nothing to wait for");

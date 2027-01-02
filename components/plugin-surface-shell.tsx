@@ -20,7 +20,7 @@ export function enterRegion(boundary: SurfaceBoundary, root: HTMLElement, rememb
 	const active = root.ownerDocument.activeElement;
 	if (active instanceof HTMLElement && root.contains(active) && controller.isElementEligible(active)) return;
 	const previous = remembered ? boundary.remembered.get(root) : undefined;
-	if (previous && controller.isElementEligible(previous)) { previous.focus({ preventScroll: true }); return; }
+	if (previous && root.contains(previous) && controller.isElementEligible(previous)) { previous.focus({ preventScroll: true }); return; }
 	// Opt-in content entry only. Owning-page/native return policy is unchanged.
 	if (pluginFocus) {
 		const marked = [...root.querySelectorAll<HTMLElement>("[data-plugin-initial-focus]")].find(element => controller.isElementEligible(element));

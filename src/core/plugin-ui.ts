@@ -470,9 +470,10 @@ export interface PluginUi {
 	openFloatingWindow(target: PluginSurfaceTarget, props: PluginFloatingWindowProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginFloatingWindowProps>;
 	/** Open the native Side question window from a visible control on the current
 	 * page, at the top right below the page's controls. Opened from inside a
-	 * surface or floating window, it stays in front of it. It closes when the
-	 * control is removed or moved off the page. Opening from a hidden control
-	 * does nothing. */
+	 * surface or floating window, it stays in front of it. `anchor` is the
+	 * control, or an element holding only that control: the window closes when
+	 * it is removed, moved off the page or left without a control. Opening from
+	 * a hidden control does nothing. */
 	openSideQuestion(anchor: HTMLElement, props: PluginSideQuestionProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginSideQuestionProps>;
 	/** Open a nonmodal entry in the current page's shared right panel. Its body
 	 * reflows beside the page; inactive tabs retain mounted content. Page departure,

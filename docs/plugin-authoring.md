@@ -1083,15 +1083,17 @@ own Side question window over a conversation your plugin owns, for example a
 including dictation. It makes no model call and saves nothing, so update `messages`,
 `partial` and `answering` as the reply arrives, and keep `draft` yourself.
 
-- `anchor` is a visible button on the current page, or an element containing it. A visible
-  control outside the page throws, and a hidden one opens nothing. Don't use one in a menu
-  or popover: the window closes with it.
+- `anchor` is a visible button on the current page, or an element holding only that button.
+  A visible control outside the page throws, and a hidden one opens nothing. Don't use one
+  in a menu or popover: the window closes with it.
 - The window opens at the top right, below the page's controls. Opened from inside a
   surface or floating window, it stays in front of it, including when the learner pins or
-  unpins a surface. A surface opened later covers it.
-- It closes when the button or `anchor` is removed or moved off the page, or the content
-  that owns it ends. That and `dispose()` don't call `onClose`. When the learner closes it
-  while dictating, the words reach `onDraftChange` first.
+  unpins a surface. A surface opened later covers it; unpinning brings the unpinned window
+  to the front, as it does for surfaces.
+- It closes when `anchor` is removed, moved off the page or left without a button, or the
+  content that owns it ends. To show progress on the button, disable it rather than
+  replacing it. Closing this way and `dispose()` don't call `onClose`. When the learner
+  closes it while dictating, the words reach `onDraftChange` first.
 - `onAsk` returns or resolves `false` to keep the draft. Resolve it once you accept the
   question, not when the reply is done: until then, or until `answering`, another Send or
   Retry does nothing. **Retry answer** appears only with `onRetry`, while the last question

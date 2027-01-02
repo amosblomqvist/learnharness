@@ -369,7 +369,20 @@ it("a side question opened from a floating window stays in front and returns foc
 	await close();
 	assert.equal(document.activeElement, button);
 	await open();
+	document.body.focus();
+	await close();
+	assert.equal(document.activeElement, button, "also when clicking Close dropped focus");
+	await open();
+	const native = document.querySelector<HTMLElement>("[data-native-input]")!;
+	native.focus();
+	await close();
+	assert.equal(document.activeElement, native, "focus elsewhere stays there");
+	await open();
+	await act(async () => { f.ui.openFloatingWindow({ title: "Later", content: inputContent("Later field") }, { signal: caller.signal }); });
+	const later = f.controller.getSnapshot().at(-1)!;
+	assert.equal(later.rootRef.current!.style.zIndex, String(100 + later.order), "a window opened later is in front of the question");
 	button.disabled = true;
+	document.querySelector<HTMLElement>("[data-testid='side-thread-input']")!.focus();
 	await close();
 	assert.equal(document.activeElement, input, "the window that held the control keeps the keys");
 }));
@@ -394,9 +407,11 @@ it("a side question closes when its control moves off the page or leaves its slo
 	await settle(() => button.remove());
 	assert.equal(sideBox(), null, "an empty slot has no control");
 	slot.append(button);
+	button.focus();
 	await open();
 	await settle(() => document.querySelector("aside")!.append(slot));
 	assert.equal(sideBox(), null);
+	assert.ok(surface("Review").contains(document.activeElement), "focus doesn't follow the button off the page");
 }));
 
 it("plain Tab walks a side question's buttons and returns to the input", async () => withFixture(async f => {
@@ -456,6 +471,30 @@ it("a side question stays usable in front when its surface is pinned and unpinne
 	await open();
 	assert.ok(sideField(), "opens from a control in the panel");
 	await click("Unpin Review"); inFront();
+}));
+
+it("unpinning a side question brings it in front of a later surface, as unpinning a surface does", async () => withFixture(async f => {
+	const { slot, caller } = await sideSource(f);
+	const click = (label: string) => act(async () => { document.querySelector<HTMLElement>(`[aria-label='${label}']`)!.click(); });
+	await act(async () => { f.ui.openSideQuestion(slot, sideProps, { signal: caller.signal, dockable: true }); });
+	await click("Pin Side question to right panel");
+	await f.open("Newer", inputContent("Newer field"));
+	await click("Unpin Side question");
+	const question = f.controller.ownerOf(sideField())!, newer = f.controller.ownerOf(surface("Newer"))!;
+	assert.ok(question.order > newer.order); assert.equal(question.rootRef.current!.style.zIndex, String(100 + question.order));
+	assert.equal(sideField()!.closest("[inert]"), null);
+	assert.ok(surface("Review").closest("[inert]"));
+	sideField()!.focus();
+	await f.escape(sideField()!);
+	assert.equal(sideBox(), null); assert.ok(surface("Newer"), "one Escape closes only the question");
+	assert.equal(document.activeElement, surface("Newer").querySelector("input"), "its own surface is covered, so the one in front gets focus");
+}));
+
+it("only the lesson's own side question carries the native marker", async () => withFixture(async f => {
+	await f.render({ dockedHelper: true });
+	await act(async () => { f.ui.openSideQuestion(document.querySelector<HTMLElement>("[data-native-body] button")!, sideProps, { signal: f.lifetime.signal }); });
+	const native = [...document.querySelectorAll("[data-native-side-thread]")];
+	assert.equal(native.length, 1); assert.ok(native[0]!.closest("[data-right-panel]")); assert.ok(sideField());
 }));
 
 it("a later surface covers a side question opened from the page itself", async () => withFixture(async f => {

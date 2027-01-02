@@ -16,13 +16,15 @@ const CONTROLS = `[data-testid="side-retry"], [data-side-action]:not([aria-disab
 
 /** An update can remove or disable the focused control. Keep focus in the
  * window, or its keys, dictation included, would go to the page below. */
-class KeepFocus extends Component<{ root: RefObject<HTMLElement | null>; children: ReactNode }> {
+class KeepFocus extends Component<{ root: RefObject<HTMLElement | null>; docked: boolean; children: ReactNode }> {
 	getSnapshotBeforeUpdate(): Element | null {
 		const root = this.props.root.current, active = root?.ownerDocument.activeElement;
 		return active && root.contains(active) ? active : null;
 	}
-	componentDidUpdate(_props: unknown, _state: unknown, held: Element | null) {
+	componentDidUpdate(previous: { docked: boolean }, _state: unknown, held: Element | null) {
 		const root = this.props.root.current;
+		// Pinning restores focus itself.
+		if (previous.docked !== this.props.docked) return;
 		if (!root || !held || (held.isConnected && !held.matches(":disabled"))) return;
 		const { activeElement, body } = root.ownerDocument;
 		if (activeElement && activeElement !== held && activeElement !== body) return;
@@ -61,10 +63,14 @@ export function PluginSideQuestion({ title, messages, answering = false, partial
 	// The plugin controls the draft, but may deliver a new prop after Send
 	// reads it. Keep edits and the final transcript available in the same turn.
 	const currentDraft = useRef(draft);
+	const edits = useRef(0);
 	const [visibleDraft, setVisibleDraft] = useState(draft);
-	useLayoutEffect(() => { currentDraft.current = draft; setVisibleDraft(draft); }, [draft]);
+	useLayoutEffect(() => {
+		if (currentDraft.current !== draft) edits.current++;
+		currentDraft.current = draft; setVisibleDraft(draft);
+	}, [draft]);
 	const writeDraft = (text: string) => {
-		currentDraft.current = text; setVisibleDraft(text);
+		edits.current++; currentDraft.current = text; setVisibleDraft(text);
 		return onDraftChange(text);
 	};
 	// Opening another card must not replace the app's prewarmed speech token.
@@ -103,7 +109,7 @@ export function PluginSideQuestion({ title, messages, answering = false, partial
 	// One request at a time until the plugin shows it as answering.
 	const requesting = useRef<object>(undefined);
 	useLayoutEffect(() => { if (answering) requesting.current = undefined; }, [answering]);
-	return <KeepFocus root={body}><div className="contents" ref={body} onKeyDown={cycle}><SideThreadBody
+	return <KeepFocus root={body} docked={docked}><div className="contents" ref={body} onKeyDown={cycle}><SideThreadBody
 		title={title} retryable={!!onRetry && !readOnly} viewOnly={readOnlyReason}
 		state={{ threadId: "plugin", segmentId: "plugin", mode: docked ? "panel" : "popover", anchor: { kind: "element", element: anchor },
 			messages: messages.map(({ role, text, stopped }, index) => ({ id: String(index), at: "", role, text, stopped })), answering, streamText: partial, error }}
@@ -111,11 +117,12 @@ export function PluginSideQuestion({ title, messages, answering = false, partial
 		dictation={readOnly ? undefined : { ...recording, blocked, toggle }}
 		onAsk={async (question, retry) => {
 			if (signal.aborted || requesting.current) return false;
-			const request = requesting.current = {};
+			const request = requesting.current = {}, edit = edits.current;
 			try {
 				if (retry) { await onRetry?.(); return false; }
 				const accepted = await onAsk(question);
-				return !signal.aborted && accepted !== false;
+				// A draft written since then is a new question, even with the same text.
+				return !signal.aborted && accepted !== false && edits.current === edit;
 			} catch (cause) { report(cause); return false; }
 			finally { if (requesting.current === request) requesting.current = undefined; }
 		}}
