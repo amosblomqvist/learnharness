@@ -12,7 +12,7 @@ import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { PATHS } from "../../config.ts";
 import { emit } from "../core/events.ts";
-import type { ChatStore, ChatWriteOptions } from "../core/ports.ts";
+import type { ChatStore, ChatWriteOptions, SaveMessagesOptions } from "../core/ports.ts";
 import type { ChatRecord, ChatSessionKindBinding, ChatSettings, ChatSummary, ExtractionRunUsage, ImageSnapshot, PlanTree, PluginSessionKindId, SavedChatRecord, SideChatThread, TurnUsage } from "../core/contracts.ts";
 import { BOUND_PLUGIN_CHAT_VERSION, CURRENT_CHAT_VERSION, MAX_READABLE_CHAT_VERSION } from "../core/contracts.ts";
 import { hasNoBoundRecord, savedSessionKindBinding } from "../core/session-kinds.ts";
@@ -107,7 +107,7 @@ function publicChat(record: StoredChatWithSideResume): StoredChatRecord {
  * (including an absent or older stamp); only creation can bind or stamp v3.
  * Native records retain the existing lazy stamp at v2. Ordinary saves keep
  * the Windows in-place fallback, even when carrying a reference forward.
- * Native input, settlement and reference barriers do not. */
+ * Native input, settlement and reference barriers, and combined compaction writes do not. */
 function writeChat(record: StoredChatWithSideResume, mutation: "transcript" | "metadata" = "transcript", requireAtomic = false): StoredChatWithSideResume {
 	const saved = record.kind === undefined || record.kind === "teach" || record.kind === "practice"
 		? { ...record, version: CURRENT_CHAT_VERSION }
@@ -304,7 +304,7 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 /** Persist the full native message list (the record IS the agent state —
  *  Wave B: replay is state.messages = record.messages). SILENT by the
  *  events law — see the SILENCE LAW comment at createChat. */
-function saveMessages(id: string, messages: LhMessage[], options?: ChatWriteOptions): void {
+function saveMessages(id: string, messages: LhMessage[], options?: SaveMessagesOptions): void {
 	const record = getStoredChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	// Invalidate a synchronized prefix on rewrite/truncation or compaction.
@@ -324,7 +324,9 @@ function saveMessages(id: string, messages: LhMessage[], options?: ChatWriteOpti
 	}
 	record.messages = messages;
 	record.updatedAt = new Date().toISOString();
-	writeChat(record, "transcript", options?.nativeSettlement === true);
+	const usage = options?.usage;
+	if (usage && !record.turns?.some((turn) => turn.id === usage.id)) record.turns = [...(record.turns ?? []), usage];
+	writeChat(record, "transcript", options?.nativeSettlement === true || usage !== undefined);
 }
 
 /** Persist only a verified native reference, never a transcript or prompt.

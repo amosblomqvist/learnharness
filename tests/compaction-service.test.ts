@@ -25,6 +25,7 @@ process.env.LH_DATA_DIR = TMP_DATA;
 const { chatStore } = await import("../src/store/chats.ts");
 const {
 	ensureCompacted,
+	compactManually,
 	kickCompaction,
 	awaitCompaction,
 	compactionInFlight,
@@ -845,5 +846,83 @@ describe("learner writes while compaction runs", () => {
 		const saved = messages.find((m) => m.id === steer.id) as { details: { ui?: { inverted?: boolean } } };
 		assert.ok(activeCompactionOf(messages), "compaction landed");
 		assert.equal(saved.details.ui?.inverted, true, "the switch survived compaction");
+	});
+});
+
+describe("manual native compaction", () => {
+	const nativeModel = { model: { provider: "antigravity", id: "offline-fixture", contextWindow: 1_000_000 } } as never;
+	const usage = { input: 123, output: 45, cacheRead: 0, cacheWrite: 0, totalTokens: 168, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+	const source = "EARLIER " + "\u00e4\u{1f4a1}".repeat(80_003) + " OLDER-TAIL";
+	const messages = () => [newUserMessage(source), newUserMessage("FILE READ " + "b".repeat(90_000)), newUserMessage("CURRENT-TAIL-ANSWER")];
+	const reference = { sessionId: "previous-native", messageCount: 3, fingerprint: "f".repeat(64) };
+	const setup = () => {
+		const id = chatStore.createChat("Offline ACP compaction fixture").id;
+		chatStore.saveMessages(id, messages());
+		chatStore.saveAntigravityResume(id, reference);
+		const deps = { ...depsOf(id, 150_000), engine: nativeModel, modelId: "antigravity:offline-fixture" };
+		return { id, deps };
+	};
+	it("covers every UTF-8 byte in bounded tool-free requests; only a verified checkpoint retires the old native ref", async () => {
+		const { ANTIGRAVITY_MAX_PROMPT_BYTES } = await import("../src/agent/antigravity/prompt-budget.ts");
+		const { selectAcpHistoryHandoff } = await import("../src/agent/antigravity/handoff.ts");
+		const { id, deps } = setup();
+		const original = chatStore.getChat(id)!;
+		const sections: string[] = [];
+		deps.summarize = async (prompt) => {
+			assert.ok(Buffer.byteLength(prompt) <= ANTIGRAVITY_MAX_PROMPT_BYTES);
+			assert.doesNotMatch(prompt, /CURRENT-TAIL-ANSWER|FILE READ|\uFFFD/);
+			if (sections.length) assert.ok(prompt.includes("[PRIOR SUMMARY]\nRunning summary " + sections.length));
+			sections.push(prompt.split("[TRANSCRIPT SECTION]\n")[1]!);
+			return { summary: "Running summary " + sections.length, usage };
+		};
+		assert.equal(await compactManually(deps, id, 900_000), "compacted");
+		assert.ok(sections.length >= 3);
+		assert.equal(sections.join(""), "[LEARNER] " + source);
+		const saved = chatStore.getChat(id)!;
+		assert.deepEqual(saved.messages.slice(0, -1), original.messages);
+		assert.equal(activeCompactionOf(saved.messages)?.details.firstKeptMessageId, original.messages[1]!.id);
+		assert.equal(saved.antigravityResume, undefined);
+		assert.equal(saved.turns?.at(-1)?.steps.length, sections.length);
+		assert.ok(saved.turns?.at(-1)?.steps.every(step => step.inputTokens === 123 && step.outputTokens === 45));
+		const next = JSON.stringify(selectAcpHistoryHandoff(saved.messages, { maxBytes: ANTIGRAVITY_MAX_PROMPT_BYTES }));
+		assert.match(next, /Running summary/);
+		assert.match(next, /CURRENT-TAIL-ANSWER/);
+		assert.match(next, /FILE READ/);
+		assert.doesNotMatch(next, /OLDER-TAIL/);
+	});
+	it("does not commit partial summaries or invalidate the old native session when a later request fails or eligibility changes", async () => {
+		for (const reason of ["failure", "selection", "edit"] as const) {
+			const { id, deps } = setup();
+			const original = chatStore.getChat(id)!;
+			let calls = 0;
+			deps.canStart = () => reason !== "selection" || calls === 0;
+			deps.summarize = async () => {
+				calls++;
+				if (reason === "failure" && calls === 2) throw new Error("Offline simulated refusal");
+				if (reason === "edit" && calls === 1) chatStore.saveMessages(id, [...original.messages, newUserMessage("New work")]);
+				return { summary: "Partial", usage };
+			};
+			assert.equal(await compactManually(deps, id), reason === "failure" ? "failed" : "busy");
+			assert.equal(calls, reason === "failure" ? 2 : 1);
+			const record = chatStore.getChat(id)!;
+			assert.deepEqual(record.turns, original.turns);
+			assert.equal(activeCompactionOf(record.messages), null);
+			if (reason !== "edit") assert.deepEqual(record, original);
+			else assert.equal(record.messages.at(-1)?.role, "user");
+		}
+	});
+	it("never drops an oversized protected tail or starts unbounded summary chains", async () => {
+		for (const oversizedLast of [true, false]) {
+			const { id, deps } = setup();
+			chatStore.saveMessages(id, oversizedLast
+				? [newUserMessage("old".repeat(30_000)), newUserMessage("last".repeat(70_000))]
+				: [newUserMessage("old".repeat(1_000_000)), newUserMessage("last".repeat(25_000))]);
+			const original = chatStore.getChat(id);
+			let dispatched = false;
+			deps.summarize = async () => { dispatched = true; return { summary: "not allowed", usage }; };
+			assert.equal(await compactManually(deps, id), "insufficient-context");
+			assert.equal(dispatched, false);
+			assert.deepEqual(chatStore.getChat(id), original);
+		}
 	});
 });
