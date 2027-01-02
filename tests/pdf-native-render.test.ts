@@ -14,6 +14,7 @@ import * as path from "node:path";
 import { describe, it } from "node:test";
 import { MAX_PDF_CANVAS_PIXELS, MAX_PDF_CANVAS_SIDE, pdfCanvasGeometry, realHeadless, renderOpenPdfPage } from "../src/agent/subagents/headless.ts";
 import { openPdfBytes, standardFontsDir } from "../src/agent/subagents/pdf-ops.ts";
+import { cjkPdf } from "./helpers/tiny-pdf.ts";
 
 const FIXTURE = path.join(import.meta.dirname, "fixtures", "sample-3page.pdf");
 /** A 64×64 pt page holding one 1-bit CCITT G4 image: a black square on white. */
@@ -143,6 +144,25 @@ describe("native pdf_render (pdfjs paints, @napi-rs/canvas hosts)", () => {
 			assert.ok(redAt(png, 32, 32) < 20, "the scanned black square is painted");
 		} finally {
 			await task.destroy();
+		}
+	});
+
+	it("paints text that relies on a predefined CJK CMap instead of leaving it blank", async () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-pdf-cjk-test-"));
+		try {
+			const file = path.join(dir, "cjk.pdf");
+			// Latin letters set in the Chinese font: they need the CMap, but no installed CJK font.
+			fs.writeFileSync(file, cjkPdf("chinese", "", "HHHHHHHH"));
+			const [page] = await realHeadless.renderPdfPages(file, [1], { dpi: 72 });
+			const image = photon.PhotonImage.new_from_byteslice(page!.png);
+			try {
+				const pixels = image.get_raw_pixels();
+				assert.ok(pixels.some((value, i) => i % 4 === 0 && value < 128), "the line is painted");
+			} finally {
+				image.free();
+			}
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
 		}
 	});
 

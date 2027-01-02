@@ -9,8 +9,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
-import { parsePageSpec, pdfExtract, pdfInfo, pdfProbe, pdfSearch } from "../src/agent/subagents/pdf-ops.ts";
-import { tinyPdf } from "./helpers/tiny-pdf.ts";
+import { convertPdf, parsePageSpec, pdfExtract, pdfInfo, pdfProbe, pdfSearch } from "../src/agent/subagents/pdf-ops.ts";
+import { cjkPdf, tinyPdf } from "./helpers/tiny-pdf.ts";
 
 const FIXTURE = path.join(import.meta.dirname, "fixtures", "sample-3page.pdf");
 
@@ -72,6 +72,30 @@ describe("pdf-ops — the pdfjs text layer", () => {
 			fs.rmSync(file, { force: true });
 		}
 	});
+
+	for (const [language, text, word] of [
+		["chinese", "光合作用将光能转化为化学能。", "化学能"],
+		["japanese", "光合成は光エネルギーを変換する。", "エネルギー"],
+		["korean", "광합성은 빛 에너지를 변환한다.", "에너지"],
+	] as const) {
+		it(`reads ${language} text that relies on a predefined CMap (import, extract, search and info)`, async () => {
+			const bytes = cjkPdf(language, "Biology lesson", text);
+			const file = path.join(os.tmpdir(), `pdf-ops-${language}-${process.pid}.pdf`);
+			fs.writeFileSync(file, bytes);
+			try {
+				assert.equal(await pdfExtract(file, "1"), `--- Page 1 ---\nBiology lesson\n\n${text}`);
+				const { hits } = await pdfSearch(file, word, { literal: true, contextLines: 0 });
+				assert.deepEqual(hits.map((hit) => hit.context), [`>>> ${text}`]);
+				assert.equal((await pdfInfo(file)).pages[0]!.text_length, "Biology lesson".length + text.length);
+				assert.deepEqual(await convertPdf(bytes, 10), {
+					kind: "converted",
+					pages: [{ kind: "text", number: 1, markdown: `Biology lesson\n\n${text}` }],
+				});
+			} finally {
+				fs.rmSync(file, { force: true });
+			}
+		});
+	}
 
 	it("search retains repeated numeric margin statements and extraction preserves word breaks", async () => {
 		const file = path.join(os.tmpdir(), `pdf-ops-preserved-${process.pid}.pdf`);

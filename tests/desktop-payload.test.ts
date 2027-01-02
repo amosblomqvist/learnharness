@@ -81,6 +81,7 @@ function withPayload(test: (fixture: {
 			"src/agent/prompts/side-chat/00-base.md", "src/agent/prompts/side-chat/90-style.md",
 			"src/agent/image-processing/resize-worker.mjs", "src/agent/image-processing/learner-image-worker.mjs",
 			"node_modules/pdfjs-dist/standard_fonts/FoxitFixed.pfb",
+			"node_modules/pdfjs-dist/cmaps/UniGB-UCS2-H.bcmap",
 			"node_modules/@puppeteer/browsers/lib/browser-data/browser-data.js",
 			"node_modules/@earendil-works/pi-ai/dist/providers/data/google.json",
 		]) {
@@ -340,6 +341,7 @@ describe("desktop standalone payload", () => {
 			"src/agent/prompts/shared/10-voice.md",
 			...["jbig2.wasm", "openjpeg.wasm", "qcms_bg.wasm"].map((file) => `node_modules/pdfjs-dist/wasm/${file}`),
 			"node_modules/pdfjs-dist/standard_fonts/FoxitFixed.pfb",
+			"node_modules/pdfjs-dist/cmaps/UniGB-UCS2-H.bcmap",
 			"src/agent/image-processing/learner-image-worker.mjs",
 			...SESSION_QUERY_ASSETS,
 			"node_modules/@silvia-odwyer/photon-node/photon_rs_bg.wasm",

@@ -180,6 +180,7 @@ for (const asset of [
 	// package's default main. The worker is also a relative .mjs import.
 	`${pdfjs}/legacy/build/pdf.mjs`, `${pdfjs}/legacy/build/pdf.worker.mjs`,
 	...sourceFiles(`${pdfjs}/standard_fonts`, /\.(?:ttf|pfb)$/),
+	...sourceFiles(`${pdfjs}/cmaps`, /\.bcmap$/),
 	...["jbig2.wasm", "openjpeg.wasm", "qcms_bg.wasm", "jbig2_nowasm_fallback.js", "openjpeg_nowasm_fallback.js"].map((file) => `${pdfjs}/wasm/${file}`),
 	...["package.json", "index.js", "js-binding.js", "geometry.js", "load-image.js"].map((file) => `node_modules/@napi-rs/canvas/${file}`),
 	...["package.json", "index.js", "js-binding.js"].map((file) => `node_modules/@resvg/resvg-js/${file}`),

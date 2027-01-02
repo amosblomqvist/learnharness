@@ -78,6 +78,36 @@ export function tinyPdf(pages: readonly TinyPage[]): Uint8Array<ArrayBuffer> {
 	}
 	// Two distinct stencil rows avoid pdfjs's solid-color-mask fast path.
 	objects.push("<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ImageMask true /BitsPerComponent 1 /Length 2 >>\nstream\n\x80\x40\nendstream");
+	return assemble(objects);
+}
+
+/** Adobe's standard CJK fonts, each with the predefined CMap that reads its text as UTF-16. */
+const CJK_FONTS = {
+	chinese: { name: "STSong-Light", ordering: "GB1", encoding: "UniGB-UCS2-H" },
+	japanese: { name: "HeiseiMin-W3", ordering: "Japan1", encoding: "UniJIS-UCS2-H" },
+	korean: { name: "HYSMyeongJo-Medium", ordering: "Korea1", encoding: "UniKS-UCS2-H" },
+};
+
+/** One page with a Latin line above one CJK line. The CJK font is neither embedded nor given a ToUnicode
+ * map, so only the predefined CMap named in the file says which characters its codes stand for. */
+export function cjkPdf(language: keyof typeof CJK_FONTS, latin: string, text: string): Uint8Array<ArrayBuffer> {
+	const { name, ordering, encoding } = CJK_FONTS[language];
+	const hex = Array.from({ length: text.length }, (_, i) => text.charCodeAt(i).toString(16).padStart(4, "0")).join("");
+	const stream = `BT /F1 14 Tf 1 0 0 1 72 700 Tm ${pdfString(latin)} Tj ET\nBT /F2 14 Tf 1 0 0 1 72 600 Tm <${hex}> Tj ET`;
+	return assemble([
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+		`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${WIDTH} ${HEIGHT}] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 8 0 R >>`,
+		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+		`<< /Type /Font /Subtype /Type0 /BaseFont /${name} /Encoding /${encoding} /DescendantFonts [6 0 R] >>`,
+		`<< /Type /Font /Subtype /CIDFontType0 /BaseFont /${name} /CIDSystemInfo << /Registry (Adobe) /Ordering (${ordering}) /Supplement 0 >> /DW 1000 /FontDescriptor 7 0 R >>`,
+		`<< /Type /FontDescriptor /FontName /${name} /Flags 6 /FontBBox [-25 -254 1000 880] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 880 /StemV 93 >>`,
+		`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+	]);
+}
+
+/** Number the objects from 1 and write the file around them; object 1 is the catalog. */
+function assemble(objects: readonly string[]): Uint8Array<ArrayBuffer> {
 	let pdf = "%PDF-1.4\n";
 	const offsets: number[] = [];
 	for (const [i, body] of objects.entries()) {
