@@ -34,6 +34,10 @@ interface DemoTranscriptRow {
 	message: LhViewMessage;
 	/** Only a genuine current transcript row can back entry actions. */
 	index?: number;
+	/** The live owner can be kept outside the normal history window. */
+	liveDemo?: true;
+	/** A running demo keeps this render anchor even when its source is replaying. */
+	replayAnchor?: true;
 }
 
 /** A short-lived render anchor for running demos only. The session's projected
@@ -52,7 +56,9 @@ export function useDemoTranscriptRows(messages: readonly LhViewMessage[], replay
 		});
 	}, [target]);
 
-	let rows: DemoTranscriptRow[] = messages.map((message, index) => ({ message, index }));
+	let rows: DemoTranscriptRow[] = messages.map((message, index) => ({
+		message, index, liveDemo: target && open.get(message.id) === target ? true : undefined,
+	}));
 	const old = previous.current;
 	if (target && old?.target === target && replayDemoIds.length && open.size) {
 		const keep = new Set(replayDemoIds.filter(id => open.get(id) === target));
@@ -75,7 +81,7 @@ export function useDemoTranscriptRows(messages: readonly LhViewMessage[], replay
 				}
 			}
 			const slot = at ?? ordinary.length;
-			const row = held.get(message.id) ?? { message };
+			const row: DemoTranscriptRow = { ...held.get(message.id) ?? { message }, replayAnchor: true };
 			const group = inserts.get(slot);
 			if (group) group.push(row);
 			else inserts.set(slot, [row]);
