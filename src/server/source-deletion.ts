@@ -173,12 +173,17 @@ export async function deleteFolderWithSessions(folderId: string, mode: ChatDelet
 			const scope = requireFolderDeletionScope(directory, folderId, expected);
 			requireFolderScopesUnchanged(withoutTree(directory, scope));
 			return pluginPurge ? protectFolderScope(folderId, scope) : undefined;
-		}, (plans, reservation, report) => {
+		}, (plans, reservation, report, jobs) => {
 			// Reload the state to preserve unrelated moves/renames during hooks.
 			const next = withoutTree(sourceDirectory.read(), expected);
 			const preserveIds = new Set(plans.filter(({ chat }) => hasNoBoundRecord(chat)).map(({ chat }) => chat.id));
 			markGraphDeletion(report, () => deleteSourcesTraces(stores, new Set(expected.chatIds), mode, preserveIds));
-			for (const { chat, entry } of plans) deleteReservedChatRecord(chat, reservation, entry);
+			for (const { chat, entry } of plans) {
+				// A synchronous cleanup listener can start a job for a later chat.
+				const work = runningWorkBlocker(chat.id, jobs);
+				if (work) throw new ChatDeletionError(work.message, work.status, work.code, chat.id, work.jobIds, report);
+				deleteReservedChatRecord(chat, reservation, entry, jobs);
+			}
 			stores.sourceOrganizationStore.write(next.organization);
 			return { ...sourceDirectory.read(), graphRevision: graphRevision(), deletedChatIds: expected.chatIds, report };
 		});

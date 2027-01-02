@@ -1,6 +1,7 @@
 import { closeLiveAcpSession } from "../agent/antigravity/acp-agent.ts";
 import { abortExtraction, abortGraphChatExtraction, clearExtractionError, isChatExtractionRunning } from "../agent/subagents/extraction.ts";
 import { isJobLive } from "../agent/subagents/aborts.ts";
+import type { JobStore } from "../core/ports.ts";
 import type { SavedChatRecord } from "../core/contracts.ts";
 import { deleteChatTraces, type ChatDeleteMode, type ChatDeletionStats } from "../core/graph-deletion.ts";
 import { hasNoBoundRecord, isNativeSessionKind } from "../core/session-kinds.ts";
@@ -39,10 +40,12 @@ export class ChatDeletionError extends Error {
 		public readonly chatId?: string, public readonly jobIds?: string[], public readonly report?: DeletionReport) { super(message); }
 }
 
-export function runningWorkBlocker(chatId: string): ChatDeletionError | null {
+type DeletionJobs = Pick<JobStore, "listJobs" | "deleteJobsForChat">;
+
+export function runningWorkBlocker(chatId: string, jobs: Pick<JobStore, "listJobs"> = stores.jobStore): ChatDeletionError | null {
 	if (isTurnRunning(chatId)) return new ChatDeletionError("A turn is running in this session — try again when it finishes", 409, "turn_in_flight", chatId, []);
 	// A legacy terminal result waiting for delivery is not running computation.
-	const runningJobs = stores.jobStore.listJobs(chatId).filter(job => job.status === "running" && (!job.result || isJobLive(job.id)));
+	const runningJobs = jobs.listJobs(chatId).filter(job => job.status === "running" && (!job.result || isJobLive(job.id)));
 	return runningJobs.length ? new ChatDeletionError("Background jobs are still running in this session — try again when they finish", 409,
 		"jobs_running", chatId, runningJobs.map(job => job.id)) : null;
 }
@@ -95,19 +98,19 @@ function withRecordLocks<T>(ids: readonly string[], signal: AbortSignal, run: ()
 export async function deleteReservedChats<T>(
 	chatIds: readonly string[], mode: ChatDeleteMode,
 	beforeEffects: (pluginPurge: boolean) => (() => void) | undefined,
-	finish: (plans: readonly DeletePlan[], reservation: ChatDeletionReservation, report: DeletionReport) => T,
+	finish: (plans: readonly DeletePlan[], reservation: ChatDeletionReservation, report: DeletionReport, jobs: DeletionJobs) => T,
 ): Promise<T> {
 	const reservation = requireDeletionReservation(chatIds);
 	const report = deletionReport(chatIds);
 	let releaseScope: (() => void) | undefined;
 	try {
-		const chats = chatIds.map(id => {
+		const chats = stores.jobStore.withDeletionJobs(chatIds, jobs => chatIds.map(id => {
 			const chat = stores.chatStore.getChat(id);
 			if (!chat) throw notFound(id);
-			const work = runningWorkBlocker(id);
+			const work = runningWorkBlocker(id, jobs);
 			if (work) throw work;
 			return chat;
-		});
+		}));
 		// Latch Graph transport cancellation in the reservation's synchronous
 		// step, even if a later awaited binding preflight refuses deletion.
 		for (const id of chatIds) abortGraphChatExtraction(id);
@@ -135,12 +138,28 @@ export async function deleteReservedChats<T>(
 			// Check again after record-lock waits. The scope recheck and taking
 			// the guard are synchronous and precede every destructive effect.
 			releaseScope = beforeEffects(purges.length > 0);
-			for (const plan of plans) {
-				plan.chat = requireCurrent(reservation, plan);
-				const work = runningWorkBlocker(plan.chat.id);
-				if (work) throw work;
-				if (isChatExtractionRunning(plan.chat.id)) throw extractionWindingDown(plan.chat.id);
-			}
+			const checkPlans = (jobs: DeletionJobs) => {
+				for (const plan of plans) {
+					plan.chat = requireCurrent(reservation, plan);
+					const work = runningWorkBlocker(plan.chat.id, jobs);
+					if (work) throw work;
+					if (isChatExtractionRunning(plan.chat.id)) throw extractionWindingDown(plan.chat.id);
+				}
+			};
+			const finishBatch = (jobs: DeletionJobs) => {
+				try { return finish(plans, reservation, report, jobs); }
+				catch (error) {
+					if (error instanceof ChatDeletionError) throw error;
+					throw deletionIoFailure(error, report);
+				}
+			};
+			// A synchronous finish can reuse the checked inventory. Plugin hooks
+			// may await, so they never share a pre-hook inventory with that finish.
+			if (!purges.length) return stores.jobStore.withDeletionJobs(chatIds, jobs => {
+				checkPlans(jobs);
+				return finishBatch(jobs);
+			});
+			stores.jobStore.withDeletionJobs(chatIds, checkPlans);
 			try {
 				// Fail closed for the whole set before the first invalidation.
 				const checked = new Set<string>();
@@ -176,16 +195,21 @@ export async function deleteReservedChats<T>(
 					requireActive();
 					entry.purge = "completed";
 				}
-				// Only hooks yield in this block. Without them the fresh
-				// pre-effect reads above are still current for the sync finish.
-				if (purges.length) for (const plan of plans) plan.chat = requirePurge(plan);
+				for (const plan of plans) plan.chat = requirePurge(plan);
 			} catch (error) {
 				console.error("[deletion] plugin record purge could not finish:", error);
 				throw new ChatDeletionError("Could not remove all selected record traces. The sessions were kept; some traces may already have been removed. Try again.",
 					500, "purge_failed", undefined, undefined, report);
 			}
-			try { return finish(plans, reservation, report); }
-			catch (error) { throw deletionIoFailure(error, report); }
+			return stores.jobStore.withDeletionJobs(chatIds, jobs => {
+				// Hooks have yielded. Detect any newly busy peer before the
+				// first host-side deletion and preserve the completed purge report.
+				for (const { chat } of plans) {
+					const work = runningWorkBlocker(chat.id, jobs);
+					if (work) throw new ChatDeletionError(work.message, work.status, work.code, chat.id, work.jobIds, report);
+				}
+				return finishBatch(jobs);
+			});
 		});
 	} catch (error) {
 		if (error instanceof DOMException && error.name === "AbortError") throw bindingUnavailable(chatIds[0] ?? "");
@@ -211,7 +235,8 @@ export function markGraphDeletion<T>(report: DeletionReport, mutate: () => T): T
 
 /** The sync block ends with the actual chat unlink. Track completed unlinks
  * even if a later chat or the organization write fails. */
-export function deleteReservedChatRecord(chat: SavedChatRecord, reservation: ChatDeletionReservation, entry: ChatDeletionEntry): number {
+export function deleteReservedChatRecord(chat: SavedChatRecord, reservation: ChatDeletionReservation, entry: ChatDeletionEntry,
+	jobs: Pick<JobStore, "deleteJobsForChat"> = stores.jobStore): number {
 	const requireActive = () => reservation.requireActive(chat.id);
 	requireActive();
 	if (entry.coverage.status === "not_attempted") {
@@ -221,7 +246,7 @@ export function deleteReservedChatRecord(chat: SavedChatRecord, reservation: Cha
 		entry.coverage = { status: cleanup.skipped.length ? "possibly_partial" : "completed", ...cleanup };
 	}
 	requireActive();
-	const jobsRemoved = stores.jobStore.deleteJobsForChat(chat.id);
+	const jobsRemoved = jobs.deleteJobsForChat(chat.id);
 	if (!stores.chatStore.deleteChat(chat.id)) {
 		entry.source = "delete_failed";
 		throw new Error("Could not remove the selected session record");
