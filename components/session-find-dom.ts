@@ -40,6 +40,14 @@ function hidden(element: Element, style: CSSStyleDeclaration | null): boolean {
 			|| style.visibility === "collapse" || style.opacity === "0" || style.contentVisibility === "hidden");
 }
 
+function isBlockBoundary(element: Element, style: CSSStyleDeclaration | null): boolean {
+	// Safari's transcript fallback blockifies inline math's inner flow for
+	// layout. It must not split prose in either the scan or its cache units.
+	return !!style && BLOCK_DISPLAYS.has(style.display) && !element.matches(
+		".lh-transcript-column :not(.katex-display) > .katex > .katex-html, .lh-transcript-column .lh-nobreak > .lh-nobreak-flow",
+	);
+}
+
 function displayedRoot(root: Element): boolean {
 	for (let element: Element | null = root; element; element = element.parentElement) {
 		if (hidden(element, styleOf(element))) return false;
@@ -86,7 +94,8 @@ function* displayRuns(root: Element): Generator<void, DisplayRun[]> {
 		const style = styleOf(element);
 		if (hidden(element, style)) return;
 		if (element.tagName === "BR") { flush(); return; }
-		const block = !!style && BLOCK_DISPLAYS.has(style.display);
+		const block = isBlockBoundary(element, style);
+		// Without a CSS OM (test DOMs), only pre-family tags keep literal whitespace.
 		const whiteSpace = style?.whiteSpace ?? (element.matches("pre, listing, plaintext") ? "pre" : "normal");
 		if (block) flush();
 		for (const child of element.childNodes) {
@@ -169,7 +178,7 @@ function searchUnits(scope: HTMLElement): Element[] {
 			const style = styleOf(child);
 			if (hidden(child, style)) continue;
 			// A flex group can be split only at actual block boundaries.
-			if (!style || !BLOCK_DISPLAYS.has(style.display)) return [root];
+			if (!isBlockBoundary(child, style)) return [root];
 			children.push(child);
 		}
 		return children.flatMap(split);
