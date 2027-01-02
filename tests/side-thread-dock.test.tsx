@@ -22,7 +22,7 @@ for (const [mode, selector, messages] of [
 ] as const) test(`Mod+J positions, focuses and reopens the side question when ${mode} owns the dock`, async () => {
 	const modeKey = "lh:side-thread-mode";
 	const storage = new Map<string, string>();
-	const shellSelector = "[data-attachment-composer]";
+	const shellSelector = "[data-dock-viewport]";
 	const rect = (left: number, top: number, width: number, height: number) => ({
 		x: left, y: top, left, top, width, height, right: left + width, bottom: top + height, toJSON() {},
 	});
@@ -55,6 +55,7 @@ for (const [mode, selector, messages] of [
 				Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
 			}
 			proto.getBoundingClientRect = function () {
+				if (this.matches("[data-page-main-body]")) return rect(0, 60, 900, 640);
 				if (this.matches(shellSelector)) return shell;
 				if (this.matches('[data-testid="side-conversation-button"]')) return entryRect;
 				if (this.firstElementChild?.matches('[data-testid="composer"]')) return rect(161, 500, 558, 100);
@@ -102,12 +103,12 @@ for (const [mode, selector, messages] of [
 		const input = popover?.querySelector('[data-testid="side-thread-input"]');
 		assert.ok(popover && input);
 		assert.equal(f.document.activeElement, input);
-		assert.equal(popover.style.left, mode === "composer" ? "161px" : "160px");
-		assert.equal(popover.style.width, mode === "composer" ? "558px" : "560px");
+		assert.equal(popover.style.top, "68px");
+		assert.equal(popover.style.left, "476px");
+		assert.equal(popover.style.width, "416px");
 		assert.ok(Number.parseFloat(popover.style.maxHeight) >= 150, "enough room above or overlapping the dock to use the editor");
 		if (mode === "quiz") {
-			const inset = window.innerHeight - Number.parseFloat(popover.style.bottom) - Number.parseFloat(popover.style.maxHeight);
-			assert.ok(inset >= 8, "the tall dock's editor has room without starting offscreen");
+			assert.equal(popover.style.maxHeight, "160px", "the tall dock must leave a usable side editor");
 			// Simulate a fold/reflow of the shell while the window and main column stay put.
 			field.focus();
 			const dock = f.document.querySelector(shellSelector)!;
@@ -116,8 +117,8 @@ for (const [mode, selector, messages] of [
 				for (const [report, targets] of reports) if (targets.has(dock)) report([{ target: dock } as ResizeObserverEntry]);
 				await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
 			});
-			assert.equal(popover.style.bottom, `${window.innerHeight - shell.top + 8}px`);
-			assert.equal(popover.style.left, "190px");
+			assert.equal(popover.style.maxHeight, "420px", "a fold releases room up to the 60vh cap");
+			assert.equal(popover.style.left, "476px", "the dock must not move the opening corner");
 			assert.equal(f.document.activeElement, field, "placement updates must not steal focus");
 		} else if (mode === "composer") {
 			const close = popover.querySelector<HTMLElement>('[aria-label="Close side conversation"]')!;
@@ -131,7 +132,7 @@ for (const [mode, selector, messages] of [
 			entryRect = rect(560, 240, 26, 26);
 			await f.render(view("Updated lesson"));
 			assert.equal(f.document.querySelector('[data-testid="side-conversation-button"]'), entry);
-			assert.equal(Number.parseFloat(fromTranscript.style.left), left + 60);
+			assert.equal(Number.parseFloat(fromTranscript.style.left), left, "a moving passage must not move the helper");
 		}
 
 		const click = async (label: string) => {
