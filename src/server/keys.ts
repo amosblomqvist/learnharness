@@ -194,11 +194,6 @@ export function keyValue(id: string): string | undefined {
 	return process.env[id] ?? authStore.authVars()[id];
 }
 
-function ordinaryProviderKeyMissing(provider: string): boolean {
-	const info = AUTH_PROVIDER_KEYS.find((p) => p.id === provider);
-	return !!info && keyValue(info.envVar) === undefined && (info.legacyEnvVar === undefined || keyValue(info.legacyEnvVar) === undefined);
-}
-
 /** Display only: a missing local API key, not engine readiness. Cached
  * subscription and CLI status say nothing about API keys. For custom endpoints
  * use the local authorization binding without installing a catalog entry. */
@@ -230,7 +225,22 @@ export function providerKeyPresent(provider: string): boolean {
 	if (provider === CLAUDE_CODE_PROVIDER) return claudeCodeAvailable();
 	if (provider === ANTIGRAVITY_PROVIDER) return antigravityAvailable();
 	if (isSubscriptionProvider(provider)) return subscriptionConnected(provider);
-	return !ordinaryProviderKeyMissing(provider);
+	const info = AUTH_PROVIDER_KEYS.find((p) => p.id === provider);
+	if (!info) return true;
+	const hasPrimary = keyValue(info.envVar) !== undefined;
+	const hasLegacy = info.legacyEnvVar !== undefined && keyValue(info.legacyEnvVar) !== undefined;
+	if (!hasPrimary && !hasLegacy) return false;
+	// pi-ai reads only process.env. If a key exists in auth.json (hand-added
+	// after boot) but is still missing from process.env, re-run the idempotent
+	// fill-gap so the gate and the engine see the same key.
+	if (
+		envKeysIgnored() ||
+		(hasPrimary && process.env[info.envVar] === undefined) ||
+		(hasLegacy && info.legacyEnvVar !== undefined && process.env[info.legacyEnvVar] === undefined)
+	) {
+		initAuthEnv();
+	}
+	return true;
 }
 
 /**
