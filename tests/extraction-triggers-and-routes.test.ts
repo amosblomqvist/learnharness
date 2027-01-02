@@ -5,16 +5,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFauxCore, createProvider, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
+import { CUSTOM_PROVIDER } from "../src/core/auth-keys.ts";
+import { providerKeyMissing } from "../src/core/settings.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import type { EmissionStats } from "../src/core/graph.ts";
+import type { SessionCoverage } from "../src/server/chats.ts";
 
 // Real route and app composition, with an isolated synthetic data store and
 // no upstream requests. Inference below uses only a locally registered faux
 // provider; the subscription catalog test uses fake desktop IPC.
 const root = mkdtempSync(join(tmpdir(), "lh-extraction-routes-"));
 process.env.LH_DATA_DIR = join(root, "data");
-process.env.LH_AUTH_FILE = join(root, "auth.json");
-writeFileSync(process.env.LH_AUTH_FILE, "{}");
+const authFile = join(root, "auth.json");
+process.env.LH_AUTH_FILE = authFile;
+writeFileSync(authFile, "{}");
 delete process.env.OPENAI_API_KEY;
 const realFetch = globalThis.fetch;
 globalThis.fetch = async () => { throw new Error("Unexpected network in extraction route tests"); };
@@ -23,16 +27,20 @@ after(() => {
 	rmSync(root, { recursive: true, force: true });
 });
 const { POST } = await import("../app/api/graph/coverage/extract/route.ts");
+const { GET: getChatRoute } = await import("../app/api/chats/[id]/route.ts");
+const keysRoute = await import("../app/api/keys/[id]/route.ts");
 const { extraction, sessionCoverage, stores, deleteChatSession, isTurnRunning } = await import("../src/server/index.ts");
 const { createExtractionPipeline, isChatExtractionRunning, extractionStatuses } = await import("../src/agent/subagents/extraction.ts");
 const { folderDeletionScope } = await import("../src/core/session-folders.ts");
 const { subscribe } = await import("../src/core/events.ts");
-const { chatDeletionReserved } = await import("../src/server/chat-deletion-reservation.ts");
+const { chatDeletionReserved, reserveChatDeletion } = await import("../src/server/chat-deletion-reservation.ts");
 const { deleteSources, deleteFolderWithSessions } = await import("../src/server/source-deletion.ts");
 const { sourceDirectory } = await import("../src/server/source-organization.ts");
 const { awaitCompaction, compactionInFlight, kickCompaction } = await import("../src/server/compaction.ts");
 const { piModels } = await import("../src/agent/models.ts");
 const { chatGPTModels } = await import("../src/agent/chatgpt-bridge.ts");
+const { authorizeFixture } = await import("./helpers/custom-provider-auth.ts");
+const { persistCustomAuth } = await import("../src/server/custom-provider-auth.ts");
 
 function assistant(id: string, text: string): LhMessage {
 	return {
@@ -55,6 +63,14 @@ function post(rawBody: string) {
 	}));
 }
 const extract = (chatId: string) => post(JSON.stringify({ chatId }));
+
+async function readCoverage(id: string): Promise<SessionCoverage | null> {
+	const response = await getChatRoute(new Request(`http://localhost/api/chats/${id}`), { params: Promise.resolve({ id }) });
+	assert.equal(response.status, 200);
+	return (await response.json()).coverage;
+}
+
+const openAIKeyParams = { params: Promise.resolve({ id: "OPENAI_API_KEY" }) };
 
 it("validates JSON body, chat existence, and practice kind (400 / 404)", async () => {
 	for (const body of ["{bad json", "null", "[]", '{"chatId":""}']) assert.equal((await post(body)).status, 400);
@@ -86,6 +102,108 @@ it("real readiness refusals return typed 503 before any model run; an empty chat
 	assert.deepEqual(await response.json(), { started: false });
 });
 
+it("a full Graph ring follows local model/key setup without extraction, even after a manual refusal", async (t) => {
+	const start = t.mock.method(extraction, "startExtraction");
+	const run = t.mock.method(extraction, "runExtraction");
+	const version = 1;
+	const graph = { extractionChunkTokens: 500 };
+	stores.settingsStore.writeSettings({ version, graph });
+	const id = chat([assistant("full", "A concept worth extracting. ".repeat(240))]);
+	const record = stores.chatStore.getChat(id);
+	const readGraphAndCoverage = () => [stores.graphStore.readSources(), stores.graphStore.readNodes(), stores.graphStore.readChains(), stores.coverage.read()];
+	const before = readGraphAndCoverage();
+	const initial = await readCoverage(id);
+	assert.ok(initial && initial.uncoveredTokens >= graph.extractionChunkTokens);
+	assert.match(initial.setupHint ?? "", /No model configured/);
+	assert.equal(initial.lastError, null, "this is not failed-run history");
+
+	const models = { cheap: { model: { provider: "openai", id: "fixture-not-in-catalog" } } };
+	stores.settingsStore.writeSettings({ version, graph, models });
+	const keyless = (await readCoverage(id))?.setupHint;
+	assert.match(keyless ?? "", /No OpenAI key is set/);
+	const refused = await extract(id);
+	assert.equal(refused.status, 503);
+	assert.equal((await refused.json()).code, "provider_key_missing");
+	assert.equal((await readCoverage(id))?.setupHint, keyless, "a refused Extract does not dismiss the notice");
+
+	try {
+		writeFileSync(authFile, "{invalid");
+		try {
+			assert.equal((await readCoverage(id))?.setupHint, undefined, "unreadable authorization is not known key absence");
+		} finally { writeFileSync(authFile, "{}"); }
+		assert.equal((await readCoverage(id))?.setupHint, keyless, "a readable empty key store confirms the missing key");
+
+		const bindKey = (name: string) => keysRoute.PUT(new Request(`http://localhost/api/keys/${name}`, {
+			method: "PUT", body: JSON.stringify({ value: "synthetic-test-key-not-a-credential" }),
+		}), { params: Promise.resolve({ id: name }) });
+		assert.equal((await bindKey("ANTHROPIC_API_KEY")).status, 200);
+		assert.equal((await readCoverage(id))?.setupHint, keyless, "an unrelated key cannot dismiss the notice");
+		assert.equal((await bindKey("OPENAI_API_KEY")).status, 200);
+		const ready = await readCoverage(id);
+		assert.equal(ready?.setupHint, undefined, "key presence is enough to dismiss this hint, not proof the model is runnable");
+		assert.equal(ready?.uncoveredTokens, initial.uncoveredTokens);
+		assert.equal(ready?.running, false);
+		assert.equal(ready?.lastError, null);
+		assert.deepEqual(stores.chatStore.getChat(id), record);
+		assert.equal(start.mock.callCount(), 1, "only the explicit manual request attempted a start");
+		assert.equal(run.mock.callCount(), 0, "reads and saves do not trigger automatic extraction");
+		assert.deepEqual(readGraphAndCoverage(), before);
+	} finally {
+		await keysRoute.DELETE(new Request("http://localhost/api/keys/OPENAI_API_KEY", { method: "DELETE" }), openAIKeyParams);
+		await keysRoute.DELETE(new Request("http://localhost/api/keys/ANTHROPIC_API_KEY", { method: "DELETE" }), { params: Promise.resolve({ id: "ANTHROPIC_API_KEY" }) });
+	}
+});
+
+it("only claims a custom API key is missing for a matching API-key binding", async () => {
+	const id = chat([assistant("full", "A concept worth extracting. ".repeat(240))]);
+	const endpoint = { baseUrl: "http://fixture.invalid/v1", authMode: "apiKey" as const, models: [{ id: "fixture" }] };
+	const settings = { version: 1, graph: { extractionChunkTokens: 500 }, models: { cheap: { model: { provider: CUSTOM_PROVIDER.id, id: "fixture" } } } };
+	try {
+		const bound = authorizeFixture(endpoint, "synthetic-test-key-not-a-credential");
+		stores.settingsStore.writeSettings({ ...settings, customProvider: bound });
+		assert.equal((await readCoverage(id))?.setupHint, undefined, "bound key is present");
+		stores.settingsStore.writeSettings({ ...settings, customProvider: { ...bound, baseUrl: "http://other-fixture.invalid/v1" } });
+		assert.equal((await readCoverage(id))?.setupHint, undefined, "binding mismatch is not proof of key absence");
+		stores.settingsStore.writeSettings({ ...settings, customProvider: authorizeFixture(endpoint) });
+		assert.equal((await readCoverage(id))?.setupHint, providerKeyMissing(CUSTOM_PROVIDER.id, ["cheap"]).error);
+		stores.settingsStore.writeSettings({ ...settings, customProvider: authorizeFixture({ ...endpoint, authMode: "keyless" }) });
+		assert.equal((await readCoverage(id))?.setupHint, undefined, "an explicitly keyless endpoint does not need a key");
+	} finally { persistCustomAuth(undefined, undefined); }
+});
+
+it("exposes no setup hint below budget, while starting, on deletion, or with Graph off or unavailable", async () => {
+	const version = 1;
+	const graph = { extractionChunkTokens: 500 };
+	stores.settingsStore.writeSettings({ version, graph });
+	const id = chat([assistant("full", "A concept worth extracting. ".repeat(240))]);
+	assert.equal((await readCoverage(chat()))?.setupHint, undefined);
+	assert.equal((await readCoverage(chat([assistant("full", "Practice prose. ".repeat(600))], "practice")))?.setupHint, undefined);
+	assert.ok((await readCoverage(id))?.setupHint);
+	const uninstalled = stores.chatStore.createChat("Uninstalled Graph-bound session", "fixture:lesson", { shape: "teaching", recordKindId: "graph" });
+	stores.chatStore.saveMessages(uninstalled.id, [assistant("full", "A concept worth extracting. ".repeat(240))]);
+	const unavailable = await readCoverage(uninstalled.id);
+	assert.equal(unavailable?.record?.available, false);
+	assert.equal(unavailable?.setupHint, undefined);
+	const reserved = reserveChatDeletion([id]);
+	assert.ok(reserved);
+	try { assert.equal((await readCoverage(id))?.setupHint, undefined); }
+	finally { reserved.release(); }
+
+	const gate = Promise.withResolvers<void>();
+	const start = createExtractionPipeline({ ...stores, prepareStages: () => gate.promise }).startExtraction(id);
+	try {
+		const queued = await readCoverage(id);
+		assert.equal(queued?.running, true);
+		assert.equal(queued?.setupHint, undefined);
+	} finally {
+		gate.resolve();
+		await assert.rejects(start, { name: "ModelsNotConfiguredError" });
+	}
+	assert.ok((await readCoverage(id))?.setupHint);
+	stores.settingsStore.writeSettings({ version, graph: { ...graph, enabled: false } });
+	assert.equal((await readCoverage(id))?.setupHint, undefined);
+});
+
 it("refreshes a cold subscription catalog before checking connection/model readiness", async () => {
 	const send = Object.getOwnPropertyDescriptor(process, "send");
 	const connected = Object.getOwnPropertyDescriptor(process, "connected");
@@ -111,14 +229,17 @@ it("refreshes a cold subscription catalog before checking connection/model readi
 	} });
 	try {
 		assert.equal(chatGPTModels().length, 0);
-		stores.settingsStore.writeSettings({ version: 1, models: { cheap: { model: { provider: "chatgpt", id: "not-offered" } } } });
-		const id = chat();
+		stores.settingsStore.writeSettings({ version: 1, graph: { extractionChunkTokens: 500 }, models: { cheap: { model: { provider: "chatgpt", id: "not-offered" } } } });
+		const id = chat([assistant("full", "A concept worth extracting. ".repeat(240))]);
+		assert.equal((await readCoverage(id))?.setupHint, undefined, "a cold subscription is not a missing API key");
+		assert.deepEqual(operations, [], "reading local setup makes no IPC request or catalog discovery");
 		const response = await extract(id);
 		assert.equal(response.status, 503);
 		assert.equal((await response.json()).code, "model_unavailable", "connected but absent model is not a missing key");
 		assert.deepEqual(operations, ["models"]);
 		assert.ok(chatGPTModels().some((model) => model.id === offered.id));
 		assert.match((await sessionCoverage(id))?.lastError ?? "", /model is unavailable/i);
+		assert.equal((await readCoverage(id))?.setupHint, undefined, "cached sign-in is not a verdict on this model");
 		assert.equal((await sessionCoverage(id))?.running, false);
 	} finally {
 		if (oldMarker === undefined) delete process.env.LH_DESKTOP_SERVER; else process.env.LH_DESKTOP_SERVER = oldMarker;

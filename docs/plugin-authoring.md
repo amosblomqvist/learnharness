@@ -1104,21 +1104,27 @@ Registration itself opens nothing. `open()` captures the current page synchronou
 `open(surfaceTarget)` requires the exact live target. Reopening on the same live page
 reuses the instance. Explicitly opening a pinned instance, including a restored pin,
 selects its tab and requests that the right panel show. The usual narrow-width
-suppression still applies. `presentation` defaults to `"floating"`; `"surface"` starts
-as a full-page cover with a Pin control only if `dockable: true` and a matching right panel
-is available. Its `background` is `"dimmed"` by default, or `"opaque"` as with
-`openSurface`; the option does not change floating or pinned presentation. A cover that
-was left pinned returns pinned and Unpin brings back the cover. An unpinned cover does
-not reopen. A floating window returns at the saved position and size, fitted to the
-current viewport. Restored layout does not take focus.
+suppression still applies. With no saved layout for this window on the page, an explicit
+open uses the learner's last Pin/Unpin choice for that registration, even in a different
+session. If it can't open docked, it opens in its declared `presentation` without
+changing the choice. `presentation` defaults to `"floating"`; `"surface"` is a full-page
+cover. The Pin control is offered only for `dockable: true` with a matching right panel.
+The cover's `background` is `"dimmed"` by default, or `"opaque"` as with `openSurface`;
+it does not change floating or pinned presentation. A cover that was left pinned returns
+pinned, and Unpin brings back the cover. An unpinned cover does not reopen on its own.
+A floating window returns at the saved position and size, fitted to the current viewport.
+Restored layout does not take focus.
 
 Use `close(target?)` to close and forget the exact opening without selecting or revealing
 its tab, including one that restored without an `open()` call. Like `open()`, it captures
 the current page when no target is supplied and throws for an expired explicit target.
 If there is no opening for that registration on the live page, it does nothing.
+A closed window stays closed on return to the page. Closing doesn't change the
+Pin/Unpin choice, which is kept in browser storage like Side Questions (on desktop,
+it lasts until the app quits).
 
-Only placement and layout survive navigation or app restart. Each return mounts
-fresh content and a fresh `context.signal`. To keep plugin data or drafts, use your own
+Only the page's window layout survives app restart. Each return mounts fresh
+content and a fresh `context.signal`. To keep plugin data or drafts, use your own
 plugin storage. Existing `ctx.ui.openSurface` and `ctx.ui.openFloatingWindow` calls do
 not gain persistence, even with `dockable: true`. `registerSidePanel` is still the
 simpler choice for content that should always be a side tab. Plugins supporting older
@@ -1129,9 +1135,11 @@ See the [page-window contract](plugin-session-extension-contract.md#registered-p
 #### Right panel
 
 The nonmodal right-hand split is shared with docked native Side Questions.
-The page reflows beside it; the learner controls the width. Multiple entries have tabs;
-only the active one is interactive, and switching tabs or hiding the whole panel keeps
-its live content mounted for that visit.
+The page reflows beside it; the learner controls the width. Multiple entries have tabs,
+and the learner can drag a tab to split the panel into several side by side. Each shows
+its active tab, and only shown tabs are interactive. Switching or moving tabs, or hiding
+the whole panel, keeps live content mounted for that visit, so size content to its
+container rather than to the window.
 
 - **Registered (recommended for ordinary panels):** `ctx.registerSidePanel({id, title, mount})`
   during activation gives the host a factory with a stable identity. Registration alone
@@ -1515,11 +1523,18 @@ identify that batch's members. Both views are unfiltered: learner turns, assista
 text, thinking and tool calls, tool results, and host markers.
 
 For selected practice, the problem owner's record can also read
-`batch.context.practiceConclusions`. It lists only accepted conclusions whose result is
-in this batch. Each entry links the validated conclusion input to its saved problem and
-ordered attempt markers, using indexes into `batch.context.messages`. A referenced
-problem or attempt can already be covered; it is not delivered or credited again. A
-record from another plugin still receives the full raw context but not this typed relation.
+`batch.context.practiceProblems`. It lists every selected problem of the owner that the
+host accepted in the captured session, in saved order. Each entry has the saved problem,
+the accepted attempts and, once the problem is over, an `end` that is either `"concluded"`
+with the validated conclusion or `"dismissed"` with the dismissal's message. All indexes
+refer to `batch.context.messages`. Every batch in a run gets the same list, including
+problems from earlier batches and one that is still open; use `batchMessageIndexes` to see
+what is new. A listed message can already be covered; it is not delivered or credited
+again. The list is absent when there is none, and a record from another plugin receives
+the full raw context but not this list. Read selected
+poses, attempts, conclusions and dismissals from this list, not from raw markers. Any of
+the owner's that are not listed do not count in this capture. That includes one the host
+accepted when it was saved, if a later message has since made it ambiguous.
 
 After an authorized `extract` returns, the host atomically checkpoints only that
 batch's members. Context is not covered by being read. The record write and the host
@@ -1527,7 +1542,8 @@ checkpoint are separate; delivery is at-least-once, with the same `batchId` for 
 same members, so make writes idempotent by `batchId`. Editing a saved message reopens
 its coverage. A change to the captured transcript prefix revokes the run, even if
 restored. An ordinary suffix append or a metadata-only update does not revoke the run;
-a malformed append that makes the owner's captured practice evidence ambiguous does.
+a malformed append that changes which of the owner's problems, attempts, conclusions or
+dismissals the host accepts from the captured prefix does.
 The host runs extraction
 batches and purge hooks for one record kind one at a time across sessions; different
 record kinds can run independently. `batch.signal` aborts on revocation, including
