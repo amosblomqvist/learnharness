@@ -29,7 +29,7 @@ import { HostDialog } from "@/components/host-dialog";
 import { findCurrentSurfaceBoundary, requireSurfaceBoundary, type SurfaceBoundary } from "./plugin-surface-targets";
 import { PluginSurface } from "./plugin-surface-shell";
 import { PluginFloatingWindow } from "./plugin-floating-window";
-import { PluginSideQuestion, SIDE_QUESTION_TITLE, validateSideQuestion } from "./plugin-side-question";
+import { PluginSideQuestion, SIDE_BUTTON_TRANSITION, SIDE_QUESTION_TITLE, validateSideQuestion } from "./plugin-side-question";
 import type { FloatingFrame } from "./floating-window-geometry";
 import type { PanelIntent } from "./right-panel-layout";
 import type { RegisteredPageWindowSource } from "./plugin-manager";
@@ -296,7 +296,7 @@ export function createPluginUiStore() {
 						return <PluginFloatingWindow title={title} pluginId={pluginId} boundary={boundary} opener={opener} dock={runtime.dock} requestClose={runtime.closePageWidget!}
 							signal={runtime.signal} beforeDispose={beforeDispose} anchor={anchor}>{(startDrag, docked) => <PluginSideQuestion {...side} title={title} anchor={anchor!} signal={runtime.signal} finishBeforeClose={finishSideRecording}
 								startDrag={startDrag} docked={docked} close={runtime.closePageWidget!} report={runtime.report}
-								pin={runtime.dock ? <PageWidgetPin title={title} dock={runtime.dock} /> : null} />}</PluginFloatingWindow>;
+								pin={runtime.dock ? <PageWidgetPin title={title} dock={runtime.dock} className={SIDE_BUTTON_TRANSITION} /> : null} />}</PluginFloatingWindow>;
 					}
 					const content = <PluginContent content={props.content} runtime={runtime} className="h-full w-full" />;
 					const common = { title: props.title, pluginId, viewId: registered?.viewId, boundary, opener, dock: runtime.dock, requestClose: runtime.closePageWidget! };

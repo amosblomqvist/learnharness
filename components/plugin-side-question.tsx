@@ -11,6 +11,8 @@ import { Button } from "./ui/button";
 import { SideThreadBody } from "./side-thread";
 
 export const SIDE_QUESTION_TITLE = "Side question";
+/** Not Button's transition-all: it animates visibility, so the buttons couldn't take focus as the window appears. */
+export const SIDE_BUTTON_TRANSITION = "transition-[color,background-color,border-color,opacity,box-shadow]";
 const INPUT = '[data-testid="side-thread-input"]';
 const CONTROLS = `[data-testid="side-retry"], [data-side-action]:not([aria-disabled="true"]), ${INPUT}, [aria-label="Stop side answer"]`;
 
@@ -130,8 +132,7 @@ export function PluginSideQuestion({ title, messages, answering = false, partial
 		onStop={() => run(onStop, report)} onClose={close} onExpand={() => {}} onFloat={() => {}}
 		onDragStart={startDrag} docked={docked} pin={pin}
 		inputActions={actions.length > 0 && <div className="flex flex-wrap gap-1.5">{actions.map(action => <Button key={action.key} type="button" data-side-action="" variant="outline" size="xs"
-			// Not transition-all: it animates visibility, so Tab couldn't reach these as the window appears.
-			className="font-ui transition-[color,background-color,border-color,opacity,box-shadow] aria-disabled:opacity-50"
+			className={`font-ui ${SIDE_BUTTON_TRANSITION} aria-disabled:opacity-50`}
 			// Not natively disabled: losing focus would send the next Escape to the page below.
 			title={action.title} aria-disabled={action.disabled || undefined} onClick={() => { if (!action.disabled) run(action.onSelect, report); }}>{action.label}</Button>)}</div>} /></div></KeepFocus>;
 }

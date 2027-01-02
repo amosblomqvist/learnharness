@@ -219,9 +219,8 @@ export function createDockablePageWidget({ boundary, target, original, signal, o
 export type DockablePageWidget = NonNullable<ReturnType<typeof createDockablePageWidget>>;
 export const useWidgetDocked = (dock?: DockablePageWidget) => useSyncExternalStore(dock?.subscribe ?? subscribeEmpty, dock?.getSnapshot ?? off, off);
 
-export function PageWidgetPin({ dock, title, corner = false }: { dock: DockablePageWidget; title: string; corner?: boolean }) {
+export function PageWidgetPin({ dock, title, corner = false, className }: { dock: DockablePageWidget; title: string; corner?: boolean; className?: string }) {
 	const available = useSyncExternalStore(dock.subscribeCapacity, dock.available, off);
-	// In a window, don't inherit transition-all's animated visibility: the pin couldn't take focus as the window appears.
 	return <FloatingPinButton preserveFocus unavailable={!available} label={`Pin ${title} to right panel`} title={available ? "Pin to side" : "Not enough room for the right panel"}
-		data-page-widget-pin="" data-page-surface-corner-pin={corner ? "" : undefined} className={corner ? "absolute top-2 z-10" : "transition-[color,background-color,border-color,opacity,box-shadow]"} onClick={dock.pin} />;
+		data-page-widget-pin="" data-page-surface-corner-pin={corner ? "" : undefined} className={corner ? "absolute top-2 z-10" : className} onClick={dock.pin} />;
 }
