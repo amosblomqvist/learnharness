@@ -125,7 +125,7 @@ handlers or focus overrides are installed.
 | Standard composer | `mountStandardComposer`; independent state, linked local model/thinking, real optional dictation |
 | Buttons | `mountButton`; all 6 non-custom variants, all 8 sizes, icon titles, disabled and manually completable async callback; `mountBadge` with neutral and three custom colors |
 | Settings rows | `mountSettingsRows`; toggle, text, dropdown, number, slider, descriptions, validation and disabled example |
-| Standalone controls | `mountToggle`, `mountSelect`, `mountSlider`, `mountSegmentedControl`, `mountCheckbox`, `mountInput`, `mountTextarea`, `mountDisclosure`; local accepted/rejected values, disabled controls and focus |
+| Standalone controls | `mountToggle`, `mountSelect`, `mountSlider`, `mountSegmentedControl`, `mountCheckbox`, `mountInput`, `mountTextarea`, `mountMarkdownEditor` (where the app has it), `mountDisclosure`; local accepted/rejected values, disabled controls and focus |
 | Options and confidence | `mountOptionList`, `mountAnsweredOptions`, `mountConfidencePicker`, `mountConfidenceReadout`; selection/feedback paint, independently controlled values |
 | Markdown | `mountMarkdown`; prose/list, TypeScript code, table, inline/display math, Mermaid |
 | Directory / tree | `mountTree`; occurrence-local selection, host navigation, rich draft lifetime, metadata and caller-owned horizontal scrolling |

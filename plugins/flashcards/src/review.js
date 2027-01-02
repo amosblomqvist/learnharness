@@ -140,7 +140,7 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
         };
         revealButton = control(actions, "Reveal answer", () => revealAction?.(), cs, "Space", { variant: "outline" });
       }
-      const retry = (parent, cs) => button(parent, "Retry next card", nextReview, cs);
+      const retry = (parent, cs, action = nextReview) => button(parent, "Retry next card", action, cs);
       async function nextReview() {
         if (content.signal.aborted) return;
         const pending = reset();
@@ -168,7 +168,10 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
           const failed = cause => {
             if (cs.aborted) return;
             error.textContent = message(cause);
-            if (!retryButton) retryButton = retry(footer, cs);
+            if (!retryButton) retryButton = retry(footer, cs, () => {
+              if (ratingBusy || cs.aborted) return;
+              return nextReview();
+            });
           };
           revealAction = async () => {
             if (revealBusy || revealed || cs.aborted) return;
@@ -188,6 +191,7 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
                 focusOwned();
                 ratingBusy = true;
                 ratingButtons.forEach(handle => handle.update({ disabled: true }));
+                retryButton?.update({ disabled: true });
                 if (!requests.has(rating)) requests.set(rating, uuid());
                 let accepted = false;
                 try {
@@ -200,14 +204,17 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
                   return;
                 } finally {
                   ratingBusy = false;
-                  if (!cs.aborted && !accepted) ratingButtons.forEach(handle => handle.update({ disabled: false }));
+                  if (!cs.aborted && !accepted) {
+                    ratingButtons.forEach(handle => handle.update({ disabled: false }));
+                    retryButton?.update({ disabled: false });
+                  }
                 }
                 // Refresh is independent of whether this surface still exists.
                 try { void Promise.resolve(onRated?.()).catch(() => {}); } catch { /* A refresh cannot undo an accepted grade. */ }
                 if (!cs.aborted) await nextReview();
               };
               ratings.forEach((label, index) => ratingButtons.push(control(actions, `${label} · ${interval(result.intervals[index + 1])}`, () => rateAction?.(index + 1), cs, String(index + 1), ratingOptions(label))));
-              sideQuestions.mountAction(card, ticket, cs);
+              sideQuestions.mountAction(card, { ...ticket, answer: result.answer }, cs);
             } catch (cause) { failed(cause); }
             finally {
               revealBusy = false;

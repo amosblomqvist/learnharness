@@ -5,7 +5,7 @@
  * local servers work via a placeholder key resolved at request time.
  */
 
-import { createProvider, type Api, type Model, type Provider } from "@earendil-works/pi-ai";
+import { createProvider, type Api, type Model, type Provider, type ThinkingLevel, type ThinkingLevelMap } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { configureProviderSource, piModels } from "../agent/models.ts";
 import { readSettings } from "../store/settings.ts";
@@ -18,6 +18,7 @@ import {
 	CUSTOM_MODEL_DEFAULT_MAX_TOKENS,
 	customProviderUsable,
 	normalizeBaseUrl,
+	parseThinkingLevels,
 	type CustomModel,
 	type CustomModelOverride,
 } from "../core/settings.ts";
@@ -57,6 +58,18 @@ export function customProviderAvailable(): boolean {
 	return piModels().getProvider(CUSTOM_PROVIDER.id) !== undefined;
 }
 
+/** Pi's level map for what an endpoint accepts. Each listed level is sent under
+ *  its own name, and null hides a level. Pi offers xhigh and max only when a
+ *  map names them. Without a list, Pi's standard levels stay. */
+function levelMap(levels: CustomModel["thinkingLevels"], canTurnOff: boolean | undefined): ThinkingLevelMap {
+	const map: ThinkingLevelMap = levels ? { minimal: null, low: null, medium: null, high: null, xhigh: null, max: null } : {};
+	for (const level of levels ?? []) map[level] = level;
+	if (canTurnOff) map.off = "none";
+	// Keep Off when it is the only choice, because the picker needs one.
+	else if (canTurnOff === false && levels?.length !== 0) map.off = null;
+	return map;
+}
+
 /** Map a discovered model to a pi-ai entry: image→input, reasoning→thinking
  *  levels, context/maxTokens→limits. Resolution ladder (owner, 2026-10-27):
  *  the user's pin wins, then the endpoint's own metadata, then the compiled
@@ -68,6 +81,9 @@ function toPiModel(
 	overrides: Record<string, CustomModelOverride>,
 ): Model<Api> {
 	const pin = overrides[model.id];
+	const levels = pin?.thinkingLevels?.filter((level) => level !== "off") ?? model.thinkingLevels;
+	// A levels pin without "off" still keeps Off hidden for a model that always thinks.
+	const canTurnOff = pin?.thinkingLevels ? pin.thinkingLevels.includes("off") || (model.canTurnOff === false ? false : undefined) : model.canTurnOff;
 	return {
 		id: model.id,
 		name: model.id,
@@ -75,16 +91,37 @@ function toPiModel(
 		provider: CUSTOM_PROVIDER.id,
 		baseUrl,
 		// Pin wins; else detected from the endpoint's metadata (see
-		// detectReasoning). true makes pi-ai offer the standard levels and send
-		// reasoning_effort on the wire; no thinkingLevelMap → the default
-		// off/minimal/low/medium/high set.
-		reasoning: pin?.reasoning ?? Boolean(model.reasoning),
+		// detectReasoning). true makes pi-ai send reasoning_effort on the wire;
+		// an empty thinkingLevelMap → the default off/minimal/low/medium/high set.
+		reasoning: pin?.reasoning ?? Boolean(pin?.thinkingLevels ?? model.reasoning),
+		thinkingLevelMap: levelMap(levels, canTurnOff),
 		input: model.image ? ["text", "image"] : ["text"],
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		contextWindow: pin?.context ?? model.context ?? CUSTOM_MODEL_DEFAULT_CONTEXT_WINDOW,
 		maxTokens: pin?.maxTokens ?? model.maxTokens ?? CUSTOM_MODEL_DEFAULT_MAX_TOKENS,
 		type: "chat",
 	};
+}
+
+/** Pi does not expose its resolved Chat Completions compatibility flags.
+ *  Mirror only the custom-URL cases that affect the Off label, not the payload.
+ *  Keep in step with pi-ai's detectCompat; Pi still owns all request formatting. */
+function piUsesNativeOff(url: string): boolean {
+	return url.toLowerCase().includes("deepseek.com") ||
+		/openrouter\.ai|api\.z\.ai|open\.bigmodel\.cn|api\.together\.(ai|xyz)|api\.ant-ling\.com/.test(url);
+}
+
+function piOmitsGenericEffort(url: string): boolean {
+	return /api\.x\.ai|api\.moonshot\.|gateway\.ai\.cloudflare\.com|integrate\.api\.nvidia\.com/.test(url);
+}
+
+/** Does Off leave thinking to the custom server instead of sending a control? */
+export function offUsesServerDefault(model: Model<Api>): boolean {
+	if (model.provider !== CUSTOM_PROVIDER.id) return false;
+	if (!model.reasoning) return true;
+	const off = model.thinkingLevelMap?.off;
+	if (off === null || piUsesNativeOff(model.baseUrl)) return false;
+	return off === undefined || piOmitsGenericEffort(model.baseUrl);
 }
 
 /** Build an OpenAI-compatible provider from parts. baseUrl must be normalized. */
@@ -191,16 +228,71 @@ function detectImage(row: Record<string, unknown>): boolean {
 	return false;
 }
 
+/** Where servers list a model's effort levels in a /models row. To support a
+ *  new format, add its path. `reasoning_options` differs in shape and is read
+ *  in detectEfforts. */
+const EFFORT_PATHS = [
+	["reasoning", "supported_efforts"], // OpenRouter, Requesty, Hugging Face, NanoGPT, llama-swap
+	["reasoning", "efforts"], // Splash
+	["effort", "supported_levels"], // DeepSeek
+	["thinking_levels"], // 9Router
+	["reasoning_parameters", "efforts"], // Synthetic
+	["capabilities", "reasoning", "effort"], // OpenCode Zen
+	["model_spec", "capabilities", "reasoningEffortOptions"], // Venice
+] as const;
+
+function readEfforts(value: unknown): { levels: ThinkingLevel[]; none: boolean } | undefined {
+	if (!Array.isArray(value)) return undefined;
+	const levels = parseThinkingLevels(value).filter((level) => level !== "off");
+	const none = value.some((name) => typeof name === "string" && name.trim().toLowerCase() === "none");
+	// An explicit none-only list is meaningful; a list of unknown names isn't.
+	return levels.length || none ? { levels, none } : undefined;
+}
+
+/** The first usable effort list in a /models row. */
+function detectEfforts(row: Record<string, unknown>): ReturnType<typeof readEfforts> {
+	for (const path of EFFORT_PATHS) {
+		const value = path.reduce<unknown>((at, key) => (isRecord(at) ? at[key] : undefined), row);
+		const efforts = readEfforts(value);
+		if (efforts) return efforts;
+	}
+	// Vercel, and Kilo under `opencode`: [{ type: "toggle" }, { type: "effort", values: [...] }].
+	const options = row.reasoning_options ?? (isRecord(row.opencode) ? row.opencode.reasoning_options : undefined);
+	for (const option of Array.isArray(options) ? options : []) {
+		if (isRecord(option) && option.type === "effort") {
+			const efforts = readEfforts(option.values);
+			if (efforts) return efforts;
+		}
+	}
+	return undefined;
+}
+
+/** Whether discovery reports an explicit Off capability. Pi chooses how to
+ *  express Off on the wire, and some servers reject "none". */
+function detectCanTurnOff(row: Record<string, unknown>, efforts: ReturnType<typeof readEfforts>): boolean | undefined {
+	if (efforts?.none) return true;
+	const reasoning = isRecord(row.reasoning) ? row.reasoning : {};
+	if (typeof reasoning.mandatory === "boolean") return !reasoning.mandatory; // OpenRouter
+	if (typeof reasoning.off === "boolean") return reasoning.off; // Splash
+	// DeepSeek documents that it accepts "none" but leaves it out of this list.
+	if (isRecord(row.effort) && readEfforts(row.effort.supported_levels)) return true;
+	return undefined;
+}
+
 /** Does a /models row advertise reasoning? Metadata only — no name guessing,
  *  because a false positive sends reasoning_effort an endpoint will reject.
  *  Trusted signals: an explicit boolean (reasoning / supports_reasoning /
- *  thinking) or a reasoning token in the capability/parameter lists servers
- *  publish (vLLM + OpenRouter's supported_parameters, capabilities, tags).
+ *  thinking) on the row or its capabilities object, Splash's reasoning.thinks,
+ *  or a reasoning token in the capability/parameter lists servers publish
+ *  (vLLM + OpenRouter's supported_parameters, capabilities, tags). A reasoning
+ *  object alone proves nothing: it can say the model does not think.
  *  Absent or unrecognized → false (thinking stays "off"). */
 function detectReasoning(row: Record<string, unknown>): boolean {
+	const capabilities = isRecord(row.capabilities) ? row.capabilities : {};
 	for (const key of ["reasoning", "supports_reasoning", "thinking"] as const) {
-		if (row[key] === true) return true;
+		if (row[key] === true || capabilities[key] === true) return true;
 	}
+	if (isRecord(row.reasoning) && row.reasoning.thinks === true) return true;
 	const architecture = isRecord(row.architecture) ? row.architecture : undefined;
 	const candidates = [row.supported_parameters, row.capabilities, row.tags, architecture?.output_modalities];
 	return candidates.some(
@@ -229,7 +321,7 @@ const MAX_TOKEN_KEYS = ["max_output_tokens"] as const;
 const META_CONTEXT_KEYS = ["n_ctx"] as const;
 
 /** Pull models from a list response (objects with `id` or bare strings), each
- *  with detected image + token limits. Null if the shape is unrecognized. */
+ *  with detected image, reasoning, effort levels + token limits. Null if the shape is unrecognized. */
 function extractModels(body: unknown): CustomModel[] | null {
 	const rows = modelRows(body);
 	if (rows === null) return null;
@@ -243,7 +335,11 @@ function extractModels(body: unknown): CustomModel[] | null {
 		if (isRecord(row) && typeof row.id === "string" && row.id.trim()) {
 			const model: CustomModel = { id: row.id };
 			if (detectImage(row)) model.image = true;
-			if (detectReasoning(row)) model.reasoning = true;
+			const efforts = detectEfforts(row);
+			if (efforts || detectReasoning(row)) model.reasoning = true;
+			if (efforts) model.thinkingLevels = efforts.levels;
+			const canTurnOff = detectCanTurnOff(row, efforts);
+			if (model.reasoning && canTurnOff !== undefined) model.canTurnOff = canTurnOff;
 			const limit = isRecord(row.limit) ? row.limit : {};
 			const context =
 				firstPositive(row, CONTEXT_KEYS) ??

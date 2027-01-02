@@ -37,6 +37,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ImageContent, Message, TextContent, ToolResultMessage, UserMessage } from "@earendil-works/pi-ai";
 import type { PluginSubmissionImages, PluginSubmissionOccurrence } from "./plugin-submissions.ts";
 import { ImmutableReadCache } from "./immutable-data.ts";
+import { problemOwnerIndex } from "./problem-call-owner.ts";
 import { QUESTION_TOOLS, type PendingQuestion } from "./pending.ts";
 import { pluginProblemForCall, readPluginProblemSubmission, practiceResultOccurrence, type PluginSavedProblemSnapshot } from "./plugin-problems.ts";
 import { selectedPracticeCloseForCall, selectedPracticeAttemptOf, type SelectedPracticeAttempt, type SelectedPracticeCloseAck, type SelectedPracticePoseAck } from "./plugin-practice.ts";
@@ -592,7 +593,7 @@ function readPracticeTarget(messages: readonly LhMessage[], ownerIndex: number, 
 export function practiceProblemForCall(messages: readonly LhMessage[], occurrence: PluginSubmissionOccurrence): {
 	input: unknown; pluginProblem?: PluginSavedProblemSnapshot; practiceTarget?: PracticeTargetAnnotation | null;
 } | null {
-	const ownerIndex = messages.findIndex(message => message.id === occurrence.messageId && message.role === "assistant");
+	const ownerIndex = problemOwnerIndex(messages, occurrence.messageId);
 	const owner = messages[ownerIndex];
 	const call = owner?.role === "assistant" ? owner.content[occurrence.contentIndex] : undefined;
 	if (call?.type !== "toolCall" || call.id !== occurrence.toolCallId || call.name !== occurrence.toolName) return null;

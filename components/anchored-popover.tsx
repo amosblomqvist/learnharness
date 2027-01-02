@@ -9,7 +9,7 @@ import {
 	InteractionLayerOwner, isInteractionElementVisible, useInteractionLayer, useInteractionLayers,
 	type CloseOutcome, type CloseReason, type InteractionLayer, type InteractionLayersController,
 } from "./interaction-layers";
-import { findCurrentSurfaceBoundary } from "./plugin-surface-targets";
+import { coveringView, findCurrentSurfaceBoundary } from "./plugin-surface-targets";
 
 const EDITABLE = "input:not([type]), input:is([type='text'], [type='number'], [type='search'], [type='email'], [type='url'], [type='tel'], [type='password']), textarea, [contenteditable]:not([contenteditable='false'])";
 const CONTROL = "a[href], button, input, select, textarea, summary, [contenteditable], [tabindex]";
@@ -27,10 +27,13 @@ function coveredByHost(anchor: HTMLElement, owner: InteractionLayer | null, cont
 	if (!stack) return false;
 	// Use the very same main-body stack that applies inert/aria-hidden. A
 	// different view, the companion or a parallel popup is not this cover.
-	const foreground = controller.getSnapshot().findLast(layer => layer.kind === "view" && stack.contains(layer.rootRef.current))?.rootRef.current;
-	if (!foreground) return false;
+	const cover = coveringView(controller, stack);
+	if (!cover) return false;
+	// The cover itself, and side questions in front of it, stay usable.
+	const usable = controller.getSnapshot().filter(layer => layer === cover ||
+		(layer.kind === "view" && layer.order > cover.order && !!layer.rootRef.current && stack.contains(layer.rootRef.current)));
 	const covered = (node: HTMLElement | null | undefined) => !!node && node !== page.body &&
-		containsThroughShadow(page.body, node) && !containsThroughShadow(foreground, node);
+		containsThroughShadow(page.body, node) && !usable.some(layer => containsThroughShadow(layer.rootRef.current!, node));
 	if (covered(anchor)) return true;
 	// Nested popups can portal out of the main body; follow their actual origin.
 	const seen = new Set<InteractionLayer>();

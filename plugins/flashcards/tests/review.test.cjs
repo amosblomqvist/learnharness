@@ -10,7 +10,7 @@ const deferred = () => {
   return { promise, resolve, reject };
 };
 
-async function setup({ delayedMount = false } = {}) {
+async function setup({ delayedMount = false, sideQuestions = false } = {}) {
   const { document, window } = parseHTML('<html><body></body></html>');
   global.document = document;
   if (!global.crypto) global.crypto = webcrypto;
@@ -34,6 +34,7 @@ async function setup({ delayedMount = false } = {}) {
     },
     onNotification: () => () => {}, onResync: () => () => {},
     ui: {
+      ...(sideQuestions ? { openSideQuestion() { assert.fail('A simulated keydown does not click the button'); } } : {}),
       openSurface(props, { signal }) {
         assert.equal(arguments.length, 2, 'targetless public overload');
         assert.ok(['Flashcard review', 'Flashcard practice'].includes(props.title));
@@ -393,6 +394,43 @@ test('failed next-card and reveal requests retain explicit retry controls', asyn
   } finally { h.dispose(); }
 });
 
+test('retry next card cannot clear a review while a rating retry is pending', async t => {
+  const h = await setup(), grade = deferred();
+  const nextCalls = () => h.calls.filter(([op]) => op === 'next-review').length;
+  try {
+    h.controller.open({}); await flush();
+    h.click('Reveal answer'); await flush();
+    h.overrides['rate-review'] = async () => { throw new Error('Save unavailable'); };
+    h.click('Good · 10m'); await flush();
+    assert.match(h.footer.textContent, /Save unavailable/);
+    const buttons = [...h.footer.querySelectorAll('button')];
+    const retry = buttons.find(node => node.textContent === 'Retry next card');
+    const good = buttons.find(node => node.textContent === 'Good · 10m');
+    assert.ok(retry?.isConnected && !retry.disabled, 'the first failed grade leaves Retry available');
+    assert.equal(nextCalls(), 1);
+    const reviewedCard = h.card.textContent;
+    assert.match(reviewedCard, /SECRET ANSWER/);
+
+    h.overrides['rate-review'] = () => grade.promise;
+    h.click('Good · 10m');
+    assert.equal(good.disabled, true, 'the second grade is pending');
+    const rates = h.calls.filter(([op]) => op === 'rate-review');
+    assert.equal(rates.length, 2);
+    assert.equal(rates[1][1].requestId, rates[0][1].requestId);
+    retry.click();
+    const pending = { nextCalls: nextCalls(), keptReview: !h.card.hidden && h.card.textContent === reviewedCard };
+    t.diagnostic(`while rating retry was held: ${JSON.stringify(pending)}`);
+
+    grade.resolve({ ok: true }); await flush();
+    assert.deepEqual(pending, { nextCalls: 1, keptReview: true });
+    assert.equal(h.refreshed, 1);
+    assert.equal(nextCalls(), 2, 'the accepted grade advances once');
+  } finally {
+    h.dispose();
+    grade.resolve({ ok: true });
+  }
+});
+
 test('accepted in-flight grade still refreshes after navigation without rendering another card', async () => {
   const h = await setup();
   try {
@@ -434,10 +472,11 @@ test('keyboard ratings are root-local, ignore outside ancestors and filter inter
 });
 
 test('the focused side-question icon keeps its own Space and leaves number ratings working', async () => {
-  const h = await setup();
+  const h = await setup({ sideQuestions: true });
   try {
     h.controller.open({}); await flush(); h.key(h.stage, ' '); await flush();
-    const icon = h.card.querySelector('[aria-label="Ask a side question"]'); icon.focus();
+    const icon = h.card.querySelector('[aria-label="Ask a side question"]');
+    assert.ok(icon); icon.focus();
     assert.equal(h.key(icon, ' ').defaultPrevented, false);
     assert.equal(h.calls.some(([operation]) => operation === 'rate-review'), false);
     h.key(icon, '2'); await flush();

@@ -9,6 +9,7 @@ import { SurfaceRegion, usePageSurfaceBoundary } from "../components/plugin-surf
 import { RightPanelRegion, RightPanelRevealButton } from "../components/right-panel";
 import { SessionModel } from "../components/session-core";
 import { useDemoTranscriptRows, useRestoredDemoPanels } from "../components/demo-transcript";
+import { historyWindow } from "../components/progressive-history";
 import { rightPanelLayouts } from "../components/right-panel-layout";
 import { transcriptEntryIdentity } from "../components/transcript-entry-identity";
 import { renderTranscriptFlow } from "../components/transcript-flow";
@@ -22,7 +23,7 @@ const second = buildSubagentSteer({ id: "j2", kind: "demo", toolCallId: "c2" }, 
 const record = setSteerUiInverted([first, second], second.id, true);
 const messages = projectView(record);
 
-function Session({ id = "first", count = 2, model, withPanel = true }: { id?: string; count?: number; model?: SessionModel; withPanel?: boolean }) {
+function Session({ id = "first", count = 2, model, withPanel = true, historyFrom = 0 }: { id?: string; count?: number; model?: SessionModel; withPanel?: boolean; historyFrom?: number }) {
 	const body = useRef<HTMLDivElement>(null), frame = useRef<HTMLDivElement>(null), region = useRef<HTMLElement>(null);
 	const target = usePageSurfaceBoundary({ active: true, viewKey: id, panelView: ["session", id], bodyRef: body, frameRef: frame, panelRef: region });
 	const state = model?.getState();
@@ -30,9 +31,10 @@ function Session({ id = "first", count = 2, model, withPanel = true }: { id?: st
 	const keys = transcriptEntryIdentity(canonical);
 	const { rows, reportDemoOpen } = useDemoTranscriptRows(state?.messages ?? messages.slice(0, count), state?.replayDemoIds ?? [], target);
 	const restored = useRestoredDemoPanels(canonical, state?.nativeMessages ?? canonical, !state || state.status === "ready" && state.reconciliation === "ready", target);
+	const visible = historyWindow(rows, historyFrom, canonical.length, restored).rows;
 	return <div ref={frame} data-page-frame=""><div><RightPanelRevealButton target={target} />
 		<div ref={body} data-page-main-body="" data-testid="transcript">
-			{renderTranscriptFlow(rows.map(({ message, index }) => {
+			{renderTranscriptFlow(visible.map(({ message, index }) => {
 				const key = keys.group(message, index ?? -1);
 				return { key, entries: [{ key, kind: "block", rail: true, node: <SubagentSteerCard message={message} pageTarget={target}
 					demoSourcePending={index === undefined} restoreDemo={restored.has(message.id)} onDemoOpen={reportDemoOpen} /> }] };
@@ -105,6 +107,24 @@ it("opens demos lazily in separate tabs and moves the same iframe to and from th
 		await render(<Session id="other" />);
 		assert.equal(document.querySelectorAll("iframe").length, 0, "no demo crosses the exact session boundary");
 		assert.equal(findCurrentSurfaceBoundary(document)?.rightPanel?.getSnapshot().entries.length, 0);
+	} finally { await fixture.close(); }
+});
+
+it("keeps a running inline demo, not an unopened card, when Find releases older rows", async () => {
+	const fixture = await mountPluginChrome({ activate() {} }, <Session historyFrom={1} />);
+	try {
+		const { document, click, render } = fixture;
+		assert.equal(document.querySelector(open("Oscillator")), null);
+		await render(<Session />);
+		await click(document.querySelector<HTMLElement>(open("Oscillator"))!);
+		await click(document.querySelector<HTMLElement>('[aria-label="Show Oscillator inline"]')!);
+		const iframe = document.querySelector(inlineIframe);
+		assert.ok(iframe);
+		assert.deepEqual(rightPanelLayouts(document).get(["session", "first"]).entries, []);
+		await render(<Session historyFrom={1} />);
+		assert.equal(document.querySelector(inlineIframe), iframe, "window shrink does not tear down the actual running iframe");
+		await render(<Session id="other" historyFrom={1} />);
+		assert.equal(iframe.isConnected, false, "it still ends when leaving its session");
 	} finally { await fixture.close(); }
 });
 

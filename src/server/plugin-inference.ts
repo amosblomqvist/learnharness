@@ -5,9 +5,11 @@ import { normalizeContext, type AssistantMessage, type AssistantMessageEvent, ty
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import type { PiEngine } from "../agent/models.ts";
 import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
+import type { ClaudeStreamOptions } from "../agent/claude-code/stream.ts";
 import { ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
 import { rejectAntigravityStream } from "../agent/antigravity/provider.ts";
 import { markUnadmittedUsage, usageWasAdmitted, type SubscriptionDispatchLifecycle } from "../agent/subscription-request-cycle.ts";
+import { relayWorkerContinuation } from "../agent/worker-request-admission.ts";
 import type { PluginCallPurpose, PluginModelSpec } from "../core/plugin-agents.ts";
 import type { PluginInference, PluginInferenceOptions, PluginInferenceRequest } from "../core/plugins.ts";
 import type { ModelCatalogResponse } from "../core/contracts/models.ts";
@@ -148,6 +150,8 @@ export function createPluginInference(
 		return { model: base.model, level: base.level, streamFn: (_model, context, runtime) => {
 			const controller = new AbortController();
 			const combined = AbortSignal.any([authoritySignal, controller.signal, ...(runtime?.signal ? [runtime.signal] : [])]);
+			const pluginRunOwned = spec.provider === CLAUDE_CODE_PROVIDER && !!runtime?.signal && (runtime as ClaudeStreamOptions).pluginRunOwned === true;
+			if (spec.provider === CLAUDE_CODE_PROVIDER) relayWorkerContinuation(runtime?.signal, combined);
 			return new PluginStream(async function* (finish) {
 				let source: AssistantMessageEventStream | undefined;
 				let iterator: AsyncIterator<AssistantMessageEvent> | undefined;
@@ -182,7 +186,8 @@ export function createPluginInference(
 						? current.engineForSpec(spec, classified === "background", lifecycle, undefined, assertCurrent, authoritySignal)
 						: current.engineForSpec(spec, classified === "background", lifecycle), combined);
 					if (engine.model.provider !== spec.provider || engine.model.id !== spec.id) throw new Error("Inference engine changed the explicitly selected model");
-					const providerOptions: SimpleStreamOptions = { ...safe, signal: combined, reasoning: engine.level === "off" ? undefined : engine.level, ...(typeof sessionId === "string" && sessionId.length > 0 ? { sessionId } : {}) };
+					const providerOptions: ClaudeStreamOptions = { ...safe, signal: combined, reasoning: engine.level === "off" ? undefined : engine.level,
+						...(typeof sessionId === "string" && sessionId.length > 0 ? { sessionId } : {}), ...(pluginRunOwned ? { pluginRunOwned: true } : {}) };
 					assertCurrent?.();
 					source = engine.streamFn(engine.model, context, providerOptions);
 					combined.addEventListener("abort", stopSource, { once: true });
@@ -213,7 +218,9 @@ export function createPluginInference(
 						yield { type: "error", reason: message.stopReason as "error" | "aborted", error: message };
 					}
 				} finally {
-					controller.abort();
+					// The interactive run owns its tool wait through the combined signal.
+					// Workers transfer ownership before per-request cleanup; raw calls never park.
+					if (!pluginRunOwned || finalMessage?.stopReason !== "toolUse") controller.abort();
 					// Resolve a pending SDK next()/result() before returning the iterator.
 					// Native producers ignore pushes after end, so an early-detached view
 					// cannot leave an accumulating queue or a stranded iterator wait.
