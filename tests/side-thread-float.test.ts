@@ -1,15 +1,34 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { placeSideThread } from "../components/side-thread-float.ts";
+import { placeBelowControls, placeSideThread } from "../components/side-thread-float.ts";
 import { clampDragged, fitFloatingHeightAt as fitSideThreadFrame, fitFloatingFrame as fitResizableSideThreadFrame, resizeFloatingFrame as resizeSideThread, FLOATING_WINDOW_MIN_HEIGHT as SIDE_THREAD_MIN_HEIGHT, FLOATING_WINDOW_WIDTH as SIDE_THREAD_WIDTH, type FloatingResizeEdge as SideThreadResizeEdge } from "../components/floating-window-geometry.ts";
 
 const viewport = { width: 1400, height: 900 };
+
+describe("placeBelowControls", () => {
+	it("opens at the top right below the page controls and clear of a right panel", () => {
+		assert.deepEqual(placeBelowControls(viewport, { top: 60, right: 1400 }), { style: { left: 1400 - SIDE_THREAD_WIDTH - 8, width: SIDE_THREAD_WIDTH, top: 68 }, maxHeight: 540 });
+		assert.equal(placeBelowControls(viewport, { top: 60, right: 1048 }).style.left, 1048 - SIDE_THREAD_WIDTH - 8);
+	});
+	it("stays inside a small page and below the native window controls", () => {
+		const small = placeBelowControls({ width: 360, height: 320 }, { top: 60, right: 360 });
+		assert.deepEqual(small, { style: { left: 8, width: 344, top: 68 }, maxHeight: 192 });
+		assert.equal(placeBelowControls({ ...viewport, windowControls: { width: 140, height: 40 } }, { top: 0, right: 1400 }).style.top, 40);
+		assert.equal(placeBelowControls({ width: 440, height: 900, trafficLights: { width: 80, height: 44 } }, { top: 0, right: 440 }).style.top, 44);
+	});
+});
 
 describe("placeSideThread", () => {
 	it("aligns to the right below the session header", () => {
 		const p = placeSideThread(viewport, { top: 68, right: 1400 });
 		assert.deepEqual(p.style, { left: 1400 - SIDE_THREAD_WIDTH - 8, top: 76, width: SIDE_THREAD_WIDTH });
 		assert.equal(p.maxHeight, 540);
+	});
+
+	it("keeps the session float below the native controls on the right", () => {
+		const viewport = { width: 900, height: 600, windowControls: { width: 140, height: 36 } };
+		assert.equal(placeSideThread(viewport, { top: 0, right: 900 }).style.top, 36);
+		assert.equal(placeSideThread(viewport, { top: 0, right: 600 }).style.top, 8);
 	});
 
 	it("fits below a wrapped header in a narrow window", () => {
