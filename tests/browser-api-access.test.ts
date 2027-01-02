@@ -47,6 +47,13 @@ describe("browser-only Host check", () => {
 		}
 	});
 
+	it("rejects Host headers with userinfo, path, query, or hash components", () => {
+		for (const host of ["evil@localhost", "user:pass@localhost:3000", "localhost/evil", "localhost?a=1", "localhost#frag"]) {
+			assert.equal(browserHostAllowed(host, {}), false, host);
+			assert.match(browserAPIRefusal(request("http://127.0.0.1:3000/api/settings", { method: "GET", headers: { host } }), {}) ?? "", /LH_ALLOWED_HOSTS/);
+		}
+	});
+
 	it("LH_ALLOWED_HOSTS adds exact names, case-insensitive, port ignored, no wildcards", () => {
 		const env = { LH_ALLOWED_HOSTS: " mymac.local, Proxy.Example.com ," };
 		assert.equal(browserHostAllowed("mymac.local:3000", env), true);
