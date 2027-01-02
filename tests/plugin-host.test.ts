@@ -65,7 +65,7 @@ test("storage excludes configured host credential paths and subscription files b
 	const ctx = await f.host.call("example", "context") as PluginBackendContext;
 	const dir = path.join(ctx.dataDirectory, "local");
 	const uuid = "0b5c1e8a-3f2d-4c6b-9a1e-7d4f2b8c6e10";
-	const protectedNames = ["private-key-map.json", "chatgpt-credentials.json", "github-copilot-credentials.json", "xai-credentials.json", `chatgpt-credentials.json.${uuid}.tmp`];
+	const protectedNames = ["private-key-map.json", "chatgpt-credentials.json", "github-copilot-credentials.json", "xai-credentials.json", "opencode-go-credentials.json", `chatgpt-credentials.json.${uuid}.tmp`, `opencode-go-credentials.json.${uuid}.tmp`];
 	// Refuse creating an ordinary file where a protected credential directory must be.
 	await assert.rejects(ctx.storage.withWriteScope(s => s.replaceText("local", "must not block credentials")), /reserved/);
 	fs.mkdirSync(dir);

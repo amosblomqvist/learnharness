@@ -6,9 +6,11 @@ Download LearnHarness from [learnharness.ai](https://learnharness.ai) or [GitHub
 
 Open **Set up your providers** above the composer, or go to **Settings → Providers**. Both show the same connection options:
 
-- **Subscriptions:** ChatGPT, GitHub Copilot, and Grok use their respective sign-in flows and account limits. They do not fall back to API-key billing.
+- **Subscriptions:** ChatGPT, GitHub Copilot, Grok, and OpenCode Go use their respective sign-in flows and account limits. They do not fall back to API-key billing.
 - **External CLI:** install and sign in to [Claude Code](claude-code.md) or [Antigravity](antigravity-acp.md) separately, then turn on the connection. For Claude Code, LearnHarness checks the version, not whether you are signed in; the CLI controls routing and billing.
 - **Model API keys:** use **+ Add a provider** to add a key billed by that provider, or pick **[Custom endpoint](custom-providers.md)** to connect an OpenAI-compatible server. LearnHarness does not install or download models.
+
+For **OpenCode Go**, select **Connect** and confirm the device code on `opencode.ai`. Choose a workspace with an active [Go plan](https://opencode.ai/docs/console/go/). Signing in does not guarantee access to every model. The OpenCode API-key connection stays separate.
 
 For a direct Anthropic connection with an [organization-scoped API key](https://platform.claude.com/docs/en/manage-claude/api-keys#select-a-workspace), set `ANTHROPIC_WORKSPACE_ID` in the LearnHarness server environment to the workspace ID shown in Claude Console. An existing `ANTHROPIC_WORKSPACE_ID` entry in `auth.json` also works if the environment doesn't set it. For a workspace-scoped key, leave it unset unless it matches that key's workspace. LearnHarness adds the workspace header only to direct Anthropic API-key requests, not to gateways or sign-in traffic.
 

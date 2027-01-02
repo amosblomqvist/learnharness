@@ -5,7 +5,7 @@ const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12
 const TEMP = new RegExp(`^(.*)\\.tmp-${UUID}$`, "i");
 const LEGACY_CREDENTIAL_TEMP = new RegExp(`^\\.credentials\\.json-${UUID}\\.tmp$`, "i");
 // Actual owners: web-subscriptions.ts, Electron main/chatgpt/subscription-store.cjs.
-const SUBSCRIPTION_FILES = ["chatgpt-credentials.json", "github-copilot-credentials.json", "xai-credentials.json"];
+const SUBSCRIPTION_FILES = ["chatgpt-credentials.json", "github-copilot-credentials.json", "xai-credentials.json", "opencode-go-credentials.json"];
 const SUBSCRIPTION_TEMP = new RegExp(`^(?:${SUBSCRIPTION_FILES.map(name => name.replace(".", "\\.")).join("|")})\\.${UUID}\\.tmp$`, "i");
 const DEVICE = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i;
 const NO_FOLLOW = process.platform === "win32" ? 0 : (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);

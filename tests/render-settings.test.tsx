@@ -140,10 +140,10 @@ describe("Providers settings-label typography", () => {
 
 	it("shared subscription labels use the Providers typography", () => {
 		const html = renderToStaticMarkup(<SubscriptionConnections />);
-		for (const label of ["ChatGPT", "GitHub Copilot", "Grok"]) {
+		for (const label of ["ChatGPT", "GitHub Copilot", "Grok", "OpenCode Go"]) {
 			assert.ok(html.includes(`<span class="font-prose text-(length:--lh-prose-size) text-foreground">${label}</span>`));
 		}
-		assert.equal((html.match(/>Connect<\/button>/g) ?? []).length, 3);
+		assert.equal((html.match(/>Connect<\/button>/g) ?? []).length, 4);
 	});
 });
 
