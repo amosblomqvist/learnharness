@@ -45,7 +45,9 @@ const STOP_WORDS = new Set((
 ).split(" "));
 
 function words(text: string): string[] {
-	return (text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+	// Combining vowel signs can distinguish words even after NFKC. Keep them
+	// with the preceding letter or number, but never start a term with one.
+	return (text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) ?? [])
 		.filter((word) => !STOP_WORDS.has(word));
 }
 
