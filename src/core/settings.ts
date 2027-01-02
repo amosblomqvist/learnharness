@@ -257,6 +257,13 @@ export interface CustomModel {
 	context?: number;
 	/** Max output tokens, from the endpoint. Absent → the default. */
 	maxTokens?: number;
+	/** The effort levels the endpoint lists, in Pi's order and never "off".
+	 *  Discovery writes an empty list for an explicit "none"-only ladder.
+	 *  Absent means no usable list, so Pi's standard set applies if reasoning. */
+	thinkingLevels?: ThinkingLevel[];
+	/** Whether the endpoint accepts effort "none" to turn thinking off. False
+	 *  means the model always thinks. Absent means the endpoint did not say. */
+	canTurnOff?: boolean;
 }
 
 /** A user pin for one custom model: it beats what the endpoint publishes
@@ -268,6 +275,9 @@ export interface CustomModelOverride {
 	context?: number;
 	maxTokens?: number;
 	reasoning?: boolean;
+	/** Replaces the endpoint's effort levels. "off" requests explicit Off
+	 *  where Pi supports it; Pi still owns the provider's wire format. */
+	thinkingLevels?: ThinkingLevel[];
 }
 
 /** The single custom endpoint's stored config (delta section). */
@@ -675,7 +685,8 @@ function sanitizeGeneral(raw: Record<string, unknown>): GeneralSettings {
 	return out;
 }
 
-const THINKING_LEVELS: readonly ThinkingLevel[] = [
+/** Every Pi effort level, in Pi's order. */
+export const THINKING_LEVELS: readonly ThinkingLevel[] = [
 	"off",
 	"minimal",
 	"low",
@@ -684,6 +695,13 @@ const THINKING_LEVELS: readonly ThinkingLevel[] = [
 	"xhigh",
 	"max",
 ];
+
+/** Pi's levels among an endpoint's effort names, in Pi's order. Names Pi has no
+ *  level for ("auto", "default") drop, because mapping them would be a guess. */
+export function parseThinkingLevels(raw: readonly unknown[]): ThinkingLevel[] {
+	const names = new Set(raw.map((name) => (typeof name === "string" ? name.trim().toLowerCase() : "")));
+	return THINKING_LEVELS.filter((level) => names.has(level));
+}
 
 function sanitizeRoleOverride(raw: unknown): RoleModelOverride | undefined {
 	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
@@ -739,6 +757,8 @@ function sanitizeCustomModelOverride(raw: unknown): CustomModelOverride | undefi
 	const maxTokens = positiveInt(rec.maxTokens);
 	if (maxTokens) out.maxTokens = Math.max(CUSTOM_MODEL_PIN_FLOOR, maxTokens);
 	if (typeof rec.reasoning === "boolean") out.reasoning = rec.reasoning;
+	const thinkingLevels = Array.isArray(rec.thinkingLevels) ? parseThinkingLevels(rec.thinkingLevels) : [];
+	if (thinkingLevels.length) out.thinkingLevels = thinkingLevels;
 	return Object.keys(out).length ? out : undefined;
 }
 
@@ -763,7 +783,8 @@ export function sanitizeCustomModelOverrides(
 
 /** The customProvider section: normalized base URL (invalid → dropped) and
  *  discovered models (ids trimmed, dupes/empties dropped; image kept only when
- *  true; token counts only as positive ints). Clamp-never-reject. */
+ *  true; token counts only as positive ints; effort levels only Pi's names).
+ *  Clamp-never-reject. */
 function sanitizeCustomProvider(raw: Record<string, unknown>): CustomProviderSettings {
 	const out: CustomProviderSettings = {};
 	if (typeof raw.credentialBindingId === "string" && /^[a-f0-9]{32}$/.test(raw.credentialBindingId)) out.credentialBindingId = raw.credentialBindingId;
@@ -787,6 +808,13 @@ function sanitizeCustomProvider(raw: Record<string, unknown>): CustomProviderSet
 			if (context) model.context = context;
 			const maxTokens = positiveInt(rec.maxTokens);
 			if (maxTokens) model.maxTokens = maxTokens;
+			if (Array.isArray(rec.thinkingLevels)) {
+				const levels = parseThinkingLevels(rec.thinkingLevels);
+				// An actual [] (or recognized Off alone) is meaningful; a
+				// nonempty array of only unknown names is no usable report.
+				if (rec.thinkingLevels.length === 0 || levels.length > 0) model.thinkingLevels = levels.filter((level) => level !== "off");
+			}
+			if (typeof rec.canTurnOff === "boolean") model.canTurnOff = rec.canTurnOff;
 			byId.set(id, model);
 		}
 		out.models = [...byId.values()];

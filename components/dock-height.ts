@@ -11,7 +11,7 @@ export interface DockHeightMeasurements {
 	/** Everything in the viewport except the animated shell. */
 	beforeShellHeight: number;
 	shellBorderHeight: number;
-	/** Natural content height, not the shell's animated/clamped height. */
+	/** Natural content and status height, not the shell's animated/clamped height. */
 	contentHeight: number;
 	/** Null when collapsed, in chat mode, or showing malformed input. */
 	questionHeight: number | null;
@@ -57,6 +57,7 @@ interface DockHeightElements {
 	viewport: HTMLElement;
 	body: HTMLElement;
 	shell: HTMLElement;
+	status: HTMLElement | null;
 	content: HTMLElement;
 }
 
@@ -111,28 +112,82 @@ export function regionChrome(region: HTMLElement): number {
  * document order otherwise, the single question/problem scroll area. */
 export const DOCK_HEIGHT_REGION = "[data-dock-height-region], [data-dock-scroll-area]";
 
+function caretScrollDelta(field: HTMLElement, caret: Range): number | undefined {
+	const rect = caret.getBoundingClientRect();
+	if (rect.height <= 0) return;
+	const top = field.getBoundingClientRect().top + field.clientTop;
+	const bottom = top + field.clientHeight;
+	if (rect.top < top - 0.5) return rect.top - top;
+	if (rect.bottom > bottom + 0.5) return rect.bottom - bottom;
+	return 0;
+}
+
+function visibleThinkingCaret(field: HTMLElement): Range | null {
+	const doc = field.ownerDocument;
+	if (doc.activeElement !== field) return null;
+	const selection = doc.getSelection?.();
+	if (!selection?.isCollapsed || !selection.rangeCount) return null;
+	const caret = selection.getRangeAt(0);
+	return field.contains(caret.startContainer) && caretScrollDelta(field, caret) === 0 ? caret : null;
+}
+
 /** Read natural geometry before writing any constraints. Cancel the shell's
  * animated height out of both ancestor measurements, then substitute its
  * natural content and borders. This stays valid during a WAAPI height morph
  * and when the outer viewport is already capped. */
 export function syncDockHeight(elements: DockHeightElements, expanded: boolean) {
-	const { column, block, viewport, body, shell, content } = elements;
-	// QuestionDock keeps a laid-out form in an invisible h-0 wrapper;
-	// PracticeDock removes its form. Neither hidden form is a height input.
+	const { column, block, viewport, body, shell, status, content } = elements;
+	// Hidden forms are not height inputs. Only the Practice host field opts
+	// into sharing the column's measured height with its problem statement.
 	const question = expanded ? content.querySelector<HTMLElement>(DOCK_HEIGHT_REGION) : null;
+	const thinking = question ? content.querySelector<HTMLElement>("[data-dock-thinking-height]") : null;
+	const problemLabel = thinking ? question?.querySelector<HTMLElement>("[data-dock-problem-label]") : null;
 	const height = (el: HTMLElement) => el.getBoundingClientRect().height;
 	const shellStyle = getComputedStyle(shell);
-	const budget = dockHeightBudget({
+	// The Problem label scrolls with the statement, but still occupies space
+	// above its first line. Keep it outside the three-line reading allowance.
+	const labelStyle = problemLabel ? getComputedStyle(problemLabel) : null;
+	const labelHeight = problemLabel && labelStyle
+		? height(problemLabel) + pixels(labelStyle.marginTop) + pixels(labelStyle.marginBottom)
+		: 0;
+	const measure = (): DockHeightMeasurements => ({
 		columnHeight: column.clientHeight,
 		outsideHeight: Math.max(height(block) - height(viewport), 0),
 		beforeShellHeight: Math.max(height(body) - height(shell), 0),
 		shellBorderHeight: pixels(shellStyle.borderTopWidth) + pixels(shellStyle.borderBottomWidth),
-		contentHeight: height(content),
+		contentHeight: height(content) + (status ? height(status) : 0),
 		questionHeight: question ? height(question) : null,
-		questionPaddingHeight: question ? regionChrome(question) : 0,
+		questionPaddingHeight: question ? regionChrome(question) + labelHeight : 0,
 		questionMinContentHeight: question ? minContentHeight(question) : 0,
 		...(question ? { questionNaturalHeight: naturalRegionHeight(question, height(question)) } : {}),
 	});
+	const measured = measure();
+	let budget = dockHeightBudget(measured);
+	if (thinking && measured.questionHeight !== null) {
+		// Use the same natural geometry as the problem cap: leave room for a
+		// short statement or about three reading lines, the submit row, and
+		// any other live chrome. Remove both variable heights before budgeting.
+		const fixed = measured.beforeShellHeight + measured.shellBorderHeight + measured.contentHeight
+			- measured.questionHeight - height(thinking);
+		const problem = Math.min(measured.questionNaturalHeight ?? measured.questionHeight,
+			measured.questionPaddingHeight + (measured.questionMinContentHeight ?? 0));
+		const cap = Math.floor(Math.max(0, Math.min(measured.columnHeight / 2, budget.viewportMaxHeight - fixed - problem)));
+		const maxHeight = `${cap}px`;
+		if (block.style.getPropertyValue("--dock-thinking-max-h") !== maxHeight) {
+			const previousHeight = thinking.clientHeight;
+			const caret = cap < previousHeight ? visibleThinkingCaret(thinking) : null;
+			block.style.setProperty("--dock-thinking-max-h", maxHeight);
+			// Account for the new field height before picking the scroll mode.
+			// If even its CSS minimum won't fit, the whole dock still scrolls.
+			budget = dockHeightBudget(measure());
+			// A smaller viewport can clip a stationary caret without moving the
+			// selection. Keep the line in view only if it was in view before.
+			if (caret && thinking.clientHeight < previousHeight) {
+				const delta = caretScrollDelta(thinking, caret);
+				if (delta) thinking.scrollTop += delta;
+			}
+		}
+	} else block.style.removeProperty("--dock-thinking-max-h");
 	if (budget.questionMaxHeight === null) block.style.removeProperty("--dock-max-h");
 	else block.style.setProperty("--dock-max-h", budget.scrollWholeContent ? "none" : `${budget.questionMaxHeight}px`);
 	viewport.style.maxHeight = `${budget.viewportMaxHeight}px`;
@@ -151,11 +206,12 @@ interface DockHeightRefs {
 	viewportRef: RefObject<HTMLDivElement | null>;
 	bodyRef: RefObject<HTMLDivElement | null>;
 	shellRef: RefObject<HTMLDivElement | null>;
+	statusRef: RefObject<HTMLDivElement | null>;
 	contentRef: RefObject<HTMLDivElement | null>;
 }
 
 export function useDockHeight({
-	scrollRef, blockRef, viewportRef, bodyRef, shellRef, contentRef,
+	scrollRef, blockRef, viewportRef, bodyRef, shellRef, statusRef, contentRef,
 	expanded, enabled, mode, onScrollbarInset, onHeight, onLayout,
 }: DockHeightRefs & {
 	expanded: boolean;
@@ -174,12 +230,14 @@ export function useDockHeight({
 		const viewport = viewportRef.current;
 		const body = bodyRef.current;
 		const shell = shellRef.current;
+		const status = statusRef.current;
 		const content = contentRef.current;
 		if (!column || !block || !viewport || !body || !shell || !content) return;
 		onScrollbarInset(Math.round((column.offsetWidth - column.clientWidth) / 2));
-		if (enabled) syncDockHeight({ column, block, viewport, body, shell, content }, expanded);
+		if (enabled) syncDockHeight({ column, block, viewport, body, shell, status, content }, expanded);
 		else {
 			block.style.removeProperty("--dock-max-h");
+			block.style.removeProperty("--dock-thinking-max-h");
 			viewport.style.removeProperty("max-height");
 			viewport.style.removeProperty("overflow-y");
 			shell.style.removeProperty("max-height");
@@ -189,7 +247,7 @@ export function useDockHeight({
 		// did not rerender DockOverlay. Keep its transcript reserve current,
 		// but never report a mid-morph height.
 		if (shell.getAnimations().length === 0) onHeight(block.getBoundingClientRect().height);
-	}, [scrollRef, blockRef, viewportRef, bodyRef, shellRef, contentRef, expanded, enabled, onScrollbarInset, onHeight, onLayout]);
+	}, [scrollRef, blockRef, viewportRef, bodyRef, shellRef, statusRef, contentRef, expanded, enabled, onScrollbarInset, onHeight, onLayout]);
 
 	// Imperative constraints land before the overlay's later layout effect
 	// measures its morph target/reserve, and before paint (including reveal).
@@ -200,7 +258,7 @@ export function useDockHeight({
 		let active = true;
 		const observedMeasure = () => { if (active) measure(); };
 		const observer = new ResizeObserver(observedMeasure);
-		for (const el of [scrollRef.current, blockRef.current, viewportRef.current, bodyRef.current, contentRef.current]) {
+		for (const el of [scrollRef.current, blockRef.current, viewportRef.current, bodyRef.current, statusRef.current, contentRef.current]) {
 			if (el) observer.observe(el);
 		}
 		const question = expanded ? contentRef.current?.querySelector(DOCK_HEIGHT_REGION) : null;
@@ -211,7 +269,7 @@ export function useDockHeight({
 			observer.disconnect();
 			window.removeEventListener("resize", observedMeasure);
 		};
-	}, [measure, mode, expanded, scrollRef, blockRef, viewportRef, bodyRef, contentRef]);
+	}, [measure, mode, expanded, scrollRef, blockRef, viewportRef, bodyRef, statusRef, contentRef]);
 }
 
 /** Overlay and transcript are siblings. Keep native scrolling in an actual

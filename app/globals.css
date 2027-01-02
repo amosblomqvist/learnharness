@@ -296,13 +296,7 @@ body {
 	outline: 1px solid var(--color-ring);
 	outline-offset: -2px;
 }
-.lh-composer-dictation > button { padding-inline: 0.75rem; }
-/* Error copy remains in the accessible name and hint; the red mic and
-   short label cannot grow the lane. */
-.lh-composer-dictation [data-dictation-error] > svg { color: var(--color-destructive); }
-.lh-composer-dictation .lh-dictate-error { display: none; }
-.lh-composer-dictation .lh-dictate-retry { display: inline; }
-
+.lh-composer-dictation .lh-dictation-idle { padding-inline: 0.75rem; }
 .lh-composer-stats { flex: none; }
 .lh-composer-summary { display: block; }
 .lh-composer-stats-full {
@@ -328,7 +322,7 @@ body {
 }
 
 @container lh-composer-layout style(--lh-composer-mic: icon) {
-	.lh-composer-dictation > button { padding-inline: 0; }
+	.lh-composer-dictation .lh-dictation-idle { padding-inline: 0; }
 	.lh-dictate-label { display: none; }
 }
 
@@ -348,7 +342,8 @@ body {
 		gap: var(--lh-composer-tight-gap);
 		align-items: stretch;
 	}
-	.lh-composer-dictation > :is(button, [data-testid="dictation-bar"]) {
+	.lh-composer-dictation .lh-dictation-idle,
+	.lh-composer-dictation > [data-testid="dictation-bar"] {
 		align-self: stretch;
 		height: auto;
 	}
@@ -765,7 +760,7 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
  * keep the normal line spacing and let the padded box hug its content. */
 [data-session-surface] :is(
 	:not(.katex-display) > .katex:not(.lh-nobreak *):has(> .katex-html > .katex-base:only-child),
-	.lh-nobreak:has(> .katex:only-child > .katex-html > .katex-base:only-child, > :only-child .katex > .katex-html > .katex-base:only-child)
+	.lh-nobreak:has(> .lh-nobreak-flow > .katex:only-child > .katex-html > .katex-base:only-child, > .lh-nobreak-flow > :only-child .katex > .katex-html > .katex-base:only-child)
 ):not(:where([data-question-preview] *)) {
 	overflow-x: auto;
 	overflow-y: hidden;
@@ -790,6 +785,25 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 	padding: 0.5em 0.2em;
 	margin: -0.5em -0.2em;
 	max-width: calc(100% + 0.4em);
+}
+/* The extra span generates no box unless the transcript needs the fallback. */
+.lh-nobreak-flow {
+	display: contents;
+}
+/* Without baseline-source, a scrolling inline-block aligns its bottom edge
+ * with the prose baseline. Inline flex exposes its child's first baseline
+ * without giving up the scrollport. Keep math and punctuation in ONE flex
+ * item so they still wrap together and the closing marks follow the last line. */
+@supports not (baseline-source: first) {
+	[data-session-surface] .lh-transcript-column :is(:not(.katex-display) > .katex:not(.lh-nobreak *), .lh-nobreak:has(.katex)):not(:where([data-question-preview] *, [data-question-measure-unwrapped] *)) {
+		display: inline-flex;
+
+		/* Wrap to the scrollport's width even when one piece still overflows. */
+		& > :is(.katex-html, .lh-nobreak-flow) {
+			display: block;
+			min-inline-size: 0;
+		}
+	}
 }
 /* The adaptive question probe still prefers enough width to keep spans whole.
  * For its hidden width scan only, collect each atom's full overflow locally:
@@ -1168,7 +1182,7 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 	margin-left: auto;
 	margin-right: -0.5rem;
 }
-.lh-electron [data-right-panel-header] > header {
+.lh-electron [data-right-panel-last] > header {
 	padding-right: calc(0.75rem + var(--lh-wco-right, 0px));
 }
 /* A visible main-column reveal means the companion is absent and the
