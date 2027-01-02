@@ -4,6 +4,10 @@ import { createHash } from "node:crypto";
 
 import { COMMUNITY_STAGE_PREFIX, PLUGIN_ID_PATTERN } from "../core/plugins.ts";
 
+// Installed and staged dist directories are runtime data. An unannotated join
+// with a dynamic root and a literal "dist" can make Turbopack trace every dist
+// tree in the checkout, including the test-only plugin fixture.
+
 /** Use the entire installed dist tree, not only the host's executable snapshot.
  * A locally edited file or an added directory makes an update ineligible. */
 export function catalogTreeDigest(root: string, expectedFiles?: ReadonlyMap<string, Buffer>): string | undefined {
@@ -71,11 +75,11 @@ function stageCatalogBuild(built: string, files: ReadonlyMap<string, Buffer>): s
  * Before the rename an orphan attestation is harmless; after it there is
  * nothing left to commit. A failed rename restores only the previous state. */
 export function publishCatalogInstall(directory: string, id: string, files: ReadonlyMap<string, Buffer>, retained: Pick<fs.BigIntStats, "dev" | "ino"> | undefined, attest: (stagedRoot: string, tree: string) => () => void) {
-	const root = path.join(directory, id), dist = path.join(root, "dist");
+	const root = path.join(directory, id), dist = path.join(/* turbopackIgnore: true */ root, "dist");
 	const stage = fs.mkdtempSync(path.join(directory, COMMUNITY_STAGE_PREFIX));
 	// Uninterpreted scratch, not an Update's <id> recovery slot. A leftover
 	// here conveys no evidence about live bytes and never fences a retry.
-	const incoming = path.join(stage, ".incoming"), built = path.join(incoming, "dist");
+	const incoming = path.join(stage, ".incoming"), built = path.join(/* turbopackIgnore: true */ incoming, "dist");
 	try {
 		const tree = stageCatalogBuild(built, files);
 		const restoreState = attest(incoming, tree);
@@ -100,9 +104,9 @@ export function publishCatalogInstall(directory: string, id: string, files: Read
 /** Staged replacement is synchronous under the host's lifecycle queue. Only
  * dist is replaced. If rollback itself fails, keep the old build for recovery. */
 export function publishCatalogFiles(directory: string, id: string, files: ReadonlyMap<string, Buffer>, save: (digest: string) => void, expectedTree?: string, settle?: (committed: boolean) => boolean) {
-	const root = path.join(directory, id), dist = path.join(root, "dist");
+	const root = path.join(directory, id), dist = path.join(/* turbopackIgnore: true */ root, "dist");
 	const stage = fs.mkdtempSync(path.join(directory, COMMUNITY_STAGE_PREFIX));
-	const incoming = path.join(stage, id), built = path.join(incoming, "dist"), backup = path.join(stage, "old-dist");
+	const incoming = path.join(stage, id), built = path.join(/* turbopackIgnore: true */ incoming, "dist"), backup = path.join(stage, "old-dist");
 	let backedUp = false, published = false, scratch: string | undefined, source = built;
 	try {
 		const digest = stageCatalogBuild(built, files);
@@ -110,7 +114,7 @@ export function publishCatalogFiles(directory: string, id: string, files: Readon
 		// old stage layout as the witness for the copy being published.
 		if (!settle) {
 			scratch = fs.mkdtempSync(path.join(directory, COMMUNITY_STAGE_PREFIX));
-			source = path.join(scratch, "dist");
+			source = path.join(/* turbopackIgnore: true */ scratch, "dist");
 			copyCatalogTree(built, source, digest);
 		}
 		if (expectedTree !== undefined && !fs.lstatSync(root).isDirectory()) throw new Error("Unsafe plugin directory");
@@ -173,12 +177,12 @@ export function recoverCatalogPublications(directory: string, catalog: Readonly<
 			if (ids.length !== 1 || !id || id.length > 80 || !PLUGIN_ID_PATTERN.test(id) || coreIds.has(id) || !Object.hasOwn(catalog, id)) continue;
 			const slot = path.join(stage, id), backup = path.join(stage, "old-dist"), root = path.join(directory, id);
 			if (!stat(root)?.isDirectory()) continue;
-			const incoming = path.join(slot, "dist");
+			const incoming = path.join(/* turbopackIgnore: true */ slot, "dist");
 			const names = stat(slot)?.isDirectory() ? fs.readdirSync(/* turbopackIgnore: true */ slot) : undefined;
 			const safeSlot = !!names && (names.length === 0 || (names.length === 1 && names[0] === "dist" && stat(incoming)?.isDirectory() === true));
 			const backupTree = stat(backup)?.isDirectory() ? catalogTreeDigest(backup) : undefined;
 			if (!children.includes("old-dist") && !safeSlot) continue; // An unrelated scratch directory or other staging flow.
-			const choice = { stage, stageIdentity: identity, backup, backupTree, incoming, live: path.join(root, "dist"), incomingPresent: !!names?.length, safeSlot };
+			const choice = { stage, stageIdentity: identity, backup, backupTree, incoming, live: path.join(/* turbopackIgnore: true */ root, "dist"), incomingPresent: !!names?.length, safeSlot };
 			const current = choices.get(id);
 			if (current) current.push(choice);
 			else choices.set(id, [choice]);
@@ -218,7 +222,7 @@ export function recoverCatalogPublications(directory: string, catalog: Readonly<
 				// go into temporary scratch because its identical witness remains.
 				if (stage.incomingPresent) {
 					const scratch = fs.mkdtempSync(path.join(directory, COMMUNITY_STAGE_PREFIX));
-					try { fs.renameSync(live, path.join(scratch, "dist")); }
+					try { fs.renameSync(live, path.join(/* turbopackIgnore: true */ scratch, "dist")); }
 					finally { cleanStage(scratch); }
 				} else {
 					fs.renameSync(live, stage.incoming);
@@ -266,7 +270,7 @@ export function retireCatalogRecovery(recovery: CatalogRecovery, tree: string, v
 /** Remove only the attested build. Move it out of discovery first; recheck
  * the staged tree before deletion and restore it if the evidence changed. */
 export function removeCatalogFiles(directory: string, id: string, expectedTree: string, beforeCommit?: () => void) {
-	const root = path.join(directory, id), dist = path.join(root, "dist");
+	const root = path.join(directory, id), dist = path.join(/* turbopackIgnore: true */ root, "dist");
 	const stat = fs.lstatSync(root);
 	if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("Unsafe plugin directory");
 	const stage = fs.mkdtempSync(path.join(directory, COMMUNITY_STAGE_PREFIX));

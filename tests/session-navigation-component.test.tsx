@@ -25,7 +25,7 @@ type Instance = NonNullable<React.ComponentProps<typeof StickToBottom>["instance
 const sleep = (ms: number) => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)); });
 /** The mount watcher ticks every 64 ms; this covers a couple of ticks. */
 const settle = () => sleep(160);
-const flashed = (id: string) => document.getElementById(id)!.classList.contains("lh-source-highlight");
+const flashed = (id: string) => document.getElementById(id)!.hasAttribute("data-source-arrival");
 
 /** A transcript scroller with one passage per anchor id. `top` places it below
  * the scroller's top edge; `hidden` gives it no box (a card that rendered nothing). */
@@ -43,7 +43,7 @@ function transcript(anchors: { id: string; top?: number; hidden?: boolean }[]) {
 		const el = document.createElement("div");
 		el.id = id;
 		Object.assign(el, {
-			getBoundingClientRect: () => ({ top }),
+			getBoundingClientRect: () => ({ top, height: 40 }),
 			getClientRects: () => (hidden ? [] : [{ top }]),
 		});
 		return el;
@@ -104,7 +104,7 @@ describe("session links land on their target", () => {
 		const fresh = passage("tool-call_a");
 		main.firstElementChild!.replaceWith(fresh);
 		await settle();
-		assert.ok(fresh.classList.contains("lh-source-highlight"));
+		assert.ok(fresh.hasAttribute("data-source-arrival"));
 		assert.deepEqual(scrolls, [884, 884]);
 	});
 

@@ -14,8 +14,9 @@ import React from "react";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { SessionRow, timeAgo } from "../components/sidebar.tsx";
+import { SessionRow, SidebarLogo, timeAgo } from "../components/sidebar.tsx";
 import type { ChatListItem } from "../src/core/index.ts";
+import type { CatalogSessionKind } from "../components/session-kind-catalog.ts";
 
 function item(overrides: Partial<ChatListItem>): ChatListItem {
 	return {
@@ -175,5 +176,40 @@ describe("SessionRow practice badge (practice sessions, 2026-10-04)", () => {
 	it("a practice row with a posed problem says the problem is waiting", () => {
 		const html = render(item({ kind: "practice", pendingProblem: true }));
 		assert.match(html, /Problem waiting ·/);
+	});
+});
+
+it("a plugin practice session still shows its kind icon and practice status", () => {
+	const kind: CatalogSessionKind = { id: "lh:drill", label: "Drill", record: "graph", shape: "practice", icon: "<svg data-kind-icon/>", pluginId: "lh", pluginName: "LH" };
+	const html = renderToStaticMarkup(<SessionRow chat={item({ kind: "lh:drill", pendingProblem: true })} kind={kind} active={false} onOpen={() => {}} />);
+	assert.match(html, /Drill session/);
+	assert.match(html, /data-kind-icon/);
+	assert.match(html, /Problem waiting/);
+	assert.doesNotMatch(html, /session-kind-badge|lucide-dumbbell/);
+});
+
+describe("SidebarLogo (#1076)", () => {
+	const nativeCatalog = { ready: true, recordKinds: [] };
+
+	it("names the graph while graph rendering is on: home IS the graph view", () => {
+		const html = renderToStaticMarkup(<SidebarLogo graphRendering catalog={nativeCatalog} />);
+		assert.match(html, /href="\/"/);
+		assert.match(html, /aria-label="Knowledge graph"/);
+		assert.doesNotMatch(html, /aria-label="Home"/);
+	});
+
+	it("stays Home while rendering is off: home is the chains view", () => {
+		const html = renderToStaticMarkup(<SidebarLogo graphRendering={false} catalog={nativeCatalog} />);
+		assert.match(html, /aria-label="Home"/);
+		assert.doesNotMatch(html, /Knowledge graph/);
+	});
+
+	it("stays Home when a plugin record could be the destination, even with rendering on", () => {
+		const catalog = { ready: true, recordKinds: [
+			{ id: "lh:notebook", label: "Notebook", chunkTokens: 500, purge: false, pluginId: "lh", pluginName: "LH" },
+		] };
+		const html = renderToStaticMarkup(<SidebarLogo graphRendering catalog={catalog} />);
+		assert.match(html, /aria-label="Home"/);
+		assert.doesNotMatch(html, /Knowledge graph/);
 	});
 });

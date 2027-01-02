@@ -8,6 +8,11 @@ export type PluginUiCallback<T = void> = (value: T) => void | Promise<void>;
 /** Required caller lifetime, combined with plugin activation and any owning host
  * surface lifetime. Pass a per-mount signal for UI inside a view. */
 export interface PluginWidgetOptions { signal: AbortSignal }
+/** Opening-time options for a covering surface or floating window only. */
+export interface PluginDockableWidgetOptions extends PluginWidgetOptions {
+	/** Opt in to the host's Pin control when the owning page can show its right panel. Defaults to false. */
+	dockable?: boolean;
+}
 /** Control one registration/mount; handles do not persist plugin values. */
 export interface PluginWidgetHandle<Props> {
 	/** Shallow-merge props and callbacks; replace whole nested objects/arrays.
@@ -252,6 +257,14 @@ export interface PluginSurfaceProps {
 	content: PluginUiContent;
 	onClose?: () => void | Promise<void>;
 }
+/** A page-owned nonmodal window with host drag, resize and close controls. */
+export interface PluginFloatingWindowProps {
+	/** Accessible name and visible window caption. Also labels the tab when pinned. */
+	title: string;
+	content: PluginUiContent;
+	/** User close only, not an asynchronous veto. */
+	onClose?: () => void | Promise<void>;
+}
 /** Nonmodal right-panel content. The host owns the shared split, active tab,
  * width and close affordance. No native/session state or sizing authority. */
 export interface PluginSidePanelProps {
@@ -407,12 +420,17 @@ export interface PluginUi {
 	/** Capture the active host page once, for this surface's whole lifetime; return
 	 * an overlay handle. Page leave/hide expires it, not a later page after awaits.
 	 * A missing live boundary throws; already-aborted signals return inert handles first. */
-	openSurface(props: PluginSurfaceProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
+	openSurface(props: PluginSurfaceProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
 	/** Bind explicitly to an existing page instance, including native submission
 	 * targets; returns an overlay handle. Targets are opaque, nonpersistent and do
 	 * not revive on re-entry. Missing/expired targets throw unless already aborted;
 	 * covered bodies stay mounted, with host-owned stacking/interaction/focus. */
-	openSurface(target: PluginSurfaceTarget, props: PluginSurfaceProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
+	openSurface(target: PluginSurfaceTarget, props: PluginSurfaceProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
+
+	/** Open a resizable floating window owned by the active page. */
+	openFloatingWindow(props: PluginFloatingWindowProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginFloatingWindowProps>;
+	/** Open a floating window on the exact live page identified by target. */
+	openFloatingWindow(target: PluginSurfaceTarget, props: PluginFloatingWindowProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginFloatingWindowProps>;
 	/** Open a nonmodal entry in the current page's shared right panel. Its body
 	 * reflows beside the page; inactive tabs retain mounted content. Page departure,
 	 * abort and disposal remove this entry without a user-close callback. */

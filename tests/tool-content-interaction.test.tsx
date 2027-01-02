@@ -98,11 +98,16 @@ test("committed-answer reveals keep the first paragraph inline without flattenin
 	const root = createRoot(host);
 	try {
 		await act(async () => root.render(<AnsweredCard answer={answer} input={input} />));
-		const paragraphs = host.querySelectorAll("p");
-		assert.equal(paragraphs.length, 3, "question plus two committed-answer paragraphs");
-		assert.ok(paragraphs[1]!.parentElement!.classList.contains("[&>p:first-child]:inline"));
-		assert.ok(!paragraphs[1]!.parentElement!.classList.contains("[&_p]:inline"));
-		assert.equal(host.querySelectorAll(".katex-error").length, 0);
+		const disclosure = host.querySelector('[data-testid="tucked-answer"]')!;
+		const trigger = disclosure.querySelector<HTMLButtonElement>("button")!;
+		assert.equal(trigger.getAttribute("aria-expanded"), "false");
+		await act(async () => trigger.click());
+		const paragraphs = disclosure.querySelectorAll("p");
+		assert.equal(paragraphs.length, 2, "both committed-answer paragraphs stay distinct");
+		assert.ok(paragraphs[0]!.parentElement!.classList.contains("[&>p:first-child]:inline"));
+		assert.ok(!paragraphs[0]!.parentElement!.classList.contains("[&_p]:inline"));
+		assert.equal(disclosure.querySelectorAll(".katex").length, 2);
+		assert.equal(disclosure.querySelectorAll(".katex-error").length, 0);
 		assert.deepEqual(answer, before);
 	} finally { await act(async () => root.unmount()); host.remove(); }
 });

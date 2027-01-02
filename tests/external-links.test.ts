@@ -51,7 +51,7 @@ function appWindow() {
 			if (id === "node:fs") return { readFileSync: () => "{}", mkdirSync() {}, appendFileSync: (_: string, line: string) => logged.push(line) };
 			return mainRequire(id);
 		},
-		process: { argv: [], env: {}, platform: "darwin", on() {}, stdout: { write() {} } },
+		process: { argv: [], env: {}, platform: "darwin", on() {}, stdout: { write() {}, on() {} } },
 		__dirname: path.dirname(mainFile), URL,
 		setInterval() {}, setTimeout() {},
 	});

@@ -1,15 +1,27 @@
 import assert from "node:assert/strict";
-import { it } from "node:test";
+import { it, type TestContext } from "node:test";
 import { code as nativeCode } from "@streamdown/code";
 import { codeRuntime, uncachedMarkdownCode } from "../components/code-highlighting.ts";
 import { bundledLanguages } from "shiki/langs";
 import { createPluginUiStore } from "../components/plugin-ui-host.tsx";
+import type { PluginHighlightCodeResult } from "../src/core/plugin-ui.ts";
 
 function fixture() {
 	const activation = new AbortController(), caller = new AbortController();
 	const ui = createPluginUiStore().createUi({ signal: activation.signal });
 	const highlight = (text: string, language = "js") => ui.highlightCode({ text, language }, { signal: caller.signal });
 	return { activation, caller, ui, highlight };
+}
+
+// Highlighting deadlines read both clocks. Tests of anything else freeze them,
+// so a slow machine cannot cut tokenization short.
+function freezeClock(t: TestContext) {
+	t.mock.method(performance, "now", () => 0);
+	t.mock.method(Date, "now", () => 0);
+}
+
+function assertHighlighted(result: PluginHighlightCodeResult, label = "highlightCode"): asserts result is Extract<PluginHighlightCodeResult, { status: "highlighted" }> {
+	assert.equal(result.status, "highlighted", result.status === "plain" ? `${label} returned plain: ${result.reason}` : undefined);
 }
 
 it("validates inputs and does not prepare a grammar for aborted, empty, plain, unsupported or oversized requests", async t => {
@@ -37,14 +49,13 @@ it("validates inputs and does not prepare a grammar for aborted, empty, plain, u
 	assert.equal(prepare.mock.callCount(), 0);
 });
 
-it("styles exact UTF-16 slices through emoji, tabs, CRLF, empty lines and a multiline comment", async () => {
+it("styles exact UTF-16 slices through emoji, tabs, CRLF, empty lines and a multiline comment", async t => {
+	freezeClock(t);
 	const { highlight } = fixture();
 	const text = '\tconst x = "🎨"; /* first\r\n\tsecond */\r\n\r\nconst y = 42;\r\n';
-	const engine = await codeRuntime.prepare("javascript", false);
-	assert.ok(engine);
-	engine.privateMarkdownTokens(text, "javascript"); // Warm exact grammar paths; clock tests cover the cold budget.
+	assert.ok(await codeRuntime.prepare("javascript", false)); // Keep the grammar wait out of this test.
 	const result = await highlight(text, " JS ");
-	assert.equal(result.status, "highlighted");
+	assertHighlighted(result);
 	assert.deepEqual(await highlight(text, "javascript"), result);
 	const { ranges } = result;
 	let at = 0;
@@ -63,6 +74,7 @@ it("styles exact UTF-16 slices through emoji, tabs, CRLF, empty lines and a mult
 });
 
 it("uses exact same-length middle edits in both private paths without the native adapter", async t => {
+	freezeClock(t);
 	const native = t.mock.method(nativeCode, "highlight");
 	const { highlight } = fixture();
 	const prefix = "//" + "x".repeat(110) + "\n", suffix = "\n//" + "z".repeat(110);
@@ -76,7 +88,7 @@ it("uses exact same-length middle edits in both private paths without the native
 	assert.equal(first.tokens[1]?.map(t => t.content).join(""), "const swap = 12;");
 	assert.equal(updated.tokens[1]?.map(t => t.content).join(""), "const swap = '';");
 	const original = await highlight(before), changed = await highlight(after);
-	assert.equal(original.status, "highlighted"); assert.equal(changed.status, "highlighted");
+	assertHighlighted(original, "before edit"); assertHighlighted(changed, "after edit");
 	assert.notDeepEqual(original.ranges, changed.ranges);
 	assert.equal(native.mock.callCount(), 0);
 });
@@ -86,6 +98,7 @@ it("discards source-expanded patterns from private ranges and Markdown without c
 	const original = JSON.stringify(assets);
 	const engine = await codeRuntime.prepare("shellscript", false);
 	assert.ok(engine);
+	freezeClock(t);
 	const found: [Map<unknown, unknown>, string][] = [];
 	const set = Map.prototype.set;
 	t.mock.method(Map.prototype, "set", function (this: Map<unknown, unknown>, key: unknown, value: unknown) {
@@ -96,7 +109,8 @@ it("discards source-expanded patterns from private ranges and Markdown without c
 	const sample = (name: string) => `cat <<${name}\nordinary text\n${name}\n`;
 	for (let i = 0; i < 6; i++) {
 		const marker = `LH_PRIVATE_TEST_${i}`;
-		assert.equal((await highlight(sample(marker), "bash")).status, "highlighted");
+		const result = await highlight(sample(marker), "bash");
+		assertHighlighted(result, marker);
 		assert.ok(found.some(([, key]) => key.includes(marker)), "TextMate compiles the source-derived pattern");
 		assert.ok(found.every(([map, key]) => !map.has(key)), "each completed call releases its source-derived patterns");
 	}
@@ -112,7 +126,8 @@ it("discards source-expanded patterns from private ranges and Markdown without c
 	assert.equal(privateResult.tokens.map(line => line.map(token => token.content).join("")).join("\n"), markdown);
 });
 
-it("keeps embedded and injected Vue grammar colors and theme palettes in private Markdown", async () => {
+it("keeps embedded and injected Vue grammar colors and theme palettes in private Markdown", async t => {
+	freezeClock(t); // Shiki also cuts a slow line short.
 	const source = [
 		'<template><p :title="label">{{ label }}</p></template>',
 		'<style scoped>p { color: red }</style>',
@@ -137,6 +152,7 @@ it("keeps embedded and injected Vue grammar colors and theme palettes in private
 });
 
 it("caller and activation abort settlement is prompt and does not cancel a shared grammar load", { timeout: 1_500 }, async t => {
+	freezeClock(t);
 	const engine = await codeRuntime.prepare("javascript", false);
 	assert.ok(engine);
 	const actualLoad = engine.loadLanguage;
@@ -159,7 +175,7 @@ it("caller and activation abort settlement is prompt and does not cancel a share
 		await assert.rejects(first, error => error === reason);
 		await assert.rejects(second, { name: "AbortError" });
 	} finally { resolve(); }
-	assert.equal((await last).status, "highlighted");
+	assertHighlighted(await last);
 	assert.equal(load.mock.callCount(), 1);
 });
 
@@ -176,7 +192,8 @@ it("bounds simultaneous requests and settles failed language loads without poiso
 	for (const pending of inFlight) assert.deepEqual(await pending, { status: "plain", reason: "unavailable" });
 	t.mock.restoreAll();
 	assert.equal(engine.loadLanguage, load);
-	assert.equal((await highlight("[section]\na=1", "ini")).status, "highlighted");
+	freezeClock(t); // After restoreAll, which would undo it.
+	assertHighlighted(await highlight("[section]\na=1", "ini"));
 });
 
 it("times out plugin readiness without releasing the shared load early", async t => {

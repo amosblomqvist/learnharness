@@ -11,6 +11,7 @@ import { ChatGPTBackgroundAccess, ChatGPTConnection, ChatGPTUIProvider, CHATGPT_
 import { SettingsDialogBody } from "../components/settings/settings-dialog.tsx";
 import { KeysSection } from "../components/settings/keys-section.tsx";
 import { ModelControl } from "../components/model-picker.tsx";
+import { AUTH_KEYS } from "../src/core/auth-keys.ts";
 import type { ChatGPTStatus, ChatGPTControlBridge } from "../src/core/index.ts";
 import { completedWithin } from "./completion.ts";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
@@ -91,26 +92,43 @@ test("Providers has five ordered sections including External CLI; unknown variab
   if (url === "/api/claude-code") return Response.json({ state: "not-found", version: null, minimumVersion: "2.1.259" });
   if (url === "/api/settings") return Response.json({ settings: { version: 1, dictation: { engine: "deepgram" } }, dictationEngine: "deepgram" });
   assert.equal(url, "/api/keys");
-  return Response.json({ providers: [{ id: "openai", envVar: "OPENAI_API_KEY", label: "OpenAI" }], keys: [{ id: "FUTURE_VAR", info: null, present: true, masked: "…abcd", source: "file", shadowedByEnv: false }] });
+  return Response.json({ providers: [{ id: "openai", envVar: "OPENAI_API_KEY", label: "OpenAI" }], keys: [
+   { id: "OPENAI_API_KEY", info: null, present: true, masked: "••••••••ab12", source: "env", shadowedByEnv: false },
+   { id: "TAVILY_API_KEY", info: AUTH_KEYS.find(k => k.id === "TAVILY_API_KEY"), present: true, masked: "••••••••ab12", source: "file", shadowedByEnv: false },
+   { id: "FUTURE_VAR", info: null, present: true, masked: "••••••••abcd", source: "file", shadowedByEnv: false }] });
  };
  fixture(); await mount(<KeysSection />);
  const headings = [...document.querySelectorAll('[data-testid^="group-"] > p')].map((el) => el.textContent);
- assert.deepEqual(headings, ["Model API keys", "Subscriptions", "External CLI", "Dictation", "Search"]);
+ assert.deepEqual(headings, ["Subscriptions", "External CLI", "Model API keys", "Dictation", "Search"]);
  const claude = byTest("claude-code-installation"), agy = byTest("antigravity-installation");
  assert(claude.closest('[data-testid="group-external-cli"]'));
  assert.equal(agy.parentElement, claude.parentElement);
  assert.equal(claude.nextElementSibling, agy);
  assert.equal(agy.className, claude.className, "native provider rows have the same spacing and no separator");
  assert(byTest("key-deepgram_api_key").closest('[data-testid="group-dictation"]'));
- assert(byTest("key-tavily_api_key").closest('[data-testid="group-search"]'));
- assert(byTest("key-brave_api_key").closest('[data-testid="group-search"]'));
- assert(byTest("key-exa_api_key").closest('[data-testid="group-search"]'));
- assert(byTest("key-firecrawl_api_key").closest('[data-testid="group-search"]'));
- assert(byTest("key-ollama_api_key").closest('[data-testid="group-search"]'));
+ const envRow = byTest("key-openai_api_key");
+ assert.match(byTest("key-openai_api_key-env-explanation").textContent!, /Read-only here: set by the OPENAI_API_KEY environment variable/);
+ assert.equal(envRow.querySelector("a, button, input"), null);
+ const savedSearch = byTest("key-tavily_api_key");
+ assert(savedSearch.closest('[data-testid="group-search"]'));
+ assert.equal(byTest("key-tavily_api_key-status").textContent, "••••••••ab12");
+ assert.equal(savedSearch.querySelector("a[href]"), null, "hide the key link once set");
+ assert.equal(byTest("key-tavily_api_key-delete"), null);
+ await click(byTest("key-tavily_api_key-field"));
+ assert(byTest("key-tavily_api_key-delete"));
+ assert.equal(byTest("key-tavily_api_key-save"), null);
+ await click(byTest("key-tavily_api_key-cancel"));
+ for (const id of ["brave", "exa", "firecrawl", "ollama", "deepseek_search"]) assert.equal(byTest(`key-${id}_api_key`), null);
+ await click(byTest("add-search-provider"));
+ assert.equal(byTest("provider-option-TAVILY_API_KEY"), null);
+ await click(byTest("provider-option-DEEPSEEK_SEARCH_API_KEY"));
+ assert(byTest("key-deepseek_search_api_key").closest('[data-testid="group-search"]'));
+ assert.equal(byTest("key-deepseek_search_api_key-input").getAttribute("placeholder"), "Paste key…");
+ assert.match(byTest("key-deepseek_search_api_key").textContent!, /sent to DeepSeek and billed to your DeepSeek account/);
  assert(!document.querySelector('[data-testid="key-ollama_base_url"]'));
  assert(byTest("unknown-FUTURE_VAR").closest('[data-testid="group-provider-keys"]'));
  assert(byTest("group-unknown-keys").parentElement?.lastElementChild === byTest("group-unknown-keys"));
- assert.equal(byTest("unknown-FUTURE_VAR").textContent, "FUTURE_VAR…abcd"); assert(!byTest("unknown-FUTURE_VAR").querySelector("input, button"));
+ assert.equal(byTest("unknown-FUTURE_VAR-status").textContent, "••••••••abcd"); assert(!byTest("unknown-FUTURE_VAR").querySelector("input, button"));
 });
 
 test("disconnected row uses shared Connect action; initial default is ON; cancel discards draft without OAuth/global mutation", async () => {
@@ -416,12 +434,12 @@ for (const value of [true, false]) test(`global toggle keeps its normal cursor w
  const f = fixture(connected(value), { consent: (enabled) => { f.calls.consent.push(enabled); return held.promise; } });
  await mount(); await click(button("Manage…")); await click(toggle());
  await act(async () => f.push(connected(!value)));
- assert((toggle() as HTMLButtonElement).disabled);
- assert(byTest("chatgpt-global-background").className.includes("[&>button:disabled]:cursor-auto"));
+ assert((toggle().getAttribute("aria-disabled") === "true"));
+ assert(byTest("chatgpt-global-background").className.includes("[&>button[aria-disabled=true]]:cursor-auto"));
  assert.equal(toggle().getAttribute("aria-checked"), String(!value));
  await click(toggle()); assert.deepEqual(f.calls.consent, [!value]);
  await act(async () => held.resolve(connected(!value)));
- assert.equal((toggle() as HTMLButtonElement).disabled, false);
+ assert.equal((toggle().getAttribute("aria-disabled") === "true"), false);
  assert(!byTest("chatgpt-global-background").className.includes("cursor-auto"));
 });
 
@@ -431,16 +449,16 @@ test("global toggle retains the unavailable cursor if secure availability is los
  const denied = connected(false); denied.available = false; denied.error = storageError;
  denied.accounts = denied.accounts.map((a) => ({ ...a, connected: false, planEnabled: false }));
  await act(async () => f.push(denied));
- assert((toggle() as HTMLButtonElement).disabled); assert.match(toggle().className, /cursor-not-allowed/);
+ assert((toggle().getAttribute("aria-disabled") === "true")); assert.match(toggle().className, /cursor-not-allowed/);
  assert(!byTest("chatgpt-global-background").className.includes("cursor-auto"));
  await act(async () => held.resolve(connected(false)));
- assert((toggle() as HTMLButtonElement).disabled); assert(!byTest("chatgpt-global-background").className.includes("cursor-auto"));
+ assert((toggle().getAttribute("aria-disabled") === "true")); assert(!byTest("chatgpt-global-background").className.includes("cursor-auto"));
 });
 
 test("error-only global consent reply keeps saved state visible and a recoverable error", async () => {
  fixture(connected(), { consent: async () => errorReply() }); await mount(); await click(button("Manage…"));
  await assert.doesNotReject(() => click(toggle())); assert.equal(toggle().getAttribute("aria-checked"), "true"); assert.equal(document.querySelector('[role="alert"]')?.textContent, storageError);
- assert.equal((toggle() as HTMLButtonElement).disabled, false);
+ assert.equal((toggle().getAttribute("aria-disabled") === "true"), false);
 });
 
 test("error-only login reply releases its operation without corrupting status or auto-retrying", async () => {
@@ -490,7 +508,7 @@ test("late global-control reply cannot overwrite a newer authoritative global va
  await mount(); await click(button("Manage…")); await click(toggle());
  await act(async () => { f.push(connected(false)); f.push(connected(true)); });
  await act(async () => held.resolve(connected(false)));
- assert.equal(toggle().getAttribute("aria-checked"), "true"); assert.equal((toggle() as HTMLButtonElement).disabled, false);
+ assert.equal(toggle().getAttribute("aria-checked"), "true"); assert.equal((toggle().getAttribute("aria-disabled") === "true"), false);
  await click(button("Close")); assert(!document.querySelector('[data-testid="chatgpt-account-dialog"]'));
 });
 

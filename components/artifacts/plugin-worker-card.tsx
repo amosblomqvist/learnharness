@@ -5,6 +5,7 @@ import { PluginToolRenderer } from "@/components/plugin-renderers";
 import { PluginWorkerResultSurface } from "@/components/plugin-worker-result";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { usePlugins } from "@/components/plugins";
+import { TranscriptChevron, TranscriptSummary } from "@/components/transcript-entry";
 
 /** A later marker is not a native tool result: the original call keeps its ack.
  * Preserve explicit data (including null/false) instead of treating it as absent. */
@@ -31,7 +32,7 @@ export function PluginWorkerCard({ result, toolCallId }: { result: PluginBackgro
 		<div data-testid="plugin-worker-fallback" className="space-y-2 text-sm">
 			<div className="[&_p:first-child]:mt-0 [&_p:last-child]:mb-0"><MessageResponse>{result.text}</MessageResponse></div>
 			<details className="text-xs text-muted-foreground">
-				<summary className="cursor-pointer">Task details</summary>
+				<TranscriptSummary>Task details <TranscriptChevron /></TranscriptSummary>
 				<pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono">{JSON.stringify({
 					input: result.input,
 					outcome: result.outcome,
