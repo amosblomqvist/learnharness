@@ -86,10 +86,126 @@ const savedIdentity = { threadId: savedThread.id, segmentId: "lesson" };
 const listed = (threads: SideChatThread[] = [], answering: Record<string, string> = {}) => Response.json({ threads, answering });
 const deferred = <T,>() => {
 	let resolve!: (value: T) => void;
-	const promise = new Promise<T>((done) => { resolve = done; });
-	return { promise, resolve };
+	let reject!: (reason?: unknown) => void;
+	const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+	return { promise, resolve, reject };
 };
 const ndjson = (...events: unknown[]) => new Response(events.map((event) => JSON.stringify(event)).join("\n") + "\n");
+
+async function askFixture(t: TestContext) {
+	const { document, window } = parseHTML("<html><body><div id='root'></div></body></html>");
+	const source: NotifySource = { close() {}, onOpen() {}, onEvent() {} };
+	const posts: { options?: RequestInit; body: Record<string, unknown>; response: ReturnType<typeof deferred<Response>> }[] = [];
+	const fakeFetch: typeof fetch = async (url, options) => {
+		if (options?.method === "POST") {
+			const response = deferred<Response>();
+			posts.push({ options, body: JSON.parse(String(options.body)), response });
+			return response.promise;
+		}
+		assert.ok(String(url).endsWith("/side-chats"), "only list or POST expected");
+		return listed();
+	};
+	const previous = new Map<string, PropertyDescriptor | undefined>();
+	for (const [key, value] of Object.entries({ React, document, window, fetch: fakeFetch, IS_REACT_ACT_ENVIRONMENT: true })) {
+		previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+		Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+	}
+	let side!: ReturnType<typeof useSideThread>;
+	function Harness() { side = useSideThread("chat_test", recordMessages); return null; }
+	const { createRoot } = await import("react-dom/client");
+	const root = createRoot(document.getElementById("root")!);
+	t.after(async () => {
+		await act(async () => root.unmount());
+		for (const [key, descriptor] of previous) {
+			if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+		}
+	});
+	await act(async () => root.render(<ServerEventsProvider connect={() => source}><Harness /></ServerEventsProvider>));
+	return { get side() { return side; }, posts };
+}
+
+test("reopening the same side segment keeps a pending first question connected and streams to completion", async (t) => {
+	const f = await askFixture(t);
+	await act(async () => f.side.open({ sourceMessageId: "lesson", anchor: { kind: "composer" } }));
+	assert.equal(f.side.state?.threadId, "side_lesson");
+	let asked!: Promise<boolean>;
+	await act(async () => { asked = f.side.ask("First question"); });
+	const post = f.posts[0]!;
+	assert.equal(f.side.state?.answering, true);
+	await act(async () => f.side.open({ sourceMessageId: "lesson", anchor: { kind: "composer" } }));
+	assert.equal(post.options?.signal?.aborted, false, "same-segment reopen keeps the pending request alive");
+	assert.equal(f.side.state?.threadId, "side_lesson");
+	assert.equal(f.side.state?.answering, true);
+	assert.equal(f.side.state?.streamText, "");
+	const anchor = { messageId: "lesson", partId: "lesson-t0", blockIndex: 0, blockText: "Old explanation" };
+	const partial: SideChatThread = { id: "side_lesson", anchor, open: true, createdAt: "2026-11-06T00:00:00Z",
+		messages: [{ id: "ask", role: "user", text: "First question", at: "2026-11-06T00:00:01Z" }] };
+	const complete: SideChatThread = { ...partial, messages: [...partial.messages, { id: "answer", role: "assistant", text: "Side answer", at: "2026-11-06T00:00:02Z" }] };
+	let writer!: ReadableStreamDefaultController<Uint8Array>;
+	const stream = new ReadableStream<Uint8Array>({ start(controller) { writer = controller; } });
+	await act(async () => post.response.resolve(new Response(stream)));
+	const frame = (event: unknown) => writer.enqueue(new TextEncoder().encode(`${JSON.stringify(event)}\n`));
+	await act(async () => { frame({ type: "thread", thread: partial }); frame({ type: "text", text: "Side" }); });
+	assert.equal(f.side.state?.answering, true);
+	assert.equal(f.side.state?.streamText, "Side");
+	await act(async () => { frame({ type: "done", thread: complete }); writer.close(); });
+	assert.equal(f.side.state?.answering, false);
+	assert.equal(f.side.state?.streamText, "");
+	assert.equal(f.side.state?.error, undefined);
+	assert.deepEqual(f.side.state?.messages, complete.messages);
+	assert.equal(await asked, true);
+});
+
+test("reopening the same side segment still surfaces a pending question failure", async (t) => {
+	const f = await askFixture(t);
+	await act(async () => f.side.open({ sourceMessageId: "lesson", anchor: { kind: "composer" } }));
+	let asked!: Promise<boolean>;
+	await act(async () => { asked = f.side.ask("First question"); });
+	const post = f.posts[0]!;
+	await act(async () => f.side.open({ sourceMessageId: "lesson", anchor: { kind: "composer" } }));
+	assert.equal(post.options?.signal?.aborted, false);
+	await act(async () => {
+		post.response.reject(new Error("Side request failed"));
+		assert.equal(await asked, false);
+	});
+	assert.equal(f.side.state?.threadId, "side_lesson");
+	assert.equal(f.side.state?.answering, false);
+	assert.equal(f.side.state?.streamText, "");
+	assert.equal(f.side.state?.error, "Side request failed");
+	assert.equal(f.side.state?.failedQuestion, "First question");
+});
+
+test("switching side segments detaches a pending question and surfaces the new conversation failure", async (t) => {
+	const f = await askFixture(t);
+	await act(async () => f.side.open({ sourceMessageId: "lesson", anchor: { kind: "composer" } }));
+	let oldAsk!: Promise<boolean>;
+	await act(async () => { oldAsk = f.side.ask("Old question"); });
+	const oldPost = f.posts[0]!;
+	await act(async () => f.side.open({ sourceMessageId: "next", anchor: { kind: "composer" } }));
+	assert.equal(oldPost.options?.signal?.aborted, true);
+	assert.equal(f.side.state?.threadId, "side_next");
+	assert.equal(f.side.state?.answering, false);
+	assert.equal(f.side.state?.streamText, "");
+	assert.deepEqual(f.side.state?.messages, []);
+	let newAsk!: Promise<boolean>;
+	await act(async () => { newAsk = f.side.ask("New question"); });
+	const newPost = f.posts[1]!;
+	assert.equal(newPost.options?.signal?.aborted, false);
+	await act(async () => {
+		newPost.response.reject(new Error("Network failed"));
+		assert.equal(await newAsk, false);
+	});
+	assert.equal(f.side.state?.threadId, "side_next");
+	assert.equal(f.side.state?.answering, false);
+	assert.equal(f.side.state?.error, "Network failed");
+	assert.equal(f.side.state?.failedQuestion, "New question");
+	await act(async () => {
+		oldPost.response.reject(new Error("Detached failure"));
+		assert.equal(await oldAsk, false);
+	});
+	assert.equal(f.side.state?.error, "Network failed", "the detached question's failure cannot overwrite the new conversation");
+	assert.equal(f.side.state?.failedQuestion, "New question");
+});
 
 async function restoreFixture(t: TestContext, initialList: Response | Promise<Response> = listed(), restoreOnMount?: SideThreadIdentity) {
 	const { document, window } = parseHTML("<html><body><div id='root'></div></body></html>");
