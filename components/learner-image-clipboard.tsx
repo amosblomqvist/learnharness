@@ -6,7 +6,7 @@ import { claimClipboardImages, ClipboardImageDraft, type ClipboardImage } from "
 import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
-import { useSessionMermaid } from "./session-overlay";
+import { LearnerImageThumbnail } from "./learner-image-thumbnail";
 
 /** Native field owners choose the draft lifetime; the hook only binds the
  * eligible editor, rendering and acknowledgment to that draft. */
@@ -44,25 +44,18 @@ export function useLearnerImageClipboard(enabled: boolean, owner?: ClipboardImag
 }
 
 function ClipboardThumbnail({ image, label, remove }: { image: ClipboardImage; label: string; remove(): void }) {
-	const preview = useSessionMermaid()?.openImage;
 	const [url, setUrl] = useState("");
 	useLayoutEffect(() => {
 		const next = URL.createObjectURL(image.file);
 		setUrl(next);
 		return () => URL.revokeObjectURL(next);
 	}, [image.file]);
-	// eslint-disable-next-line @next/next/no-img-element -- An unsent local object URL is only available in this browser.
-	const thumbnail = url && <img src={url} alt={label} className="size-full object-contain" draggable={false} />;
-	return <li className="relative h-16 w-20 shrink-0 overflow-hidden rounded-lg border bg-background">
-		{preview ? <button type="button" className="block size-full cursor-zoom-in" aria-label={`Preview ${label}`} onClick={event => {
-			const image = event.currentTarget.querySelector("img");
-			if (image?.naturalWidth && image.naturalHeight) preview({ src: url, width: image.naturalWidth, height: image.naturalHeight });
-		}}>{thumbnail}</button> : thumbnail}
+	return <LearnerImageThumbnail src={url} alt={label} openLabel={`Preview ${label}`}>
 		<button type="button" aria-label={`Remove ${label}`} onClick={remove}
 			className="absolute top-0.5 right-0.5 grid size-6 place-items-center rounded-md border bg-card hover:bg-accent">
 			<XIcon className="size-3.5" aria-hidden="true" />
 		</button>
-	</li>;
+	</LearnerImageThumbnail>;
 }
 
 export type LearnerImageClipboard = ReturnType<typeof useLearnerImageClipboard>;
