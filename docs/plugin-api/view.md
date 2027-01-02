@@ -80,6 +80,7 @@ export interface LhViewPart extends Record<string, unknown> {
     }>;
     pluginProblem?: PluginProblemSnapshot;
     selectedProblem?: true;
+    selectedProblemSource?: Pick<PluginProblemSnapshot, "problemId" | "pluginId">;
     pluginConclusion?: {
         readonly statement: string;
         readonly resultMessageIndex: number;
@@ -108,6 +109,7 @@ export interface LhViewPart extends Record<string, unknown> {
 - [pluginQuestion](#lhviewpart-pluginquestion)
 - [pluginProblem](#lhviewpart-pluginproblem)
 - [selectedProblem](#lhviewpart-selectedproblem)
+- [selectedProblemSource](#lhviewpart-selectedproblemsource)
 - [pluginConclusion](#lhviewpart-pluginconclusion)
 - [pluginConclusion.statement](#lhviewpart-pluginconclusionstatement)
 - [pluginConclusion.resultMessageIndex](#lhviewpart-pluginconclusionresultmessageindex)
@@ -183,6 +185,12 @@ pluginProblem?: PluginProblemSnapshot;
 
 ```ts
 selectedProblem?: true;
+```
+
+### LhViewPart selectedProblemSource
+
+```ts
+selectedProblemSource?: Pick<PluginProblemSnapshot, "problemId" | "pluginId">;
 ```
 
 ### LhViewPart pluginConclusion

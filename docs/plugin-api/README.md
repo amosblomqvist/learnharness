@@ -108,6 +108,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginDictationProps](plugin-ui.md#plugindictationprops) | `plugin-ui` |
 | [PluginDisclosureProps](plugin-ui.md#plugindisclosureprops) | `plugin-ui` |
 | [PluginDockableWidgetOptions](plugin-ui.md#plugindockablewidgetoptions) | `plugin-ui` |
+| [PluginEditorSelection](plugin-questions.md#plugineditorselection) | `plugin-questions` |
 | [PluginExtractNowResult](plugins.md#pluginextractnowresult) | `plugins` |
 | [PluginFloatingWindowProps](plugin-ui.md#pluginfloatingwindowprops) | `plugin-ui` |
 | [PluginFocusableWidgetHandle](plugin-ui.md#pluginfocusablewidgethandle) | `plugin-ui` |
@@ -189,6 +190,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginRecordPracticeProblem](plugins.md#pluginrecordpracticeproblem) | `plugins` |
 | [PluginRecords](plugins.md#pluginrecords) | `plugins` |
 | [PluginRecordView](plugins.md#pluginrecordview) | `plugins` |
+| [PluginRegisterEditorSelection](plugin-questions.md#pluginregistereditorselection) | `plugin-questions` |
 | [PluginRegisteredPageWindow](plugins.md#pluginregisteredpagewindow) | `plugins` |
 | [PluginRegisteredSidePanel](plugins.md#pluginregisteredsidepanel) | `plugins` |
 | [PluginSavedProblemSnapshot](plugin-problems.md#pluginsavedproblemsnapshot) | `plugin-problems` |
@@ -319,6 +321,7 @@ These are reachable through public data, event, inheritance or helper-type relat
 - [SelectedPracticeCloseAck](plugin-practice.md#selectedpracticecloseack) — `plugin-practice`
 - [SelectedPracticePoseAck](plugin-practice.md#selectedpracticeposeack) — `plugin-practice`
 - [Immutable](plugin-problems.md#immutable) — `plugin-problems`
+- [PluginEditorSelectionHandle](plugin-questions.md#plugineditorselectionhandle) — `plugin-questions`
 - [QuestionAttemptFields](plugin-questions.md#questionattemptfields) — `plugin-questions`
 - [QuestionDefinition](plugin-questions.md#questiondefinition) — `plugin-questions`
 - [QuestionRenderer](plugin-questions.md#questionrenderer) — `plugin-questions`
@@ -360,4 +363,4 @@ These are reachable through public data, event, inheritance or helper-type relat
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **232 public types**, **68 supporting declarations**, **1325 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **234 public types**, **69 supporting declarations**, **1352 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.

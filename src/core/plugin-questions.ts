@@ -68,6 +68,22 @@ type QuestionRegistration = Omit<QuestionDefinition<TSchema, TSchema, any>, "val
 	gradeAnswer?: (context: PluginQuestionGradingContext<any, any, any>) => JsonValue | Promise<JsonValue>;
 };
 export type PluginQuestionAnswerState = { status: "empty" } | { status: "unready" | "ready"; value: JsonValue };
+/** One exact, nonempty logical editor selection and its visible anchor in
+ * viewport CSS pixels. Offsets measure UTF-16 code units in the editor value. */
+export interface PluginEditorSelection {
+	readonly text: string;
+	readonly from: number;
+	readonly to: number;
+	readonly rect: { readonly left: number; readonly right: number; readonly top: number; readonly bottom: number };
+	readonly language?: string;
+}
+/** Opt in from inside a live renderer mount. The host can read only the current
+ * selected fragment; neither the editor instance nor the full draft is sent. */
+export type PluginRegisterEditorSelection = (element: HTMLElement, read: () => PluginEditorSelection | null) => PluginEditorSelectionHandle;
+interface PluginEditorSelectionHandle {
+	changed(): void;
+	dispose(): void;
+}
 export interface PluginQuestionMountContext<Q = JsonValue, I = PluginQuestionInput<Q>> {
 	readonly input: I;
 	readonly chatId: string;
@@ -75,6 +91,8 @@ export interface PluginQuestionMountContext<Q = JsonValue, I = PluginQuestionInp
 	readonly contractVersion: number;
 	readonly variant: PluginQuestionVariant;
 	readonly signal: AbortSignal;
+	/** Optional host capability for a bundled editor. Feature-detect on older hosts. */
+	readonly registerEditorSelection?: PluginRegisterEditorSelection;
 }
 export interface PluginQuestionEditorProps<Q = JsonValue, I = PluginQuestionInput<Q>> extends PluginQuestionMountContext<Q, I> {
 	readonly active: boolean;

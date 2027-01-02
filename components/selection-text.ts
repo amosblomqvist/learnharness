@@ -1,4 +1,4 @@
-import { citationTextMatches, createTextSelector, findCitationText, type TextSelector } from "@/src/core";
+import { citationTextMatches, createTextSelector, findCitationText, type TextSelector, type PluginSelectionSource, type PluginEditorSelection, type PluginRegisterEditorSelection } from "@/src/core";
 
 /**
  * TUTOR TEXT SELECTION (2026-10-31; rules follow T3 Code's assistant text
@@ -9,6 +9,41 @@ import { citationTextMatches, createTextSelector, findCitationText, type TextSel
  */
 
 export const SOURCE_ATTRIBUTE = "data-source-message-id";
+const SCOPE_ATTRIBUTE = "data-lh-selection-source";
+
+export type ScopedSelectionSource = Exclude<PluginSelectionSource, { kind: "message" }>;
+
+export interface SelectionScope {
+	readonly root: HTMLElement;
+	readonly source: ScopedSelectionSource;
+	readonly sessionId: string;
+	readonly current?: () => boolean;
+}
+
+const selectionScopes = new WeakMap<HTMLElement, SelectionScope>();
+
+/** Register actual host render roots, not arbitrary marked-up elements. */
+export function registerSelectionSource(root: HTMLElement, source: ScopedSelectionSource, sessionId: string, current?: () => boolean): () => void {
+	const scope = { root, source: Object.freeze({ ...source }), sessionId, current };
+	selectionScopes.set(root, scope);
+	root.setAttribute(SCOPE_ATTRIBUTE, "");
+	return () => {
+		if (selectionScopes.get(root) !== scope) return;
+		selectionScopes.delete(root);
+		root.removeAttribute(SCOPE_ATTRIBUTE);
+	};
+}
+
+export function selectionScopeCurrent(scope: SelectionScope): boolean {
+	return scope.root.isConnected && selectionScopes.get(scope.root) === scope && scope.current?.() !== false;
+}
+
+function sourceScope(node: Node): SelectionScope | undefined {
+	for (let element = node.nodeType === 1 ? node as HTMLElement : node.parentElement; element; element = element.parentElement) {
+		const scope = selectionScopes.get(element);
+		if (scope) return scope;
+	}
+}
 
 const NON_CONTENT = "button, input, textarea, select, [role=button], [contenteditable], [hidden], [aria-hidden=true], script, style, template, noscript";
 const SOURCE_NON_CONTENT = `${NON_CONTENT}, svg`;
@@ -23,6 +58,77 @@ export interface TextChunk {
 	atomic?: true | "markdown-block";
 }
 export type BoundaryPoint = { node: Node; offset: number };
+
+const editorSelections = new WeakMap<HTMLElement, { read: () => PluginEditorSelection | null; version: number }>();
+export const EDITOR_SELECTION_CHANGED = "lh-editor-selection-changed";
+
+/** A trusted call site grants registration for one exact renderer generation.
+ * The plugin can provide offsets only from its own mounted editor, not another
+ * field, surface, or a full draft. Clipboard/submit never participate. */
+export function editorSelectionRegistration({ container, scope, sessionId, signal, current }: {
+	container: HTMLElement; scope: ScopedSelectionSource; sessionId: string; signal: AbortSignal; current: () => boolean;
+}): PluginRegisterEditorSelection {
+	return (root, read) => {
+		const inert = { changed() {}, dispose() {} };
+		if (signal.aborted || root === container || !container.contains(root) || !root.isConnected ||
+			typeof read !== "function" || editorSelections.has(root) || selectionScopes.has(root)) return inert;
+		const provider = { read, version: 0 };
+		editorSelections.set(root, provider);
+		root.setAttribute("data-lh-selection-editor", "");
+		const unregister = registerSelectionSource(root, scope, sessionId, () => !signal.aborted && container.contains(root) && current());
+		const notify = () => root.ownerDocument.dispatchEvent(new root.ownerDocument.defaultView!.Event(EDITOR_SELECTION_CHANGED));
+		const dispose = () => {
+			if (editorSelections.get(root) !== provider) return;
+			signal.removeEventListener("abort", dispose);
+			editorSelections.delete(root); unregister(); root.removeAttribute("data-lh-selection-editor");
+			notify();
+		};
+		signal.addEventListener("abort", dispose, { once: true });
+		return {
+			changed() { if (editorSelections.get(root) === provider) { provider.version++; notify(); } },
+			dispose,
+		};
+	};
+}
+
+export interface CapturedEditorSelection {
+	viewport: HTMLElement;
+	messageId: string;
+	scope: SelectionScope;
+	selector: TextSelector;
+	editor: PluginEditorSelection;
+	version: number;
+}
+export type SessionSelection = CapturedSelection | CapturedEditorSelection;
+
+/** Resolve only the originating CodeMirror view, not all editors on the page.
+ * A focused toolbar can keep its own previously captured editor. */
+export function captureEditorSelection(frame: HTMLElement, selection: Selection | null, retained?: SelectionScope): CapturedEditorSelection | null {
+	const anchor = selection?.anchorNode;
+	const fromSelection = anchor ? sourceScope(anchor) : undefined;
+	const focused = frame.ownerDocument.activeElement;
+	const scope = (fromSelection && editorSelections.has(fromSelection.root) ? fromSelection : undefined) ??
+		(focused ? sourceScope(focused) : undefined) ?? retained;
+	if (!scope || !frame.contains(scope.root) || !selectionScopeCurrent(scope)) return null;
+	if (selection && !selection.isCollapsed && selection.rangeCount === 1) {
+		const range = selection.getRangeAt(0);
+		if (!scope.root.contains(range.startContainer) || !scope.root.contains(range.endContainer)) return null;
+	}
+	const provider = editorSelections.get(scope.root);
+	if (!provider) return null;
+	let editor: PluginEditorSelection | null;
+	try { editor = provider.read(); } catch { return null; }
+	if (!editor || !editor.rect || !selectionScopeCurrent(scope)) return null;
+	const { text, from, to, rect, language } = editor;
+	const { left, right, top, bottom } = rect;
+	if (typeof text !== "string" || !text.trim() || text.length > 2 * 1024 * 1024 ||
+		!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to - from !== text.length ||
+		![left, right, top, bottom].every(Number.isFinite) || left >= right || top >= bottom) return null;
+	// Never pass context adjoining selected code; the learner selected just this fragment.
+	return { viewport: scope.root, scope, messageId: scope.source.messageId, version: provider.version,
+		selector: { text, start: from, end: to, prefix: "", suffix: "" },
+		editor: { text, from, to, language, rect: { left, right, top, bottom } } };
+}
 
 function isFormula(element: Element): boolean {
 	return element.classList.contains("katex");
@@ -53,7 +159,7 @@ export function readSourceText(sources: readonly Element[]) {
 
 /** Without Markdown blocks this must reproduce the pre-block citation text
  * byte for byte, including its single line breaks. */
-function projectSourceText(sources: readonly Element[], markdownBlocks: boolean): { text: string; chunks: TextChunk[] } {
+function projectSourceText(sources: readonly Element[], markdownBlocks: boolean, scope?: SelectionScope): { text: string; chunks: TextChunk[] } {
 	let text = "";
 	const chunks: TextChunk[] = [];
 	let pendingBreak = 0;
@@ -66,6 +172,7 @@ function projectSourceText(sources: readonly Element[], markdownBlocks: boolean)
 		text += value;
 	};
 	const walk = (node: Node) => {
+		if (scope && isClosedDetailsBody(node)) return;
 		if (node.nodeType === 3) {
 			// Markup indentation between blocks (e.g. "\n" between <li>s) is
 			// not text the learner sees; the block boundary already counts.
@@ -75,6 +182,8 @@ function projectSourceText(sources: readonly Element[], markdownBlocks: boolean)
 		}
 		if (node.nodeType !== 1) return;
 		const element = node as Element;
+		if (scope && (excludesSelectionMarkdown(element) || element.matches(SCOPED_NON_CONTENT) ||
+			(element !== scope.root && selectionScopes.has(element as HTMLElement)))) return;
 		if (isFormula(element)) {
 			const tex = element.getAttribute("data-tex") ?? element.querySelector(LEGACY_TEX)?.textContent;
 			if (tex) add(element, isDisplayFormula(element) ? `$$${tex}$$` : `$${tex}$`, true);
@@ -166,6 +275,7 @@ export function chunkPoint(chunks: readonly TextChunk[], offset: number, side: "
 export interface CapturedSelection {
 	viewport: Element;
 	messageId: string;
+	scope?: SelectionScope;
 	range: Range;
 	/** Only rich reconstruction consults the original selection before the
 	 * legacy projection tightens it past excluded content at the ends. */
@@ -173,11 +283,11 @@ export interface CapturedSelection {
 	selector: TextSelector;
 }
 
-type QuoteIdentity = Pick<CapturedSelection, "messageId" | "selector">;
+type QuoteIdentity = Pick<CapturedSelection, "messageId" | "selector" | "scope"> & { version?: number };
 /** Compare detached identity, not the live Range object (which the browser
  * can adjust when nodes change). A later selection must never retarget a click. */
 export function sameSelection(a: QuoteIdentity, b: QuoteIdentity): boolean {
-	return a.messageId === b.messageId && a.selector.text === b.selector.text && a.selector.start === b.selector.start &&
+	return a.scope === b.scope && a.version === b.version && a.messageId === b.messageId && a.selector.text === b.selector.text && a.selector.start === b.selector.start &&
 		a.selector.end === b.selector.end && a.selector.prefix === b.selector.prefix && a.selector.suffix === b.selector.suffix;
 }
 
@@ -209,22 +319,16 @@ function touchesMarkdownText(block: Element, range: Range): boolean {
 	return false;
 }
 
-function projectSelection(viewport: Element, range: Range) {
+function projectSelection(viewport: Element, range: Range, scope?: SelectionScope) {
 	if (!viewport.contains(range.startContainer) || !viewport.contains(range.endContainer)) return null;
-	const startElement = range.startContainer.nodeType === 1 ? (range.startContainer as Element) : range.startContainer.parentElement;
-	// The start decides the source, like T3; a selection that begins outside
-	// any message (e.g. a triple-click from the row above) resolves via its
-	// first selected text instead.
-	let source = startElement?.closest(`[${SOURCE_ATTRIBUTE}]`) ?? null;
-	if (!source) {
-		source = Array.from(viewport.querySelectorAll(`[${SOURCE_ATTRIBUTE}]`)).find((element) => range.intersectsNode(element)) ?? null;
-	}
-	if (!source || !viewport.contains(source)) return null;
-	const messageId = source.getAttribute(SOURCE_ATTRIBUTE);
+	if (scope && (!selectionScopeCurrent(scope) || scope.root !== viewport ||
+		sourceScope(range.startContainer) !== scope || sourceScope(range.endContainer) !== scope)) return null;
+	const sources = scope ? [scope.root] : transcriptSources(viewport, range);
+	if (!sources?.length) return null;
+	const messageId = scope?.source.messageId ?? sources[0]!.getAttribute(SOURCE_ATTRIBUTE);
 	// Live (still streaming) messages carry c_ ids replaced at persist.
 	if (!messageId || messageId.startsWith("c_")) return null;
-	const sources = sourceElements(viewport, messageId);
-	const { text, chunks } = readSourceText(sources);
+	const { text, chunks } = projectSourceText(sources, true, scope);
 	const selected = chunks.filter((chunk) => selectableSlice(chunk, range));
 	const first = selected[0];
 	const last = selected.at(-1);
@@ -233,8 +337,27 @@ function projectSelection(viewport: Element, range: Range) {
 	// table cell (or a plugin rendering with selectable text) still counts.
 	if (selected.some(chunk => chunk.atomic === "markdown-block") &&
 		!selected.some(chunk => chunk.atomic !== "markdown-block" && selectableSlice(chunk, range, true)) &&
-		!projectSourceText(sources, false).chunks.some(chunk => selectableSlice(chunk, range, true))) return null;
-	// The end must not leave this message (another message or the page).
+		!projectSourceText(sources, false, scope).chunks.some(chunk => selectableSlice(chunk, range, true))) return null;
+	// Never silently trim a selection across another registered live source.
+	for (const element of viewport.querySelectorAll<HTMLElement>(`[${SCOPE_ATTRIBUTE}]`)) {
+		const other = selectionScopes.get(element);
+		if (other !== scope && other && selectionScopeCurrent(other) && range.intersectsNode(element) &&
+			projectSourceText([element], false, other).chunks.some(chunk => selectableSlice(chunk, range))) return null;
+	}
+	const start: BoundaryPoint = first.node === range.startContainer ? { node: first.node, offset: range.startOffset } : { node: first.node, offset: 0 };
+	const end: BoundaryPoint = last.node === range.endContainer ? { node: last.node, offset: range.endOffset } : { node: last.node, offset: last.end - last.start };
+	const selector = selectorFromBoundaries(text, chunks, start, end);
+	return selector && { messageId, scope, selector, text, chunks, sources, selected, first, last, start, end };
+}
+
+function transcriptSources(viewport: Element, range: Range): Element[] | null {
+	const startElement = range.startContainer.nodeType === 1 ? (range.startContainer as Element) : range.startContainer.parentElement;
+	// The start decides the source, like T3; a selection that begins outside
+	// any message resolves via its first selected text instead.
+	const source = startElement?.closest(`[${SOURCE_ATTRIBUTE}]`) ??
+		Array.from(viewport.querySelectorAll(`[${SOURCE_ATTRIBUTE}]`)).find(element => range.intersectsNode(element));
+	const messageId = source?.getAttribute(SOURCE_ATTRIBUTE);
+	if (!source || !viewport.contains(source) || !messageId) return null;
 	const endElement = range.endContainer.nodeType === 1 ? (range.endContainer as Element) : range.endContainer.parentElement;
 	const endSource = endElement?.closest(`[${SOURCE_ATTRIBUTE}]`);
 	if (endSource && endSource.getAttribute(SOURCE_ATTRIBUTE) !== messageId) return null;
@@ -244,28 +367,31 @@ function projectSelection(viewport: Element, range: Range) {
 		if (other.getAttribute(SOURCE_ATTRIBUTE) !== messageId && range.intersectsNode(other) &&
 			readSourceText([other]).chunks.some(chunk => selectableSlice(chunk, range))) return null;
 	}
-	const start: BoundaryPoint = first.node === range.startContainer ? { node: first.node, offset: range.startOffset } : { node: first.node, offset: 0 };
-	const end: BoundaryPoint = last.node === range.endContainer ? { node: last.node, offset: range.endOffset } : { node: last.node, offset: last.end - last.start };
-	const selector = selectorFromBoundaries(text, chunks, start, end);
-	return selector && { messageId, selector, text, chunks, sources, selected, first, last, start, end };
+	return sourceElements(viewport, messageId);
 }
 
-export function captureSelection(viewport: Element, selection: Selection | null): CapturedSelection | null {
+export function captureSelection(viewport: Element, selection: Selection | null, frame: Element = viewport): CapturedSelection | null {
 	if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
 	const range = selection.getRangeAt(0).cloneRange();
-	const projected = projectSelection(viewport, range);
+	const scope = sourceScope(range.startContainer);
+	if (scope !== sourceScope(range.endContainer) || (scope && (!frame.contains(scope.root) || editorSelections.has(scope.root)))) return null;
+	const root = scope?.root ?? viewport;
+	const projected = projectSelection(root, range, scope);
 	if (!projected) return null;
 	const { first, last, start, end, messageId, selector } = projected;
 	const tight = range.cloneRange();
 	if (first.atomic) tight.setStartBefore(first.node); else tight.setStart(start.node, start.offset);
 	if (last.atomic) tight.setEndAfter(last.node); else tight.setEnd(end.node, end.offset);
-	return { viewport, messageId, range: tight, originalRange: range, selector };
+	return { viewport: root, scope, messageId, range: tight, originalRange: range, selector };
 }
 
 type SelectedContent = { node: Node; value: string } & (
 	{ kind: "text" | "markdown-block" } | { kind: "formula"; display: boolean }
 );
 
+// Editors publish logical selections separately. Their gutters, decorations and
+// virtualized DOM must never be treated as normal selected prose.
+const SCOPED_NON_CONTENT = '[inert], [role="textbox"], [data-lh-selection-editor]';
 const RICH_NON_CONTENT = `${SOURCE_NON_CONTENT}, img, iframe, object, embed, video, audio, source, [data-streamdown="code-block-header"]`;
 
 // The UA hides every direct child of a closed details except its first
@@ -315,7 +441,7 @@ function selectsUnprojectedLink(sources: Element[], selected: TextChunk[], range
  * A live Range may move after capture: revalidate even identical quote text
  * at a different location before letting the serializer see it. */
 export function selectedContent(capture: CapturedSelection): { sources: Element[]; parts: SelectedContent[] } | null {
-	const projected = projectSelection(capture.viewport, capture.range);
+	const projected = projectSelection(capture.viewport, capture.range, capture.scope);
 	if (!projected || !sameSelection(projected, capture)) return null;
 	const { chunks, selected, sources, text, first, last, start, end } = projected;
 	// The legacy quote is a contiguous text slice. Don't claim a rich match

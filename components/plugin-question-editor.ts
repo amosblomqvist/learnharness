@@ -2,7 +2,7 @@ import {
 	clonePluginQuestionJson, freezePluginQuestionValue,
 	type PluginQuestionAnswerState, type PluginQuestionEditorHandle,
 	type JsonValue, type PluginSavedQuestionSnapshot, type PluginQuestionEditorKey, type PluginQuestionEditorProps,
-	type PluginProblemEditorHandle, type PluginProblemEditorProps, type PluginSavedProblemSnapshot,
+	type PluginRegisterEditorSelection, type PluginProblemEditorHandle, type PluginProblemEditorProps, type PluginSavedProblemSnapshot,
 } from "../src/core/index.ts";
 
 export function controlledPluginAnswer(value: PluginQuestionAnswerState): PluginQuestionAnswerState {
@@ -69,24 +69,26 @@ function createEditorLease<P, H extends EditorHandle>(options: {
 type HostQuestionEditorProps = PluginQuestionEditorProps<JsonValue, PluginSavedQuestionSnapshot["input"]>;
 export function createQuestionEditorLease(options: {
 	props: HostQuestionEditorProps;
+	selection?: (signal: AbortSignal) => PluginRegisterEditorSelection;
 	publish(state: PluginQuestionAnswerState): void;
 	changed(): void;
 	failed(): void;
 }) {
 	return createEditorLease<HostQuestionEditorProps, PluginQuestionEditorHandle>({ ...options,
-		props: (signal, onChange) => Object.freeze({ ...options.props, signal, onChange }),
+		props: (signal, onChange) => Object.freeze({ ...options.props, signal, onChange, ...(options.selection ? { registerEditorSelection: options.selection(signal) } : {}) }),
 		update: (handle, answer, active) => handle.update({ answer, active }),
 	});
 }
 type HostProblemEditorProps = Omit<PluginProblemEditorProps, "input"> & { readonly input: PluginSavedProblemSnapshot["input"] };
 export function createProblemEditorLease(options: {
 	props: HostProblemEditorProps;
+	selection?: (signal: AbortSignal) => PluginRegisterEditorSelection;
 	publish(state: PluginQuestionAnswerState): void;
 	changed(): void;
 	failed(): void;
 }) {
 	return createEditorLease<HostProblemEditorProps, PluginProblemEditorHandle>({ ...options,
-		props: (signal, onChange) => Object.freeze({ ...options.props, signal, onChange }),
+		props: (signal, onChange) => Object.freeze({ ...options.props, signal, onChange, ...(options.selection ? { registerEditorSelection: options.selection(signal) } : {}) }),
 		update: (handle, submission, active) => handle.update({ submission, active }),
 	});
 }

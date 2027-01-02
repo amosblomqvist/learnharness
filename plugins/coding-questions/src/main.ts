@@ -61,7 +61,7 @@ export function activate(ctx: PluginFrontendContext): () => void {
       let resultCleanup: (() => void) | undefined;
       const dispose = () => { try { codeCleanup?.(); } finally { resultCleanup?.(); } };
       try {
-        codeCleanup = mountAnswered(container, { input: props.input, answer: props.submission, signal: props.signal });
+        codeCleanup = mountAnswered(container, { input: props.input, answer: props.submission, signal: props.signal, registerEditorSelection: props.registerEditorSelection });
         if (props.processing !== undefined) {
           resultCleanup = mountRecordedTests(container, ctx, props.processing, props);
         }

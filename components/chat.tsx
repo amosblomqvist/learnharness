@@ -2061,7 +2061,9 @@ export function Chat({
 		if (part.pluginConclusion) return entry(<PluginPracticeConclusion statement={part.pluginConclusion.statement} data={selectedPracticeHistory?.accepted.find(candidate => candidate.resultMessageIndex === part.pluginConclusion?.resultMessageIndex)} chatId={chatId} />, "block", "problem");
 		if (part.type === "data-selected-practice-dismissed") return entry(<div className="px-1 text-sm text-muted-foreground/70">{part.text}</div>, "block", "problem");
 		if (part.type === "tool-selected-practice-unavailable") return part.state === "input-streaming" ? [] : entry(<p role="status" className="px-1 text-sm text-muted-foreground">Practice action unavailable</p>, "block");
-		if (part.pluginProblem || part.selectedProblem) return entry(<ProblemCard part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />, "block", "problem");
+		const problemSelection = part.pluginProblem ?? (part.selectedProblem ? part.selectedProblemSource : undefined);
+		if (part.pluginProblem || part.selectedProblem) return entry(<ProblemCard part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }}
+			selection={part.sourceMessageId && problemSelection ? { chatId, messageId: part.sourceMessageId, problemId: problemSelection.problemId, pluginId: problemSelection.pluginId } : undefined} />, "block", "problem");
 		if (part.pluginQuestion) {
 			const shownInDock = part.pluginQuestion.status === "posed" && part.pluginQuestion.snapshot.questionId === pendingPlugin?.questionId;
 			const presentation = pluginQuestionTranscript(part, shownInDock);
@@ -2261,7 +2263,7 @@ export function Chat({
 					}
 					case "data-plugin-problem-submission": {
 						const submitted = readPluginProblemSubmission(part.data);
-						node = <PluginProblemSubmitted data={part.data} snapshot={submitted ? pluginProblemById(nativeMessages, submitted.problemId) : null} chatId={chatId} />;
+						node = <PluginProblemSubmitted messageId={m.id} data={part.data} snapshot={submitted ? pluginProblemById(nativeMessages, submitted.problemId) : null} chatId={chatId} />;
 						actionKind = "problem"; author = "learner"; break;
 					}
 					case "data-practice-thinking": node = <ThinkingCard data={part.data as PracticeThinkingData} />; actionKind = "thinking"; author = "learner"; break;

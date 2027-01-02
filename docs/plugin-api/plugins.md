@@ -1227,8 +1227,8 @@ refreshActions(): void;
 
 ### PluginFrontendContext registerSelectionAction
 
-Add a selection-toolbar button for persisted tutor text in native teaching
-and practice transcripts. Registration is explicit placement here.
+Add a selection-toolbar button for native teaching and practice sessions.
+Registration is explicit placement here; non-transcript sources are opt-in.
 Invalid/duplicate definitions throw; returns unregister.
 
 ```ts
@@ -3423,7 +3423,7 @@ mount(container: HTMLElement, context: PluginSidePanelContext): void | PluginCle
 
 Public SDK type, exported as `PluginSelection`. Import with `import type`; the SDK has no runtime exports.
 
-Detached tutor-text selection. No live DOM or browser range is exposed.
+Detached selection. No live DOM, editor, or browser range is exposed.
 
 ```ts
 export interface PluginSelection {
@@ -3469,7 +3469,7 @@ readonly markdown?: string;
 
 ### PluginSelection text
 
-Selected text as used by Ask and Cite: rendered prose and ordinary code,
+Selected text, as used by Ask and Cite for transcript messages: rendered prose and ordinary code,
 TeX formulas, GFM tables, and full Mermaid and plugin Markdown fences.
 A selection touching part of one of those rendered blocks includes it all.
 
@@ -3485,8 +3485,9 @@ readonly source: PluginSelectionSource;
 
 ### PluginSelection selector
 
-UTF-16 offsets into the whitespace-normalized projected message text, with
-up to 32 normalized units of context on each side.
+UTF-16 offsets into the projected source text, with up to 32 normalized
+units of context on each side. Editor offsets use the editor value, with
+no adjacent context.
 
 ```ts
 readonly selector: Readonly<{
@@ -3532,9 +3533,9 @@ readonly signal: AbortSignal;
 
 Public SDK type, exported as `PluginSelectionAction`. Import with `import type`; the SDK has no runtime exports.
 
-A button alongside native Cite and Ask on selected tutor text. Offered in
-native sessions and this plugin's own teaching and practice session kinds;
-never in free sessions.
+A button on selected session text. Cite and Ask remain transcript-only.
+Offered in native sessions and this plugin's own teaching and practice session
+kinds; never in free sessions.
 
 ```ts
 export interface PluginSelectionAction {
@@ -3542,6 +3543,7 @@ export interface PluginSelectionAction {
     name: string;
     ariaLabel?: string;
     icon?: string;
+    readonly sources?: readonly PluginSelectionSource["kind"][];
     otherPluginSessions?: boolean;
     visible?: (selection: PluginSelection) => boolean;
     disabledLabel?: (selection: PluginSelection) => string | null;
@@ -3549,7 +3551,7 @@ export interface PluginSelectionAction {
 }
 ```
 
-**Related types:** [PluginSelection](plugins.md#pluginselection).
+**Related types:** [PluginSelection](plugins.md#pluginselection), [PluginSelectionSource](plugins.md#pluginselectionsource).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -3557,6 +3559,7 @@ export interface PluginSelectionAction {
 - [name](#pluginselectionaction-name)
 - [ariaLabel](#pluginselectionaction-arialabel)
 - [icon](#pluginselectionaction-icon)
+- [sources](#pluginselectionaction-sources)
 - [otherPluginSessions](#pluginselectionaction-otherpluginsessions)
 - [visible](#pluginselectionaction-visible)
 - [disabledLabel](#pluginselectionaction-disabledlabel)
@@ -3588,6 +3591,15 @@ Trusted plugin SVG markup. If absent, the host uses the manifest icon or Puzzle.
 
 ```ts
 icon?: string;
+```
+
+### PluginSelectionAction sources
+
+Selection sources that can offer this action. Defaults to ["message"].
+Non-message sources are opt-in, including for availability predicates.
+
+```ts
+readonly sources?: readonly PluginSelectionSource["kind"][];
 ```
 
 ### PluginSelectionAction otherPluginSessions
@@ -3648,19 +3660,39 @@ run(selection: PluginSelection): void | Promise<void>;
 
 Public SDK type, exported as `PluginSelectionSource`. Import with `import type`; the SDK has no runtime exports.
 
-Source of a selection in a native session transcript.
+Source of a selection on a native session page.
 
 ```ts
 export type PluginSelectionSource = {
     readonly kind: "message";
     readonly messageId: string;
+} | {
+    readonly kind: "side-message";
+    readonly messageId: string;
+    readonly threadId: string;
+    readonly role: "assistant" | "user";
+} | {
+    readonly kind: "plugin-question";
+    readonly messageId: string;
+    readonly pluginId: string;
+    readonly questionId: string;
+} | {
+    readonly kind: "plugin-problem";
+    readonly messageId: string;
+    readonly pluginId: string;
+    readonly problemId: string;
 };
 ```
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
-- [kind](#pluginselectionsource-kind)
-- [messageId](#pluginselectionsource-messageid)
+- [kind](#pluginselectionsource-kind) — 4 signatures/variants
+- [messageId](#pluginselectionsource-messageid) — 4 signatures/variants
+- [threadId](#pluginselectionsource-threadid)
+- [role](#pluginselectionsource-role)
+- [pluginId](#pluginselectionsource-pluginid) — 2 signatures/variants
+- [questionId](#pluginselectionsource-questionid)
+- [problemId](#pluginselectionsource-problemid)
 
 ### PluginSelectionSource kind
 
@@ -3668,10 +3700,68 @@ export type PluginSelectionSource = {
 readonly kind: "message";
 ```
 
+```ts
+readonly kind: "side-message";
+```
+
+```ts
+readonly kind: "plugin-question";
+```
+
+```ts
+readonly kind: "plugin-problem";
+```
+
 ### PluginSelectionSource messageId
 
 ```ts
 readonly messageId: string;
+```
+
+```ts
+readonly messageId: string;
+```
+
+```ts
+readonly messageId: string;
+```
+
+```ts
+readonly messageId: string;
+```
+
+### PluginSelectionSource threadId
+
+```ts
+readonly threadId: string;
+```
+
+### PluginSelectionSource role
+
+```ts
+readonly role: "assistant" | "user";
+```
+
+### PluginSelectionSource pluginId
+
+```ts
+readonly pluginId: string;
+```
+
+```ts
+readonly pluginId: string;
+```
+
+### PluginSelectionSource questionId
+
+```ts
+readonly questionId: string;
+```
+
+### PluginSelectionSource problemId
+
+```ts
+readonly problemId: string;
 ```
 
 ## PluginSessionKindDefinition

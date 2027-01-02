@@ -1,5 +1,5 @@
 import TurndownService from "turndown";
-import { excludesSelectionMarkdown, selectedContent, type CapturedSelection } from "./selection-text";
+import { excludesSelectionMarkdown, selectedContent, type CapturedSelection, type SessionSelection } from "./selection-text";
 
 const BLOCK_STRUCTURE = /^(P|DIV|SECTION|H[1-6]|UL|OL|LI|PRE|BR|HR|BLOCKQUOTE)$/;
 const INLINE_STRUCTURE = /^(CODE|EM|I|STRONG|B|DEL|S)$/;
@@ -190,7 +190,15 @@ export function selectedHtmlToMarkdown(root: HTMLElement): string {
 	return converter.turndown(root);
 }
 
-export function selectionToMarkdown(capture: CapturedSelection): string | undefined {
+export function selectionToMarkdown(capture: SessionSelection): string | undefined {
+	if ("editor" in capture) {
+		const { text, language } = capture.editor;
+		const info = typeof language === "string" && /^[a-zA-Z0-9_+#.-]{1,32}$/.test(language) ? language : "";
+		let fenceSize = 3;
+		for (const match of text.matchAll(/`+/g)) fenceSize = Math.max(fenceSize, match[0].length + 1);
+		const fence = "`".repeat(fenceSize);
+		return fence + info + "\n" + text + "\n" + fence;
+	}
 	try {
 		const fragment = selectedHtml(capture);
 		return fragment ? selectedHtmlToMarkdown(fragment) || undefined : undefined;

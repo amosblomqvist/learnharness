@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseHTML } from "linkedom";
 import {
-	captureSelection, chunkPoint, rawRangeFor, readSourceText, resolveCitationRange, selectorFromBoundaries, sourceElements,
+	captureEditorSelection, captureSelection, chunkPoint, editorSelectionRegistration, registerSelectionSource, sameSelection, rawRangeFor, readSourceText, resolveCitationRange, selectorFromBoundaries, sourceElements,
 } from "../components/selection-text.ts";
+import { selectionToMarkdown } from "../components/selection-markdown.ts";
 import { createTextSelector } from "../src/core/citations.ts";
 
 function viewport(html: string) {
@@ -202,4 +203,70 @@ describe("rawRangeFor / chunkPoint", () => {
 	it("returns null when the quote is gone", () => {
 		assert.equal(rawRangeFor("nothing here", { text: "beta", start: 0, end: 4, prefix: "", suffix: "" }), null);
 	});
+});
+
+it("scoped selection keeps rendered prose, excludes unseen or editable text, and never crosses roots", () => {
+	const v = viewport('<div data-source-message-id="m"><p>Native tutor</p></div><div id="reply"><details><summary>Visible intro</summary><p>secret disclosure</p></details><p>Useful <strong>quote</strong><span style="display:none">secret CSS</span><span contenteditable>secret draft</span></p><button>Control</button></div><div id="question"><p>Other question</p></div>');
+	const reply = v.querySelector<HTMLElement>("#reply")!;
+	const question = v.querySelector<HTMLElement>("#question")!;
+	const replySource = { kind: "side-message", messageId: "a1", threadId: "t", role: "assistant" } as const;
+	const stop = registerSelectionSource(reply, replySource, "lesson");
+	registerSelectionSource(question, { kind: "plugin-question", messageId: "m2", pluginId: "example", questionId: "q" }, "lesson");
+	Object.assign(v.ownerDocument.defaultView!, { getComputedStyle: (element: HTMLElement) => ({ userSelect: "text", display: element.style?.display }) });
+	const quote = reply.querySelector("strong")!.firstChild!;
+	const q = question.querySelector("p")!.firstChild!;
+	const makeRange = (start: Node, end: Node, from: number, to: number) => ({
+		startContainer: start, endContainer: end, startOffset: from, endOffset: to,
+		cloneRange() { return makeRange(start, end, from, to); },
+		intersectsNode(node: Node) { return node === start || node === end || node.contains(start) || node.contains(end); },
+		setStart() {}, setEnd() {},
+	});
+	const select = (start: Node, end: Node = start) => captureSelection(v, {
+		isCollapsed: false, rangeCount: 1, getRangeAt: () => makeRange(start, end, 0, end.textContent!.length),
+	} as unknown as Selection);
+	const capture = select(quote)!;
+	assert.deepEqual(capture.scope?.source, replySource);
+	assert.equal(capture.selector.text, "quote");
+	assert.equal(capture.selector.prefix, "Visible intro Useful ");
+	assert.equal(capture.selector.suffix, "");
+	assert.equal(selectionToMarkdown(capture), "**quote**");
+	assert.equal(select(quote, q), null);
+	assert.equal(select(reply.querySelector("details p")!.firstChild!), null);
+	assert.equal(select(reply.querySelector("[contenteditable]")!.firstChild!), null);
+	stop();
+	reply.setAttribute("data-lh-selection-source", "");
+	assert.equal(select(quote), null, "markup cannot opt itself into source authority");
+	registerSelectionSource(reply, replySource, "lesson");
+	assert.equal(sameSelection(capture, select(quote)!), false, "same text/id in a replacement does not retarget");
+});
+
+it("editor registration publishes only a validated exact fragment and retires it with its generation", () => {
+	const v = viewport('<div id="mount"><div id="editor"><div contenteditable>visible code</div></div></div><div id="other">another field</div>');
+	const container = v.querySelector<HTMLElement>("#mount")!, root = v.querySelector<HTMLElement>("#editor")!;
+	const input = root.firstElementChild!;
+	Object.defineProperty(v.ownerDocument, "activeElement", { configurable: true, value: input });
+	const controller = new AbortController();
+	const scope = { kind: "plugin-question", messageId: "m1", pluginId: "coding-questions", questionId: "cq1" } as const;
+	let live = true;
+	const register = editorSelectionRegistration({ container, scope, sessionId: "lesson", signal: controller.signal, current: () => live });
+	const rect = { left: 3, right: 4, top: 5, bottom: 6 };
+	const code = "  text \x60\x60\x60\n    indented";
+	let selected = { text: code, from: 4, to: 4 + code.length, rect, language: "python" };
+	register(v.querySelector<HTMLElement>("#other")!, () => assert.fail("foreign root"));
+	assert.equal(captureEditorSelection(v, null), null);
+	const handle = register(root, () => selected);
+	const capture = captureEditorSelection(v, null)!;
+	assert.deepEqual(capture.scope.source, scope);
+	assert.deepEqual(capture.selector, { text: code, start: 4, end: 4 + code.length, prefix: "", suffix: "" });
+	assert.equal(selectionToMarkdown(capture), "\x60\x60\x60\x60python\n" + code + "\n\x60\x60\x60\x60");
+	handle.changed();
+	assert.equal(sameSelection(capture, captureEditorSelection(v, null)!), false, "a changed logical selection cannot retarget");
+	selected = { ...selected, to: selected.to + 1 };
+	assert.equal(captureEditorSelection(v, null), null, "reject malformed offsets");
+	selected = { ...selected, to: selected.to - 1 };
+	live = false;
+	assert.equal(captureEditorSelection(v, null), null);
+	controller.abort(); handle.dispose();
+	assert.equal(root.hasAttribute("data-lh-selection-editor"), false);
+	assert.equal(captureEditorSelection(v, null), null);
 });

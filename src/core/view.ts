@@ -60,6 +60,7 @@ export interface LhViewPart extends Record<string, unknown> {
 	pluginQuestion?: Exclude<PluginQuestionAnnotationRead, { status: "absent" }>;
 	pluginProblem?: PluginProblemSnapshot;
 	selectedProblem?: true;
+	selectedProblemSource?: Pick<PluginProblemSnapshot, "problemId" | "pluginId">;
 	pluginConclusion?: { readonly statement: string; readonly resultMessageIndex: number };
 	/** Conclude display only: the accepted pose target, separate from raw input.
 	 * Null means no trusted target and no legacy display fallback. */
@@ -291,7 +292,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 						candidate.close.occurrence.contentIndex === contentIndex && candidate.close.occurrence.toolCallId === block.id && candidate.close.occurrence.toolName === block.name);
 					if (savedPose || savedClose || (Array.isArray(m.lhPracticePoseAttempts) && m.lhPracticePoseAttempts.includes(contentIndex)) ||
 						(Array.isArray(m.lhPracticeCloseAttempts) && m.lhPracticeCloseAttempts.includes(contentIndex))) {
-						const part: LhViewPart = savedPose ? { type: "tool-selected-practice-pose", selectedProblem: true, input: { statement: savedPose.snapshot.input.statement } }
+						const part: LhViewPart = savedPose ? { type: "tool-selected-practice-pose", selectedProblem: true, selectedProblemSource: { problemId: savedPose.snapshot.problemId, pluginId: savedPose.snapshot.pluginId }, input: { statement: savedPose.snapshot.input.statement } }
 							: savedClose ? { type: "tool-selected-practice-close", pluginConclusion: { statement: savedClose.close.input.statement, resultMessageIndex: savedClose.resultMessageIndex } }
 							: { type: "tool-selected-practice-unavailable", state: streamingMessage ? "input-streaming" : "output-error" };
 						rest.push(sourced({ ...part, toolCallId: block.id }, m, mi, contentIndex));
