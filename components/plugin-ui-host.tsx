@@ -334,7 +334,7 @@ export function createPluginUiStore() {
 					};
 					const close = runtime.closePageWidget = () => {
 						if (runtime.signal.aborted) return "closed";
-						if (closing) return "pending";
+						if (closing) return anchor ? "pending" : "closed";
 						closing = true;
 						// A user close keeps the spoken draft. Losing the card or
 						// disposing the widget still aborts immediately.

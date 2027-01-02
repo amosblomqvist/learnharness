@@ -150,8 +150,11 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 				}
 				// The control is gone or can't hold focus: keep the keys with what held it, or what covers that.
 				if (floating && !controller.getActiveModal() && isInteractionElementVisible(from)) { floating.focusInitial?.(); return; }
+				if (!anchor) { enterRegion(boundary, boundary.body, true); return; }
 				const cover = coveringView(controller, boundary.stack)?.rootRef.current ?? null;
-				enterRegion(boundary, controller.isElementEligible(from) ? from! : controller.isElementEligible(cover) ? cover! : boundary.body, true);
+				const region = controller.isElementEligible(from) ? from! : controller.isElementEligible(cover) ? cover! : boundary.body;
+				// What was last focused there may have been pinned to the right panel since.
+				enterRegion(boundary, region, region.contains(boundary.remembered.get(region) ?? null));
 			});
 		};
 		return () => { beforeDispose.current = undefined; };
