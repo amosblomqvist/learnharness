@@ -85,8 +85,8 @@ const noteFindHighlights = ViewPlugin.fromClass(class {
 export const noteFindExtensions = [noteFindField, noteFindHighlights, EditorView.scrollMargins.of(view => {
   const panel = view.dom.parentElement?.querySelector<HTMLElement>(":scope > .lh-notes-find[data-open=true]");
   if (!panel) return null;
-  // Account for the pill only when scrolling, never by padding or resizing
-  // the notes. Scrolling still clamps at the beginning of the document.
+  // The document's top inset clears the pill on the first row. Keep later
+  // matches clear of it when CodeMirror scrolls them through the viewport.
   const top = panel.getBoundingClientRect().bottom - view.scrollDOM.getBoundingClientRect().top;
   return { top: Math.max(0, top) };
 })];

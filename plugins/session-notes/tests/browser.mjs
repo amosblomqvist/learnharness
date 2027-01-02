@@ -237,7 +237,7 @@ try {
   assert.equal(openFind.label, "Close note Find");
   assert.ok(openFind.shellWidth > closedFind.shellWidth + 100);
   for (const key of ["right", "top", "width", "height", "scroller"]) assert.deepEqual(openFind[key], closedFind[key],
-    "Find expands left without shifting the anchor or reserving note space: " + key);
+    "Find expands left without shifting the anchor or resizing the editor viewport: " + key);
   await click(findToggle);
   await focused(edit);
   assert.equal((await geometry()).expanded, "false");
@@ -249,9 +249,22 @@ try {
   assert.equal(await page.$eval(notesFind, input => input.value), "?");
   await chord("f");
   assert.equal(await page.$('[data-testid="session-find"]'), null, "Notes owns Mod+F only at its focus");
+  // At this width the open pill spans the first line. A DOM mark behind
+  // the pill isn't a visible hit, and scrollTop cannot go below zero.
+  await page.$eval(findToggle, button => {
+    const surface = button.closest('.lh-session-notes-editor');
+    surface.style.inlineSize = '244px';
+    surface.querySelector('.cm-scroller').scrollTop = 0;
+  });
   await page.type(notesFind, "proof");
   await checkTally("1/2");
-  assert.equal(await (await visible(currentHit)).evaluate(mark => mark.textContent), "Proof");
+  await page.waitForFunction(selector => {
+    const mark = document.querySelector(selector);
+    if (mark?.textContent !== "Proof") return false;
+    const rect = mark.getBoundingClientRect();
+    return rect.width > 0 && mark.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+  }, {}, currentHit);
+  await page.$eval(findToggle, button => button.closest('.lh-session-notes-editor').style.removeProperty('inline-size'));
   await page.keyboard.press("Enter");
   await checkTally("2/2");
   await page.waitForFunction(selector => document.querySelector(selector)?.closest(".cm-line")?.textContent.includes("| Proof |"), {}, currentHit);

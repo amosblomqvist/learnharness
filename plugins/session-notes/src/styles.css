@@ -8,6 +8,8 @@
 }
 
 .lh-session-notes-editor {
+  --lh-notes-find-inset: .65rem;
+  --lh-notes-find-size: 2rem;
   position: relative;
   flex: 1;
   min-height: 0;
@@ -23,6 +25,11 @@
   line-height: var(--lh-prose-leading);
 }
 .lh-session-notes .cm-editor .cm-content { padding: .75rem; caret-color: currentColor; }
+/* At the start of the note a scroll margin alone can't expose text under the
+   pill. This inset scrolls with the document; it doesn't shrink the viewport. */
+.lh-session-notes-editor:has(> .lh-notes-find[data-open=true]) .cm-editor .cm-content {
+  padding-block-start: calc(var(--lh-notes-find-inset) + var(--lh-notes-find-size) + .75rem);
+}
 .lh-session-notes .cm-line:not(:where([data-lh-md-list], [data-lh-md-quote], [data-lh-md-code])) { padding: 0; }
 .lh-session-notes .lh-notes-delimiter {
   font-family: var(--font-mono);
@@ -70,7 +77,6 @@
 /* Like Cheat Sheets, keep the trigger anchored while Find expands left.
    Neither state reserves a toolbar row or takes width from the editor. */
 .lh-notes-find {
-  --lh-notes-find-inset: .65rem;
   position: absolute;
   inset-block-start: var(--lh-notes-find-inset);
   inset-inline-end: var(--lh-notes-find-inset);
@@ -78,15 +84,15 @@
   box-sizing: border-box;
   display: flex;
   align-items: center;
-  inline-size: 2rem;
-  block-size: 2rem;
+  inline-size: var(--lh-notes-find-size);
+  block-size: var(--lh-notes-find-size);
   border: 1px solid var(--input);
   border-radius: var(--radius-md, 8px);
   background: var(--background);
   color: var(--muted-foreground);
   font: .875rem/1.35 var(--font-ui, ui-monospace, monospace);
 }
-.lh-notes-find[data-open=true] { inline-size: min(20rem, calc(100% - var(--lh-notes-find-inset))); }
+.lh-notes-find[data-open=true] { inline-size: min(20rem, calc(100% - 2 * var(--lh-notes-find-inset))); }
 .lh-notes-find-field:not([hidden]) {
   display: flex;
   flex: 1;
