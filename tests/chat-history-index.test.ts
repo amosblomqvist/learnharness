@@ -116,7 +116,23 @@ test("a warm preview carries earlier phase, plan progress, side badges, and exac
 	const { GET } = await import("../app/api/chats/[id]/route.ts");
 	const response = await GET(new Request("http://localhost/api/chats/" + chat.id + "?view=coverage"), { params: Promise.resolve({ id: chat.id }) });
 	assert.equal(response.status, 200);
+	assert.equal(response.headers.get("cache-control"), "no-store");
 	assert.deepEqual(await response.json(), { coverage: expectedCoverage });
+});
+
+test("coverage refresh checks the full chat for unresolved plugin questions outside the indexed tail", async () => {
+	const { id } = chatStore.createChat("Plugin compatibility");
+	const { pluginCheck } = await import("./helpers/session-query-fixtures.ts");
+	const [question, answer] = pluginCheck.messages;
+	chatStore.saveMessages(id, [question!, ...messages]);
+	await rebuildChatHistoryIndex(fileFor(id));
+	const index = readChatHistoryIndex(fileFor(id), { limit: 1, maxBytes: 1024 });
+	assert.equal(index?.coverage?.totalMessages, messages.length + 1);
+	assert.equal(getChatCoverageBasis(id), undefined, "compatibility must run before serving coverage");
+
+	chatStore.saveMessages(id, [question!, answer!, ...messages]);
+	await rebuildChatHistoryIndex(fileFor(id));
+	assert.equal(getChatCoverageBasis(id)?.totalMessages, messages.length + 2, "resolved questions can use the index");
 });
 
 test("indexed page and coverage refresh keep live Graph setup hints without reopening the full chat", async t => {

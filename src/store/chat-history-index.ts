@@ -5,7 +5,7 @@ import { CURRENT_CHAT_VERSION, type ChatDockUsage, type ChatOpeningPresentation,
 import { derivePlanStatuses, latestPlanTree } from "../core/contracts/plan.ts";
 import { coverageBasisOf, type CoverageBasis } from "../core/coverage.ts";
 import { phaseTimeline, type Phase3 } from "../core/phases.ts";
-import { cliContextWindowOf, type LhMessage } from "../core/native-messages.ts";
+import { cliContextWindowOf, pluginQuestionCallsOf, type LhMessage } from "../core/native-messages.ts";
 import { measuredContextTokens } from "../core/context-usage.ts";
 import { sideChatHistoryIds } from "../core/side-chat.ts";
 import { transcriptOpeningLayout, transcriptRows, type TranscriptRowSize } from "../core/transcript-layout.ts";
@@ -27,6 +27,7 @@ interface HistoryIndex {
 	dock?: ChatDockUsage & { settings?: ChatRecord["settings"] };
 	presentation?: Omit<ChatOpeningPresentation, "phaseBeforeTail"> & { phaseChanges: [row: number, phase: Phase3][] };
 	coverage?: CoverageBasis;
+	coverageRefreshSafe?: boolean;
 	turnsRange?: [start: number, end: number];
 }
 
@@ -120,7 +121,11 @@ async function buildIndex(file: string, snapshot: OpeningSnapshot | undefined): 
 			const display = record && openingPresentation(record);
 			const dock = record && { settings: record.settings, contextTokens: measuredContextTokens(record.messages), cliContextWindow: cliContextWindowOf(record.messages) };
 			const coverage = record && record.kind !== "practice" ? coverageBasisOf(record.messages) : undefined;
-			const text = JSON.stringify({ format: FORMAT, revision, ...layout, ...display, dock, coverage } satisfies HistoryIndex);
+			// A pending plugin question may require a compatibility cancellation on GET.
+			// Check the whole history, not just the visible tail. Old indexes fall back.
+			const coverageRefreshSafe = !!record && !!coverage && !pluginQuestionCallsOf(record.messages)
+				.some(call => call.status === "answerable" || call.status === "unreadable");
+			const text = JSON.stringify({ format: FORMAT, revision, ...layout, ...display, dock, coverage, coverageRefreshSafe } satisfies HistoryIndex);
 			if (Buffer.byteLength(text) > MAX_INDEX_BYTES) return;
 			if (revision === revisionOf(fs.statSync(/* turbopackIgnore: true */ file, { bigint: true }))) writeFileAtomicSync(indexFile(file), text);
 		} finally { await source.close(); }
@@ -189,6 +194,7 @@ export interface IndexedChatHistory {
 	dock?: HistoryIndex["dock"];
 	presentation?: HistoryIndex["presentation"];
 	coverage?: CoverageBasis;
+	coverageRefreshSafe?: boolean;
 	turns?: ChatRecord["turns"];
 }
 
@@ -243,7 +249,7 @@ export function readChatHistoryIndex(
 				if (!Array.isArray(turns)) return null;
 			}
 			if (revision !== revisionOf(fs.fstatSync(source, { bigint: true }))) return null;
-			return { chat: { id, title, kind }, messages, start, total, revision, opening, dock: index.dock, turns, presentation, coverage };
+			return { chat: { id, title, kind }, messages, start, total, revision, opening, dock: index.dock, turns, presentation, coverage, coverageRefreshSafe: index.coverageRefreshSafe };
 		} finally { fs.closeSync(source); }
 	} catch { return null; }
 }

@@ -17,7 +17,7 @@ export type { SessionCoverage } from "@/src/core";
  * block in the sidebar's session context menu — the two replacements for
  * the graph view's coverage panel (components/graph-coverage.tsx, retired
  * with this wave). Coverage is the SAME derivation, scoped to one session:
- * GET /api/chats/[id]?view=coverage carries the live coverage snapshot.
+ * GET /api/chats/[id]?view=coverage carries just the `coverage` block.
  *
  * The ring fills with uncoveredTokens / extractionChunkTokens — the chunk
  * budget the threshold setting (Graph ▸ extractionChunkTokens) pins: the

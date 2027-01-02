@@ -28,11 +28,17 @@ function graphSetupHint(uncoveredTokens: number): string | null {
 		? extraction.readSetupHint() : null;
 }
 
+/** Only return a snapshot when a refresh can skip the canonical route. */
+export function readIndexedSessionCoverage(chatId: string): SessionCoverage | undefined {
+	const basis = getChatCoverageBasis(chatId);
+	return basis && indexedSessionCoverage(chatId, basis);
+}
+
 /** The per-session coverage block (see SessionCoverage). Null when the
  *  chat doesn't exist — callers own the 404. */
 export async function sessionCoverage(chatId: string): Promise<SessionCoverage | null> {
-	const basis = getChatCoverageBasis(chatId);
-	if (basis) return indexedSessionCoverage(chatId, basis);
+	const indexed = readIndexedSessionCoverage(chatId);
+	if (indexed) return indexed;
 	const initial = stores.chatStore.getChat(chatId);
 	if (!initial) return null;
 	const host = initial.kind === undefined || initial.kind === "teach" || initial.kind === "practice" ? null : await sessionKindHost();

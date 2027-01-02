@@ -230,7 +230,7 @@ export function getChatCoverageBasis(id: string): CoverageBasis | undefined {
 	let file: string;
 	try { file = chatFile(id); } catch { return undefined; }
 	const indexed = readChatHistoryIndex(file, { before: 0, limit: 1, maxBytes: 1 });
-	return indexed?.chat.id === id && (indexed.chat.kind === undefined || indexed.chat.kind === "teach") ? indexed.coverage : undefined;
+	return indexed?.coverageRefreshSafe === true && indexed.chat.id === id && (indexed.chat.kind === undefined || indexed.chat.kind === "teach") ? indexed.coverage : undefined;
 }
 
 function getChat(id: string): StoredChatRecord | null {

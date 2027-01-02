@@ -441,7 +441,7 @@ describe("CoverageMenuBlock — settles the click even without a running observa
 			IS_REACT_ACT_ENVIRONMENT: true,
 			fetch: async (input: unknown, init?: RequestInit) => {
 				const url = String(input);
-			if (url === "/api/chats/chat_fast_fail?view=coverage" && (!init?.method || init.method === "GET")) {
+				if (url === "/api/chats/chat_fast_fail?view=coverage" && (!init?.method || init.method === "GET")) {
 					coverageReads++;
 					if (coverageReads >= 2 && scenario.readFailed) return new Response(null, { status: 503 });
 					return Response.json({

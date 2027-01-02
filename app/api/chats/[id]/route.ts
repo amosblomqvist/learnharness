@@ -1,25 +1,30 @@
-import { chatRecordTarget, classifyChatSessionKind, compactionInFlight, deleteChatSession, getChat, getPluginHost, isTurnRunning, sessionCoverage, sessionCoverageOf, sessionCost, sessionKindStatus, stores, turnFailure, type ChatDeleteMode, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, pluginProblemAvailabilityOf, projectChatClientMessages, projectNativePoseMessages, sideChats } from "@/src/server";
+import { chatRecordTarget, classifyChatSessionKind, compactionInFlight, deleteChatSession, getChat, getPluginHost, isTurnRunning, readIndexedSessionCoverage, sessionCoverageOf, sessionCost, sessionKindStatus, stores, turnFailure, type ChatDeleteMode, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, pluginProblemAvailabilityOf, projectChatClientMessages, projectNativePoseMessages, sideChats } from "@/src/server";
 import { pendingPluginQuestionOf, activeProblemOf } from "@/src/core";
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
 	const { id } = await params;
 	const view = new URL(req.url).searchParams.get("view");
-	if (view === "coverage") {
-		const coverage = await sessionCoverage(id);
-		return coverage || getChat(id) ? Response.json({ coverage }) : Response.json({ error: "Not found" }, { status: 404 });
-	}
 	if (view === "stats") {
 		// Stats refreshes don't adopt history or need plugin availability.
 		const chat = getChat(id);
 		return chat ? Response.json({ turns: chat.turns, pricing: sessionCost(chat) })
 			: Response.json({ error: "Not found" }, { status: 404 });
 	}
+	if (view === "coverage") {
+		// Only skip compatibility checks when the index rules out pending plugin questions.
+		const coverage = readIndexedSessionCoverage(id);
+		if (coverage) return Response.json({ coverage }, { headers: { "Cache-Control": "no-store" } });
+	}
+	const notFound = () => Response.json({ error: "Not found" }, {
+		status: 404,
+		...(view === "coverage" && { headers: { "Cache-Control": "no-store" } }),
+	});
+	await reconcilePluginQuestionCompatibility(stores.chatStore, id);
+	let chat = getChat(id);
+	if (!chat) return notFound();
 	if (view === "bootstrap") {
-		await reconcilePluginQuestionCompatibility(stores.chatStore, id);
 		// Same native seed as the chat page's direct open. No plan, usage
 		// ledger, snapshots, or side-thread bodies are needed to mount Chat.
-		const chat = getChat(id);
-		if (!chat) return Response.json({ error: "Not found" }, { status: 404 });
 		return Response.json({
 			chatId: chat.id,
 			title: chat.title,
@@ -30,19 +35,20 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 			initiallyCompacting: compactionInFlight(id),
 		});
 	}
-	await reconcilePluginQuestionCompatibility(stores.chatStore, id);
-	let chat = getChat(id);
-	if (!chat) return Response.json({ error: "Not found" }, { status: 404 });
 	let host: Awaited<ReturnType<typeof getPluginHost>> | null = null;
-	const initialMessages = projectNativePoseMessages(chat);
-	if ((chat.kind !== undefined && chat.kind !== "teach" && chat.kind !== "practice") || pendingPluginQuestionOf(initialMessages) || activeProblemOf(initialMessages)?.pluginProblem) {
+	const initialMessages = view === "coverage" ? undefined : projectNativePoseMessages(chat);
+	if ((chat.kind !== undefined && chat.kind !== "teach" && chat.kind !== "practice") || (initialMessages && (pendingPluginQuestionOf(initialMessages) || activeProblemOf(initialMessages)?.pluginProblem))) {
 		try { host = await getPluginHost(); } catch { /* unavailable fallback */ }
 		// No awaited startup may separate this read from the response projection.
 		chat = getChat(id);
-		if (!chat) return Response.json({ error: "Not found" }, { status: 404 });
+		if (!chat) return notFound();
 	}
 	// Use one synchronous view of the current chat, availability and coverage.
 	const session = classifyChatSessionKind(chat, host);
+	const coverage = sessionCoverageOf(chat, chatRecordTarget(chat, session, host));
+	if (view === "coverage") {
+		return Response.json({ coverage }, { headers: { "Cache-Control": "no-store" } });
+	}
 	const liveHost = session.status !== "unavailable" ? host : null;
 	// turnInFlight lets a returning client re-attach to a running turn
 	// (chat-handler write-ahead + registry — see src/server/turn-liveness.ts).
@@ -68,7 +74,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 		// Also reaches idle views that missed the failing turn's stream.
 		turnError: turnFailure(id),
 		compacting: compactionInFlight(id),
-		coverage: sessionCoverageOf(chat, chatRecordTarget(chat, session, host)),
+		coverage,
 		...(session.status !== "native" ? { sessionKind: sessionKindStatus(session) } : {}),
 	});
 }
