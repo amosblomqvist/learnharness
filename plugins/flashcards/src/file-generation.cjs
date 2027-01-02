@@ -25,6 +25,11 @@ function object(value, keys, label) {
   if (Object.keys(value).some(key => !keys.includes(key))) fail(`${label} has unsupported fields.`);
   if (keys.some(key => !Object.hasOwn(value, key))) fail(`${label} is missing required fields.`);
 }
+// Case-sensitive whitespace normalization preserves distinct symbols ($p$/$P$, Co/CO, AA/aa).
+const normalizeCardKey = text => text.trim().replace(/\s+/g, ' ');
+function validateCardContent(question, answer) {
+  if (normalizeCardKey(question) === normalizeCardKey(answer)) fail('Card answer must not repeat the question; provide a distinct answer.');
+}
 function validateResult(result) {
   object(result, ['facts'], 'Result');
   if (!Array.isArray(result.facts)) fail('Return a facts array.');
@@ -32,14 +37,15 @@ function validateResult(result) {
   for (const fact of result.facts) {
     object(fact, ['name', 'statement', 'cards'], 'Fact');
     nonblank(fact.name, 'Fact name'); nonblank(fact.statement, 'Fact statement');
-    const statement = fact.statement.trim();
+    const statement = normalizeCardKey(fact.statement);
     if (statements.has(statement)) fail('Duplicate fact statement; return each distinct fact only once.');
     statements.add(statement);
     if (!Array.isArray(fact.cards) || !fact.cards.length) fail('Each fact needs at least one card.');
     for (const card of fact.cards) {
       object(card, ['question', 'answer'], 'Card');
       nonblank(card.question, 'Question'); nonblank(card.answer, 'Answer');
-      const question = card.question.trim();
+      validateCardContent(card.question, card.answer);
+      const question = normalizeCardKey(card.question);
       if (questions.has(question)) fail('Duplicate question; propose a distinct useful cue.');
       questions.add(question);
     }
@@ -106,4 +112,4 @@ function prepareFileChunks(options) {
   return chunks;
 }
 
-module.exports = { instructions, resultSchema, validateResult, validateFileInput, prepareFileChunks };
+module.exports = { instructions, resultSchema, normalizeCardKey, validateCardContent, validateResult, validateFileInput, prepareFileChunks };
